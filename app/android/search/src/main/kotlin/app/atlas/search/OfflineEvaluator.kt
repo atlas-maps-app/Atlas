@@ -27,6 +27,7 @@ import java.util.IdentityHashMap
 import java.util.Locale
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.pow
 
 /**
  * Runs a [Query] over a [PlaceSource] (one store, every attached region, or places in memory).
@@ -961,7 +962,8 @@ class OfflineEvaluator(val source: PlaceSource) {
             val status = known?.first?.status(at, ctx.hours)
             val rating = ctx.rating(r.place)
 
-            val scale = withinRadius(q)?.let { max(it / 2, 100.0) } ?: DISTANCE_SCALE
+            // a place looked up by its name carries as far as it matters: a city's name from the next town
+            val scale = withinRadius(q)?.let { max(it / 2, 100.0) } ?: (DISTANCE_SCALE * if (byName(q)) reach(r) else 1.0)
             val distanceFactor = distance?.let { 1.0 / (1.0 + it / scale) } ?: 1.0
             val openState = when {
                 found.openUnknown -> 0.75
@@ -1166,6 +1168,12 @@ class OfflineEvaluator(val source: PlaceSource) {
         const val PER_NEIGHBOUR_SEEDS = 48
         const val MIN_RELEVANCE = 0.45
         const val DISTANCE_SCALE = 1_500.0
+
+        /**
+         * How much farther than [DISTANCE_SCALE] a place's name carries ([Importance], finding 4): as far for what
+         * matters as a landmark or less (150), twice as far every 20 above it: a station 4 times, a town 16, a city 32.
+         */
+        internal fun reach(r: PlaceRecord): Double = Importance.of(r.tags).let { if (it <= 150) 1.0 else 2.0.pow((it - 150) / 20.0) }
         const val WHY_LENGTH = 48
 
         /** How far outside a container's outline a place still counts as in it (drawn on its edge), and near one drawn as a point. */

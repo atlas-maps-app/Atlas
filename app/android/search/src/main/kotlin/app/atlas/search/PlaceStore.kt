@@ -138,14 +138,18 @@ class PlaceStore private constructor(val file: File?, private val conn: SQLiteCo
     }
 
     /** Places by their store keys, in no particular order. */
+    /** The places of [keys], in the keys' order (the text index's: the most important first). */
     internal fun byKeys(keys: Collection<Long>): List<PlaceRecord> {
         if (keys.isEmpty()) return emptyList()
-        return locked {
+        val found = locked {
             stmt("SELECT $COLS FROM place p WHERE p.id IN (SELECT value FROM json_each(?1))") { st ->
                 st.bindText(1, keys.joinToString(",", "[", "]"))
                 rows(st, Int.MAX_VALUE)
             }
         }
+        val at = HashMap<Long, Int>(keys.size * 2)
+        for ((i, k) in keys.withIndex()) at.putIfAbsent(k, i)
+        return found.sortedBy { at[keyOf(it)] ?: Int.MAX_VALUE }
     }
 
     /** Places whose box meets [box], then the address points in it ([addresses]), at most [limit] in all. */
