@@ -19,6 +19,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 os.environ["ATLAS_TESTER_SCALE"] = "0"
@@ -542,6 +543,29 @@ class Runs(unittest.TestCase):
         self.assertIn("| 1 | `launch` |", summary)
         self.assertIn("had not ended", summary)
         self.assertNotIn("no steps ran", summary)
+
+    def test_a_swipe_or_a_press_of_a_minute_has_adb_s_time_for_it_and_a_timeout_says_so(self):
+        # The app maintainer, 19 November (T1): a swipe of a minute was given adb's default 60 s and read as a failed
+        # swipe; it has 60 s more than it lasts, as a long press has, and a call that timed out says so in its row.
+        seen, real = [], tester.Adb._call
+        def call(adb, args, timeout):
+            seen.append((" ".join(args), timeout))
+            return real(adb, args, timeout)
+        with mock.patch.object(tester.Adb, "_call", call):
+            code, calls, rows, out = self.run_flow("swipe up 60s\nlongpress center 60s\n")
+        given = [t for a, t in seen if "input swipe" in a]
+        self.assertEqual([120, 120], given, seen)
+        def late(adb, args, timeout):
+            if "input swipe" in " ".join(args):
+                return tester.Result(124, b"", f"adb {' '.join(args)} timed out after {timeout} s")
+            return real(adb, args, timeout)
+        shutil.rmtree(out)
+        (self.dir / "calls.jsonl").unlink()
+        with mock.patch.object(tester.Adb, "_call", late):
+            code, calls, rows, out = self.run_flow("swipe up 60s\nlongpress center 60s\n")
+        self.assertEqual(["failed", "failed"], [r[4] for r in rows[2:4]], rows)
+        for r in rows[2:4]:
+            self.assertIn("timed out after 120 s", r[5])
 
     def test_the_command_line(self):
         bad = self.dir / "bad.flow"

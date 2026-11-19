@@ -811,7 +811,7 @@ class Runner:
         if x is None:
             return False, detail
         r = self.adb.shell(f"input swipe {x} {y} {x} {y} {a['ms']}", timeout=60 + a["ms"] // 1000)
-        return r.rc == 0, f"pressed {a['ms']} ms " + detail
+        return r.rc == 0, f"pressed {a['ms']} ms " + detail + ("" if r.rc == 0 else f"; {said(r)[:200]}")
 
     def do_type(self, a):
         # adb's input text goes to whatever has the focus, and says nothing where nothing takes it (the home's bar
@@ -853,8 +853,10 @@ class Runner:
                 x1, y1 = (x1 - sign * length // 2, y1) if horizontal else (x1, y1 - sign * length // 2)
             x2, y2 = (x1 + sign * length, y1) if horizontal else (x1, y1 + sign * length)
             x2, y2 = min(max(x2, W // 50), W - 1 - W // 50), min(max(y2, H // 50), H - 1 - H // 50)
-        r = self.adb.shell(f"input swipe {x1} {y1} {x2} {y2} {a['ms']}")
-        return r.rc == 0, f"swiped {x1},{y1} to {x2},{y2} in {a['ms']} ms"
+        # as a long press: adb's 60 s and the swipe's own time (a swipe of a minute timed out at 60 s)
+        r = self.adb.shell(f"input swipe {x1} {y1} {x2} {y2} {a['ms']}", timeout=60 + a["ms"] // 1000)
+        done = f"swiped {x1},{y1} to {x2},{y2} in {a['ms']} ms"
+        return r.rc == 0, done if r.rc == 0 else f"{done}; {said(r)[:200]}"
 
     def two_fingers(self, frames, what):
         if self.touch is None:
