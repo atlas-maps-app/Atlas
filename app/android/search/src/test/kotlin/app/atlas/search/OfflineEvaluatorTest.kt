@@ -433,4 +433,17 @@ class OfflineEvaluatorTest {
     fun aClosingAtATimeWithTheVerbAtTheEndReadsAsItsTwin() {
         Twins.assertAsTwin("shops that close at 18:00", "nl" to "winkels die om 18 uur sluiten", "de" to "Geschäfte die um 18 Uhr schließen")
     }
+
+    @Test
+    fun aClosingBeforeATimeWithAJoinedOrSplitVerbReadsAsItsTwin() {
+        Twins.assertAsTwin(
+            "shops that close before 18:00",
+            "nl" to "winkels die voor 18 uur dichtgaan", "de" to "Läden die vor 18 Uhr zumachen", "fr" to "magasins fermant avant 18h",
+        )
+    }
+
+    @Test
+    fun anOpeningAfterATimeWithAJoinedOrSplitVerbReadsAsItsTwin() {
+        Twins.assertAsTwin("shops that open after 9:00", "de" to "Läden die nach 9 Uhr aufmachen", "nl" to "winkels die na 9 uur open gaan")
+    }
 }
