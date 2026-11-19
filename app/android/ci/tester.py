@@ -491,6 +491,12 @@ def find(nodes, text):
     return exact + within
 
 
+def atlas_shown(nodes):
+    """Whether the screen read holds any of Atlas's own nodes. An absence counts only then: on the launcher after one
+    back too many, under Android's "keeps stopping" dialog or on a permission sheet, every text of Atlas's is absent."""
+    return any(n.pkg == PKG for n in nodes)
+
+
 def png_size(data):
     if len(data) >= 24 and data[:8] == b"\x89PNG\r\n\x1a\n":
         return int.from_bytes(data[16:20], "big"), int.from_bytes(data[20:24], "big")
@@ -697,7 +703,7 @@ class Runner:
             if nodes is not None:
                 good = nodes
                 hits = find([n for n in nodes if n.answers] if answers else nodes, text)
-                if bool(hits) != gone:
+                if (not hits and atlas_shown(nodes)) if gone else hits:
                     return True, time.monotonic() - t0, hits, nodes
             if time.monotonic() - t0 >= limit:
                 return False, time.monotonic() - t0, [], good
@@ -863,6 +869,8 @@ class Runner:
         if ok:
             return True, f"{what} after {took:.1f} s" + ("" if gone else f': "{cell(hits[0].label)[:40]}"')
         why = self.dump_error if nodes is None else self.seen(nodes)
+        if gone and nodes is not None and not atlas_shown(nodes):
+            why = "Atlas is not on the screen; " + why
         return False, f"{what} not within {a['limit']:g} s; {why}"
 
     def do_expect(self, a):
@@ -876,6 +884,8 @@ class Runner:
             return False, f"the screen could not be read: {self.dump_error}"
         hits = find([n for n in nodes if n.answers], a["text"])
         if a.get("gone"):
+            if not atlas_shown(nodes):
+                return False, f'Atlas is not on the screen, so no "{a["text"]}" says nothing; {self.seen(nodes)}'
             return not hits, f'no "{a["text"]}"' if not hits else f'"{a["text"]}" shows: "{cell(hits[0].label)[:40]}"'
         return bool(hits), f'"{cell(hits[0].label)[:40]}"' if hits else f'no "{a["text"]}"; {self.seen(nodes)}'
 

@@ -91,9 +91,9 @@ Close and open again: `close` then `launch`.
 |---|---|
 | `wait 5s` | waits that long (`500ms`, `2m`) |
 | `wait "text" [30s]` | until the text shows, up to the limit (30 s when none is said); fails if it never does |
-| `wait gone "text" [30s]` | until the text no longer shows: a spinner, "Searching" |
+| `wait gone "text" [30s]` | until the text no longer shows on Atlas's screen: a spinner, "Searching". The launcher, a crash dialog or a permission sheet is not Atlas's, and the wait goes on |
 | `expect "text"` | the text shows now (no waiting) |
-| `expect no "text"` | the text does not show now: `expect no "unreadable"` |
+| `expect no "text"` | the text does not show now on Atlas's screen: `expect no "unreadable"`; fails where Atlas is not on the screen |
 | `shot <name>` | a screenshot named `NN-<name>.png` (every step has one; this one has your name) |
 | `settle 2s` | the pause after each later step before its screenshot (1 s to begin with) |
 

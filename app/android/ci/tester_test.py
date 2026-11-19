@@ -300,6 +300,22 @@ class Runs(unittest.TestCase):
         self.config({"ui": [ui(field, row)]})
         self.assertEqual(self.run_flow(search)[2][-1][4], "ok", "and finds them in a row")
 
+    def test_an_absence_counts_only_where_atlas_is_on_the_screen(self):
+        # One back too many leaves the launcher; a crash leaves Android's dialog; a permission sheet is the system's.
+        # "Café" is absent from each, and an absence there says nothing of Atlas.
+        launcher = ui(("Phone", "", "[40,2100][200,2220]"), ("Chrome", "", "[240,2100][400,2220]"),
+                      pkg="com.google.android.apps.nexuslauncher")
+        crash = ui(("Atlas keeps stopping", "", "[40,1000][1040,1100]"), ("Close app", "", "[40,1200][1040,1300]"), pkg="android")
+        for screen in (launcher, crash):
+            self.config({"ui": [screen]})
+            code, calls, rows, out = self.run_flow('wait gone "Café" 0.3s\nexpect no "Café"\n')
+            self.assertEqual([r[4] for r in rows[-2:]], ["failed", "failed"], rows)
+            self.assertIn("Atlas is not on the screen", rows[-1][5])
+        # Atlas's own screen without the text: the absence holds, also once Atlas comes back after another screen
+        self.config({"ui": [launcher, ui(("Search or ask", "", "[40,2100][1040,2220]"))]})
+        code, calls, rows, out = self.run_flow('wait gone "Café" 5s\nexpect no "Café"\n')
+        self.assertEqual([r[4] for r in rows[-2:]], ["ok", "ok"], rows)
+
     def test_a_screen_that_cannot_be_read(self):
         self.config({"ui": [None]})
         code, calls, rows, out = self.run_flow('expect "Nearest"\ntap "Later"')
