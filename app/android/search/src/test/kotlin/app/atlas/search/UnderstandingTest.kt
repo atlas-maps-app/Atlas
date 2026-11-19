@@ -432,7 +432,7 @@ class UnderstandingTest {
 
     companion object {
         /** How many of the catalogue's queries read as meant: it only goes up. */
-        const val READ_RIGHT = 673
+        const val READ_RIGHT = 676
 
         const val SKIPPED = "beyond the model"
         private const val ANY = "*"

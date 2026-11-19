@@ -617,6 +617,9 @@ de	nach köln über bonn	route=here->Köln ; via=bonn	useful
 en	manhattan street 26, 125, 487	route=here->manhattan street 487 ; via=manhattan street 26|manhattan street 125	rare	addresses one after the other are a way calling at each; a bare number is on the street before
 nl	prinsengracht 263, 500, 1012	route=here->prinsengracht 1012 ; via=prinsengracht 263|prinsengracht 500	rare	
 en	damrak 1, kalverstraat 92, leidseplein 12	route=here->leidseplein 12 ; via=damrak 1|kalverstraat 92	rare	
+fr	des cafés à Paris	kind=amenity=cafe ; area=Paris	useful	not a way: "des" before a kind is "some", not "from" ("de la gare à la tour eiffel" is a way)
+fr	des toilettes à proximité	kind=amenity=toilets	useful	not a way: "à proximité" is nearby, the default area
+nl	de supermarkt open tot 22 uur	kind=shop=supermarket ; open=22:00	useful	not a way: "de" is the article, and "tot 22 uur" a time
 # section: negations
 nl	musea die op maandag dicht zijn	kind=tourism=museum ; closed=Mo	useful	dicht after its day closes it
 nl	hotel buiten het centrum	kind=tourism=hotel ; notarea=@centre	rare	buiten before an area is outside it, not out of doors

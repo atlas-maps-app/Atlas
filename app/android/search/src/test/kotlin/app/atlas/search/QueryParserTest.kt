@@ -319,6 +319,18 @@ class QueryParserTest {
         assertEquals(RouteAsk("gogh museum", "centraal station", null, "van"), route("van gogh museum naar centraal station", "nl"))
         assertEquals(RouteAsk(null, "Bahnhof", null, null), route("wie komme ich zum Bahnhof", "de"))
         assertEquals(RouteAsk("la gare", "la tour eiffel", null, "de"), route("de la gare a la tour eiffel", "fr"))
+        // "de", "du" and "des" lead a way where the start is a place, "the" one or a name, and not where they are
+        // articles before a kind of place (the reviewer, 18 November, W1): those are searches
+        // a start with a capital is a name, though "dam" and "gare" are kinds too
+        assertEquals(RouteAsk("Dam", "la gare", null, "de"), route("de Dam à la gare", "fr"))
+        assertEquals(RouteAsk("Gare du Nord", "Bastille", null, "de"), route("de Gare du Nord à Bastille", "fr"))
+        // a capital that only begins the text is not a name's: "Des" is still the article
+        assertEquals(null, route("Des cafés à Paris", "fr"))
+        assertEquals(RouteAsk("Louvre", "la tour eiffel", null, "du"), route("du Louvre à la tour eiffel", "fr"))
+        assertEquals(RouteAsk("l'hôtel", "la gare", null, "de"), route("de l'hôtel à la gare", "fr"))
+        assertEquals(null, route("des cafés à Paris", "fr"))
+        assertEquals(null, route("des toilettes à proximité", "fr"))
+        assertEquals(null, route("de supermarkt open tot 22 uur", "nl"))
         assertEquals(RouteAsk(null, "the nearest pharmacy", null, null), route("route to the nearest pharmacy"))
         assertEquals(RouteAsk(null, "Westerkerk", "BIKE", null), route("directions to Westerkerk by bike"))
         assertEquals(RouteAsk(null, "Albert Heijn", "WALK", null), route("walk to Albert Heijn"))

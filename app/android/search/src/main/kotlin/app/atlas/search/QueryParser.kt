@@ -130,6 +130,9 @@ object QueryParser {
             // "a place to sit", "things to do": the words make a phrase of their own across the "to"
             if (asks(to) || asks(from) || asks(NaturalParser(lang, now, country).parse(text))) return null
         }
+        // "des cafés à Paris", "de supermarkt open tot 22 uur": an article, not "from", where the start names a kind in
+        // lower case, as a kind is typed; a start with a capital is a name ("de Dam à la gare", "de Gare du Nord à …")
+        if (r.articleLed && r.from?.firstOrNull()?.isUpperCase() != true && asks(NaturalParser(lang, now, country).parse(r.from ?: ""))) return null
         if (r.implied && asks(to)) return null
         if (r.streets.any { s -> !RouteWords.streetLike(s) && asks(NaturalParser(lang, now, country).parse(s)) }) return null
         return to.copy(text = text, chips = emptyList(), structured = false, confidence = 1.0, route = RouteAsk(r.from, r.to, r.mode, r.fromWord, prefs = r.prefs, via = r.via))
