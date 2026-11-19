@@ -107,6 +107,8 @@ data class ServicesConfig(
     val overpass: Overpass? = null,
     /** Whether the phone is online, in place of the system's answer (tests: online, with [overpass] local). */
     val connectivity: Connectivity? = null,
+    /** Called with each new store file just before it is attached (tests: a file that goes after the listing). */
+    val beforeAttach: ((File) -> Unit)? = null,
 )
 
 /**
@@ -271,11 +273,13 @@ class Services(context: Context, val config: ServicesConfig = ServicesConfig()) 
         for (gone in openStores.keys - files + replaced) detachStore(gone, regions)
         val refused = HashMap<File, UnreadableStore>()
         for (f in files - openStores.keys) {
+            config.beforeAttach?.invoke(f)
             val key = fileKey(f)
-            val opened = runCatching { PlaceStore.open(f, refile = false) }
+            // a file listed that went before its open (a region deleted, an unreadable store dropped) is not made again
+            val opened = runCatching { PlaceStore.open(f, refile = false, create = false) }
             val store = opened.getOrNull()
             if (store == null) {
-                refused[f] = UnreadableStore(f, opened.exceptionOrNull())
+                if (f.exists()) refused[f] = UnreadableStore(f, opened.exceptionOrNull())
                 continue
             }
             openStores[f] = store

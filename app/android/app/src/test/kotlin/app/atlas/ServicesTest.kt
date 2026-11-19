@@ -362,4 +362,21 @@ class ServicesTest {
         val c = BundledSQLiteDriver().open(store.absolutePath)
         try { c.prepare("INSERT OR REPLACE INTO meta(key, value) VALUES ('$key', '$value')").use { it.step() } } finally { c.close() }
     }
+
+    /**
+     * A region's file listed, gone before its attach (deleted, or an unreadable store dropped from its card, while a sync
+     * runs), is not made again (the app maintainer, 19 November, S4): no file after, no store, no card.
+     */
+    @Test
+    fun aFileGoneBeforeItsAttachIsNotMadeAgain() = runBlocking {
+        val root = TempFiles.dir("atlas-stores")
+        val gone = pack(File(root, "places/gone.db").apply { parentFile.mkdirs() }, 1L..3L, "Gone")
+        val s = Services(RuntimeEnvironment.getApplication(), ServicesConfig(root = root, offline = true, mapEngine = false,
+            beforeAttach = { f -> if (f == gone) { f.delete(); File(f.path + "-wal").delete(); File(f.path + "-shm").delete() } }))
+        assertEquals(0, s.placeStores.size)
+        assertTrue(s.placeStores.stores.isEmpty())
+        assertFalse("not made again", gone.exists())
+        assertTrue(s.unreadableStores.value.toString(), s.unreadableStores.value.isEmpty())
+        s.close()
+    }
 }

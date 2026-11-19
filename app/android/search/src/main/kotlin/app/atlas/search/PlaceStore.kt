@@ -3,6 +3,8 @@ package app.atlas.search
 import androidx.sqlite.SQLiteConnection
 import androidx.sqlite.SQLiteStatement
 import androidx.sqlite.driver.bundled.BundledSQLiteDriver
+import androidx.sqlite.driver.bundled.SQLITE_OPEN_CREATE
+import androidx.sqlite.driver.bundled.SQLITE_OPEN_READWRITE
 import androidx.sqlite.execSQL
 import app.atlas.geo.BBox
 import app.atlas.geo.LatLon
@@ -732,12 +734,16 @@ class PlaceStore private constructor(val file: File?, private val conn: SQLiteCo
          * store filed under other category rules than this Atlas's is filed anew first ([refiled]), which takes a while
          * on a country; with [refile] false it opens at once as it was filed, for [PlaceStore.refile] in the background.
          */
-        fun open(file: File, refile: Boolean = true): PlaceStore = open(file, Filing.current, refile)
+        fun open(file: File, refile: Boolean = true, create: Boolean = true): PlaceStore = open(file, Filing.current, refile, create)
 
-        /** Opens the store in [file] under [filing]'s rules (tests: the rules of another day). */
-        internal fun open(file: File, filing: Filing, refile: Boolean = true): PlaceStore {
-            file.absoluteFile.parentFile?.mkdirs()
-            return create(file, driver.open(file.absolutePath), filing, refile)
+        /**
+         * Opens the store in [file] under [filing]'s rules (tests: the rules of another day). Without [create] a file
+         * that is not there is not made: the open fails and leaves no file (a region's store that went meanwhile).
+         */
+        internal fun open(file: File, filing: Filing, refile: Boolean = true, create: Boolean = true): PlaceStore {
+            if (create) file.absoluteFile.parentFile?.mkdirs()
+            val flags = SQLITE_OPEN_READWRITE or (if (create) SQLITE_OPEN_CREATE else 0)
+            return create(file, driver.open(file.absolutePath, flags), filing, refile)
         }
 
         /** A store that lives in memory only, for tests and online results. */
