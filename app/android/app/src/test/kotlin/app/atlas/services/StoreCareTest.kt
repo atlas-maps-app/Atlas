@@ -77,6 +77,12 @@ class StoreCareTest {
         assertTrue(what, check())
     }
 
+    /** Until [s]'s job has ended (it removes itself when it completes): what it did is then all it does. */
+    private fun ended(c: StoreCare, s: PlaceStore) = waitFor("the job ended") { !c.has(s) }
+
+    /** An Error of the test's own, as a keep may throw one (a linkage error, an assertion of a library). */
+    private class TestsOwnError : Error("the test's own")
+
     @Test
     fun aStoreWithoutParksAsksOnceThroughTheStoreGivenAndTheVersionFollows() {
         val s = store("a")
@@ -176,6 +182,20 @@ class StoreCareTest {
         waitFor("both done") { changed.get() == 2 }
         assertEquals(listOf("parks after 1 bump(s), refile due false"), seen)
         assertFalse(s.needsRefile)
+        s.close()
+    }
+
+    /** S3: a keep that throws an Error ends the job quietly: nothing reaches the scope's handler, nothing is bumped. */
+    @Test
+    fun aKeepsErrorReachesNoHandler() {
+        val s = store("j")
+        val c = care(keep = { _, _ -> keeps.incrementAndGet(); throw TestsOwnError() })
+        c.start(s)
+        ended(c, s)
+        assertEquals(1, keeps.get())
+        assertEquals(0, changed.get())
+        assertTrue(reached.toString(), reached.isEmpty())
+        assertEquals(3, s.size)
         s.close()
     }
 }

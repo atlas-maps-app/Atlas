@@ -36,7 +36,7 @@ class StoreCare(
     fun start(store: PlaceStore) {
         val (refile, parks) = try {
             store.needsRefile to (keepParks != null && store.meta(NationalParks.KEPT) == null)
-        } catch (e: Exception) {
+        } catch (_: Throwable) {
             return
         }
         if (!refile && !parks) return
@@ -54,12 +54,16 @@ class StoreCare(
                 }
             } catch (e: CancellationException) {
                 throw e
-            } catch (_: Exception) {
+            } catch (_: Throwable) {
+                // everything but a cancellation ends the job quietly (S3): an Error of a keep never reaches the handler
             }
         }
         synchronized(jobs) { jobs[store] = job }
         job.invokeOnCompletion { synchronized(jobs) { if (jobs[store] === job) jobs.remove(store) } }
     }
+
+    /** Whether [store] has a job that has not ended (tests). */
+    internal fun has(store: PlaceStore): Boolean = synchronized(jobs) { jobs[store]?.isActive == true }
 
     /** Ends [store]'s job, if it has one; called before the store is closed. */
     fun stop(store: PlaceStore) {
