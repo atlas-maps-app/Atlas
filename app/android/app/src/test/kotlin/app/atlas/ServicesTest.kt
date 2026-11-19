@@ -106,6 +106,23 @@ class ServicesTest {
         s.close()
     }
 
+    /**
+     * A region's file of no bytes (a move cut short) is listed as unreadable, not attached as a store of no places, and
+     * left as it was (the reviewer, 18 November, finding 6: it was taken as a store, and never offered again).
+     */
+    @Test
+    fun aRegionsFileOfNoBytesIsListedUnreadable() = runBlocking {
+        val root = TempFiles.dir("atlas-stores")
+        val cut = File(root, "places/cut.db").apply { parentFile.mkdirs(); writeBytes(ByteArray(0)) }
+        val s = Services(RuntimeEnvironment.getApplication(), ServicesConfig(root = root, offline = true, mapEngine = false))
+        s.placeStores
+        val refused = s.unreadableStores.value
+        assertEquals(setOf(cut), refused.keys)
+        assertFalse(refused.getValue(cut).otherVersion)
+        assertEquals(0L, cut.length())
+        s.close()
+    }
+
     @Test
     fun aStoreFiledUnderOtherRulesAnswersAndIsFiledAnewInTheBackground() = runBlocking {
         val root = TempFiles.dir("atlas-stores")

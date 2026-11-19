@@ -689,8 +689,16 @@ class PlaceStore private constructor(val file: File?, private val conn: SQLiteCo
         return b
     }
 
-    private fun setUp() {
+    /**
+     * Readies the file: refuses a store of another schema and, where [made] is false (a region's store, which must be
+     * there), a file with no schema row at all (of no bytes, cut short, another program's: the reviewer, 18 November,
+     * finding 6), before it writes anything to it; else makes the tables.
+     */
+    private fun setUp(made: Boolean) {
         val version = runCatching { stmt("SELECT value FROM meta WHERE key = 'schema'") { st -> if (st.step()) st.getText(0).toIntOrNull() else null } }.getOrNull()
+        if (version == null && !made) {
+            throw IOException("${file?.name ?: "This store"} holds no store of Atlas's (no schema row): a file cut short, or not a store")
+        }
         if (version != null && version != StoreSchema.VERSION) {
             val name = file?.name ?: "This store"
             val pack = runCatching { meta("packer") }.getOrNull()
@@ -746,17 +754,17 @@ class PlaceStore private constructor(val file: File?, private val conn: SQLiteCo
         internal fun open(file: File, filing: Filing, refile: Boolean = true, create: Boolean = true): PlaceStore {
             if (create) file.absoluteFile.parentFile?.mkdirs()
             val flags = SQLITE_OPEN_READWRITE or (if (create) SQLITE_OPEN_CREATE else 0)
-            return create(file, driver.open(file.absolutePath, flags), filing, refile)
+            return create(file, driver.open(file.absolutePath, flags), filing, refile, made = create)
         }
 
         /** A store that lives in memory only, for tests and online results. */
-        fun inMemory(): PlaceStore = create(null, driver.open(":memory:"), Filing.current, refile = true)
+        fun inMemory(): PlaceStore = create(null, driver.open(":memory:"), Filing.current, refile = true, made = true)
 
-        private fun create(file: File?, conn: SQLiteConnection, filing: Filing, refile: Boolean): PlaceStore {
+        private fun create(file: File?, conn: SQLiteConnection, filing: Filing, refile: Boolean, made: Boolean): PlaceStore {
             val s = PlaceStore(file, conn, filing)
             try {
                 s.locked {
-                    s.setUp()
+                    s.setUp(made)
                     // a store with no places has nothing to wait for
                     if (s.needsRefile && (refile || s.long("SELECT EXISTS (SELECT 1 FROM place)") == 0L)) s.refile()
                 }

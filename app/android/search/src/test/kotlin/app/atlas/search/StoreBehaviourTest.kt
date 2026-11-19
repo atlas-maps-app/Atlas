@@ -332,6 +332,33 @@ class StoreBehaviourTest {
         assertTrue(PlaceStore.reads(PlaceStore.SCHEMA))
     }
 
+    /**
+     * A region's store is opened without making one ([PlaceStore.open]'s create false): a file of no bytes, or an SQLite
+     * file without the store's schema row (one cut short, another program's), is no store, and is left as it was (the
+     * reviewer, 18 November, finding 6: it opened as a store of this schema with 0 places). A new store is still made
+     * where one may be.
+     */
+    @Test
+    fun aFileWithoutTheSchemaRowIsNoStore() {
+        val empty = tmp.newFile("cut.db")
+        val other = File(tmp.root, "other.db")
+        androidx.sqlite.driver.bundled.BundledSQLiteDriver().open(other.absolutePath).let { c ->
+            try { c.prepare("CREATE TABLE t(x)").use { it.step() } } finally { c.close() }
+        }
+        val otherBytes = other.readBytes()
+        for ((f, bytes) in listOf(empty to ByteArray(0), other to otherBytes)) {
+            val opened = runCatching { PlaceStore.open(f, refile = false, create = false) }
+            val size = opened.getOrNull()?.let { s -> s.size.also { s.close() } }
+            assertTrue("${f.name} opened as a store of schema ${StoreSchema.VERSION} with $size places", opened.isFailure)
+            assertFalse("${f.name}: ${opened.exceptionOrNull()}", opened.exceptionOrNull() is StoreVersionException)
+            assertTrue("${f.name} left as it was", f.readBytes().contentEquals(bytes))
+        }
+        // where a store may be made, it is
+        val fresh = File(tmp.root, "fresh.db")
+        PlaceStore.open(fresh).use { assertEquals(0, it.size) }
+        PlaceStore.open(fresh, refile = false, create = false).close()
+    }
+
     @Test
     fun aStoreCompactsClearsAndFillsAgain() {
         val f = File(tmp.root, "a.db")
