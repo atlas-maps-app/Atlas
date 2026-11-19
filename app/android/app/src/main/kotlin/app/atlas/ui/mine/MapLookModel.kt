@@ -203,14 +203,25 @@ internal object MapLookModel {
         if (t.isEmpty()) return Found.Empty
         val m = ANY_CODE.find(t) ?: return if (STARTED.containsMatchIn(t)) Found.Mistyped else Found.NotCode
         if (m.groupValues[1].trimStart('0') != "1") return Found.Newer
-        return when (val read = PaletteCode.read(m.value)) {
-            is PaletteCode.Read.Ok -> Found.Ok(read.palette, nameIn(t))
-            is PaletteCode.Read.Bad -> when (read.fault) {
+        // a person's short words after the code ("ok", "try it") look like more groups: the code is read with its last
+        // groups dropped too, one by one, and a shorter one taken only where its check holds (a slot or a switch from
+        // a newer Atlas is found after the check), so a mistyped or cut code is not read as another (finding 11)
+        val groups = m.value.split('-', ' ').filter { it.isNotEmpty() }
+        val read = PaletteCode.read(m.value)
+        val shorter = if (read is PaletteCode.Read.Bad && read.fault in MISTYPED) {
+            (groups.size - 1 downTo 3).asSequence().map { n -> PaletteCode.read(groups.take(n).joinToString("-")) }
+                .firstOrNull { it is PaletteCode.Read.Ok || (it is PaletteCode.Read.Bad && it.fault !in MISTYPED) }
+        } else null
+        return when (val r = shorter ?: read) {
+            is PaletteCode.Read.Ok -> Found.Ok(r.palette, nameIn(t))
+            is PaletteCode.Read.Bad -> when (r.fault) {
                 PaletteCode.Fault.CHECK, PaletteCode.Fault.LETTER, PaletteCode.Fault.FORM -> Found.Mistyped
                 PaletteCode.Fault.PRESET, PaletteCode.Fault.SLOT, PaletteCode.Fault.SWITCH -> Found.Newer
             }
         }
     }
+
+    private val MISTYPED = setOf(PaletteCode.Fault.CHECK, PaletteCode.Fault.LETTER, PaletteCode.Fault.FORM)
 
     /** The QR's text: the scheme Atlas opens (lower case, as Android matches it) and the code. */
     fun link(code: String): String = LINK + code

@@ -94,6 +94,35 @@ class MapLookModelTest {
         assertEquals(MapLookModel.Found.Newer, MapLookModel.find(code.replace("TODAY", "DUSK")))
     }
 
+    /**
+     * A code with a person's words after it on its line is still read (the reviewer, 18 November, finding 11: a word
+     * of up to five letters was taken as one more group); the check rules out a wrong yes, and a newer Atlas's code
+     * followed by a word is still from a newer Atlas.
+     */
+    @Test
+    fun aCodeWithShortWordsAfterItIsStillRead() {
+        val code = PaletteCode.write(red)
+        val said = listOf("enjoy", "ok", "try it", "thanks a lot", "ok :)", "x").associateWith { MapLookModel.find("$code $it") }
+        assertEquals(said.keys.associateWith { MapLookModel.Found.Ok(red, null) }, said)
+        assertEquals(MapLookModel.Found.Ok(red, "Canal red"), MapLookModel.find(MapLookModel.message("Canal red", code) + " enjoy"))
+        val switch = codeOf(Preset.TODAY, listOf(16, 255, 0))
+        assertEquals(MapLookModel.Found.Newer, MapLookModel.find("$switch ok"))
+        // a code cut short is still mistyped, words or not
+        assertEquals(MapLookModel.Found.Mistyped, MapLookModel.find(code.dropLast(2) + " ok"))
+    }
+
+    /** A code of [bytes] (switches, Tone, count, count × (slot, r, g, b)) on [preset], its check added: AT1's rule. */
+    private fun codeOf(preset: Preset, bytes: List<Int>): String {
+        val c = java.util.zip.CRC32()
+        c.update(preset.code.toByteArray(Charsets.US_ASCII))
+        c.update(ByteArray(bytes.size) { bytes[it].toByte() })
+        val crc = (c.value and 0xFFFF).toInt()
+        val all = bytes + listOf((crc shr 8) and 0xFF, crc and 0xFF)
+        val bits = all.joinToString("") { it.toString(2).padStart(8, '0') }.let { it.padEnd((it.length + 4) / 5 * 5, '0') }
+        val letters = bits.chunked(5).joinToString("") { "0123456789ABCDEFGHJKMNPQRSTVWXYZ"[it.toInt(2)].toString() }
+        return "AT1-${preset.code}-" + letters.chunked(5).joinToString("-")
+    }
+
     @Test
     fun theGlyphsThirdRoofIsAFlatGreyWhereTheFlatGreysAreOn() {
         val roof = MapLookModel.GLYPH.indexOf(Slot.BITUMEN)
