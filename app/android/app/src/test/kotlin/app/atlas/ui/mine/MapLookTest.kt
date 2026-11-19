@@ -111,6 +111,23 @@ class MapLookModelTest {
         assertEquals(MapLookModel.Found.Mistyped, MapLookModel.find(code.dropLast(2) + " ok"))
     }
 
+    /** A code with a switch this Atlas does not know is from a newer Atlas (e3b28bf6's SWITCH; finding 12). */
+    @Test
+    fun aCodeWithASwitchThisAtlasDoesNotKnowIsNewer() {
+        // a Palette refuses such a switch, so the code is made here by the code's own rule (PaletteCode's doc)
+        for (flags in listOf(16, 32, 128, PaletteFlags.KNOWN or 64)) {
+            val code = codeOf(Preset.TODAY, listOf(flags, 255, 1, Slot.WATER.code, 0x12, 0x34, 0x56))
+            assertEquals("flags $flags", PaletteCode.Read.Bad(PaletteCode.Fault.SWITCH), PaletteCode.read(code))
+            assertEquals("flags $flags", MapLookModel.Found.Newer, MapLookModel.find(code))
+        }
+        val known = PaletteCode.write(Palette(Preset.TODAY, flags = PaletteFlags.KNOWN))
+        assertTrue(MapLookModel.find(known) is MapLookModel.Found.Ok)
+        // the code made here is the one PaletteCode writes, where both can say it
+        assertEquals(known, codeOf(Preset.TODAY, listOf(PaletteFlags.KNOWN, 255, 0)))
+        val water = Palette(Preset.TODAY, mapOf(Slot.WATER to 0x123456), flags = 0)
+        assertEquals(PaletteCode.write(water), codeOf(Preset.TODAY, listOf(0, 255, 1, Slot.WATER.code, 0x12, 0x34, 0x56)))
+    }
+
     /** A code of [bytes] (switches, Tone, count, count × (slot, r, g, b)) on [preset], its check added: AT1's rule. */
     private fun codeOf(preset: Preset, bytes: List<Int>): String {
         val c = java.util.zip.CRC32()
