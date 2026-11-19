@@ -452,4 +452,14 @@ class QueryParserTest {
         assertTrue("${monday.query}", find<Query.ClosedOn>(monday.query).any { it.day == DayOfWeek.MONDAY } ||
             find<Query.Not>(monday.query).any { n -> find<Query.OpenAt>(n.part).any(openMonday) })
     }
+
+    /** The reviewer's W5: two times are no way's ends. */
+    @Test
+    fun twoTimesAreNoWaysEnds() {
+        val between = parse("bakkerij open tussen 7:00 en 8:00", "nl")
+        assertEquals(null, between.route)
+        assertTrue("${between.query}", find<Query.OpenAt>(between.query).isNotEmpty())
+        assertEquals(null, parse("bakery open between 7:00 and 8:00").route)
+        assertEquals(null, parse("cafe open between 10 pm and 11 pm").route)
+    }
 }

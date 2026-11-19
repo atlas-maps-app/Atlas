@@ -165,8 +165,10 @@ internal object RouteWords {
             val mid = (at + p.size + 1 until words.size - 1).firstOrNull { texts[it] == and } ?: continue
             val from = raw(at + p.size, mid) ?: continue
             val to = raw(mid + 1, words.size) ?: continue
-            // "open between noon and two" is a time
+            // "open between noon and two" is a time, and so are two clock times ("tussen 7:00 en 8:00", "between 10 pm
+            // and 11 pm": the reviewer, 18 November, W5)
             if ((at + p.size until words.size).any { texts[it] in TIME_WORDS }) continue
+            if (CLOCK.matches(from) && CLOCK.matches(to)) continue
             return Found(from, to, mode, null, explicit = true, along = raw(0, at))
         }
         // "fietsroute naar Zandvoort": a way by the mode the word names
@@ -293,6 +295,9 @@ internal object RouteWords {
 
     /** "Between A and B": the word before A, and the one between them. */
     private val BETWEEN = listOf(listOf("between") to "and", listOf("tussen") to "en", listOf("zwischen") to "und", listOf("entre") to "et")
+
+    /** A clock time as one end of "between … and …": "7:00", "7.30", "10 pm", "18h", "18 uur", "18 Uhr". */
+    private val CLOCK = Regex("""(?i)\d{1,2}([:.h]\d{2})?\s*(am|pm|a\.m\.|p\.m\.|h|u|uur|uhr)?""")
 
     /** Words that make "between … and …" a time, not two places. */
     private val TIME_WORDS = setOf("noon", "midday", "midnight", "midi", "minuit", "middag", "middernacht", "mittag", "mitternacht", "deux", "two", "twee", "zwei")
