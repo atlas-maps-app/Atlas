@@ -344,4 +344,31 @@ class MapLookScreenTest {
         compose.settle()
         soon { assertEquals(listOf("Canal evening"), s.saved().map { it.name }) }
     }
+
+    /**
+     * Saved palettes are written by their code, not their place in the list (the reviewer, 18 November, finding 12): a
+     * second tap on Delete before the list is drawn again deleted the palette that moved into the place. Another write
+     * holds the settings meanwhile, as a slow write does.
+     */
+    @Test
+    fun aSecondDeleteBeforeTheListIsDrawnAgainDeletesNoOtherPalette() {
+        val s = phone()
+        s.edit { it[SettingsKeys.MAP_PALETTES] = it[SettingsKeys.MAP_PALETTES] + "\nAT1-NOPE-K7QF2-M4XRB\tFrom the future\nAT1-NOPE-K7QF3-M4XRC\tAlso from it" }
+        show(Dest.MapLook(), s)
+        compose.onNodeWithText("From the future").performScrollTo()
+        compose.onNode(hasContentDescription("Delete From the future")).performClick()
+        compose.settle()
+        val holding = java.util.concurrent.CountDownLatch(1)
+        val release = java.util.concurrent.CountDownLatch(1)
+        val other = kotlin.concurrent.thread { runBlocking { s.settings.edit { holding.countDown(); release.await() } } }
+        assertTrue(holding.await(10, java.util.concurrent.TimeUnit.SECONDS))
+        val delete = compose.onNodeWithText("Delete")
+        delete.performClick()
+        delete.performClick()
+        compose.waitForIdle()
+        release.countDown()
+        other.join(10_000)
+        compose.settle()
+        soon { assertEquals(listOf("Canal evening", "Also from it"), s.saved().map { it.name }) }
+    }
 }

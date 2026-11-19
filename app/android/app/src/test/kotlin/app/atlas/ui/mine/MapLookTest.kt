@@ -298,14 +298,18 @@ class MapLookWritesTest {
         val m = mutablePreferencesOf()
         MapLookWrites.add(m, red, "Mine", "Sunlit")
         MapLookWrites.add(m, Palette(Preset.INK), "Ink", "Ink")
-        MapLookWrites.rename(m, 0, "  Canal\tred ")
-        MapLookWrites.rename(m, 1, "   ")
-        MapLookWrites.rename(m, 5, "Nowhere")
+        fun saved(i: Int) = MapLookModel.savedOf(m[SettingsKeys.MAP_PALETTES])[i]
+        MapLookWrites.rename(m, saved(0), "  Canal\tred ")
+        MapLookWrites.rename(m, saved(1), "   ")
+        MapLookWrites.rename(m, SavedPalette("Nowhere", PaletteCode.write(Palette(Preset.INK, flags = 0))), "Nowhere")
         assertEquals(listOf("Canal red", "Ink"), MapLookModel.savedOf(m[SettingsKeys.MAP_PALETTES]).map { it.name })
-        MapLookWrites.remove(m, 0)
+        // a palette no longer saved as the screen showed it (renamed since) is left alone
+        MapLookWrites.remove(m, saved(0).copy(name = "Mine"))
+        assertEquals(listOf("Canal red", "Ink"), MapLookModel.savedOf(m[SettingsKeys.MAP_PALETTES]).map { it.name })
+        MapLookWrites.remove(m, saved(0))
         assertEquals(listOf("Ink"), MapLookModel.savedOf(m[SettingsKeys.MAP_PALETTES]).map { it.name })
         assertEquals(MapLookModel.savedOf(m[SettingsKeys.MAP_PALETTES]).single().code, m[SettingsKeys.MAP_LOOK_FROM])
-        MapLookWrites.remove(m, 0)
+        MapLookWrites.remove(m, saved(0))
         assertNull(m[SettingsKeys.MAP_PALETTES])
         assertNull(m[SettingsKeys.MAP_LOOK_FROM])
         // the map draws what it drew

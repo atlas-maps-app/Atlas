@@ -334,18 +334,24 @@ internal object MapLookWrites {
         return kept
     }
 
-    /** The saved palette at [index] is no longer kept; the map draws what it drew. */
-    fun remove(m: MutablePreferences, index: Int) {
+    /**
+     * The saved palette [which] (its name and code, as the screen showed it) is no longer kept; the map draws what it
+     * drew. Nothing where it is not saved (any more): a second tap before the list is drawn again deletes no other
+     * (the reviewer, 18 November, finding 12, where its place in the list was the palette's after it).
+     */
+    fun remove(m: MutablePreferences, which: SavedPalette) {
         val saved = MapLookModel.savedOf(m[SettingsKeys.MAP_PALETTES])
-        if (index !in saved.indices) return
+        val index = saved.indexOf(which)
+        if (index < 0) return
         m.put(SettingsKeys.MAP_PALETTES, MapLookModel.textOf(saved.filterIndexed { i, _ -> i != index }))
-        if (m[SettingsKeys.MAP_LOOK_FROM] == saved[index].code) m.remove(SettingsKeys.MAP_LOOK_FROM)
+        if (m[SettingsKeys.MAP_LOOK_FROM] == which.code) m.remove(SettingsKeys.MAP_LOOK_FROM)
     }
 
-    /** The saved palette at [index] is called [name]; left as it was for a blank one or one another palette has. */
-    fun rename(m: MutablePreferences, index: Int, name: String) {
+    /** The saved palette [which] is called [name]; left as it was for a blank one, one another palette has, or none saved. */
+    fun rename(m: MutablePreferences, which: SavedPalette, name: String) {
         val saved = MapLookModel.savedOf(m[SettingsKeys.MAP_PALETTES])
-        if (index !in saved.indices) return
+        val index = saved.indexOf(which)
+        if (index < 0) return
         val clean = MapLookModel.clean(name)
         if (MapLookModel.nameSays(clean, saved.filterIndexed { i, _ -> i != index }.map { it.name }) != MapLookModel.NameSays.Fine) return
         m.put(SettingsKeys.MAP_PALETTES, MapLookModel.textOf(saved.mapIndexed { i, s -> if (i == index) s.copy(name = clean) else s }))

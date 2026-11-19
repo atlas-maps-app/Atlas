@@ -72,10 +72,10 @@ class ColourMapEditsTest {
         val m = mutablePreferencesOf()
         MapLookWrites.save(m, Palette(colours = mapOf(Slot.WATER to 0x123456)), "Mine", null)
         MapLookWrites.save(m, Palette(colours = mapOf(Slot.WATER to 0x222222)), "Yours", null)
-        MapLookWrites.rename(m, 1, "MINE")
-        MapLookWrites.rename(m, 1, "   ")
+        MapLookWrites.rename(m, MapLookModel.savedOf(m[SettingsKeys.MAP_PALETTES])[1], "MINE")
+        MapLookWrites.rename(m, MapLookModel.savedOf(m[SettingsKeys.MAP_PALETTES])[1], "   ")
         assertEquals(listOf("Mine", "Yours"), MapLookModel.savedOf(m[SettingsKeys.MAP_PALETTES]).map { it.name })
-        MapLookWrites.rename(m, 1, "Ours")
+        MapLookWrites.rename(m, MapLookModel.savedOf(m[SettingsKeys.MAP_PALETTES])[1], "Ours")
         assertEquals(listOf("Mine", "Ours"), MapLookModel.savedOf(m[SettingsKeys.MAP_PALETTES]).map { it.name })
     }
 }

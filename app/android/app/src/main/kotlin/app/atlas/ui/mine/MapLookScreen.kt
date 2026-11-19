@@ -104,7 +104,8 @@ fun MapLookScreen(args: Dest.MapLook, nav: Navigator) {
     val drawn = MapLookModel.look(current, tone.drawn)
     val saved = remember(savedText) { MapLookModel.savedOf(savedText) }
     val savedAt = MapLookModel.savedIndex(saved, drawn)
-    var sharing by rememberSaveable { mutableStateOf<Int?>(null) }
+    // the palette whose sheet is open, by its code: its place in the list may be another's by the next frame
+    var sharing by rememberSaveable { mutableStateOf<String?>(null) }
     // Add from a code: open, what is typed, and what was said of it
     var adding by rememberSaveable { mutableStateOf(false) }
     var typed by rememberSaveable { mutableStateOf("") }
@@ -153,8 +154,9 @@ fun MapLookScreen(args: Dest.MapLook, nav: Navigator) {
             PalettesCard(
                 saved, savedAt, names,
                 onTake = { i -> saved[i].palette?.let { p -> edit { MapLookWrites.pick(it, p, saved[i].code) } } },
-                onShare = { i -> sharing = i },
-                onDelete = { i -> edit { MapLookWrites.remove(it, i) } },
+                onShare = { i -> sharing = saved[i].code },
+                // the palette shown at the tap, so a second tap before the list is drawn again deletes no other
+                onDelete = { i -> saved.getOrNull(i)?.let { which -> edit { MapLookWrites.remove(it, which) } } },
                 onAdd = {
                     said = null
                     adding = true
@@ -171,16 +173,15 @@ fun MapLookScreen(args: Dest.MapLook, nav: Navigator) {
             PathIcon(LookIcons.DROP, 20f, WHITE)
             BText(stringResource(R.string.mine_look_colour), bt(16f, 800, 20f), WHITE)
         }
-        val shown = sharing?.let { saved.getOrNull(it) }
+        val shown = sharing?.let { c -> saved.firstOrNull { it.code == c } }
         if (shown != null) {
-            val index = sharing!!
             PaletteSheet(
-                shown.name, shown.code, saved.filterIndexed { i, _ -> i != index }.map { it.name },
+                shown.name, shown.code, saved.filter { it != shown }.map { it.name },
                 onClose = { sharing = null },
-                onRename = { name -> edit { MapLookWrites.rename(it, index, name) } },
+                onRename = { name -> edit { MapLookWrites.rename(it, shown, name) } },
                 onDelete = {
                     sharing = null
-                    edit { MapLookWrites.remove(it, index) }
+                    edit { MapLookWrites.remove(it, shown) }
                 },
             )
         }
