@@ -396,4 +396,41 @@ class OfflineEvaluatorTest {
         // at ten at night it is closed, as they are
         assertTrue(OfflineEvaluator(mem).run(q, at.copy(now = Fixtures.saturday.withHour(22))).hits.isEmpty())
     }
+
+    /**
+     * The search maintainer's contract for batch 2 (19 November, `verdict-1b-search.md`'s foot): each line reads as
+     * its English twin reads: the same query, the same chips (kind and symbol), no word left over, and so the same
+     * places among W2's shops and bars.
+     */
+    private object Twins {
+        fun place(id: Long, tag: Pair<String, String>, hours: String) = app.atlas.model.Place(
+            OsmId(OsmType.NODE, id), LatLon(52.37, 4.88 + id * 1e-4), mapOf(tag, "name" to "P$id", "opening_hours" to hours),
+        )
+        private val shop = "shop" to "clothes"
+        private val bar = "amenity" to "bar"
+        val mem = MemoryPlaces(listOf(
+            place(1, shop, "Mo-Su 09:00-17:00"), place(2, shop, "Mo-Su 09:00-18:15"), place(3, shop, "Mo-Su 09:00-12:00,13:00-21:00"),
+            place(4, shop, "Mo-Su 09:00-17:50"), place(5, shop, "Mo-Su 09:00-18:00"), place(6, shop, "Mo-Su 08:00-17:00"),
+            place(7, shop, "Mo-Su 10:00-18:00"), place(8, shop, "Mo-Su 00:00-02:00,20:00-24:00"), place(9, shop, "Mo-Su 09:00-17:00+"),
+            place(21, bar, "Mo-Su 16:00-23:00"), place(22, bar, "Mo-Su 18:00-01:00"), place(23, bar, "Mo-Su 18:00-02:00"),
+            place(24, bar, "Mo-Su 18:00-03:00"), place(25, bar, "Mo-Su 18:00+"), place(26, bar, "Mo-Su 00:00-24:00"),
+        ), country = null)
+        val at = EvalContext(location = LatLon(52.37, 4.88), now = Fixtures.saturday.withHour(10), hours = Nowhere)
+
+        fun read(text: String, lang: String): String {
+            val p = QueryParser.parse(text, lang, now = at.now)
+            val names = OfflineEvaluator(mem).run(p.query, at).hits.mapNotNull { it.record.name() }.sorted()
+            return "${p.query} | ${p.chips.map { "${it.kind}:${it.symbol}" }} | unknown ${p.unknown} | $names"
+        }
+
+        fun assertAsTwin(twin: String, vararg lines: Pair<String, String>) {
+            val want = read(twin, "en")
+            for ((lang, t) in lines) assertEquals("$lang: $t", want, read(t, lang))
+        }
+    }
+
+    @Test
+    fun aClosingAtATimeWithTheVerbAtTheEndReadsAsItsTwin() {
+        Twins.assertAsTwin("shops that close at 18:00", "nl" to "winkels die om 18 uur sluiten", "de" to "Geschäfte die um 18 Uhr schließen")
+    }
 }

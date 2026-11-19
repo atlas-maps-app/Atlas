@@ -944,8 +944,10 @@ internal class NaturalParser(
             }
             val op = cmp?.first?.op
             // "winkels die voor 18 uur sluiten", "Geschäfte, die vor 18 Uhr schließen": a time before or after with the
-            // verb at the end waits for it, as "gaat om 8 uur open" waits for "open": closing before 18:00, not open then
-            if (change == null && until == null && op != null && verbNext(i)) {
+            // verb at the end waits for it, as "gaat om 8 uur open" waits for "open": closing before 18:00, not open then;
+            // and so does one at a time ("winkels die om 18 uur sluiten": closing at 18:00, the search maintainer's
+            // batch 2 contract, 19 November)
+            if (change == null && until == null && verbNext(i)) {
                 waitsForVerb = Triple(at, said, ambiguous)
                 return
             }
