@@ -979,6 +979,9 @@ class Runner:
                 f.write("step\tline\tstart\tms\tresult\tdetail\tshot\n")
             f.write("\t".join(v.replace("\t", " ") for v in row) + "\n")
         self.log(f"step {n} {result} in {ms} ms: {cell(line)} ({cell(detail)})")
+        # The table as far as the run has got, so a job killed at its time limit still shows the steps it ran;
+        # finish() writes it again at the end.
+        self.summary(ended=False)
 
     def facts(self):
         lines = []
@@ -1110,7 +1113,7 @@ class Runner:
                 self.adb.run("pull", f"/data/anr/{n}", str(anr / n), timeout=60)
         self.summary()
 
-    def summary(self):
+    def summary(self, ended=True):
         harness = self.failed
         counts = {}
         for row in self.rows[1:] if self.rows and self.rows[0][0] == "0" else self.rows:
@@ -1118,6 +1121,8 @@ class Runner:
         head = f"### Tester: {self.tag or 'an alpha'}, flow {self.label}\n\n"
         if harness:
             head += f"**The harness failed:** {harness}\n\n"
+        if not ended:
+            head += "**The run had not ended when this was written:** the steps so far.\n\n"
         head += (", ".join(f"{v} {k}" for k, v in sorted(counts.items())) or "no steps ran") + "\n\n"
         table = "| step | line | start | ms | result | detail |\n|---:|---|---|---:|---|---|\n"
         for n, line, start, ms, result, detail, shot in self.rows:

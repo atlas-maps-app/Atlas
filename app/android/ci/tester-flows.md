@@ -28,7 +28,7 @@ One artifact, `tester-<label>`:
 | File | What |
 |---|---|
 | `steps.tsv` | a row a step: step, line, start (UTC), ms, result, detail, shot. Step 0 is the install. |
-| `summary.md` | the same as a table; it is also the job's summary on GitHub |
+| `summary.md` | the same as a table; it is also the job's summary on GitHub. It is written after every step, so a job cut at its time limit still shows the steps it ran, under "The run had not ended" |
 | `shots/NN-<name>.png` | the screen after each step, numbered by step |
 | `shots/NN-<name>.ui.xml` | for a step that failed: the texts the screen showed (uiautomator's dump) |
 | `logcat.txt` | the device's whole log from the install on |

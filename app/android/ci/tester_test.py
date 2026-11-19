@@ -12,8 +12,10 @@ import json
 import os
 import shutil
 import stat
+import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -395,6 +397,25 @@ class Runs(unittest.TestCase):
         self.assertIn("INSTALL_FAILED_INSUFFICIENT_STORAGE", (out / "steps.tsv").read_text())
         self.config({})
         self.assertEqual(tester.Runner(self.dir / "o3", self.dir / "none.apk").run(tester.parse("launch")), 3)
+
+    def test_a_run_killed_midway_leaves_its_table(self):
+        # The job is killed at its time limit with steps done: the summary holds them, and says the run had not ended.
+        flow = self.dir / "long.flow"
+        flow.write_text("launch\nwait 60s\n")
+        out = self.dir / "killed"
+        p = subprocess.Popen([sys.executable, "-I", str(HERE / "tester.py"), "run", str(flow), "--apk", str(self.apk),
+                              "--out", str(out)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        try:
+            deadline = time.monotonic() + 30
+            while time.monotonic() < deadline and "\n1\t" not in ((out / "steps.tsv").read_text() if (out / "steps.tsv").exists() else ""):
+                time.sleep(0.05)
+        finally:
+            p.kill()
+            p.wait()
+        summary = (out / "summary.md").read_text()
+        self.assertIn("| 1 | `launch` |", summary)
+        self.assertIn("had not ended", summary)
+        self.assertNotIn("no steps ran", summary)
 
     def test_the_command_line(self):
         bad = self.dir / "bad.flow"
