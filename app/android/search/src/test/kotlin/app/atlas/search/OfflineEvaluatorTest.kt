@@ -303,6 +303,61 @@ class OfflineEvaluatorTest {
         assertEquals(setOf("S1", "S2", "S3", "S4", "S5", "S7", "S8", "S9"), names("shops that open after 9"))
     }
 
+    /**
+     * The night does not end at 06:00 sharp (the search maintainer, 19 November, round 1c's point 4): a time asked in
+     * the morning before a place's own first opening of that day is the night's too, so a bar that closes at six is
+     * one that closes before six or seven; a bakery that opens at six and is asked "before 10am" is on the day's clock.
+     * And the carry, the boundary and a day's own rule, which no test held.
+     */
+    @Test
+    fun aMorningTimeBeforeTheFirstOpeningIsTheNights() {
+        fun place(id: Long, tag: Pair<String, String>, hours: String) = app.atlas.model.Place(
+            OsmId(OsmType.NODE, id), LatLon(52.37, 4.88 + id * 1e-4), mapOf(tag, "name" to "P$id", "opening_hours" to hours),
+        )
+        val bar = "amenity" to "bar"
+        val mem = MemoryPlaces(listOf(
+            place(1, bar, "Mo-Su 16:00-23:00"), place(2, bar, "Mo-Su 18:00-01:00"), place(3, bar, "Mo-Su 18:00-02:00"),
+            place(4, bar, "Mo-Su 18:00-03:00"), place(5, bar, "Mo-Su 18:00+"), place(6, bar, "Mo-Su 00:00-24:00"),
+            place(7, bar, "Mo-Su 22:00-06:00"), place(8, bar, "Mo-Su 16:00-24:00"), place(9, bar, "Mo-Su 00:00-02:00,20:00-24:00"),
+            place(10, bar, "24/7"), place(11, bar, "Mo-Fr 18:00-01:00; Sa 18:00-04:00; Su off"),
+            place(20, "shop" to "bakery", "Mo-Su 06:00-13:00"), place(21, "shop" to "bakery", "Mo-Su 04:00-23:00"),
+            place(22, "shop" to "bakery", "Mo-Su 05:00-23:00"), place(23, "shop" to "bakery", "Mo-Su 06:00-23:00"),
+            place(24, "shop" to "bakery", "Mo-Su 07:00-23:30"),
+            place(30, "shop" to "clothes", "Mo-Su 09:00-15:00"), place(31, "shop" to "clothes", "Mo-Su 09:00-18:00"),
+        ))
+        // a Saturday: P11 keeps its Saturday's hours till four
+        val at = EvalContext(location = LatLon(52.37, 4.88), now = Fixtures.saturday.withHour(10))
+        fun names(text: String) = OfflineEvaluator(mem).run(QueryParser.parse(text, now = at.now).query, at).hits.map { it.record.name() }.toSet()
+        // before six or seven in the morning: the bars closing at 23:00 to 06:00 and the carried ones, not an open end or
+        // one that never closes
+        val bySix = setOf("P1", "P2", "P3", "P4", "P7", "P8", "P9", "P11")
+        assertEquals(bySix, names("bars that close before 6am"))
+        assertEquals(bySix, names("bars that close before 7am"))
+        assertEquals(setOf("P1"), names("bars that close before 23:30"))
+        // only the morning: a bar that opens at six in the evening does not close "before 4pm"
+        assertEquals(emptySet<String>(), names("bars that close before 4pm"))
+        // the carry: "16:00-24:00" closes at midnight; "00:00-02:00,20:00-24:00" at two the next night; 24/7 never
+        assertEquals(setOf("P1", "P8"), names("bars that close before midnight"))
+        assertEquals(setOf("P1", "P2", "P8"), names("bars that close before 1am"))
+        assertEquals(setOf("P1", "P2", "P3", "P8", "P9"), names("bars that close before 2am"))
+        // a day's own rule: on the Saturday till four, so not before 2am and before 5am
+        assertEquals(setOf("P1", "P2", "P3", "P4", "P8", "P9", "P11"), names("bars that close before 5am"))
+        // a bakery that opens at six, asked before ten, is on the day's clock; the night's own clock ends at six: before
+        // five or 05:59 is the night's for every bakery, before six only for the one that opens after it (seven), and
+        // before 11pm is the day's (one closing at half past eleven does not)
+        assertEquals(emptySet<String>(), names("bakeries that close before 10am"))
+        assertEquals(setOf("P20", "P21", "P22", "P23", "P24"), names("bakeries that close before 5am"))
+        assertEquals(setOf("P20", "P21", "P22", "P23", "P24"), names("bakeries that close before 05:59"))
+        assertEquals(setOf("P24"), names("bakeries that close before 6am"))
+        assertEquals(setOf("P20", "P21", "P22", "P23"), names("bakeries that close before 11pm"))
+        // shops in the afternoon as before (a bakery is a shop: the one closing at one is among them)
+        assertEquals(setOf("P20", "P30"), names("shops that close before 4pm"))
+        assertEquals(setOf("P20", "P30", "P31"), names("shops that close before 6"))
+        // "later than 2" reaches the number's own afternoon rule (NaturalParser's afterOpens): no shop here opens at or
+        // after 14:00, where every one opens after 02:00
+        assertEquals(emptySet<String>(), names("shops that open later than 2"))
+    }
+
     @Test
     fun aClosingAfterMidnightIsOnTheNightsClock() {
         fun bar(id: Long, hours: String) = app.atlas.model.Place(

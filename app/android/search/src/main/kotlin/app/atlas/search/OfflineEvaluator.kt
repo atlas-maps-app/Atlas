@@ -662,13 +662,15 @@ class OfflineEvaluator(val source: PlaceSource) {
                 // one-sided ("opens after 9", "closes before 6"): the day's first opening, not last night's hours running
                 // past midnight (a start at 0); the day's last closing, one that is said (an open end is not), on the
                 // night's clock: a closing after midnight is past 1440, and so is a time asked before the morning ("before
-                // 2am" is the night's 2 o'clock, 1560)
+                // 2am" is the night's 2 o'clock, 1560) or in the morning before the place first opens that day (a bar
+                // that closes at six closes "before 7am"; a bakery open from six, asked "before 10am", is on the day's)
+                val first = spans.map { it.start }.filter { it > 0 }.minOrNull()
                 if (q.kind == ChangeKind.OPENS) {
-                    val at = spans.map { it.start }.filter { it > 0 }.minOrNull() ?: return false
+                    val at = first ?: return false
                     return if (side == ChangeSide.AT_OR_AFTER) at >= target else at <= target
                 }
                 val at = lastClosing(oh, date, spans) ?: return false
-                val night = if (target < NIGHT_ENDS) target + DAY_MINUTES else target
+                val night = if (target < NIGHT_ENDS || target < NOON && first != null && target < first) target + DAY_MINUTES else target
                 return if (side == ChangeSide.AT_OR_AFTER) at >= night else at <= night
             }
             val times = if (q.kind == ChangeKind.OPENS) spans.map { it.start } else spans.filter { !it.openEnd }.map { it.end }
@@ -1190,6 +1192,9 @@ class OfflineEvaluator(val source: PlaceSource) {
 
         /** A closing time asked before this ("closes before 2am") is the night's, after the day's midnight. */
         const val NIGHT_ENDS = 6 * 60
+
+        /** A closing time asked before this and before the place first opens that day is the night's too ("before 7am"). */
+        const val NOON = 12 * 60
 
         /** A brand's branches that say so make a want likely at its others from this many on. */
         const val LIKELY_BRANCHES = 3
