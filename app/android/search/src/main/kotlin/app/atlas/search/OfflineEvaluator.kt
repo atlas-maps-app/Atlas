@@ -656,6 +656,13 @@ class OfflineEvaluator(val source: PlaceSource) {
             val date = q.day?.let { now.toLocalDate().with(TemporalAdjusters.nextOrSame(it)) } ?: now.toLocalDate()
             val spans = oh.weekTable(date, ctx.hours)[date.dayOfWeek.value - 1].filter { it.state == OpenState.OPEN }
             val target = q.at.hour * 60 + q.at.minute
+            q.side?.let { side ->
+                // one-sided ("opens after 9", "closes before 6"): the day's first opening, not last night's hours running
+                // past midnight (a start at 0); the day's last closing, one that is said (an open end is not)
+                val at = if (q.kind == ChangeKind.OPENS) spans.map { it.start }.filter { it > 0 }.minOrNull()
+                else spans.maxByOrNull { it.end }?.takeIf { !it.openEnd }?.end
+                return at != null && if (side == ChangeSide.AT_OR_AFTER) at >= target else at <= target
+            }
             val times = if (q.kind == ChangeKind.OPENS) spans.map { it.start } else spans.filter { !it.openEnd }.map { it.end }
             return times.any { t -> kotlin.math.abs(t - target) <= q.withinMinutes || kotlin.math.abs(t - DAY_MINUTES - target) <= q.withinMinutes }
         }

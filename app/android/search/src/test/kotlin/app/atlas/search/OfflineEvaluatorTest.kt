@@ -279,6 +279,30 @@ class OfflineEvaluatorTest {
         assertEquals(expected, run(q).hits.map { it.place.key }.toSet())
     }
 
+    /**
+     * "Closes before 6" and "opens after 9" are one-sided, at or before and at or after (understanding.tsv's
+     * convention), by the day's last closing and first opening: not "within a quarter of an hour of" (the reviewer, 18
+     * November, W2). A place closing at five is one that closes before six; one closing at a quarter past six is not.
+     */
+    @Test
+    fun aChangeBeforeOrAfterIsOneSided() {
+        fun shop(id: Long, hours: String) = app.atlas.model.Place(
+            OsmId(OsmType.NODE, id), LatLon(52.37, 4.88 + id * 1e-4), mapOf("shop" to "clothes", "name" to "S$id", "opening_hours" to hours),
+        )
+        val mem = MemoryPlaces(listOf(
+            shop(1, "Mo-Su 09:00-17:00"), shop(2, "Mo-Su 09:00-18:15"), shop(3, "Mo-Su 09:00-12:00,13:00-21:00"),
+            shop(4, "Mo-Su 09:00-17:50"), shop(5, "Mo-Su 09:00-18:00"), shop(6, "Mo-Su 08:00-17:00"),
+            shop(7, "Mo-Su 10:00-18:00"), shop(8, "Mo-Su 00:00-02:00,20:00-24:00"), shop(9, "Mo-Su 09:00-17:00+"),
+        ))
+        val at = EvalContext(location = LatLon(52.37, 4.88), now = Fixtures.saturday.withHour(10))
+        fun names(text: String) = OfflineEvaluator(mem).run(QueryParser.parse(text, now = at.now).query, at).hits.map { it.record.name() }.toSet()
+        // closing at five, ten to six, six, five, six; not a quarter past six, nine after a lunch break, midnight, or an
+        // end that is not said
+        assertEquals(setOf("S1", "S4", "S5", "S6", "S7"), names("shops that close before 6"))
+        // opening at nine, ten, eight in the evening (last night's hours till two are not this day's opening); not eight
+        assertEquals(setOf("S1", "S2", "S3", "S4", "S5", "S7", "S8", "S9"), names("shops that open after 9"))
+    }
+
     @Test
     fun aBranchWithoutHoursKeepsItsBrandsUnconfirmed() {
         fun branch(id: Long, lon: Double, hours: String?) = app.atlas.model.Place(

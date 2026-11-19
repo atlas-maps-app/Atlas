@@ -9,7 +9,7 @@
 # - Vague wishes are prefer=: kid friendly is highchair and kids_area; quiet is no live music, away from bars and busy roads.
 # - tag=brand!=* means no brand tag (not a chain); tag=key!=value also passes places without the key; a bare tag=key means the key is set.
 # - Reference clock: Tuesday 2026-11-03 14:00 Europe/Amsterdam. today = Tu, tomorrow = We, early = 07:00, morning = 09:00, lunch = 12:00, tonight = 20:30, late and at night = 23:00 (open=late).
-# - "Open until T", "open after T", "past T" and "opens before T" are open=T (closing at T counts); "closes before T" and "opens after T" are closes=T and opens=T, one-sided.
+# - "Open until T", "open after T", "past T" and "opens before T" are open=T (closing at T counts); "closes before T" and "opens after T" are one-sided, closes=<=T and opens=>=T (at or before, at or after); closes=T and opens=T are about T.
 # - Years: the 17th century is start_date>=1600 and <1700; older than 300 years is start_date<1726; newly built is >=2021; the last 10 years is >=2016.
 # - Speeds: walking 80 m/min, cycling 250 m/min, driving 600 m/min; walking distance is within=1200; a 5-minute walk is within=400.
 # - Cheap is sort=CHEAPEST: prices are seldom mapped, so the note says what to rank on. Dates and public holidays add only the kind; the note names the PH rule.
@@ -373,7 +373,8 @@ en	bars open until midnight	kind=amenity=bar ; open=00:00	useful	tonight's midni
 en	cafe that opens before 7	kind=amenity=cafe ; open=07:00	useful	opening before 7 means being open at 7; earliest first (OPENS_EARLIEST)
 en	bakeries that open at 7	kind=shop=bakery ; opens=07:00	useful	the opening time is about 07:00 (ChangesAt OPEN); "open at 7" without "that" is open=07:00
 en	gyms open after 10pm	kind=leisure=fitness_centre ; open=22:00	useful	open after 22:00 means still open at 22:00
-en	shops that close before 6	kind=shop=* ; closes=18:00	rare	one-sided: closing at or before 18:00 today, not around it
+en	shops that close before 6	kind=shop=* ; closes=<=18:00	rare	one-sided: closing at or before 18:00 today, not around it
+en	shops that open after 9	kind=shop=* ; opens=>=09:00	rare	one-sided: opening at or after 09:00 today, by the day's first opening
 en	what time does the hema close	brand=HEMA ; ask=HOURS	common	today's closing time at the nearest branch
 en	shops closing soon	kind=shop=* ; closes=14:30	useful	soon is within about 30 minutes of now (14:00 on the reference clock); the model has no relative times
 en	is the ah open in an hour	brand=Albert Heijn ; open=15:00	useful	an hour after 14:00; a yes or no for the nearest branch

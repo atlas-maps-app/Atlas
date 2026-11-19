@@ -82,7 +82,7 @@ internal class NaturalParser(
         class Colour(val family: String, said: Said, soft: Boolean) : Cond(said, soft)
 
         /** Opens or closes ([kind]) within [window] minutes of [at]. */
-        class Change(val kind: ChangeKind, val at: LocalTime, val window: Int, said: Said, soft: Boolean) : Cond(said, soft)
+        class Change(val kind: ChangeKind, val at: LocalTime, val window: Int, said: Said, soft: Boolean, val side: ChangeSide? = null) : Cond(said, soft)
 
         /** Its [key] [op] that of the place called [name] ("taller than the Westertoren"). */
         class Than(val key: String, val op: CompareOp, val name: String, said: Said, soft: Boolean) : Cond(said, soft)
@@ -951,6 +951,12 @@ internal class NaturalParser(
                     openPart(i, { it.clock = t.minusMinutes(BEFORE_MINUTES) }, Said.of(listOfNotNull(ch.second, c?.second, said)))
                 ch != null && ch.first == ChangeKind.CLOSES && after ->
                     openPart(i, { it.clock = t }, Said.of(listOfNotNull(ch.second, c?.second, said)))
+                // "closes before 6", "opens after 9": one-sided, not "at about" (the reviewer, 18 November, W2)
+                ch != null && (before || after) -> {
+                    recognised--
+                    val side = if (before) ChangeSide.AT_OR_BEFORE else ChangeSide.AT_OR_AFTER
+                    cond(Cond.Change(ch.first, t, AT_MINUTES, Said.of(listOfNotNull(ch.second, c?.second, said)), takeSoft(), side), i)
+                }
                 ch != null -> {
                     recognised--
                     val window = if (around) AROUND_MINUTES else AT_MINUTES
@@ -1799,9 +1805,11 @@ internal class NaturalParser(
                 CondQuery(q, q, ChipKind.PROPERTY, if (key == START_DATE) "ui-history" else if (key == ELE) "ui-mountain" else "ui-ruler", "$key${c.op.symbol}${c.name}")
             }
             is Cond.Change -> {
-                val q = Query.ChangesAt(c.kind, c.at, c.window, day)
+                val q = Query.ChangesAt(c.kind, c.at, c.window, day, c.side)
                 val word = if (c.kind == ChangeKind.CLOSES) "closes" else "opens"
-                CondQuery(q, q, ChipKind.OPEN, if (c.kind == ChangeKind.CLOSES) "ui-sunset" else "ui-sunrise", "$word ${c.at}")
+                // the chip's words read back as the same condition: "closes before 18:00"
+                val side = when (c.side) { ChangeSide.AT_OR_BEFORE -> " before"; ChangeSide.AT_OR_AFTER -> " after"; null -> "" }
+                CondQuery(q, q, ChipKind.OPEN, if (c.kind == ChangeKind.CLOSES) "ui-sunset" else "ui-sunrise", "$word$side ${c.at}")
             }
         }
     }
