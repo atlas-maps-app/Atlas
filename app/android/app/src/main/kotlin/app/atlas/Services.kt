@@ -267,7 +267,7 @@ class Services(context: Context, val config: ServicesConfig = ServicesConfig()) 
         val files = dirs.places.listFiles { f -> f.isFile && f.name.endsWith(".db") }.orEmpty().toSet()
         // gone, or another file at the same path (one written over it outside [replacingPlaceStore]): the store held
         // reads the old, unlinked file until it is closed
-        val replaced = openStores.keys.filter { it in files && openKeys[it]?.let { k -> k != fileKey(it) } == true }
+        val replaced = openStores.keys.filter { it in files && replacedFile(openKeys[it], fileKey(it)) }
         for (gone in openStores.keys - files + replaced) detachStore(gone, regions)
         val refused = HashMap<File, UnreadableStore>()
         for (f in files - openStores.keys) {
@@ -586,6 +586,13 @@ class Services(context: Context, val config: ServicesConfig = ServicesConfig()) 
     }
 
     companion object {
+        /**
+         * Whether a store's file was replaced by another at its path: its identity when opened ([recorded]) and now
+         * ([now]) both known and not the same. A key that cannot be read (the system says none, or the file went
+         * between the listing and the look) is not another file.
+         */
+        fun replacedFile(recorded: Any?, now: Any?): Boolean = recorded != null && now != null && recorded != now
+
         /** The Westerkerk, Amsterdam: the CI demo location and the first view before any fix. */
         val WESTERKERK = LatLon(52.37452, 4.88377)
 
