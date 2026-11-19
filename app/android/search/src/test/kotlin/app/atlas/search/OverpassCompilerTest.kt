@@ -274,6 +274,26 @@ class OverpassCompilerTest {
         assertTrue("the towers themselves are still the result:\n$ql", "man_made\"=\"tower\"](52.37,4.87,52.38,4.89)" in ql)
     }
 
+    /**
+     * Every key whose values are `;` lists finds a value among its parts online, as the offline filter does: one list,
+     * TagFilter's, for both (the reviewer, 18 November, finding 9: "shop=clothes and clothes=women" lost every "women;men").
+     */
+    @Test
+    fun everyListKeysPartIsFoundOnline() {
+        val keys = listOf(
+            "cuisine", "sport", "vending", "beauty", "clothes", "shoes", "healthcare:speciality", "produce", "crop", "trade",
+            "social_facility:for", "school", "massage", "repair", "service:bicycle", "craft", "diet", "religion", "service:vehicle",
+        )
+        val missed = keys.filter { k ->
+            val ql = OverpassCompiler.compile(Query.tags("$k=women"), box)
+            val filter = Regex("""\["${Regex.escape(k)}"(=|~)"((?:[^"\\]|\\.)*)"""").find(ql) ?: return@filter true
+            val (op, value) = filter.destructured
+            val v = value.replace("\\\\", "\\")
+            !(op == "~" && Regex(v).containsMatchIn("men;women") && Regex(v).containsMatchIn("women") && !Regex(v).containsMatchIn("womenswear"))
+        }
+        assertEquals(emptyList<String>(), missed)
+    }
+
     @Test
     fun namesCategoriesAndLimits() {
         // a filter a word, each letter with its accents ([aNameOnlineFoldsAccentsAndTakesItsWordsInAnyOrder])

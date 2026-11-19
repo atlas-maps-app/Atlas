@@ -25,8 +25,8 @@ import java.util.Locale
  * compiles to a superset that the client checks again: [OnlineSearch] runs the same query over the answer.
  */
 object OverpassCompiler {
-    /** Keys whose values are often `;` lists, matched by their parts as the offline filters do. */
-    private val LIST_KEYS = setOf("cuisine", "sport", "vending", "healthcare:speciality", "diet", "religion", "craft", "service:vehicle")
+    /** Keys whose values are often `;` lists, matched by their parts as the offline filters do: TagFilter's list. */
+    private val LIST_KEYS = TagFilter.listKeys
 
     private val NAME_KEYS = "^(name|name:[a-z_-]+|alt_name|old_name|official_name|short_name|loc_name|brand)$"
 
