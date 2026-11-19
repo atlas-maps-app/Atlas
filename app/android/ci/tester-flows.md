@@ -36,9 +36,12 @@ One artifact, `tester-<label>`:
 | `device.txt`, `flow.txt`, `run.log` | the device's facts and Atlas's version, the flow as sent, the runner's own log |
 
 A step's **result** is `ok`, `failed` (it did not do what it said: the detail says why), `crash` or `anr` (Atlas
-crashed or hung during it), or `skipped` (after a stop). **ms** is the step's action alone: for a `wait`, how long the
-text took to show, so it times a lookup or a spinner. After each step's action the runner waits a moment (1 s,
-see `settle`) before the screenshot; that is not in ms.
+crashed or hung during it), or `skipped` (after a stop). **ms** is the step's action alone. For a `wait`, it is how
+long the text took to show **after the wait began**, and that is not the time a user waits: after every action the
+runner settles (1 s, see `settle`), reads Atlas's crash and ANR counts and takes the screenshot, a second or two
+in all, before the next step's clock starts. A search that answers in half a second reads as a `wait` of about 0 ms.
+The time a user waited is from the end of the action that asked (its start plus its ms) to the end of the wait (its
+start plus its ms), both in `steps.tsv`.
 
 A failed step does not end the run: the next step runs. End a line with `or stop` to end the run there when it fails
 (`launch or stop`). The job itself is red only when the harness failed: a flow that does not parse, no such alpha, no
