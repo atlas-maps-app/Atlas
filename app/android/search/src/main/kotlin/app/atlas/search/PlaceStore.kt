@@ -530,7 +530,7 @@ class PlaceStore private constructor(val file: File?, private val conn: SQLiteCo
     // ------------------------------------------------------------------------------------------------- internals
 
     internal inline fun <T> locked(block: () -> T): T = lock.withLock {
-        check(!closed) { "The store is closed" }
+        if (closed) throw StoreClosedException()
         block()
     }
 
@@ -755,3 +755,10 @@ class PlaceStore private constructor(val file: File?, private val conn: SQLiteCo
         }
     }
 }
+
+/**
+ * A question to a store that was closed meanwhile (a region updated or deleted under a reader that still held it). An
+ * [IllegalStateException] with the words it always had, so whatever caught that still does; [Regions] takes it as a
+ * store that is no longer there (the app maintainer, 19 November, B3).
+ */
+class StoreClosedException : IllegalStateException("The store is closed")

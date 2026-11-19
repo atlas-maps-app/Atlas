@@ -136,12 +136,12 @@ class Regions(stores: Collection<PlaceSource> = emptyList()) : PlaceSource {
         list.remove(store)
     }
 
-    override val size: Int get() = list.sumOf { it.size }
+    override val size: Int get() = list.sumOf { ask(it, 0) { s -> s.size } }
 
-    override val bounds: BBox? get() = list.mapNotNull { it.bounds }.reduceOrNull { a, b -> a.union(b) }
+    override val bounds: BBox? get() = list.mapNotNull { ask(it, null) { s -> s.bounds } }.reduceOrNull { a, b -> a.union(b) }
 
     override fun get(id: OsmId): PlaceRecord? {
-        for (s in list) s.get(id)?.let { return it }
+        for (s in list) ask(s, null) { it.get(id) }?.let { return it }
         return null
     }
 
@@ -159,25 +159,39 @@ class Regions(stores: Collection<PlaceSource> = emptyList()) : PlaceSource {
     override fun text(text: String, near: LatLon?, box: BBox?, limit: Int) =
         merge(limit * list.size.coerceAtLeast(1)) { s -> if (box == null || meets(s, box)) s.text(text, near, box, limit) else emptyList() }
 
-    override fun estimate(key: String, value: String?): Int = list.sumOf { it.estimate(key, value) }
+    override fun estimate(key: String, value: String?): Int = list.sumOf { ask(it, 0) { s -> s.estimate(key, value) } }
 
-    override fun estimate(box: BBox): Int = list.sumOf { if (meets(it, box)) it.estimate(box) else 0 }
+    override fun estimate(box: BBox): Int = list.sumOf { ask(it, 0) { s -> if (meets(s, box)) s.estimate(box) else 0 } }
 
     override fun outline(id: OsmId): PlaceOutline? {
-        for (s in list) s.outline(id)?.let { return it }
+        for (s in list) ask(s, null) { it.outline(id) }?.let { return it }
         return null
     }
 
-    private fun meets(s: PlaceSource, box: BBox): Boolean = s.bounds?.intersects(box) ?: false
+    private fun meets(s: PlaceSource, box: BBox): Boolean = ask(s, false) { it.bounds?.intersects(box) ?: false }
+
+    /**
+     * One question to one store: a store closed under the reader (an update or a delete closes it before it is
+     * detached, and a reader may hold the list from before) is a store that is no longer there, which answers
+     * [none]; the other stores' answers stand (the app maintainer, 19 November, B3).
+     */
+    private inline fun <T> ask(s: PlaceSource, none: T, question: (PlaceSource) -> T): T {
+        if (s is PlaceStore && s.closed) return none
+        return try {
+            question(s)
+        } catch (_: StoreClosedException) {
+            none
+        }
+    }
 
     private inline fun merge(limit: Int, lookup: (PlaceSource) -> List<PlaceRecord>): List<PlaceRecord> {
         // one snapshot: a region detached meanwhile is not read half-way
         val stores = list.toTypedArray()
-        if (stores.size == 1) return lookup(stores[0])
+        if (stores.size == 1) return ask(stores[0], emptyList(), lookup)
         val seen = HashSet<String>()
         val out = ArrayList<PlaceRecord>()
         for (s in stores) {
-            for (r in lookup(s)) {
+            for (r in ask(s, emptyList(), lookup)) {
                 if (seen.add(r.place.key)) out += r
                 if (out.size >= limit) return out
             }
