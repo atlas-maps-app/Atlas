@@ -385,6 +385,8 @@ nl	wat is er nu open	open=now	common
 nl	supermarkt open op zondag	kind=shop=supermarket ; open=Su	common	not every Dutch town has Sunday shopping (koopzondag)
 nl	bakker morgen vroeg	kind=shop=bakery ; open=We 07:00	useful	morgen is tomorrow (Wednesday), vroeg is early
 nl	apotheek open tot 22 uur	kind=amenity=pharmacy|healthcare=pharmacy ; open=22:00	useful	a pharmacy closing at 22:00 counts
+nl	restaurant voor 6 personen	kind=amenity=restaurant ; tag=capacity>=6	useful	"voor" before a count is "for", not "fewer than": 6 seats or more (seats or capacity)
+nl	hotel voor 2 personen	kind=tourism=hotel ; tag=capacity>=2	rare	"voor" before a count is "for"; for a year or a time it is "before"
 nl	restaurant om half acht	kind=amenity=restaurant ; open=19:30	useful	Dutch half acht is 7:30 (evening for a restaurant), not 8:30
 nl	restaurants vanavond open	kind=amenity=restaurant ; open=20:30	common	
 nl	koopavond	kind=shop=* ; open=Th 20:00	rare	late shopping night: Thursday in Amsterdam (Friday in some towns), until 21:00

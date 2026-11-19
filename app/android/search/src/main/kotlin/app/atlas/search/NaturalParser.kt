@@ -69,6 +69,9 @@ internal class NaturalParser(
 
     private enum class AmountUnit { KW, MONEY, STARS, YEARS, AGE, RECENT, FLOORS, SEATS, SPACES, ROOMS }
 
+    /** The amounts that are measures of a place (seats, rooms, kW, a price), which a comparison of years and times does not compare. */
+    private val COUNTED = setOf(AmountUnit.KW, AmountUnit.MONEY, AmountUnit.STARS, AmountUnit.FLOORS, AmountUnit.SEATS, AmountUnit.SPACES, AmountUnit.ROOMS)
+
     private class Attr(val meaning: Meaning.Attribute, val said: Said, val negated: Boolean, val soft: Boolean = false)
 
     /** What a comparison, a colour, a floor or a closing time asks of a target, resolved by its kind of place. */
@@ -992,7 +995,9 @@ internal class NaturalParser(
         }
 
         fun amountOf(item: Item.Amount, i: Int) {
-            val c = cmp?.first
+            // a word that compares years and times ("voor", "before", "na", "since") says nothing of a count: "restaurant
+            // voor 6 personen" is for six, not fewer than six (the reviewer, 18 November, W3)
+            val c = cmp?.first?.takeUnless { it.dim == Meaning.Dim.YEAR && item.unit in COUNTED }
             val said = Said.of(listOfNotNull(cmp?.second, item.said))
             val (dim, op) = when (item.unit) {
                 AmountUnit.YEARS, AmountUnit.AGE -> { age(item.value, item.said, i); return }
