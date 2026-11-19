@@ -712,14 +712,15 @@ class Runner:
             self.dump_error = f"the dump did not parse: {e}"
             return None
 
-    def seen(self, nodes):
+    def seen(self, nodes, every=False):
         """The screen's texts for a failed step's detail; those only a field or the focused node shows are marked, since
-        a wait or an expect does not look at them (Node.answers)."""
+        a wait or an expect does not look at them (Node.answers); every: the step looked at every node (a tap), so
+        none is marked."""
         labels, answering = [], set()
         for n in nodes:
             if n.label and n.label not in labels:
                 labels.append(n.label)
-            if n.label and n.answers:
+            if n.label and (n.answers or every):
                 answering.add(n.label)
         def one(s):
             return f'"{cell(s)[:40]}"' + ("" if s in answering else " (a field's, not looked at)")
@@ -751,10 +752,10 @@ class Runner:
         _, text, nth = where
         ok, took, hits, nodes = self.look(text, LOOK)
         if not ok:
-            why = self.dump_error if nodes is None else self.seen(nodes)
+            why = self.dump_error if nodes is None else self.seen(nodes, every=True)
             return None, None, f'"{text}" not on the screen in {LOOK:g} s; {why}'
         if len(hits) < nth:
-            return None, None, f'"{text}" shows {len(hits)} time(s), not {nth}; {self.seen(nodes)}'
+            return None, None, f'"{text}" shows {len(hits)} time(s), not {nth}; {self.seen(nodes, every=True)}'
         x, y = hits[nth - 1].centre
         return x, y, f'"{cell(hits[nth - 1].label)[:40]}" at {x},{y}'
 

@@ -582,6 +582,15 @@ class Runs(unittest.TestCase):
         self.assertTrue(any(p >= 10 for p in pauses), pauses)
         self.assertIn("1 anr, 2 ok", (out / "summary.md").read_text())
 
+    def test_a_failed_tap_s_detail_does_not_call_a_field_unlooked_at(self):
+        # The app maintainer, 19 November (T4): a tap looks at every node, fields too; only a wait's or an expect's
+        # detail marks a field's text as not looked at.
+        self.config({"ui": [TYPING]})
+        code, calls, rows, out = self.run_flow('tap "Nowhere"\nwait "Nowhere" 1s\n')
+        self.assertIn('"Search"', rows[2][5])
+        self.assertNotIn("not looked at", rows[2][5])
+        self.assertIn('"Search" (a field\'s, not looked at)', rows[3][5])
+
     def test_the_command_line(self):
         bad = self.dir / "bad.flow"
         bad.write_text("launch\nfly\n")

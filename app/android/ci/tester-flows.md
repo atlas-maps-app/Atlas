@@ -45,8 +45,8 @@ read of the screen.
 Between the end of one step's action and the next step's first look, the runner does its own work: it settles (1 s,
 see `settle`), reads Atlas's crash and ANR counts (up to three asks), takes the screenshot and writes the row and the
 summary, some seconds whatever Atlas did. So the time from the action that asked to the end of the wait (the wait's
-start plus its ms, less the action's start plus its ms, both in `steps.tsv`) is **at most** how long Atlas took, not
-how long: an answer quicker than that gap reads the same as one that took the whole gap. A lookup's own time is
+start plus its ms, less the action's start plus its ms, both in `steps.tsv`) is an upper bound: Atlas took **at most**
+that long, not that long, and an answer quicker than the gap reads the same as one that took the whole gap. A lookup's own time is
 Atlas's to say: the query's page shows it, after "Found on the phone in" or "Found online in", in seconds.
 
 A failed step does not end the run: the next step runs. End a line with `or stop` to end the run there when it fails
@@ -126,12 +126,14 @@ Close and open again: `close` then `launch`.
 - Wait for what a step needs before the step, and for words only that can show. After a search with no region on the
   phone, the rows are found online and their line is the place's address, its country last: `wait "Netherlands"` in
   the Netherlands. With a region, a row's line is its kind, then a dot (`wait "Café ·"`). Not the words typed: the
-  field holds them, and so does "Nothing here for “cafe”". And not `wait 5s`.
+  field holds them, and with no region the sheet's first row is the query's own, named as typed ("cafe", an answer
+  whatever the search finds), so `wait "cafe"` proves nothing. And not `wait 5s`.
 - Do not press Enter after typed words to see the rows: it opens the first of them (a place's page, a way, an answer).
 - Come back to the home with `close`, `launch` and a wait for "Search or ask", not with a count of backs: a back too
   many leaves Atlas.
 - `tester-example.flow` has not yet run on an emulator: its first run is its check.
 - A text that is not found fails its step with the texts the screen showed instead (in the detail, and in
-  `NN-<name>.ui.xml`), so a wrong guess at a label is quick to correct.
+  `NN-<name>.ui.xml`), so a wrong guess at a label is quick to correct. A `wait`'s or an `expect`'s detail marks a
+  field's text as not looked at, since they do not look at fields. A tap looks at every node, and marks none.
 - Put `or stop` where nothing after makes sense without the step: the launch, the home's first appearance.
 - Keep a flow to one thing a user does, at most a few minutes of steps; a pass runs at most six.
