@@ -11,6 +11,7 @@ import app.atlas.places.TagFilter
 import app.atlas.places.Units
 import app.atlas.providers.OverpassArea
 import app.atlas.providers.OverpassQl
+import java.text.Normalizer
 import java.time.temporal.ChronoUnit
 import java.util.Locale
 
@@ -429,32 +430,42 @@ object OverpassCompiler {
     /**
      * A name as the server can look for it, as close to the offline match as a regex comes: a filter a word, so the
      * words are found in any order (on one name key or another), and each letter with its accents and either case
-     * ("cafe de jaren" finds "Café de Jaren", "Muller" "Müller", "strasse" "Straße"). Words of one letter ("'t Smalle")
-     * narrow nothing and are left out. What else the offline match forgives (a near spelling, the street, the operator)
-     * the server cannot, and the client checks the answer as it does offline ([OfflineEvaluator]). The accents are
-     * alternatives, not a bracket, so a server that reads its regex by bytes finds them too.
+     * ("cafe de jaren" finds "Café de Jaren", "Muller" "Müller", "strasse" "Straße"). The text is walked as typed, not
+     * as folded: a Latin, Greek or Cyrillic letter becomes its letters with marks, and everything else is sent as it is
+     * written, so a Hangul syllable, a voiced kana or a Thai or Hindi vowel sign reaches the server whole. Words of one
+     * Latin, Greek or Cyrillic letter ("'t Smalle") narrow nothing and are left out; a digit is kept ("Bar 1"). What
+     * else the offline match forgives (a near spelling, the street, the operator) the server cannot, and the client
+     * checks the answer as it does offline ([OfflineEvaluator]). The accents are alternatives, not a bracket, so a
+     * server that reads its regex by bytes finds them too.
      */
     internal fun nameWords(text: String): List<String> {
-        val folded = Words.fold(text)
-        val words = folded.split(NOT_WORD).filter { it.length >= 2 }.distinct()
-            .ifEmpty { listOf(folded.trim()).filter { it.isNotEmpty() } }
+        val typed = String(Normalizer.normalize(text, Normalizer.Form.NFC).map { it.lowercaseChar() }.toCharArray())
+        val words = typed.split(NOT_WORD).filter { w -> w.length >= 2 || w.any { it.isDigit() } || w.any { it.isLetter() && !alphabetic(it) } }
+            .distinct()
+            .ifEmpty { listOf(typed.trim()).filter { it.isNotEmpty() } }
             .ifEmpty { return listOf(regexLiteral(text.trim())) }
         return words.map { w ->
             buildString {
                 var i = 0
                 while (i < w.length) {
-                    val two = w.substring(i, minOf(i + 2, w.length))
-                    val joined = JOINED[two]
-                    if (joined != null) { append(joined); i += 2; continue }
+                    val pair = if (i + 1 < w.length) PAIRS[w.substring(i, i + 2)] else null
+                    if (pair != null) { append(pair); i += 2; continue }
                     val c = w[i]
-                    append(ACCENTED[c] ?: if (c.isLetterOrDigit()) c.toString() else regexLiteral(c.toString()))
+                    append(JOINED[c] ?: rowOf(c) ?: if (c.isLetterOrDigit() || MARK.matches(c.toString())) c.toString() else regexLiteral(c.toString()))
                     i++
                 }
             }
         }
     }
 
-    private val NOT_WORD = Regex("[^\\p{L}\\p{N}]+")
+    /** What is neither a letter, a digit nor a mark: a Thai or Hindi word holds its vowel signs and tone marks. */
+    private val NOT_WORD = Regex("[^\\p{L}\\p{N}\\p{M}]+")
+
+    private val MARK = Regex("\\p{M}")
+
+    private val ALPHABETS = listOf('A'.code..'Z'.code, 'a'.code..'z'.code, 0x00C0..0x024F, 0x0370..0x03FF, 0x0400..0x04FF, 0x1E00..0x1EFF)
+
+    private fun alphabetic(c: Char): Boolean = ALPHABETS.any { c.code in it }
 
     /**
      * Each letter [Words.fold] writes, with every letter it folds from, both cases: the Latin, Greek and Cyrillic
@@ -463,8 +474,7 @@ object OverpassCompiler {
      */
     private val ACCENTED: Map<Char, String> = run {
         val forms = HashMap<Char, MutableSet<Char>>()
-        val ranges = listOf('A'.code..'Z'.code, 'a'.code..'z'.code, 0x00C0..0x024F, 0x0370..0x03FF, 0x0400..0x04FF, 0x1E00..0x1EFF)
-        for (range in ranges) for (cp in range) {
+        for (range in ALPHABETS) for (cp in range) {
             val ch = cp.toChar()
             if (!ch.isLetter()) continue
             val f = Words.fold(ch.toString())
@@ -474,8 +484,20 @@ object OverpassCompiler {
         forms.filterValues { it.size > 1 }.mapValues { (_, all) -> all.joinToString("|", "(", ")") }
     }
 
-    /** The letters [Words.fold] writes as two. */
-    private val JOINED: Map<String, String> = mapOf("ss" to "(ss|ß|SS)", "ae" to "(ae|æ|AE|Æ)", "oe" to "(oe|œ|OE|Œ)")
+    /** The row of a letter of the three alphabets as typed ("é" and "e" alike), or null for any other character. */
+    private fun rowOf(c: Char): String? = if (!alphabetic(c)) null else Words.fold(c.toString()).singleOrNull()?.let { ACCENTED[it] }
+
+    /**
+     * Two letters that are also one ("ss" and "ß", "ae" and "æ", "oe" and "œ"): either the two, each with its own
+     * accents ("citroen" finds "Citroën", "michael" "Michaël"), or the one.
+     */
+    private val PAIRS: Map<String, String> = run {
+        fun r(c: Char) = ACCENTED.getValue(c)
+        mapOf("ss" to "(${r('s')}${r('s')}|ß|ẞ)", "ae" to "(${r('a')}${r('e')}|æ|Æ)", "oe" to "(${r('o')}${r('e')}|œ|Œ)")
+    }
+
+    /** The one letter typed for two: as its pair. */
+    private val JOINED: Map<Char, String> = mapOf('ß' to PAIRS.getValue("ss"), 'æ' to PAIRS.getValue("ae"), 'œ' to PAIRS.getValue("oe"))
 
     private fun regexLiteral(s: String): String = s.replace(Regex("""[.*+?^${'$'}()\[\]{}|\\]""")) { "\\" + it.value }
 

@@ -219,6 +219,24 @@ class OverpassCompilerTest {
             "Ștefan cel Mare" to "Ștefan cel Mare", "stefan" to "Ștefan cel Mare", "Kadıköy" to "Kadıköy", "kadikoy" to "Kadıköy",
             "Hà Nội" to "Hà Nội", "Москва" to "Москва", "東京" to "東京駅",
         )) assertTrue("$typed in $name", finds(typed, name))
+        // and in every script the folding would take apart: Hangul syllables, voiced kana, Thai and Indic vowel signs and
+        // tone marks, the hamza (the search maintainer, 19 November)
+        for ((typed, name) in listOf(
+            "서울역" to "서울역", "スターバックス" to "スターバックス コーヒー", "ร้านกาแฟ" to "ร้านกาแฟ", "दिल्ली" to "नई दिल्ली",
+            "أبو ظبي" to "أبو ظبي", "תל אביב" to "תל אביב",
+            // two letters that are also a ligature keep their own accents
+            "citroen" to "Citroën", "cafe noel" to "Café Noël", "michael" to "Michaël", "Citroën" to "Citroën", "oeuvre" to "Œuvre",
+            "aeroport" to "Æroport", "strasse" to "Strasse",
+            // and the accent typed is kept ("Aéroport" finds "Aéroport Paris-Orly")
+            "Aéroport" to "Aéroport Paris-Orly", "aeroport" to "Aéroport Paris-Orly", "Noël" to "Café Noël", "Chloé" to "Chloé",
+            "chloe" to "Chloé", "Michaël" to "Michaël", "Ploërmel" to "Ploërmel", "ploermel" to "Ploërmel", "Sáenz" to "Sáenz",
+            "saenz" to "Sáenz", "ガスト" to "ガスト", "أحمد" to "أحمد",
+        )) assertTrue("$typed in $name", finds(typed, name))
+        // a digit is a word: "Bar 1" is not every bar
+        assertFalse("Bar 1 in Bar 2", finds("Bar 1", "Bar 2"))
+        assertTrue("Bar 1", finds("Bar 1", "Bar 1"))
+        for (forty in listOf("Kőbánya Ștefan Hauptstraße Citroën Αθήνα Noël", "aeiouyaeiouyaeiouyaeiouyaeiouyaeiouyaeio"))
+            println("name regex, 40 letters ($forty): " + OverpassCompiler.nameWords(forty).sumOf { it.toByteArray().size } + " bytes")
         assertFalse("another café", finds("cafe de jaren", "Café Hoppe"))
         assertFalse("a word missing", finds("albert heijn", "Albert Cuyp"))
     }
