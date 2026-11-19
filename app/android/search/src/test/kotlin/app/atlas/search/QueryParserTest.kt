@@ -354,7 +354,15 @@ class QueryParserTest {
         for ((t, l) in listOf("from Westerkerk to here" to "en", "van de Dam naar hier" to "nl", "de la gare à ici" to "fr",
             "de mon hôtel à la gare" to "fr", "de notre camping à la plage" to "fr", "de cet hôtel à la gare" to "fr",
             "de markt naar het station" to "nl", "de tours à paris" to "fr", "de nice à cannes" to "fr", "de weg naar het station" to "nl",
-            "de route naar utrecht" to "nl", "des Halles à Bastille" to "fr", "Des Cafés à Paris" to "fr")) assertNotNull(t, route(t, l))
+            "de route naar utrecht" to "nl", "des Halles à Bastille" to "fr", "Des Cafés à Paris" to "fr",
+            // and the search maintainer's run on eface0ba (19 November, "Shown")
+            "De dam à la gare" to "fr", "De gare du nord à bastille" to "fr", "de l'aéroport à mon hôtel" to "fr", "De markt naar het station" to "nl",
+            "de paris à lyon" to "fr", "de Paris à Lyon" to "fr", "de ma maison à l'école" to "fr", "de chez moi à la gare" to "fr",
+            "de 5 rue de rivoli à bastille" to "fr", "du marché à la gare" to "fr", "de château-thierry à paris" to "fr", "de fontaine à grenoble" to "fr",
+            "de bus naar het station" to "nl", "de trein naar utrecht" to "nl", "de kerk naar het park" to "nl",
+            "de gare du nord à bastille" to "en", "de dam naar centraal station" to "en", "de dam naar centraal station" to "de",
+        )) assertNotNull("$t ($l)", route(t, l))
+        assertEquals(null, route("du pain à emporter", "fr"))
         // an end that is only a time is no way: hours, not a place ("from 9h to 18h" was a way on eface0ba)
         for ((t, l) in listOf("from 9h to 18h" to "en", "de 9h à 18h" to "fr")) assertEquals(t, null, route(t, l))
     }
