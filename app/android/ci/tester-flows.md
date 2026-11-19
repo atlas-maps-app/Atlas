@@ -89,7 +89,7 @@ Close and open again: `close` then `launch`.
 
 | Line | What it does |
 |---|---|
-| `wait 5s` | waits that long (`500ms`, `2m`) |
+| `wait 5s` | waits that long (`500ms`, `2m`). A wait is at most `10m`, and a press, a swipe or `settle` at most `1m`: the job has 60 minutes in all |
 | `wait "text" [30s]` | until the text shows, up to the limit (30 s when none is said); fails if it never does |
 | `wait gone "text" [30s]` | until the text no longer shows on Atlas's screen: a spinner, "Searching". The launcher, a crash dialog or a permission sheet is not Atlas's, and the wait goes on |
 | `expect "text"` | the text shows now (no waiting) |

@@ -162,12 +162,21 @@ DURATION = re.compile(r"^(\d+(?:\.\d+)?)(ms|s|sec|m|min)?$", re.I)
 COORD = re.compile(r"^\d+(?:\.\d+)?%?$")
 
 
-def duration(tok, line, what="a time"):
+# The job has 60 minutes for everything (tester.yml), the emulator's start and the install among them: no one line may
+# take most of them.
+MAX_WAIT = 600.0    # a wait, for a text or a time
+MAX_SHORT = 60.0    # a press, a swipe, the settle after each step
+
+
+def duration(tok, line, what="a time", most=MAX_WAIT):
     m = DURATION.match(tok) if not isinstance(tok, Quoted) else None
     if not m:
         raise FlowError(line, f"{what} such as 5s, 500ms or 2m, not {tok!r}")
     value, unit = float(m.group(1)), (m.group(2) or "s").lower()
-    return value / 1000 if unit == "ms" else value * 60 if unit in ("m", "min") else value
+    seconds = value / 1000 if unit == "ms" else value * 60 if unit in ("m", "min") else value
+    if seconds > most:
+        raise FlowError(line, f"{what} of at most {most / 60:g}m (the job has 60 minutes in all), not {tok!r}")
+    return seconds
 
 
 def is_duration(tok):
@@ -235,7 +244,7 @@ def parse_command(toks, line):
         if verb == "longpress":
             args["ms"] = LONGPRESS_MS
             if i < len(rest):
-                args["ms"] = int(duration(rest[i], line, "how long to press") * 1000); i += 1
+                args["ms"] = int(duration(rest[i], line, "how long to press", MAX_SHORT) * 1000); i += 1
         done(rest, i, line, verb)
         return verb, args
     if verb == "type":
@@ -271,7 +280,7 @@ def parse_command(toks, line):
         else:
             raise FlowError(line, "swipe takes up, down, left or right [from a place], or x1 y1 x2 y2")
         if i < len(rest):
-            args["ms"] = int(duration(rest[i], line, "how long the swipe takes") * 1000); i += 1
+            args["ms"] = int(duration(rest[i], line, "how long the swipe takes", MAX_SHORT) * 1000); i += 1
         done(rest, i, line, verb)
         return "swipe", args
     if verb == "zoom":
@@ -350,7 +359,7 @@ def parse_command(toks, line):
     if verb == "settle":
         if len(rest) != 1:
             raise FlowError(line, "settle takes a time, such as settle 2s")
-        return "settle", {"seconds": duration(rest[0], line)}
+        return "settle", {"seconds": duration(rest[0], line, most=MAX_SHORT)}
     raise FlowError(line, f"no such line: {toks[0]!r} (tester-flows.md lists them)")
 
 

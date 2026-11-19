@@ -143,6 +143,12 @@ class Parsing(unittest.TestCase):
         self.bad("launch now", "nothing more")
         self.bad("or stop", "after nothing")
         self.bad("# nothing but a comment\n", "no steps")
+        # the job has 60 minutes for everything: no one line takes most of them
+        self.bad('wait "x" 90m', "at most 10m")
+        self.bad("wait 11m", "at most 10m")
+        self.bad("settle 15m", "at most 1m")
+        self.bad("longpress center 2m", "at most 1m")
+        self.assertEqual(self.one('wait "x" 10m'), ("wait", {"text": "x", "limit": 600.0}))
 
     def test_example_flow_parses(self):
         steps = tester.parse((HERE / "tester-example.flow").read_text(encoding="utf-8"))
