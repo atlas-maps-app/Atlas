@@ -377,16 +377,19 @@ class RegionEngineTest {
     @Test
     fun aRegionsPlacesComeOntoTheirPathThroughTheStoresHand() {
         val moves = ArrayList<String>()
+        // what the path holds when the hand is entered, and after its move: the old file (or none) until the move runs,
+        // whole paths (the app maintainer, 19 November, B5's R3)
+        fun holds(f: File) = if (!f.isFile) "nothing" else if (f.length() < 100) "\"${f.readText()}\"" else "${f.length()} bytes"
         fun hand(target: File, move: () -> Unit) {
-            val before = target.isFile
+            val before = holds(target)
             move()
-            moves += "${target.name} ${if (before) "replaced" else "new"} ${target.length()}"
+            moves += "${target.path}: $before, then ${holds(target)}"
         }
         val e = engine(deps({ listOf(thePack()) }).replacing(::hand))
         val id = RegionEngine.idFor("Around Amsterdam")
         e.begin(id, "Around Amsterdam", inside, setOf(RegionLayer.PLACES))
         runBlocking { e.resume(id) }
-        assertEquals(listOf("${files.places(id).name} new 80000"), moves)
+        assertEquals(listOf("${files.places(id).path}: nothing, then 80000 bytes"), moves)
         // imported where the pack's places cannot be read, over a store taken before
         moves.clear()
         val around = BBox(4.84, 52.32, 4.96, 52.41)
@@ -395,7 +398,7 @@ class RegionEngineTest {
         files.places(town).apply { parentFile?.mkdirs(); writeText("the store taken before") }
         i.begin(town, "The town", this.town, setOf(RegionLayer.PLACES))
         runBlocking { i.resume(town) }
-        assertEquals(listOf("${files.places(town).name} replaced 8"), moves)
+        assertEquals(listOf("${files.places(town).path}: \"the store taken before\", then \"imported\""), moves)
         assertEquals("imported", files.places(town).readText())
     }
 

@@ -187,6 +187,88 @@ class ServicesTest {
     }
 
     /**
+     * The log beside a file Atlas could not open as a store (a killed process's, of the file that was there before) is
+     * removed before the hand's move: the new file holds its own rows alone (the app maintainer, 19 November, B5's R1).
+     * Without the removal SQLite reads the old log's frames into the new file at its first open.
+     */
+    @Test
+    fun aLogBesideAFileThatIsNoStoreIsGoneBeforeTheNewFileTakesItsPath() = runBlocking {
+        val root = TempFiles.dir("atlas-stores")
+        val target = File(root, "places/region.db").apply { parentFile.mkdirs() }
+        // a log with frames, as a process killed while it wrote leaves it
+        val old = pack(File(root, "old.db"), 1L..3L, "Old")
+        val log = BundledSQLiteDriver().open(old.absolutePath).let { c ->
+            try {
+                for (sql in listOf("PRAGMA journal_mode=WAL", "PRAGMA wal_autocheckpoint=0", "INSERT OR REPLACE INTO meta(key, value) VALUES ('x', 'y')")) c.prepare(sql).use { it.step() }
+                listOf("-wal", "-shm").associateWith { File(old.path + it).readBytes() }
+            } finally {
+                c.close()
+            }
+        }
+        assertTrue(log.getValue("-wal").size > 32)
+        target.writeText("what a killed process left: no store")
+        for ((suffix, bytes) in log) File(target.path + suffix).writeBytes(bytes)
+        val s = Services(RuntimeEnvironment.getApplication(), ServicesConfig(root = root, offline = true, mapEngine = false))
+        assertEquals(0, s.placeStores.size)
+        assertEquals(setOf(target), s.unreadableStores.value.keys)
+        assertTrue("the log is still beside it when the hand comes", File(target.path + "-wal").length() > 32)
+        val next = pack(File(root, "region.db.part"), 101L..500L, "New")
+        s.replacingPlaceStore(target) { assertTrue(next.renameTo(target)) }
+        assertTrue(s.unreadableStores.value.toString(), s.unreadableStores.value.isEmpty())
+        assertEquals(400, s.placeStores.size)
+        assertNotNull(s.placeStores.get(OsmId(OsmType.NODE, 101)))
+        s.close()
+        assertEquals("ok", quickCheck(target))
+        PlaceStore.open(target, refile = false).use { assertEquals(400, it.size); assertEquals(null, it.meta("x")) }
+    }
+
+    /**
+     * The hub's own engine hands a region's move to [Services.replacingPlaceStore] (MineHub's deps): the store on the
+     * path is closed and the new file attached at the hand, with no reload asked for (B5's R2). After B1 this is all that
+     * ties the region engine to the services' stores.
+     */
+    @Test
+    fun theHubsEngineHandsTheMoveToTheServices() = runBlocking {
+        val root = TempFiles.dir("atlas-stores")
+        val target = pack(File(root, "places/region.db").apply { parentFile.mkdirs() }, 1L..3L, "Old")
+        val s = Services(RuntimeEnvironment.getApplication(), ServicesConfig(root = root, offline = true, mapEngine = false))
+        assertNotNull(s.placeStores.get(OsmId(OsmType.NODE, 1)))
+        val held = s.placeStores.stores.single() as PlaceStore
+        val next = pack(File(root, "region.db.part"), 101L..500L, "New")
+        app.atlas.ui.mine.MineHub(s).deps().replacePlaces(target) { assertTrue(next.renameTo(target)) }
+        assertTrue("the store held is detached", s.placeStores.stores.none { it === held })
+        assertTrue("and closed", runCatching { held.get(OsmId(OsmType.NODE, 1)) }.exceptionOrNull() is IllegalStateException)
+        assertNotNull(s.placeStores.get(OsmId(OsmType.NODE, 101)))
+        assertEquals(null, s.placeStores.get(OsmId(OsmType.NODE, 1)))
+        s.close()
+    }
+
+    /**
+     * A region's store whose file did not change is the same store after another region's hand and after a reload: one
+     * connection a file, its tag keys read once (B5).
+     */
+    @Test
+    fun aStoreWhoseFileDidNotChangeStaysTheSameStore() = runBlocking {
+        val root = TempFiles.dir("atlas-stores")
+        val a = pack(File(root, "places/a.db").apply { parentFile.mkdirs() }, 1L..3L, "A")
+        val b = pack(File(root, "places/b.db"), 11L..13L, "B")
+        val s = Services(RuntimeEnvironment.getApplication(), ServicesConfig(root = root, offline = true, mapEngine = false))
+        fun storeOf(f: File) = s.placeStores.stores.single { (it as PlaceStore).file == f }
+        val first = storeOf(a)
+        val next = pack(File(root, "b.db.part"), 21L..25L, "B again")
+        s.replacingPlaceStore(b) { assertTrue(next.renameTo(b)) }
+        assertTrue("after b's hand", storeOf(a) === first)
+        assertNotNull(s.placeStores.get(OsmId(OsmType.NODE, 21)))
+        // a reload, known to be done once a region added meanwhile is attached
+        pack(File(root, "places/c.db"), 31L..33L, "C")
+        s.reloadRegions()
+        withTimeout(5_000) { while (s.placeStores.get(OsmId(OsmType.NODE, 31)) == null) kotlinx.coroutines.delay(20) }
+        assertTrue("after a reload", storeOf(a) === first)
+        assertNotNull(first.get(OsmId(OsmType.NODE, 1)))
+        s.close()
+    }
+
+    /**
      * A region's places downloaded or updated ask Overpass for the country's national parks once, as on eface0ba, and
      * through the one connection on the file: the store [Services] attached at the hand ([app.atlas.services.StoreCare]).
      * On d08526f7 the engine kept them through a second connection while the attached store asked too: two requests

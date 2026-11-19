@@ -237,6 +237,45 @@ class PackCatalogTest {
         assertEquals(listOf("benelux"), catalog.covering(LatLon(52.37, 4.89)).map { it.id })
     }
 
+    /**
+     * A pack's file comes onto its path through the caller's hand, both ways: moved as it came and unpacked from gzip
+     * (the published places are gzipped). The path holds the old file until the move runs, and a hand that throws
+     * leaves the path as it was, no unpacking behind, and the download kept for the next try (the app maintainer,
+     * 19 November, B5's R4).
+     */
+    @Test
+    fun bothWaysComeOntoTheirPathThroughTheHandAndAHandThatThrowsLeavesItAsItWas() = runBlocking {
+        val atlas = ByteArray(30_000) { (it * 7 + it / 1000).toByte() }
+        val store = ByteArray(20_000) { (it % 251).toByte() }
+        publish(atlas, store)
+        val lux = PackCatalog(gh.url("packs.json")).pack("luxembourg")!!
+        val dl = PackDownloader()
+        for ((file, want) in listOf(lux.atlasFile!! to atlas, lux.places!! to store)) {
+            val target = File(dir, "hand/${file.name}").apply { parentFile.mkdirs(); writeText("the old file") }
+            val seen = ArrayList<String>()
+            dl.download(file, target, { move ->
+                seen += "entered: ${target.readText()}"
+                move()
+                seen += "moved: ${target.length()} bytes"
+            })
+            assertEquals(file.name, listOf("entered: the old file", "moved: ${want.size} bytes"), seen)
+            assertArrayEquals(want, target.readBytes())
+            target.writeText("the old file")
+            val e = assertThrows(IOException::class.java) {
+                runBlocking { dl.download(file, target, { _ -> throw IOException("the store would not let go") }) }
+            }
+            assertEquals("the store would not let go", e.message)
+            assertEquals(file.name, "the old file", target.readText())
+            assertTrue(file.name, !File(target.path + ".unpacking").exists())
+            assertEquals(file.name, file.bytes, File(target.path + ".download").length())
+            // the next try moves the kept download in without fetching it again
+            gh.storageRequests.clear()
+            dl.download(file, target)
+            assertArrayEquals(want, target.readBytes())
+            assertEquals(file.name, emptyList<Any>(), gh.storageRequests.toList())
+        }
+    }
+
     @Test
     fun filesDownloadVerifiedResumedAndUnpacked() = runBlocking {
         val atlas = ByteArray(300_000) { (it * 7 + it / 1000).toByte() }
