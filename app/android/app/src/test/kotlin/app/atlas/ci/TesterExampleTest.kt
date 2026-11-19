@@ -22,6 +22,7 @@ import app.atlas.search.SearchEngine
 import app.atlas.search.SearchItem
 import app.atlas.testing.settle
 import app.atlas.testing.testServices
+import java.io.File
 import java.text.Normalizer
 import kotlinx.coroutines.runBlocking
 import java.util.Locale
@@ -41,7 +42,9 @@ import org.robolectric.annotation.GraphicsMode
  * the query's row shows ("cafe", "read as a query · 0 places", not `search_nothing`) and nothing says "Netherlands";
  * with no region and Photon's answer, the engine's online place has the label whose country is last ("Netherlands");
  * with a region, a row's line reads "<kind> · …" in one text. The texts are
- * looked for as the tester looks: any case, accents aside, within a node's text or description.
+ * looked for as the tester looks: any case, accents aside, within a node's text or description. The taps, the words
+ * typed and the wait's words are the flow's own, read from the file (the app maintainer, 19 November, T3): a flow
+ * that waits for the words it typed, or for what the query's own row shows, fails here.
  */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -79,33 +82,52 @@ class TesterExampleTest {
         assertTrue("\"$text\" not shown in $timeout ms; the screen showed ${texts()}${also()}", shows(text))
     }
 
-    private val field = hasContentDescription("Search") and hasSetTextAction()
+    private val field = hasContentDescription(Flow.field) and hasSetTextAction()
 
-    /** The flow's search up to its wait: `tap "Search or ask"`, `tap "Search"`, `type "cafe"`. */
+    /** The flow's search up to its wait: its `tap` of the home's bar, its `tap` of the field, its `type`. */
     private fun search() {
-        compose.onNode(hasText("Search or ask") and !hasSetTextAction()).performClick()
+        compose.onNode(hasText(Flow.bar) and !hasSetTextAction()).performClick()
         compose.settle(10_000)
         compose.onNode(field).assertIsNotFocused()
         compose.onNode(field).performClick()
         compose.onNode(field).assertIsFocused()
-        compose.onNode(field).performTextInput("cafe")
+        compose.onNode(field).performTextInput(Flow.typed)
         compose.settle(10_000)
+    }
+
+    /**
+     * `ci/tester-example.flow`'s search as it is written: the four lines from its tap of the home's bar, a tap, a tap,
+     * a type and a wait, each line's quoted words (comments and blank lines aside, as tester.py reads them).
+     */
+    private object Flow {
+        private val lines = File(System.getProperty("atlas.repo") ?: "../../..", "app/android/ci/tester-example.flow").readLines()
+            .map { it.substringBefore('#').trim() }.filter { it.isNotEmpty() }
+        private fun words(line: String) = Regex("\"([^\"]*)\"").find(line)?.groupValues?.get(1) ?: error("no quoted words in `$line`")
+        private val at = lines.indexOfFirst { it.startsWith("tap ") && words(it) == "Search or ask" }
+            .also { check(it >= 0) { "the flow has no tap of the home's bar" } }
+        private fun line(i: Int, verb: String) = lines[at + i].also { check(it.startsWith("$verb ")) { "the flow's search: `$it` is no $verb" } }
+        val bar = words(line(0, "tap"))
+        val field = words(line(1, "tap"))
+        val typed = words(line(2, "type"))
+        val waits = words(line(3, "wait"))
     }
 
     @Test
     fun theHomesBarOpensTheSheetWithItsFieldUnfocusedAndTheFieldIsSearch() {
         home(testServices())
-        compose.onNode(hasText("Search or ask") and !hasSetTextAction()).performClick()
+        compose.onNode(hasText(Flow.bar) and !hasSetTextAction()).performClick()
         compose.settle(10_000)
         compose.onNode(field).assertIsNotFocused()
-        // `tap "Search"` takes the text that is "Search" itself first: the field alone
-        val exact = texts().filter { fold(it) == "search" }
-        assertEquals("the one node that is \"Search\" is the field: $exact", 1, compose.onAllNodes(field).fetchSemanticsNodes().size)
-        assertEquals(listOf("Search"), exact)
+        // the flow's tap of the field takes the text that is its words itself first: the field alone
+        val exact = texts().filter { fold(it) == fold(Flow.field) }
+        assertEquals("the one node that is \"${Flow.field}\" is the field: $exact", 1, compose.onAllNodes(field).fetchSemanticsNodes().size)
+        assertEquals(listOf(Flow.field), exact)
         compose.onNode(field).performClick()
         compose.onNode(field).assertIsFocused()
-        compose.onNode(field).performTextInput("cafe")
-        compose.onNode(field).assert(hasText("cafe"))
+        compose.onNode(field).performTextInput(Flow.typed)
+        compose.onNode(field).assert(hasText(Flow.typed))
+        // and the wait is not for the words typed: the field holds them, and so does the query's own row
+        assertTrue("the flow waits for \"${Flow.waits}\", which the typed \"${Flow.typed}\" holds", fold(Flow.waits) !in fold(Flow.typed))
     }
 
     @Test
@@ -116,7 +138,8 @@ class TesterExampleTest {
         // the row's name is "cafe", its line the query's, two texts
         waitShows("read as a query · 0 places")
         assertTrue("search_nothing is not what shows: ${texts()}", !shows("Nothing here for"))
-        assertTrue("no text of the sheet's says Netherlands: ${texts()}", !shows("Netherlands"))
+        // the flow's wait would pass on this sheet whatever the search found
+        assertTrue("the flow's wait \"${Flow.waits}\" shows with no answer: ${texts()}", !shows(Flow.waits))
     }
 
     /**
@@ -136,12 +159,13 @@ class TesterExampleTest {
         try {
             val s = testServices()
             val engine = SearchEngine(s.placeStores, geocoder = Photon(s.http, server.url("/").toString().trimEnd('/')))
-            val got = runBlocking { engine.search("cafe", SearchContext(location = Services.WESTERKERK, lang = "en", online = true)) }
+            val got = runBlocking { engine.search(Flow.typed, SearchContext(location = Services.WESTERKERK, lang = "en", online = true)) }
             val online = got.items.filterIsInstance<SearchItem.Online>()
             assertEquals(got.items.toString(), 1, online.size)
             val label = online.single().place.extra["label"].toString()
             assertEquals("Café Westerkerk, Westermarkt 1, Amsterdam, Netherlands", label)
-            assertTrue(label, fold(label).endsWith("netherlands"))
+            // the flow's wait finds it: the country, last
+            assertTrue(label, fold(label).endsWith(fold(Flow.waits)))
             assertTrue("no kind in the label: $label", "cafe ·" !in fold(label))
             assertEquals(1, server.requestCount)
         } finally {
@@ -156,7 +180,7 @@ class TesterExampleTest {
         compose.waitUntil(15_000) { texts().any { "cafe · " in fold(it) } }
         val lines = texts().filter { "cafe · " in fold(it) }
         assertTrue(lines.toString(), lines.isNotEmpty())
-        assertTrue("no text of the sheet's says Netherlands: ${texts()}", !shows("Netherlands"))
+        assertTrue("the flow's wait \"${Flow.waits}\" shows on a region's rows: ${texts()}", !shows(Flow.waits))
     }
 
     private companion object {
