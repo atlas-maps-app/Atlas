@@ -108,6 +108,8 @@ data class ServicesConfig(
     val overpass: Overpass? = null,
     /** Whether the phone is online, in place of the system's answer (tests: online, with [overpass] local). */
     val connectivity: Connectivity? = null,
+    /** A file's identity in place of the system's (tests: one the system cannot say). */
+    val fileKey: ((File) -> Any?)? = null,
     /** Called with each new store file just before it is attached (tests: a file that goes after the listing). */
     val beforeAttach: ((File) -> Unit)? = null,
 )
@@ -253,7 +255,7 @@ class Services(context: Context, val config: ServicesConfig = ServicesConfig()) 
     private fun canonical(f: File): String = runCatching { f.canonicalPath }.getOrDefault(f.absolutePath)
 
     /** The file's identity on its disk (device and inode), or null where the system does not say. */
-    private fun fileKey(f: File): Any? = runCatching { Files.readAttributes(f.toPath(), BasicFileAttributes::class.java).fileKey() }.getOrNull()
+    private fun fileKey(f: File): Any? = if (config.fileKey != null) config.fileKey.invoke(f) else runCatching { Files.readAttributes(f.toPath(), BasicFileAttributes::class.java).fileKey() }.getOrNull()
 
     /** The offline place stores of the downloaded regions (`places/<region>.db`), all searched at once. */
     val placeStores: Regions by lazy {
@@ -307,7 +309,7 @@ class Services(context: Context, val config: ServicesConfig = ServicesConfig()) 
      * What Atlas does for each store it attaches ([StoreCare]): the filing anew, then the parks, then the regions'
      * version bumped, so what was built from the store is built again.
      */
-    private val care: StoreCare by lazy {
+    internal val care: StoreCare by lazy {
         StoreCare(
             scope, connectivity.online,
             keepParks = if (config.offline) null else { at, store -> NationalParks(overpass).keep(at, store) },

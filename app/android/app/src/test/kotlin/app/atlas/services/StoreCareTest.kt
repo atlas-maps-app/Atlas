@@ -87,9 +87,10 @@ class StoreCareTest {
     fun aStoreWithoutParksAsksOnceThroughTheStoreGivenAndTheVersionFollows() {
         val s = store("a")
         var given: PlaceStore? = null
-        care(keep = { _, st -> given = st; keeps.incrementAndGet() }).start(s)
-        waitFor("bumped") { changed.get() == 1 }
-        runBlocking { delay(200) }
+        val c = care(keep = { _, st -> given = st; keeps.incrementAndGet(); 1 })
+        c.start(s)
+        ended(c, s)
+        assertEquals(1, changed.get())
         assertEquals(1, keeps.get())
         assertTrue(given === s)
         assertTrue(reached.isEmpty())
@@ -99,9 +100,9 @@ class StoreCareTest {
     @Test
     fun aFailedKeepLeavesTheStoreAnsweringBumpsNothingAndIsNotTriedAgain() {
         val s = store("b")
-        care(keep = { _, _ -> keeps.incrementAndGet(); throw IOException("Overpass down") }).start(s)
-        waitFor("asked") { keeps.get() == 1 }
-        runBlocking { delay(300) }
+        val c = care(keep = { _, _ -> keeps.incrementAndGet(); throw IOException("Overpass down") })
+        c.start(s)
+        ended(c, s)
         assertEquals(1, keeps.get())
         assertEquals(0, changed.get())
         assertEquals(3, s.size)
@@ -112,8 +113,10 @@ class StoreCareTest {
     @Test
     fun aStoreWithItsMarkAsksNothing() {
         val s = store("c", mapOf(NationalParks.KEPT to "2026-01-01T00:00:00Z"))
-        care(keep = { _, _ -> keeps.incrementAndGet() }).start(s)
-        runBlocking { delay(300) }
+        val c = care(keep = { _, _ -> keeps.incrementAndGet() })
+        c.start(s)
+        // no job at all, not a slow one
+        assertFalse(c.has(s))
         assertEquals(0, keeps.get())
         assertEquals(0, changed.get())
         s.close()
@@ -124,12 +127,14 @@ class StoreCareTest {
         val s = store("d")
         val online = MutableStateFlow(false)
         val c = care(online, keep = { _, _ -> keeps.incrementAndGet() })
+        // its bounds read, so a job left running would reach the keep with them
+        assertTrue(s.bounds != null)
         c.start(s)
-        runBlocking { delay(100) }
+        assertTrue(c.has(s))
         c.stop(s)
         s.close()
         online.value = true
-        runBlocking { delay(300) }
+        ended(c, s)
         assertEquals(0, keeps.get())
         assertEquals(0, changed.get())
         assertTrue(reached.toString(), reached.isEmpty())
@@ -147,7 +152,7 @@ class StoreCareTest {
         c.stop(s)
         s.close()
         release.complete(Unit)
-        runBlocking { delay(300) }
+        ended(c, s)
         assertFalse(wrote)
         assertEquals(0, changed.get())
         assertTrue(reached.toString(), reached.isEmpty())
@@ -166,8 +171,9 @@ class StoreCareTest {
         c.stop(s)
         s.close()
         held.countDown()
-        runBlocking { delay(300) }
+        ended(c, s)
         pool.shutdown()
+        assertTrue(pool.awaitTermination(5, java.util.concurrent.TimeUnit.SECONDS))
         assertEquals(0, keeps.get())
         assertEquals(0, changed.get())
         assertTrue(reached.toString(), reached.isEmpty())
@@ -182,6 +188,44 @@ class StoreCareTest {
         waitFor("both done") { changed.get() == 2 }
         assertEquals(listOf("parks after 1 bump(s), refile due false"), seen)
         assertFalse(s.needsRefile)
+        s.close()
+    }
+
+    /** S5: [StoreCare.stop] alone, the store left open, ends the job: no parks asked, nothing filed anew. */
+    @Test
+    fun aStoppedJobDoesNothingThoughItsStoreIsOpen() {
+        val s = store("h", mapOf(FILED to "other rules"))
+        assertTrue(s.bounds != null)
+        val pool = Executors.newSingleThreadExecutor()
+        val held = CountDownLatch(1)
+        pool.execute { held.await() }
+        val c = care(keep = { _, _ -> keeps.incrementAndGet() }, io = pool.asCoroutineDispatcher())
+        c.start(s)
+        c.stop(s)
+        held.countDown()
+        ended(c, s)
+        pool.shutdown()
+        assertTrue(pool.awaitTermination(5, java.util.concurrent.TimeUnit.SECONDS))
+        assertEquals(0, keeps.get())
+        assertEquals(0, changed.get())
+        assertTrue("not filed anew", s.needsRefile)
+        s.close()
+    }
+
+    /** S5: a store due its filing anew and its parks, the phone offline: filed anew now, the parks wait. */
+    @Test
+    fun theFilingAnewDoesNotWaitForTheNetwork() {
+        val s = store("i", mapOf(FILED to "other rules"))
+        val online = MutableStateFlow(false)
+        val c = care(online, keep = { _, _ -> keeps.incrementAndGet() })
+        c.start(s)
+        waitFor("filed anew offline") { changed.get() == 1 }
+        assertFalse(s.needsRefile)
+        assertEquals(0, keeps.get())
+        assertTrue(c.has(s))
+        online.value = true
+        ended(c, s)
+        assertEquals(1, keeps.get())
         s.close()
     }
 

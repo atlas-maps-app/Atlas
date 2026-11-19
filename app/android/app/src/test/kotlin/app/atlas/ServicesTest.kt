@@ -237,7 +237,7 @@ class ServicesTest {
         val next = pack(File(root, "region.db.part"), 101L..500L, "New")
         app.atlas.ui.mine.MineHub(s).deps().replacePlaces(target) { assertTrue(next.renameTo(target)) }
         assertTrue("the store held is detached", s.placeStores.stores.none { it === held })
-        assertTrue("and closed", runCatching { held.get(OsmId(OsmType.NODE, 1)) }.exceptionOrNull() is IllegalStateException)
+        assertTrue("and closed", runCatching { held.get(OsmId(OsmType.NODE, 1)) }.exceptionOrNull() is app.atlas.search.StoreClosedException)
         assertNotNull(s.placeStores.get(OsmId(OsmType.NODE, 101)))
         assertEquals(null, s.placeStores.get(OsmId(OsmType.NODE, 1)))
         s.close()
@@ -281,7 +281,7 @@ class ServicesTest {
         server.dispatcher = object : mockwebserver3.Dispatcher() {
             override fun dispatch(request: mockwebserver3.RecordedRequest): mockwebserver3.MockResponse {
                 if ("national_park" in (request.body?.utf8() ?: "") + request.url) parks.incrementAndGet()
-                return mockwebserver3.MockResponse.Builder().addHeader("Content-Type", "application/json").body("""{"elements":[]}""").build()
+                return mockwebserver3.MockResponse.Builder().addHeader("Content-Type", "application/json").body(PARK).build()
             }
         }
         server.start()
@@ -291,21 +291,31 @@ class ServicesTest {
             val target = pack(File(root, "places/region.db").apply { parentFile.mkdirs() }, 1L..3L, "Old")
             keep(target, app.atlas.search.NationalParks.KEPT, "2026-01-01T00:00:00Z")
             val overpass = app.atlas.providers.Overpass(app.atlas.providers.Http(), listOf(server.url("/api/interpreter").toString()))
+            val online = kotlinx.coroutines.flow.MutableStateFlow(false)
             val s = Services(RuntimeEnvironment.getApplication(), ServicesConfig(root = root, mapEngine = false, overpass = overpass,
-                connectivity = app.atlas.services.FixedConnectivity(online = true)))
+                connectivity = object : app.atlas.services.Connectivity {
+                    override val online = online
+                    override val metered = kotlinx.coroutines.flow.MutableStateFlow(false)
+                }))
             assertNotNull(s.placeStores.get(OsmId(OsmType.NODE, 1)))
-            kotlinx.coroutines.delay(300)
+            assertFalse("no job for a store with its mark", s.care.has(s.placeStores.stores.single() as PlaceStore))
             assertEquals("none asked at the start", 0, parks.get())
             // the update, as RegionEngine makes it: the new file moved in through the hand; after it the engine opens
             // nothing at the path (RegionEngineTest.afterTheHandTheEngineWritesNothingToTheRegionsPlaces)
             val before = s.regionsChanged.value
             val next = pack(File(root, "region.db.part"), 101L..500L, "New")
             s.replacingPlaceStore(target) { assertTrue(next.renameTo(target)) }
-            withTimeout(5_000) { while (s.regionsChanged.value == before) kotlinx.coroutines.delay(20) }
-            kotlinx.coroutines.delay(1_000)
+            val attached = s.placeStores.stores.single() as PlaceStore
+            // read through the attached store before the parks come, as a search would: its tag keys are then known to it
+            assertNotNull(attached.get(OsmId(OsmType.NODE, 101)))
+            online.value = true
+            withTimeout(5_000) { while (s.regionsChanged.value == before || s.care.has(attached)) kotlinx.coroutines.delay(20) }
             assertEquals(1, parks.get())
-            // kept through the attached store: its mark is in the file
-            assertNotNull(s.placeStores.stores.single().let { it as PlaceStore }.meta(app.atlas.search.NationalParks.KEPT))
+            // kept through the attached store: its mark is in the file, and the park, whose tag "boundary" no café of
+            // the file has, is read through it (a second connection's new key is not in the attached store's dictionary)
+            assertNotNull(attached.meta(app.atlas.search.NationalParks.KEPT))
+            assertEquals("Zuid-Kennemerland", s.placeStores.get(OsmId(OsmType.RELATION, 900))?.name())
+            assertEquals("national_park", s.placeStores.get(OsmId(OsmType.RELATION, 900))?.tags?.get("boundary"))
             s.close()
         } finally {
             server.close()
@@ -342,12 +352,15 @@ class ServicesTest {
                     override val metered = kotlinx.coroutines.flow.MutableStateFlow(false)
                 }))
             assertNotNull(s.placeStores.get(OsmId(OsmType.NODE, 1)))
-            kotlinx.coroutines.delay(200)
+            val old = s.placeStores.stores.single() as PlaceStore
+            // its bounds read, as a search reads them: a job left running would ask through it once online
+            assertNotNull(old.bounds)
+            assertTrue(s.care.has(old))
             val next = pack(File(root, "region.db.part"), 101L..500L, "New")
             s.replacingPlaceStore(target) { assertTrue(next.renameTo(target)) }
+            val new = s.placeStores.stores.single() as PlaceStore
             online.value = true
-            withTimeout(5_000) { while (parks.get() == 0) kotlinx.coroutines.delay(20) }
-            kotlinx.coroutines.delay(1_000)
+            withTimeout(5_000) { while (s.care.has(old) || s.care.has(new)) kotlinx.coroutines.delay(20) }
             assertEquals("asked by the new store alone", 1, parks.get())
             assertTrue(ended.toString(), ended.isEmpty())
             s.close()
@@ -380,6 +393,28 @@ class ServicesTest {
         s.close()
     }
 
+    /**
+     * A key the system cannot say at a later sync is not another file (B4, its use): the store stays the one attached,
+     * where d08526f7 detached it, closed it and opened the file again.
+     */
+    @Test
+    fun aKeyThatCannotBeReadLeavesTheStoreAttached() = runBlocking {
+        val root = TempFiles.dir("atlas-stores")
+        val a = pack(File(root, "places/a.db").apply { parentFile.mkdirs() }, 1L..3L, "A")
+        var known = true
+        val s = Services(RuntimeEnvironment.getApplication(), ServicesConfig(root = root, offline = true, mapEngine = false,
+            fileKey = { f -> if (known) "the key of ${f.name}" else null }))
+        val first = s.placeStores.stores.single()
+        known = false
+        // a reload, known to be done once a region added meanwhile is attached
+        pack(File(root, "places/c.db"), 31L..33L, "C")
+        s.reloadRegions()
+        withTimeout(5_000) { while (s.placeStores.get(OsmId(OsmType.NODE, 31)) == null) kotlinx.coroutines.delay(20) }
+        assertTrue("the same store", s.placeStores.stores.any { it === first })
+        assertNotNull(first.get(OsmId(OsmType.NODE, 1)))
+        s.close()
+    }
+
     /** The regions' version, bumped from many threads at once, loses no bump (S6): what was built from it is built again. */
     @Test
     fun theVersionBumpedFromManyThreadsLosesNone() {
@@ -391,5 +426,11 @@ class ServicesTest {
         threads.forEach { it.join() }
         assertEquals(start + 16_000, s.regionsChanged.value)
         s.close()
+    }
+
+    private companion object {
+        /** Overpass's answer for the parks: one, whose tag "boundary" no café of the test's files has. */
+        const val PARK = """{"elements":[{"type":"relation","id":900,"bounds":{"minlat":52.36,"minlon":4.50,"maxlat":52.44,"maxlon":4.60},
+            "tags":{"boundary":"national_park","name":"Zuid-Kennemerland","protect_class":"2"}}]}"""
     }
 }

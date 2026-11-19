@@ -15,6 +15,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
 import java.nio.file.Files
+import java.util.concurrent.TimeUnit
+import kotlin.concurrent.thread
 
 /**
  * A region's store closed under a reader, before it is detached (the app maintainer, 19 November, B3): `Regions` reads
@@ -99,5 +101,66 @@ class RegionsClosedStoreTest {
         never.close()
         assertFalse(never.covers(at))
         assertFalse(Regions(listOf(read, never)).covers(at))
+    }
+
+    /** One region, the usual phone, closed under its reader: nothing, as with two (S5). */
+    @Test
+    fun theOneRegionClosedAnswersNothing() {
+        val only = store("only", 1, 52.37)
+        val regions = Regions(listOf(only))
+        val everywhere = BBox(3.0, 49.0, 6.0, 53.0)
+        only.close()
+        assertEquals(0, regions.size)
+        assertNull(regions.bounds)
+        assertNull(regions.get(OsmId(OsmType.NODE, 1)))
+        assertEquals(0, regions.inBox(everywhere).size)
+        assertEquals(0, regions.byTag("amenity", "cafe").size)
+        assertEquals(0, regions.text("only 2").size)
+        assertEquals(0, regions.estimate("amenity", "cafe"))
+        assertEquals(0, regions.estimate(everywhere))
+        assertNull(regions.outline(OsmId(OsmType.NODE, 1)))
+    }
+
+    /**
+     * A store closed while a question to it waits for its lock (S5): the question was let in as the store was open, and
+     * it answers nothing, not the exception. The closing thread holds the lock until the question queues on it.
+     */
+    @Test
+    fun aStoreClosedDuringAQuestionAnswersNothing() {
+        for (one in listOf(true, false)) {
+            val gone = store("gone$one", 101, 50.0)
+            val open = store("open$one", 1, 52.37)
+            val regions = Regions(if (one) listOf(gone) else listOf(gone, open))
+            var got: Int? = null
+            var thrown: Throwable? = null
+            gone.lock.lock()
+            try {
+                val asker = thread { try { got = regions.text("gone 2").size + regions.byTag("amenity", "cafe").size } catch (e: Throwable) { thrown = e } }
+                val until = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
+                while (!gone.lock.hasQueuedThread(asker) && System.nanoTime() < until) Thread.sleep(1)
+                assertTrue("the question waits for the store's lock", gone.lock.hasQueuedThread(asker))
+                gone.close()
+                gone.lock.unlock()
+                asker.join(10_000)
+            } finally {
+                if (gone.lock.isHeldByCurrentThread) gone.lock.unlock()
+            }
+            assertNull("one store $one: $thrown", thrown)
+            assertEquals("one store $one", if (one) 0 else 3, got)
+            open.close()
+        }
+    }
+
+    /** A store that fails otherwise than closed fails the question (S5): a fault in an open store is not an empty region. */
+    @Test
+    fun anOpenStoresOtherFaultIsNotAnEmptyAnswer() {
+        val open = store("open", 1, 52.37)
+        val faulty = object : PlaceSource by open {
+            override fun text(text: String, near: LatLon?, box: BBox?, limit: Int): List<PlaceRecord> =
+                throw IllegalStateException("tag key 7 is not in the dictionary")
+        }
+        val e = assertThrows(IllegalStateException::class.java) { Regions(listOf(faulty, open)).text("open 2") }
+        assertEquals("tag key 7 is not in the dictionary", e.message)
+        open.close()
     }
 }
