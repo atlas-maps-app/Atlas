@@ -379,4 +379,17 @@ class ServicesTest {
         assertTrue(s.unreadableStores.value.toString(), s.unreadableStores.value.isEmpty())
         s.close()
     }
+
+    /** The regions' version, bumped from many threads at once, loses no bump (S6): what was built from it is built again. */
+    @Test
+    fun theVersionBumpedFromManyThreadsLosesNone() {
+        val s = testServices()
+        val start = s.regionsChanged.value
+        val go = java.util.concurrent.CountDownLatch(1)
+        val threads = (1..8).map { kotlin.concurrent.thread { go.await(); repeat(2_000) { s.reloadRegions() } } }
+        go.countDown()
+        threads.forEach { it.join() }
+        assertEquals(start + 16_000, s.regionsChanged.value)
+        s.close()
+    }
 }

@@ -21,12 +21,13 @@ import java.util.IdentityHashMap
  *
  * [stop] ends a store's job before the store is closed: a job never writes through a closed store, and nothing in it
  * reaches the scope's handler (a failure ends the job quietly; it is not tried again for that store).
- * [keepParks] is null where Atlas asks nothing online.
+ * [keepParks] says how many parks it wrote, and is null where Atlas asks nothing online; [changed] follows it only
+ * where it wrote one.
  */
 class StoreCare(
     private val scope: CoroutineScope,
     private val online: Flow<Boolean>,
-    private val keepParks: (suspend (LatLon, PlaceStore) -> Unit)?,
+    private val keepParks: (suspend (LatLon, PlaceStore) -> Int)?,
     private val changed: () -> Unit,
     private val io: CoroutineDispatcher = Dispatchers.IO,
 ) {
@@ -49,8 +50,7 @@ class StoreCare(
                 if (parks && keepParks != null) {
                     online.first { it }
                     val at = store.bounds?.center ?: return@launch
-                    keepParks.invoke(at, store)
-                    changed()
+                    if (keepParks.invoke(at, store) > 0) changed()
                 }
             } catch (e: CancellationException) {
                 throw e

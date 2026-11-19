@@ -69,7 +69,7 @@ class StoreCareTest {
         return PlaceStore.open(f, refile = false)
     }
 
-    private fun care(online: MutableStateFlow<Boolean> = MutableStateFlow(true), keep: (suspend (LatLon, PlaceStore) -> Unit)?, io: kotlinx.coroutines.CoroutineDispatcher = Dispatchers.IO) =
+    private fun care(online: MutableStateFlow<Boolean> = MutableStateFlow(true), keep: (suspend (LatLon, PlaceStore) -> Int)?, io: kotlinx.coroutines.CoroutineDispatcher = Dispatchers.IO) =
         StoreCare(scope, online, keep, { changed.incrementAndGet() }, io)
 
     private fun waitFor(what: String, check: () -> Boolean) = runBlocking {
@@ -141,7 +141,7 @@ class StoreCareTest {
         val entered = CompletableDeferred<Unit>()
         val release = CompletableDeferred<Unit>()
         var wrote = false
-        val c = care(keep = { _, _ -> entered.complete(Unit); release.await(); wrote = true })
+        val c = care(keep = { _, _ -> entered.complete(Unit); release.await(); wrote = true; 1 })
         c.start(s)
         runBlocking { withTimeout(5_000) { entered.await() } }
         c.stop(s)
@@ -178,7 +178,7 @@ class StoreCareTest {
     fun theFilingAnewComesBeforeTheParksAndNeverBesideThem() {
         val s = store("g", mapOf(FILED to "other rules"))
         val seen = ArrayList<String>()
-        care(keep = { _, st -> seen += "parks after ${changed.get()} bump(s), refile due ${st.needsRefile}" }).start(s)
+        care(keep = { _, st -> seen += "parks after ${changed.get()} bump(s), refile due ${st.needsRefile}"; 1 }).start(s)
         waitFor("both done") { changed.get() == 2 }
         assertEquals(listOf("parks after 1 bump(s), refile due false"), seen)
         assertFalse(s.needsRefile)
@@ -196,6 +196,18 @@ class StoreCareTest {
         assertEquals(0, changed.get())
         assertTrue(reached.toString(), reached.isEmpty())
         assertEquals(3, s.size)
+        s.close()
+    }
+
+    /** S6: the parks bump the version only where one was written: none found, nothing to build again. */
+    @Test
+    fun noParkWrittenBumpsNothing() {
+        val s = store("k")
+        val c = care(keep = { _, _ -> keeps.incrementAndGet(); 0 })
+        c.start(s)
+        ended(c, s)
+        assertEquals(1, keeps.get())
+        assertEquals(0, changed.get())
         s.close()
     }
 }

@@ -177,8 +177,8 @@ class Regions(stores: Collection<PlaceSource> = emptyList()) : PlaceSource {
     private fun meets(s: PlaceSource, box: BBox): Boolean = ask(s, false) { it.bounds?.intersects(box) ?: false }
 
     /**
-     * One question to one store: a store closed under the reader (an update or a delete closes it before it is
-     * detached, and a reader may hold the list from before) is a store that is no longer there, which answers
+     * One question to one store: a store closed under the reader (an update or a delete detaches it, then closes it,
+     * and a reader may hold the list from before) is a store that is no longer there, which answers
      * [none]; the other stores' answers stand (the app maintainer, 19 November, B3).
      */
     private inline fun <T> ask(s: PlaceSource, none: T, question: (PlaceSource) -> T): T {

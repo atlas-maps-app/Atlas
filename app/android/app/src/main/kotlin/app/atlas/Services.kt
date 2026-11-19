@@ -76,6 +76,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
@@ -199,7 +200,7 @@ class Services(context: Context, val config: ServicesConfig = ServicesConfig()) 
             mapData.packs.rescan()
             app.atlas.mapview.MapEngine.invalidate()
         }
-        regionVersion.value++
+        regionVersion.update { it + 1 }
     }
 
     /** The saved camera, read once at start so the first frame of the map is already in place. */
@@ -310,7 +311,7 @@ class Services(context: Context, val config: ServicesConfig = ServicesConfig()) 
         StoreCare(
             scope, connectivity.online,
             keepParks = if (config.offline) null else { at, store -> NationalParks(overpass).keep(at, store) },
-            changed = { regionVersion.value++ },
+            changed = { regionVersion.update { it + 1 } },
         )
     }
 
