@@ -402,6 +402,22 @@ class RegionEngineTest {
         assertEquals("imported", files.places(town).readText())
     }
 
+    /**
+     * Imported places that cannot be moved to the region's file (the second try fails too) are not recorded as taken:
+     * the result of the second move was not read, so the layer was recorded over a file that was not there, which the
+     * next open made a store of no places (the reviewer, 18 November, finding 6).
+     */
+    @Test
+    fun importedPlacesThatCannotBeMovedInAreNotTaken() {
+        val e = engine(deps({ emptyList() }, import = { _, _, f, _ -> f.writeText("imported") }))
+        val id = RegionEngine.idFor("The town")
+        // a folder that holds something stands where the file goes: neither the move nor the delete before the second can
+        files.places(id).apply { mkdirs(); File(this, "held").writeText("x") }
+        e.begin(id, "The town", town, setOf(RegionLayer.PLACES))
+        runCatching { runBlocking { e.resume(id) } }
+        assertNull("${files.get(id)?.layers}", files.get(id)?.layers?.get(RegionLayer.PLACES))
+    }
+
     /** Where the phone can build the area (a town), the places of a pack it cannot read are imported, as where there is no pack. */
     @Test
     fun aTownWhosePacksPlacesCannotBeOpenedImportsThem() {

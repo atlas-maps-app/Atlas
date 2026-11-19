@@ -433,7 +433,14 @@ class RegionEngine(
                     val part = File(target.path + ".part")
                     part.delete()
                     deps.importPlaces(meta.bbox, meta.name, part, report)
-                    deps.replacePlaces(target) { if (!part.renameTo(target)) { target.delete(); part.renameTo(target) } }
+                    // the second move's result read too: a layer recorded over no file was opened as a store of no places
+                    // (the reviewer, 18 November, finding 6)
+                    deps.replacePlaces(target) {
+                        if (!part.renameTo(target)) {
+                            target.delete()
+                            if (!part.renameTo(target)) throw IOException("The places could not be moved to ${target.name}")
+                        }
+                    }
                     LayerRecord("overpass", target.length(), now)
                 }
                 // the region is whole without its country's national parks: the store attached at the hand takes them
