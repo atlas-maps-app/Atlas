@@ -250,6 +250,46 @@ class MapLookScreenTest {
         compose.onNodeWithText("Keep editing").assertExists()
     }
 
+    /**
+     * A save cut by the screen being made again (a rotation while the write waits) leaves an editor whose Save saves:
+     * `saving` was kept across it, so Save did nothing for ever (the reviewer, 18 November, finding 12). Another write
+     * holds the settings meanwhile, so the save waits as a slow write makes it wait.
+     */
+    @Test
+    fun aSaveCutByTheScreenBeingMadeAgainLeavesSaveWorking() {
+        val s = phone(palettes = false)
+        val nav = BackStackNavigator(listOf(Dest.Home(), Dest.MapLook(), Dest.ColourMap))
+        val restore = StateRestorationTester(compose)
+        restore.setContent { AtlasRoot(s, nav) }
+        compose.settle(30_000)
+        change()
+        compose.onNodeWithText("Save").performClick()
+        compose.settle()
+        compose.onNode(hasContentDescription("Name of the palette")).performTextReplacement("Brighter")
+        compose.settle()
+        val holding = java.util.concurrent.CountDownLatch(1)
+        val release = java.util.concurrent.CountDownLatch(1)
+        val other = kotlin.concurrent.thread { runBlocking { s.settings.edit { holding.countDown(); release.await() } } }
+        assertTrue(holding.await(10, java.util.concurrent.TimeUnit.SECONDS))
+        compose.onNode(hasTestTag("save-sheet")).performClick()
+        compose.waitForIdle()
+        restore.emulateSavedInstanceStateRestore()
+        release.countDown()
+        other.join(10_000)
+        compose.settle(30_000)
+        // the cut save wrote nothing; the editor is back, and its Save saves
+        assertEquals(emptyList<String>(), s.saved().map { it.name })
+        if (compose.onAllNodes(hasTestTag("save-sheet")).fetchSemanticsNodes().isEmpty()) {
+            compose.onNodeWithText("Save").performClick()
+            compose.settle()
+            compose.onNode(hasContentDescription("Name of the palette")).performTextReplacement("Brighter")
+            compose.settle()
+        }
+        compose.onNode(hasTestTag("save-sheet")).performClick()
+        compose.settle()
+        soon { assertEquals(listOf("Brighter"), s.saved().map { it.name }) }
+    }
+
     @Test
     fun saveSavesOnceUnderTheNameGivenAndSaysSo() {
         val s = phone(palettes = false)
