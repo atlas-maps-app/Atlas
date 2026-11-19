@@ -326,24 +326,44 @@ class QueryParserTest {
         assertEquals(RouteAsk("gogh museum", "centraal station", null, "van"), route("van gogh museum naar centraal station", "nl"))
         assertEquals(RouteAsk(null, "Bahnhof", null, null), route("wie komme ich zum Bahnhof", "de"))
         assertEquals(RouteAsk("la gare", "la tour eiffel", null, "de"), route("de la gare a la tour eiffel", "fr"))
-        // "de", "du" and "des" lead a way where the start is a place, "the" one or a name, and not where they are
-        // articles before a kind of place (the reviewer, 18 November, W1): those are searches
-        // a start with a capital is a name, though "dam" and "gare" are kinds too
+        // "de", "du" and "des" lead a way, in lower case as with capitals (the search field asks for no capital): a
+        // capital may rescue a way, lower case never loses one (the search maintainer, 19 November)
         assertEquals(RouteAsk("Dam", "la gare", null, "de"), route("de Dam à la gare", "fr"))
+        assertEquals(RouteAsk("dam", "la gare", null, "de"), route("de dam à la gare", "fr"))
         assertEquals(RouteAsk("Gare du Nord", "Bastille", null, "de"), route("de Gare du Nord à Bastille", "fr"))
-        // a capital that only begins the text is not a name's: "Des" is still the article
-        assertEquals(null, route("Des cafés à Paris", "fr"))
+        assertEquals(RouteAsk("gare du nord", "bastille", null, "de"), route("de gare du nord à bastille", "fr"))
         assertEquals(RouteAsk("Louvre", "la tour eiffel", null, "du"), route("du Louvre à la tour eiffel", "fr"))
+        assertEquals(RouteAsk("louvre", "la tour eiffel", null, "du"), route("du louvre à la tour eiffel", "fr"))
         assertEquals(RouteAsk("l'hôtel", "la gare", null, "de"), route("de l'hôtel à la gare", "fr"))
-        assertEquals(null, route("des cafés à Paris", "fr"))
-        assertEquals(null, route("des toilettes à proximité", "fr"))
-        assertEquals(null, route("de supermarkt open tot 22 uur", "nl"))
+        assertEquals(RouteAsk("invalides", "la tour eiffel", null, "des"), route("des invalides à la tour eiffel", "fr"))
+        assertEquals(RouteAsk("Halles", "Bastille", null, "des"), route("des Halles à Bastille", "fr"))
+        assertEquals(RouteAsk("bilt", "utrecht", null, "de"), route("de bilt naar utrecht", "nl"))
+        assertEquals(RouteAsk("pijp", "centraal station", null, "de"), route("de pijp naar centraal station", "nl"))
+        // and not where the end is no place (a time, "nearby", how it serves) or "des" is "some" before a kind: searches
+        for (t in listOf("des cafés à Paris", "des cafés à paris", "Des cafés à Paris", "des toilettes à proximité",
+            "du pain à proximité", "de la bière à emporter", "des restaurants ouverts jusqu'à 23h", "DES CAFÉS À PARIS")) assertEquals(t, null, route(t, "fr"))
+        for (t in listOf("de supermarkt open tot 22 uur", "De supermarkt open tot 22 uur", "de Jumbo open tot 22 uur", "de jumbo open tot 22 uur"))
+            assertEquals(t, null, route(t, "nl"))
         assertEquals(RouteAsk(null, "the nearest pharmacy", null, null), route("route to the nearest pharmacy"))
         assertEquals(RouteAsk(null, "Westerkerk", "BIKE", null), route("directions to Westerkerk by bike"))
         assertEquals(RouteAsk(null, "Albert Heijn", "WALK", null), route("walk to Albert Heijn"))
         assertEquals(RouteAsk("Amsterdam", "Utrecht", null, null), route("Amsterdam to Utrecht"))
         // not ways: a kind or something to do on either side, a time
         for (t in listOf("lake to swim", "park to walk the dog", "bike to rent", "open from 9 to 5", "cafe to work")) assertEquals(t, null, route(t))
+    }
+
+    @Test
+    fun waysAsOnTheirDayAndHoursNoWay() {
+        fun route(text: String, lang: String) = QueryParser.parse(text, lang).route
+        // ways on eface0ba that stay ways (the search maintainer's independent read, 19 November): "here" is the
+        // searcher's place, not "nearby"; a possessive or "cet" is no article; towns whose names are words; "weg" and
+        // "route" meet the from-to pattern first; "des" before a name
+        for ((t, l) in listOf("from Westerkerk to here" to "en", "van de Dam naar hier" to "nl", "de la gare à ici" to "fr",
+            "de mon hôtel à la gare" to "fr", "de notre camping à la plage" to "fr", "de cet hôtel à la gare" to "fr",
+            "de markt naar het station" to "nl", "de tours à paris" to "fr", "de nice à cannes" to "fr", "de weg naar het station" to "nl",
+            "de route naar utrecht" to "nl", "des Halles à Bastille" to "fr", "Des Cafés à Paris" to "fr")) assertNotNull(t, route(t, l))
+        // an end that is only a time is no way: hours, not a place ("from 9h to 18h" was a way on eface0ba)
+        for ((t, l) in listOf("from 9h to 18h" to "en", "de 9h à 18h" to "fr")) assertEquals(t, null, route(t, l))
     }
 
     @Test

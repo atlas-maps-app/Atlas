@@ -45,10 +45,10 @@ internal object RouteWords {
         val implied: Boolean = false,
         val streets: List<String> = emptyList(),
         /**
-         * The start is led by a word that is also an article, "de" or "des" with no article after it: "des cafés à
-         * Paris" and "de supermarkt open tot 22 uur" are searches, so the start must name no kind of place for a way.
+         * The word for "to" between a start and an end ("à", "naar", "tot"), as typed: with the end, it may say only
+         * when or how ("tot 22 uur", "à proximité"), and then no way was asked.
          */
-        val articleLed: Boolean = false,
+        val toWord: String? = null,
     )
 
     /**
@@ -181,8 +181,7 @@ internal object RouteWords {
                 val toLen = TO.firstNotNullOfOrNull { p -> p.size.takeIf { j + it <= texts.size && texts.subList(j, j + it) == p } } ?: continue
                 val from = raw(1, j) ?: continue
                 val to = raw(j + toLen, words.size) ?: continue
-                val articleLed = texts[0] in ARTICLE_FROM && texts[1] !in ARTICLES
-                return Found(from, to, mode, words[0].raw, explicit = true, articleLed = articleLed)
+                return Found(from, to, mode, words[0].raw, explicit = true, toWord = raw(j, j + toLen))
             }
         }
         // "route to B", "how do I get to B" (and "… from A" after it)
@@ -307,15 +306,6 @@ internal object RouteWords {
     }.sortedByDescending { it.first.size }
 
     private val FROM = setOf("from", "van", "vanaf", "von", "vom", "ab", "de", "du", "des", "depuis")
-
-    /**
-     * The words of [FROM] that are also articles: French "des" ("some"), and "de", Dutch's "the". Not "du", whose "from
-     * the" is the far likelier ("du Louvre à la tour Eiffel").
-     */
-    private val ARTICLE_FROM = setOf("de", "des")
-
-    /** The articles after French "de" that make it "from the" ("de la gare", "de l'hôtel"). */
-    private val ARTICLES = setOf("la", "le", "les", "l")
 
     /** The start said after the end ("route to B from A"): only words that are not also parts of names ("van Gogh"). */
     private val FROM_AFTER = setOf("from", "vanaf", "ab", "depuis")

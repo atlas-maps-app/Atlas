@@ -130,13 +130,24 @@ object QueryParser {
             // "a place to sit", "things to do": the words make a phrase of their own across the "to"
             if (asks(to) || asks(from) || asks(NaturalParser(lang, now, country).parse(text))) return null
         }
-        // "des cafés à Paris", "de supermarkt open tot 22 uur": an article, not "from", where the start names a kind in
-        // lower case, as a kind is typed; a start with a capital is a name ("de Dam à la gare", "de Gare du Nord à …")
-        if (r.articleLed && r.from?.firstOrNull()?.isUpperCase() != true && asks(NaturalParser(lang, now, country).parse(r.from ?: ""))) return null
+        // "de supermarkt open tot 22 uur", "du pain à proximité": an end that says only when, how near or how a place
+        // serves is no place, whatever leads it ("de la gare à la tour Eiffel" names places, so is a way)
+        r.toWord?.let { w -> if (Words.fold(r.to) !in HERE && noPlace(NaturalParser(lang, now, country).parse("$w ${r.to}"))) return null }
+        // "des cafés à Paris": French "des" is "some" before a kind, unless the start is a name ("des Halles à Bastille");
+        // a line all in capitals has no capital to go by ("DES CAFÉS À PARIS")
+        val named = r.from?.firstOrNull()?.isUpperCase() == true && text.any { it.isLowerCase() }
+        if (r.fromWord.equals("des", ignoreCase = true) && !named && asks(NaturalParser(lang, now, country).parse(r.from ?: ""))) return null
         if (r.implied && asks(to)) return null
         if (r.streets.any { s -> !RouteWords.streetLike(s) && asks(NaturalParser(lang, now, country).parse(s)) }) return null
         return to.copy(text = text, chips = emptyList(), structured = false, confidence = 1.0, route = RouteAsk(r.from, r.to, r.mode, r.fromWord, prefs = r.prefs, via = r.via))
     }
+
+    /** Only a time, "nearby" or a way a place serves: no unknown word, no kind, name or aim, no area but around me. */
+    private fun noPlace(p: ParsedQuery): Boolean = p.unknown.isEmpty() && p.chips.isNotEmpty() &&
+        p.chips.none { it.kind in setOf(ChipKind.KIND, ChipKind.NAME, ChipKind.AIM) || (it.kind == ChipKind.AREA && it.symbol != "ui-locate") }
+
+    /** "Here" as the end of a way is the searcher's place ("from the Dam to here"), not "nearby". */
+    private val HERE = setOf("here", "hier", "ici")
 
     private fun asks(p: ParsedQuery): Boolean = p.intent != null || p.ask != Ask.LIST ||
         p.chips.any { it.kind in setOf(ChipKind.KIND, ChipKind.AIM, ChipKind.OPEN, ChipKind.SORT, ChipKind.PROPERTY, ChipKind.ASK, ChipKind.DISTANCE) }
