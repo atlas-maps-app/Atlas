@@ -930,9 +930,12 @@ internal class NaturalParser(
             else change = kind to said
         }
 
-        /** The next item after [i] that is not a filler word is a verb of opening or closing ("… 18 uur sluiten"). */
+        /**
+         * The next item after [i] that is not a filler word is a verb of opening or closing ("… 18 uur sluiten"); a word
+         * of the night between them is passed over ("voor 2 uur 's nachts sluiten", "vor 2 Uhr nachts schließen").
+         */
         fun verbNext(i: Int): Boolean =
-            ((items.subList(i + 1, items.size).firstOrNull { it.role() != Meaning.Role.FILLER } as? Item.M)?.meaning is Meaning.Change)
+            ((items.subList(i + 1, items.size).firstOrNull { it.role() != Meaning.Role.FILLER && !night(it) } as? Item.M)?.meaning is Meaning.Change)
 
         /** A clock time: when places close or open, an "until", "before" or "after", or plainly when to be open. */
         fun clockTime(at: LocalTime, said: Said, i: Int, ambiguous: Boolean = false) {
@@ -1229,7 +1232,12 @@ internal class NaturalParser(
                     when (val m = item.meaning) {
                         is Meaning.Noun -> { recognised++; noun(m, item.said, i) }
                         is Meaning.Attribute -> { recognised++; attribute(m, item.said); lastWasRowNoun = false }
-                        is Meaning.Open -> {
+                        // "bars die voor 2 uur 's nachts sluiten": the night's word between a time and its verb says which
+                        // two it is and waits with it; it is no time to be open at
+                        is Meaning.Open -> if (waitsForVerb != null && night(item) && verbNext(i)) {
+                            recognised++
+                            waitsForVerb = waitsForVerb?.let { (t, said, _) -> Triple(t, Said.of(listOf(said, item.said)), false) }
+                        } else {
                             recognised++
                             endWith()
                             // "not open on Monday" is closed then, as "closed on Monday" is (W4)
@@ -1993,6 +2001,12 @@ internal class NaturalParser(
     private fun outdoors(q: Query): Boolean = sample(q).keys.any { it in OUTDOOR_KEYS }
 
     private fun Item.role(): Meaning.Role? = ((this as? Item.M)?.meaning as? Meaning.Word)?.role
+
+    /** A word of the night: "at night", "'s nachts", "in der Nacht" (the lexicon's 01:00), German "nachts" (late). */
+    private fun night(item: Item): Boolean {
+        val t = ((item as? Item.M)?.meaning as? Meaning.Open)?.time ?: return false
+        return t == OpenTime.Late || t == OpenTime.Today(LocalTime.of(1, 0))
+    }
 
     /** Whether a day or a time comes next, past small words ("closed on Monday"). */
     private fun List<Item>.timeFollows(i: Int): Boolean {

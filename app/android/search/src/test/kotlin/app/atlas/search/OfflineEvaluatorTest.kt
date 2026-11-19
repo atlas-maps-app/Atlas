@@ -446,4 +446,9 @@ class OfflineEvaluatorTest {
     fun anOpeningAfterATimeWithAJoinedOrSplitVerbReadsAsItsTwin() {
         Twins.assertAsTwin("shops that open after 9:00", "de" to "Läden die nach 9 Uhr aufmachen", "nl" to "winkels die na 9 uur open gaan")
     }
+
+    @Test
+    fun aWordOfTheNightBetweenTheTimeAndItsVerbReadsAsItsTwin() {
+        Twins.assertAsTwin("bars that close before 2am", "nl" to "bars die voor 2 uur 's nachts sluiten", "de" to "Bars die vor 2 Uhr nachts schließen")
+    }
 }
