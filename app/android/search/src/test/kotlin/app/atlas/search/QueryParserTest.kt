@@ -374,6 +374,28 @@ class QueryParserTest {
         )) assertEquals("$t ($l)", null, route(t, l))
     }
 
+    /**
+     * A start with a name in it is a name (the search maintainer, 19 November, round 1c's point 2), typed in lower case
+     * as well: a word no kind reads, with a hyphen or a "de" or "du" inside the start, or a brand of two words. "Des"
+     * before a lone kind word is "some", the price accepted, and so is a kind with what it is like, or kinds joined.
+     */
+    @Test
+    fun aStartWithANameInItIsAName() {
+        fun route(text: String) = QueryParser.parse(text, "fr").route
+        for (t in listOf("des champs-élysées à la concorde", "des jardins du luxembourg à la tour eiffel", "des galeries lafayette à l'opéra",
+            "des arènes de nîmes à la gare", "des Jardins du Luxembourg à la tour Eiffel", "des Halles à Bastille",
+        )) assertNotNull(t, route(t))
+        for (t in listOf("des halles à bastille", "des halles à la gare", "des arènes à la gare", "des cafés à paris", "Des cafés à Paris",
+            "DES CAFÉS À PARIS", "des cafés ouverts à paris", "des restaurants italiens à lyon", "des toilettes à proximité",
+            "des restaurants ouverts jusqu'à 23h", "des bars à vin", "des cafés sympas à paris",
+            // kinds joined by a hyphen, a "de" or side by side are kinds, as on 1b637154
+            "des magasins de vêtements à lyon", "des vélos de location à lyon", "des bars-tabacs à paris", "des cafés restaurants à paris",
+            "des chambres d'hôtes à paris",
+            // a brand of one word is a kind's word as well
+            "des lidl à lyon", "des starbucks à paris",
+        )) assertEquals(t, null, route(t))
+    }
+
     @Test
     fun waysAsOnTheirDayAndHoursNoWay() {
         fun route(text: String, lang: String) = QueryParser.parse(text, lang).route
