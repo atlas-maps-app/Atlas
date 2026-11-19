@@ -17,7 +17,8 @@ import java.util.Locale
  *
  * Ways and relations only: a park drawn as a point has no size to be listed by, and a point of a store's own counts as
  * the store holding the ground around it ([covers]). They are added as places are, with no store finish: the store's
- * statistics, bounds and typo vocabulary stay those of its region.
+ * bounds and typo vocabulary stay those of its region. Their kinds are counted ([StoreFinish.recount]), so a region
+ * with no park of its own offers the national parks' line (the reviewer, 18 November, finding 9).
  */
 class NationalParks(private val overpass: Overpass) {
     /** Adds the national parks of the country holding [at] to [store]; how many it kept. Throws where Overpass fails. */
@@ -28,6 +29,7 @@ class NationalParks(private val overpass: Overpass) {
         return store.writer(langs).use { w ->
             for (e in found) w.add(e)
             w.putMeta(KEPT, Instant.now().toString())
+            StoreFinish(store, langs).recount(found.mapNotNull { e -> runCatching { StoreSchema.pack(e.osmId) }.getOrNull() })
             w.commit()
             store.locked { store.invalidate() }
             w.places

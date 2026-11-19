@@ -77,6 +77,13 @@ class NationalParksTest {
                 assertTrue(store.covers(amsterdam))
                 assertFalse(store.covers(LatLon(52.10, 5.83)))
                 assertEquals("Amsterdam", store.name)
+                // counted as the store's own kinds are, so the kind's line is offered (the reviewer, 18 November, finding 9:
+                // no finish wrote their counts, and a region with no park of its own said 0); kept again, not twice
+                assertEquals(2, store.estimate("boundary", "national_park"))
+                assertEquals(1, store.estimate("amenity", "cafe"))
+                NationalParks(overpass).keep(amsterdam, store)
+                assertEquals(2, store.estimate("boundary", "national_park"))
+                assertEquals("the region's bounds are still its own", false, store.covers(LatLon(52.10, 5.83)))
             }
         }
     }
