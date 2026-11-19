@@ -20,6 +20,15 @@ import app.atlas.model.OsmType
 internal object StoreSchema {
     const val VERSION = 5
 
+    /**
+     * What a store of each version holds, by StoreBytesTest's fixed places: the SHA-256 of every table's rows (the
+     * reviewer, 18 November 2026, finding 7). A change of what the writer puts in a store changes it, and then asks for a
+     * new [VERSION], pinned here beside the old ones; an old one is never changed.
+     */
+    val BYTES: Map<Int, String> = mapOf(
+        5 to "8707d664a364debab27776d011b5843419b5d586f2f5d035819b29700ae5876e",
+    )
+
     /** The tokenizer of both text indexes: Atlas folds the text itself, so it only splits; `_` starts a kind token. */
     private const val TOKENIZE = "tokenize=\"unicode61 remove_diacritics 0 tokenchars '_'\""
 
