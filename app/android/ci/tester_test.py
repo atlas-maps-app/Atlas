@@ -26,13 +26,17 @@ sys.modules["tester"] = tester
 _spec.loader.exec_module(tester)
 
 
-def ui(*nodes):
-    """A uiautomator dump: (text, desc, bounds) per node."""
-    body = "".join(f'<node index="{i}" text="{t}" resource-id="" class="android.view.View" package="app.atlas" '
-                   f'content-desc="{d}" clickable="true" enabled="true" bounds="{b}" />'
-                   for i, (t, d, b) in enumerate(nodes))
+def ui(*nodes, pkg="app.atlas"):
+    """A uiautomator dump: (text, desc, bounds) per node, or (text, desc, bounds, {attribute: value}) where a node's
+    class, focus or package differ from a plain view of Atlas's; pkg is the package of the window that holds them."""
+    def one(i, n):
+        t, d, b = n[:3]
+        a = {"class": "android.view.View", "package": pkg, "focused": "false", **(n[3] if len(n) > 3 else {})}
+        return (f'<node index="{i}" text="{t}" resource-id="" class="{a["class"]}" package="{a["package"]}" '
+                f'content-desc="{d}" clickable="true" enabled="true" focused="{a["focused"]}" bounds="{b}" />')
+    body = "".join(one(i, n) for i, n in enumerate(nodes))
     return ("<?xml version='1.0' encoding='UTF-8' standalone='yes' ?><hierarchy rotation=\"0\">"
-            f'<node index="0" text="" class="android.widget.FrameLayout" package="app.atlas" content-desc="" '
+            f'<node index="0" text="" class="android.widget.FrameLayout" package="{pkg}" content-desc="" '
             f'bounds="[0,0][1080,2400]">{body}</node></hierarchy>')
 
 
@@ -262,6 +266,22 @@ class Runs(unittest.TestCase):
         code, calls, rows, out = self.run_flow('wait "Nearest" 5s')
         self.assertEqual(rows[2][4], "ok")
         self.assertEqual(sum("uiautomator dump" in s for s in self.shells(calls)), 3)
+
+    def test_a_field_s_own_text_is_no_answer(self):
+        # The search field shows what was typed, and has the focus: a wait or an expect for those words must not pass
+        # on the field itself (the reviewer, 18 November, finding 10), though a tap still finds the field.
+        field = ("cafe", "Search", "[40,2100][1040,2220]", {"class": "android.widget.EditText", "focused": "true"})
+        focused = ("Cafés near", "", "[40,200][1040,300]", {"focused": "true"})
+        self.config({"ui": [ui(field, focused, ("Search or ask", "", "[40,400][1040,520]"))]})
+        code, calls, rows, out = self.run_flow('wait "cafe" 0.3s\nexpect "cafe"\nwait "Cafés near" 0.3s\n'
+                                               'expect "Search or ask"\ntap "cafe"\n')
+        self.assertEqual([r[4] for r in rows[2:]], ["failed", "failed", "failed", "ok", "ok"], rows)
+        self.assertIn("input tap 540 2160", self.shells(calls))
+        # and the result's own row, once it comes, is what the wait sees
+        self.config({"ui": [ui(field), ui(field, ("Café de Jaren", "", "[40,400][1040,520]"))]})
+        code, calls, rows, out = self.run_flow('wait "cafe" 5s')
+        self.assertEqual(rows[-1][4], "ok", rows)
+        self.assertIn('"Café de Jaren"', rows[-1][5])
 
     def test_a_screen_that_cannot_be_read(self):
         self.config({"ui": [None]})

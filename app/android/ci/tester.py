@@ -442,10 +442,19 @@ class Node:
     desc: str
     bounds: tuple  # x1, y1, x2, y2
     pkg: str
+    editable: bool = False  # a text field: its text is what was typed into it
+    focused: bool = False   # where typing goes
 
     @property
     def label(self):
         return self.text or self.desc
+
+    @property
+    def answers(self):
+        """Whether a wait or an expect may see this node: not a text field, not the focused node. Their text is what the
+        flow itself typed (a search field reads "cafe" the moment it is typed), so a wait for it would pass whatever
+        the app did."""
+        return not (self.editable or self.focused)
 
     @property
     def centre(self):
@@ -454,6 +463,9 @@ class Node:
 
 
 BOUNDS = re.compile(r"\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\]")
+# uiautomator names no "editable"; a text field is known by its class: Android's EditText and those made from it, which
+# is also how Compose's text fields describe themselves.
+EDITABLE = re.compile(r"(EditText|AutoCompleteTextView|SearchAutoComplete)$")
 
 
 def ui_nodes(xml):
@@ -466,7 +478,8 @@ def ui_nodes(xml):
         b = tuple(int(v) for v in m.groups())
         if b[2] <= b[0] or b[3] <= b[1]:
             continue
-        nodes.append(Node(n.get("text", ""), n.get("content-desc", ""), b, n.get("package", "")))
+        nodes.append(Node(n.get("text", ""), n.get("content-desc", ""), b, n.get("package", ""),
+                          bool(EDITABLE.search(n.get("class", ""))), n.get("focused") == "true"))
     return nodes
 
 
@@ -673,8 +686,9 @@ class Runner:
         return "saw: " + (", ".join(f'"{cell(s)[:40]}"' for s in labels[:10]) or "no text at all") + \
             (f" and {len(labels) - 10} more" if len(labels) > 10 else "")
 
-    def look(self, text, limit, gone=False):
-        """Polls the screen until `text` shows (or, gone, no longer shows), up to `limit` seconds.
+    def look(self, text, limit, gone=False, answers=False):
+        """Polls the screen until `text` shows (or, gone, no longer shows), up to `limit` seconds; answers: only in nodes
+        that may answer a wait (Node.answers), as `wait` and `expect` look, where a tap looks at every node.
         Returns (ok, seconds it took, nodes found, the last nodes)."""
         t0 = time.monotonic()
         nodes, good = None, None
@@ -682,7 +696,7 @@ class Runner:
             nodes = self.dump()
             if nodes is not None:
                 good = nodes
-                hits = find(nodes, text)
+                hits = find([n for n in nodes if n.answers] if answers else nodes, text)
                 if bool(hits) != gone:
                     return True, time.monotonic() - t0, hits, nodes
             if time.monotonic() - t0 >= limit:
@@ -844,7 +858,7 @@ class Runner:
             time.sleep(a["seconds"])
             return True, f"waited {a['seconds']:g} s"
         gone = a.get("gone", False)
-        ok, took, hits, nodes = self.look(a["text"], a["limit"], gone)
+        ok, took, hits, nodes = self.look(a["text"], a["limit"], gone, answers=True)
         what = f'"{a["text"]}"' + (" gone" if gone else "")
         if ok:
             return True, f"{what} after {took:.1f} s" + ("" if gone else f': "{cell(hits[0].label)[:40]}"')
@@ -860,7 +874,7 @@ class Runner:
             self.pause(1)
         if nodes is None:
             return False, f"the screen could not be read: {self.dump_error}"
-        hits = find(nodes, a["text"])
+        hits = find([n for n in nodes if n.answers], a["text"])
         if a.get("gone"):
             return not hits, f'no "{a["text"]}"' if not hits else f'"{a["text"]}" shows: "{cell(hits[0].label)[:40]}"'
         return bool(hits), f'"{cell(hits[0].label)[:40]}"' if hits else f'no "{a["text"]}"; {self.seen(nodes)}'
