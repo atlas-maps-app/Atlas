@@ -393,7 +393,7 @@ class RegionEngineTest {
         // imported where the pack's places cannot be read, over a store taken before
         moves.clear()
         val around = BBox(4.84, 52.32, 4.96, 52.41)
-        val i = engine(deps({ listOf(packOfSchema("5", box = around)) }, import = { _, _, f, _ -> f.writeText("imported") }).replacing(::hand))
+        val i = engine(deps({ listOf(packOfSchema("6", box = around)) }, import = { _, _, f, _ -> f.writeText("imported") }).replacing(::hand))
         val town = RegionEngine.idFor("The town")
         files.places(town).apply { parentFile?.mkdirs(); writeText("the store taken before") }
         i.begin(town, "The town", this.town, setOf(RegionLayer.PLACES))
