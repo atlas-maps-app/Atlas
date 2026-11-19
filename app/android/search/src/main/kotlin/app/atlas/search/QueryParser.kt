@@ -130,9 +130,10 @@ object QueryParser {
             // "a place to sit", "things to do": the words make a phrase of their own across the "to"
             if (asks(to) || asks(from) || asks(NaturalParser(lang, now, country).parse(text))) return null
         }
-        // "de supermarkt open tot 22 uur", "du pain à proximité": an end that says only when, how near or how a place
-        // serves is no place, whatever leads it ("de la gare à la tour Eiffel" names places, so is a way)
-        r.toWord?.let { w -> if (Words.fold(r.to) !in HERE && noPlace(NaturalParser(lang, now, country).parse("$w ${r.to}"))) return null }
+        // "de supermarkt open tot 22 uur", "du pain à proximité": an end whose "to" word is part of what it says (until
+        // a time, near, to take away) is no place, with a place after it or not, and so is an end that is only a time;
+        // a lone word after a plain "to" is a name ("van eindhoven naar best", "de lyon à orange": towns)
+        r.toWord?.let { w -> if (Words.fold(r.to) !in HERE && saysNoPlace(NaturalParser(lang, now, country).parse("$w ${r.to}"))) return null }
         // "des cafés à Paris": French "des" is "some" before a kind, unless the start is a name ("des Halles à Bastille");
         // a line all in capitals has no capital to go by ("DES CAFÉS À PARIS")
         val named = r.from?.firstOrNull()?.isUpperCase() == true && text.any { it.isLowerCase() }
@@ -142,9 +143,18 @@ object QueryParser {
         return to.copy(text = text, chips = emptyList(), structured = false, confidence = 1.0, route = RouteAsk(r.from, r.to, r.mode, r.fromWord, prefs = r.prefs, via = r.via))
     }
 
-    /** Only a time, "nearby" or a way a place serves: no unknown word, no kind, name or aim, no area but around me. */
-    private fun noPlace(p: ParsedQuery): Boolean = p.unknown.isEmpty() && p.chips.isNotEmpty() &&
-        p.chips.none { it.kind in setOf(ChipKind.KIND, ChipKind.NAME, ChipKind.AIM) || (it.kind == ChipKind.AREA && it.symbol != "ui-locate") }
+    /**
+     * An end read with its "to" word ([p]) that says when, how near or how a place serves with that word, its first
+     * chip beginning at the word ("tot 22 uur", "jusqu'à 23h", "à proximité", "à emporter"), or that is only times,
+     * distances and "around me" ("to 18h", "tot vrijdag", "à 5 minutes", "to nearby").
+     */
+    private fun saysNoPlace(p: ParsedQuery): Boolean =
+        p.chips.any { it.start == 0 && (it.kind in NO_PLACE || near(it)) } ||
+            p.unknown.isEmpty() && p.chips.isNotEmpty() && p.chips.all { it.kind == ChipKind.OPEN || it.kind == ChipKind.DISTANCE || near(it) }
+
+    private fun near(c: Chip): Boolean = c.kind == ChipKind.AREA && c.symbol == "ui-locate"
+
+    private val NO_PLACE = setOf(ChipKind.OPEN, ChipKind.PROPERTY, ChipKind.DISTANCE)
 
     /** "Here" as the end of a way is the searcher's place ("from the Dam to here"), not "nearby". */
     private val HERE = setOf("here", "hier", "ici")

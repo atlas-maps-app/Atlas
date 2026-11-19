@@ -345,6 +345,35 @@ class QueryParserTest {
         for (t in listOf("lake to swim", "park to walk the dog", "bike to rent", "open from 9 to 5", "cafe to work")) assertEquals(t, null, route(t))
     }
 
+    /**
+     * A town named like a word is a place (the search maintainer, 19 November, round 1c's point 1): an end is no place
+     * only where its "to" word is part of what it says ("tot 22 uur", "à proximité", "à emporter"), with a place after
+     * it or not, or where it is only a time. A lone word after a plain "to" ("naar best", "à orange") is a name.
+     */
+    @Test
+    fun aTownNamedLikeAWordIsAPlace() {
+        fun route(text: String, lang: String) = QueryParser.parse(text, lang).route
+        // ways on eface0ba that were searches on 1b637154: Best, Orange and Billig are towns as well as words
+        for ((t, l) in listOf("van eindhoven naar best" to "nl", "van eindhoven naar Best" to "nl", "van tilburg naar best" to "nl",
+            "de bilt naar best" to "nl", "from eindhoven to best" to "en", "from eindhoven to best buy" to "en", "de lyon à orange" to "fr",
+            "from avignon to orange" to "en", "from anaheim to orange" to "en", "von köln nach billig" to "de",
+            // and ways that a looser rule must not lose
+            "de cannes à nice" to "fr", "from the dam to there" to "en", "from Westerkerk to here" to "en",
+            "van schiphol naar het centrum" to "nl", "from home to the nearest pharmacy" to "en", "van het werk naar huis" to "nl",
+            "from heathrow to terminal 5" to "en",
+        )) assertNotNull("$t ($l)", route(t, l))
+        // searches: an end that is only a time, or one whose "to" word is part of what it says, a place after it or not
+        for ((t, l) in listOf("from 9h to 18h" to "en", "de 9h à 18h" to "fr", "van 9 tot 17 uur" to "nl", "from 9am to 5pm" to "en",
+            "von 9 Uhr bis 18 Uhr" to "de", "van maandag tot vrijdag" to "nl", "de supermarkt open tot 22 uur" to "nl",
+            "de jumbo open tot 22 uur" to "nl", "des toilettes à proximité" to "fr", "du pain à proximité" to "fr",
+            "du pain à emporter" to "fr", "de la bière à emporter" to "fr", "des restaurants ouverts jusqu'à 23h" to "fr",
+            "de supermarkt open tot 22 uur in amsterdam" to "nl", "de jumbo open tot 22 uur bij het station" to "nl",
+            "du pain à emporter à paris" to "fr",
+            // and an end that is only how near, as on 1b637154
+            "de la gare à 5 minutes" to "fr", "from the station to nearby" to "en",
+        )) assertEquals("$t ($l)", null, route(t, l))
+    }
+
     @Test
     fun waysAsOnTheirDayAndHoursNoWay() {
         fun route(text: String, lang: String) = QueryParser.parse(text, lang).route
