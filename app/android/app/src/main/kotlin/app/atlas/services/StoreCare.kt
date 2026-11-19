@@ -1,0 +1,68 @@
+package app.atlas.services
+
+import app.atlas.geo.LatLon
+import app.atlas.search.NationalParks
+import app.atlas.search.PlaceStore
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import java.util.IdentityHashMap
+
+/**
+ * What Atlas does for a region's place store once it is attached, through that store alone, the one connection on its
+ * file (the app maintainer, 19 November): files it anew where it was filed under other category rules, then, once the
+ * phone is online, keeps its country's national parks in it where it has none. One job a store, one writer at a time,
+ * and [changed] after each, so what was built from the store is built again.
+ *
+ * [stop] ends a store's job before the store is closed: a job never writes through a closed store, and nothing in it
+ * reaches the scope's handler (a failure ends the job quietly; it is not tried again for that store).
+ * [keepParks] is null where Atlas asks nothing online.
+ */
+class StoreCare(
+    private val scope: CoroutineScope,
+    private val online: Flow<Boolean>,
+    private val keepParks: (suspend (LatLon, PlaceStore) -> Unit)?,
+    private val changed: () -> Unit,
+    private val io: CoroutineDispatcher = Dispatchers.IO,
+) {
+    private val jobs = IdentityHashMap<PlaceStore, Job>()
+
+    /** Starts [store]'s job where there is something to do. */
+    fun start(store: PlaceStore) {
+        val (refile, parks) = try {
+            store.needsRefile to (keepParks != null && store.meta(NationalParks.KEPT) == null)
+        } catch (e: Exception) {
+            return
+        }
+        if (!refile && !parks) return
+        val job = scope.launch(io) {
+            try {
+                if (refile) {
+                    store.refile()
+                    changed()
+                }
+                if (parks && keepParks != null) {
+                    online.first { it }
+                    val at = store.bounds?.center ?: return@launch
+                    keepParks.invoke(at, store)
+                    changed()
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+            }
+        }
+        synchronized(jobs) { jobs[store] = job }
+        job.invokeOnCompletion { synchronized(jobs) { if (jobs[store] === job) jobs.remove(store) } }
+    }
+
+    /** Ends [store]'s job, if it has one; called before the store is closed. */
+    fun stop(store: PlaceStore) {
+        synchronized(jobs) { jobs.remove(store) }?.cancel()
+    }
+}

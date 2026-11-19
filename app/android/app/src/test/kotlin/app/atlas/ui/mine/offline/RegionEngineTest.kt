@@ -165,7 +165,7 @@ class RegionEngineTest {
     }
 
     private fun RegionDeps.withWorld(world: WorldKeep) = RegionDeps(
-        packs, packDownloader, importPlaces, segments, segmentSizes, mapBuilder, voices, clock, tilesVersion, keepParks, world,
+        packs, packDownloader, importPlaces, segments, segmentSizes, mapBuilder, voices, clock, tilesVersion, world,
     )
 
     @Test
@@ -228,28 +228,24 @@ class RegionEngineTest {
         packs, packDownloader, importPlaces, segments, segmentSizes, mapBuilder, voices, clock, tilesVersion,
     )
 
-    private fun RegionDeps.withParks(keep: suspend (BBox, File) -> Unit) = RegionDeps(
-        packs, packDownloader, importPlaces, segments, segmentSizes, mapBuilder, voices, clock, tilesVersion, keep,
-    )
-
+    /**
+     * The engine opens no store at a region's path: after the hand it records the layer, and the country's parks come
+     * through the store `Services` attached, its one connection on the file (the app maintainer, 19 November, B1).
+     */
     @Test
-    fun theCountrysNationalParksComeWithTheRegionsPlacesAndAFailureThereLeavesItWhole() {
-        val p = thePack()
-        val asked = ArrayList<File>()
-        // kept in the region's store after its places: the store grows by them, and its record with it
-        val e = engine(deps({ listOf(p) }).withParks { _, file -> asked += file; file.appendBytes(ByteArray(2_000)) })
+    fun afterTheHandTheEngineWritesNothingToTheRegionsPlaces() {
+        var atHand = ""
+        fun hand(target: File, move: () -> Unit) {
+            move()
+            atHand = "${target.length()} ${target.lastModified()} ${target.readBytes().contentHashCode()}"
+        }
+        val e = engine(deps({ listOf(thePack()) }).replacing(::hand))
         val id = RegionEngine.idFor("Around Amsterdam")
         e.begin(id, "Around Amsterdam", inside, setOf(RegionLayer.PLACES))
         runBlocking { e.resume(id) }
-        assertEquals(listOf(files.places(id)), asked)
-        assertEquals(82_000L, files.get(id)!!.layers.getValue(RegionLayer.PLACES).bytes)
-        // none to be had (offline, Overpass down): the places are taken all the same, the parks later
-        val other = engine(deps({ listOf(p) }).withParks { _, _ -> throw IOException("offline") })
-        val again = RegionEngine.idFor("Around Amsterdam again")
-        other.begin(again, "Around Amsterdam again", inside, setOf(RegionLayer.PLACES))
-        runBlocking { other.resume(again) }
-        assertEquals(80_000L, files.get(again)!!.layers.getValue(RegionLayer.PLACES).bytes)
-        assertEquals(80_000L, files.places(again).length())
+        val target = files.places(id)
+        assertEquals(atHand, "${target.length()} ${target.lastModified()} ${target.readBytes().contentHashCode()}")
+        assertEquals(80_000L, files.get(id)!!.layers.getValue(RegionLayer.PLACES).bytes)
     }
 
     @Test
@@ -370,7 +366,7 @@ class RegionEngineTest {
     }
 
     private fun RegionDeps.replacing(replace: (File, () -> Unit) -> Unit) = RegionDeps(
-        packs, packDownloader, importPlaces, segments, segmentSizes, mapBuilder, voices, clock, tilesVersion, keepParks, world, replace,
+        packs, packDownloader, importPlaces, segments, segmentSizes, mapBuilder, voices, clock, tilesVersion, world, replace,
     )
 
     /**

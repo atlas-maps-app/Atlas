@@ -1,0 +1,181 @@
+package app.atlas.services
+
+import androidx.sqlite.driver.bundled.BundledSQLiteDriver
+import app.atlas.geo.LatLon
+import app.atlas.model.OsmId
+import app.atlas.model.OsmType
+import app.atlas.model.Place
+import app.atlas.search.NationalParks
+import app.atlas.search.PlaceStore
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineExceptionHandler
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.File
+import java.io.IOException
+import java.nio.file.Files
+import java.util.Collections
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicInteger
+
+/**
+ * A region's store looked after through itself alone (the app maintainer, 19 November, B1 and B2): filed anew where
+ * due, then its country's parks once online, then the regions' version bumped; a job that ends with its store, and
+ * nothing of it that reaches the scope's handler. Under Robolectric as the app's other store tests are: SQLite's native
+ * library is loaded once a JVM, in the sandbox's class loader.
+ */
+@org.junit.runner.RunWith(org.robolectric.RobolectricTestRunner::class)
+class StoreCareTest {
+    /** The meta key a store's filing rules are kept under (search's StoreRefile.FILED, internal to search). */
+    private val FILED = "filed"
+    private val dir: File = Files.createTempDirectory("atlas-care").toFile()
+    private val reached: MutableList<Throwable> = Collections.synchronizedList(ArrayList())
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO + CoroutineExceptionHandler { _, e -> reached += e })
+    private val changed = AtomicInteger()
+    private val keeps = AtomicInteger()
+
+    @After
+    fun tearDown() {
+        scope.cancel()
+        dir.deleteRecursively()
+    }
+
+    private fun store(name: String, meta: Map<String, String> = emptyMap()): PlaceStore {
+        val f = File(dir, "$name.db")
+        PlaceStore.open(f).use { s ->
+            s.importPlaces((1L..3L).map { i -> Place(OsmId(OsmType.NODE, i), LatLon(52.37 + i * 1e-4, 4.88), mapOf("amenity" to "cafe", "name" to "C$i")) }, regionName = name)
+        }
+        if (meta.isNotEmpty()) {
+            val c = BundledSQLiteDriver().open(f.absolutePath)
+            try {
+                for ((k, v) in meta) c.prepare("INSERT OR REPLACE INTO meta(key, value) VALUES ('$k', '$v')").use { it.step() }
+            } finally {
+                c.close()
+            }
+        }
+        return PlaceStore.open(f, refile = false)
+    }
+
+    private fun care(online: MutableStateFlow<Boolean> = MutableStateFlow(true), keep: (suspend (LatLon, PlaceStore) -> Unit)?, io: kotlinx.coroutines.CoroutineDispatcher = Dispatchers.IO) =
+        StoreCare(scope, online, keep, { changed.incrementAndGet() }, io)
+
+    private fun waitFor(what: String, check: () -> Boolean) = runBlocking {
+        withTimeout(5_000) { while (!check()) delay(10) }
+        assertTrue(what, check())
+    }
+
+    @Test
+    fun aStoreWithoutParksAsksOnceThroughTheStoreGivenAndTheVersionFollows() {
+        val s = store("a")
+        var given: PlaceStore? = null
+        care(keep = { _, st -> given = st; keeps.incrementAndGet() }).start(s)
+        waitFor("bumped") { changed.get() == 1 }
+        runBlocking { delay(200) }
+        assertEquals(1, keeps.get())
+        assertTrue(given === s)
+        assertTrue(reached.isEmpty())
+        s.close()
+    }
+
+    @Test
+    fun aFailedKeepLeavesTheStoreAnsweringBumpsNothingAndIsNotTriedAgain() {
+        val s = store("b")
+        care(keep = { _, _ -> keeps.incrementAndGet(); throw IOException("Overpass down") }).start(s)
+        waitFor("asked") { keeps.get() == 1 }
+        runBlocking { delay(300) }
+        assertEquals(1, keeps.get())
+        assertEquals(0, changed.get())
+        assertEquals(3, s.size)
+        assertTrue(reached.isEmpty())
+        s.close()
+    }
+
+    @Test
+    fun aStoreWithItsMarkAsksNothing() {
+        val s = store("c", mapOf(NationalParks.KEPT to "2026-01-01T00:00:00Z"))
+        care(keep = { _, _ -> keeps.incrementAndGet() }).start(s)
+        runBlocking { delay(300) }
+        assertEquals(0, keeps.get())
+        assertEquals(0, changed.get())
+        s.close()
+    }
+
+    @Test
+    fun aStoreClosedWhileItsJobWaitsToBeOnlineEndsIt() {
+        val s = store("d")
+        val online = MutableStateFlow(false)
+        val c = care(online, keep = { _, _ -> keeps.incrementAndGet() })
+        c.start(s)
+        runBlocking { delay(100) }
+        c.stop(s)
+        s.close()
+        online.value = true
+        runBlocking { delay(300) }
+        assertEquals(0, keeps.get())
+        assertEquals(0, changed.get())
+        assertTrue(reached.toString(), reached.isEmpty())
+    }
+
+    @Test
+    fun aStoreClosedWhileItsParksAreAskedForWritesNothing() {
+        val s = store("e")
+        val entered = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        var wrote = false
+        val c = care(keep = { _, _ -> entered.complete(Unit); release.await(); wrote = true })
+        c.start(s)
+        runBlocking { withTimeout(5_000) { entered.await() } }
+        c.stop(s)
+        s.close()
+        release.complete(Unit)
+        runBlocking { delay(300) }
+        assertFalse(wrote)
+        assertEquals(0, changed.get())
+        assertTrue(reached.toString(), reached.isEmpty())
+    }
+
+    @Test
+    fun aStoreClosedBeforeItsFilingAnewRunsIsNeitherFiledNorAsked() {
+        val s = store("f", mapOf(FILED to "other rules"))
+        assertTrue(s.needsRefile)
+        // the job's one thread held, so the store is closed before its job begins
+        val pool = Executors.newSingleThreadExecutor()
+        val held = CountDownLatch(1)
+        pool.execute { held.await() }
+        val c = care(keep = { _, _ -> keeps.incrementAndGet() }, io = pool.asCoroutineDispatcher())
+        c.start(s)
+        c.stop(s)
+        s.close()
+        held.countDown()
+        runBlocking { delay(300) }
+        pool.shutdown()
+        assertEquals(0, keeps.get())
+        assertEquals(0, changed.get())
+        assertTrue(reached.toString(), reached.isEmpty())
+        PlaceStore.open(s.file!!, refile = false).use { assertTrue("not filed anew", it.needsRefile) }
+    }
+
+    @Test
+    fun theFilingAnewComesBeforeTheParksAndNeverBesideThem() {
+        val s = store("g", mapOf(FILED to "other rules"))
+        val seen = ArrayList<String>()
+        care(keep = { _, st -> seen += "parks after ${changed.get()} bump(s), refile due ${st.needsRefile}" }).start(s)
+        waitFor("both done") { changed.get() == 2 }
+        assertEquals(listOf("parks after 1 bump(s), refile due false"), seen)
+        assertFalse(s.needsRefile)
+        s.close()
+    }
+}

@@ -46,11 +46,6 @@ class RegionDeps(
      * takes ([MapKind.TILES]); null where no core runs here, and a country's tiles are not taken.
      */
     val tilesVersion: () -> String? = { null },
-    /**
-     * Adds the national parks of the box's country to the place store at the file (app.atlas.search.NationalParks), so
-     * the country's largest greens are there offline; none where the phone does not ask online.
-     */
-    val keepParks: (suspend (BBox, File) -> Unit)? = null,
     /** The world a country kept by its tiles keeps with them ([WorldKeep]); null where this phone keeps none. */
     val world: WorldKeep? = null,
     /**
@@ -441,14 +436,9 @@ class RegionEngine(
                     deps.replacePlaces(target) { if (!part.renameTo(target)) { target.delete(); part.renameTo(target) } }
                     LayerRecord("overpass", target.length(), now)
                 }
-                // the country's national parks with the region's places: a few kilobytes, and without them the region is
-                // still whole (the store takes them once the phone is next online)
-                try {
-                    deps.keepParks?.invoke(meta.bbox, target)
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (_: Exception) {
-                }
+                // the region is whole without its country's national parks: the store attached at the hand takes them
+                // through its own look-after once the phone is online (Services' StoreCare), the one connection on the
+                // file; the engine opens no store at the region's path
                 record(meta.id, layer, record.copy(bytes = target.length()))
             }
             RegionLayer.ROUTING -> {

@@ -57,6 +57,7 @@ import app.atlas.services.SavedCamera
 import app.atlas.services.SettingsKeys
 import app.atlas.services.SettingsStore
 import app.atlas.services.SwitchableLocation
+import app.atlas.services.StoreCare
 import app.atlas.services.SystemConnectivity
 import app.atlas.ui.mine.SourcesModel
 import app.atlas.services.Voice
@@ -102,6 +103,10 @@ data class ServicesConfig(
     val mapEngine: Boolean = true,
     /** A router in place of the phone's own (tests: one that needs no routing data). */
     val router: Router? = null,
+    /** An Overpass in place of the public servers (tests: a local server that counts what it is asked). */
+    val overpass: Overpass? = null,
+    /** Whether the phone is online, in place of the system's answer (tests: online, with [overpass] local). */
+    val connectivity: Connectivity? = null,
 )
 
 /**
@@ -164,7 +169,7 @@ class Services(context: Context, val config: ServicesConfig = ServicesConfig()) 
         KeyStore(PreferenceDataStoreFactory.create(scope = CoroutineScope(scope.coroutineContext + Dispatchers.IO)) { dirs.keys }, scope)
     }
 
-    val connectivity: Connectivity by lazy { if (config.offline) FixedConnectivity(online = false) else SystemConnectivity(this.context) }
+    val connectivity: Connectivity by lazy { config.connectivity ?: if (config.offline) FixedConnectivity(online = false) else SystemConnectivity(this.context) }
 
     /**
      * The one HTTP client of the providers, and of the map's clients built on it: shared pool, disk cache, polite per-host
@@ -232,10 +237,7 @@ class Services(context: Context, val config: ServicesConfig = ServicesConfig()) 
         val regions = placeStores
         synchronized(openStores) {
             val path = canonical(file)
-            for (f in openStores.keys.filter { canonical(it) == path }) {
-                openStores.remove(f)?.let { regions.detach(it); runCatching { it.close() } }
-                openKeys.remove(f)
-            }
+            for (f in openStores.keys.filter { canonical(it) == path }) detachStore(f, regions)
             for (suffix in listOf("-wal", "-shm")) File(file.path + suffix).delete()
             try {
                 move()
@@ -266,10 +268,7 @@ class Services(context: Context, val config: ServicesConfig = ServicesConfig()) 
         // gone, or another file at the same path (one written over it outside [replacingPlaceStore]): the store held
         // reads the old, unlinked file until it is closed
         val replaced = openStores.keys.filter { it in files && openKeys[it]?.let { k -> k != fileKey(it) } == true }
-        for (gone in openStores.keys - files + replaced) {
-            openStores.remove(gone)?.let { regions.detach(it); runCatching { it.close() } }
-            openKeys.remove(gone)
-        }
+        for (gone in openStores.keys - files + replaced) detachStore(gone, regions)
         val refused = HashMap<File, UnreadableStore>()
         for (f in files - openStores.keys) {
             val key = fileKey(f)
@@ -282,20 +281,33 @@ class Services(context: Context, val config: ServicesConfig = ServicesConfig()) 
             openStores[f] = store
             key?.let { openKeys[f] = it }
             regions.attach(store)
-            // a country takes a while: its places answer as they were filed meanwhile, then what is built from them again
-            val refile = store.needsRefile
-            // a download from before its country's national parks came with it takes them once the phone is online, once
-            // a run of the app, after any filing anew (one writer at a time)
-            val parks = !config.offline && store.meta(NationalParks.KEPT) == null
-            if (refile || parks) scope.launch(Dispatchers.IO) {
-                if (refile && runCatching { store.refile() }.isSuccess) regionVersion.value++
-                if (parks) {
-                    connectivity.online.first { it }
-                    store.bounds?.center?.let { at -> runCatching { NationalParks(overpass).keep(at, store) } }
-                }
-            }
+            // filed anew where it was filed under other rules (its places answer as they were filed meanwhile), then its
+            // country's national parks once the phone is online, through this store alone: a new region's too
+            care.start(store)
         }
         unreadable.value = refused
+    }
+
+    /** Lets go of the store open on [f]: its look-after ended, out of the regions searched, closed. */
+    private fun detachStore(f: File, regions: Regions) {
+        openStores.remove(f)?.let { store ->
+            care.stop(store)
+            regions.detach(store)
+            runCatching { store.close() }
+        }
+        openKeys.remove(f)
+    }
+
+    /**
+     * What Atlas does for each store it attaches ([StoreCare]): the filing anew, then the parks, then the regions'
+     * version bumped, so what was built from the store is built again.
+     */
+    private val care: StoreCare by lazy {
+        StoreCare(
+            scope, connectivity.online,
+            keepParks = if (config.offline) null else { at, store -> NationalParks(overpass).keep(at, store) },
+            changed = { regionVersion.value++ },
+        )
     }
 
     /** The search box: offline over [placeStores]; online it adds Photon and Overpass. */
@@ -327,7 +339,7 @@ class Services(context: Context, val config: ServicesConfig = ServicesConfig()) 
      */
     val overpassServers: OverpassServers by lazy { OverpassServers(inUse = { url -> url.toHttpUrlOrNull()?.let { http.limiter.busy(it.host) } == true }) }
 
-    val overpass: Overpass by lazy { Overpass(http, servers = overpassServers) }
+    val overpass: Overpass by lazy { config.overpass ?: Overpass(http, servers = overpassServers) }
     val weather: Weather by lazy { Weather(http, dirs.providers, keys, clock = { clock.instant() }) }
     /** Photon for the search box; for an address here, Nominatim too where Photon cannot answer (each unless switched off). */
     val geocoder: Geocoder by lazy { FailoverGeocoder(Photon(http), Nominatim(http)) }

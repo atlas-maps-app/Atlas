@@ -185,4 +185,99 @@ class ServicesTest {
         assertEquals("ok", quickCheck(target))
         PlaceStore.open(target, refile = false).use { assertEquals(400, it.size) }
     }
+
+    /**
+     * A region's places downloaded or updated ask Overpass for the country's national parks once, as on eface0ba, and
+     * through the one connection on the file: the store [Services] attached at the hand ([app.atlas.services.StoreCare]).
+     * On d08526f7 the engine kept them through a second connection while the attached store asked too: two requests
+     * and two writers (the app maintainer, 19 November, B1).
+     */
+    @Test
+    fun anUpdatedRegionAsksForItsNationalParksOnce() = runBlocking {
+        val parks = java.util.concurrent.atomic.AtomicInteger()
+        val server = mockwebserver3.MockWebServer()
+        server.dispatcher = object : mockwebserver3.Dispatcher() {
+            override fun dispatch(request: mockwebserver3.RecordedRequest): mockwebserver3.MockResponse {
+                if ("national_park" in (request.body?.utf8() ?: "") + request.url) parks.incrementAndGet()
+                return mockwebserver3.MockResponse.Builder().addHeader("Content-Type", "application/json").body("""{"elements":[]}""").build()
+            }
+        }
+        server.start()
+        try {
+            val root = TempFiles.dir("atlas-stores")
+            // the region as it was: its parks kept long ago, so Atlas asks for none at its start
+            val target = pack(File(root, "places/region.db").apply { parentFile.mkdirs() }, 1L..3L, "Old")
+            keep(target, app.atlas.search.NationalParks.KEPT, "2026-01-01T00:00:00Z")
+            val overpass = app.atlas.providers.Overpass(app.atlas.providers.Http(), listOf(server.url("/api/interpreter").toString()))
+            val s = Services(RuntimeEnvironment.getApplication(), ServicesConfig(root = root, mapEngine = false, overpass = overpass,
+                connectivity = app.atlas.services.FixedConnectivity(online = true)))
+            assertNotNull(s.placeStores.get(OsmId(OsmType.NODE, 1)))
+            kotlinx.coroutines.delay(300)
+            assertEquals("none asked at the start", 0, parks.get())
+            // the update, as RegionEngine makes it: the new file moved in through the hand; after it the engine opens
+            // nothing at the path (RegionEngineTest.afterTheHandTheEngineWritesNothingToTheRegionsPlaces)
+            val before = s.regionsChanged.value
+            val next = pack(File(root, "region.db.part"), 101L..500L, "New")
+            s.replacingPlaceStore(target) { assertTrue(next.renameTo(target)) }
+            withTimeout(5_000) { while (s.regionsChanged.value == before) kotlinx.coroutines.delay(20) }
+            kotlinx.coroutines.delay(1_000)
+            assertEquals(1, parks.get())
+            // kept through the attached store: its mark is in the file
+            assertNotNull(s.placeStores.stores.single().let { it as PlaceStore }.meta(app.atlas.search.NationalParks.KEPT))
+            s.close()
+        } finally {
+            server.close()
+        }
+    }
+
+    /**
+     * A store's look-after ends with the store (the app maintainer, 19 November, B2): a region updated while its old
+     * store waits to be online for its parks; once online, only the new store asks, and nothing of the old one's job
+     * reaches a thread's end (on d08526f7 it read the closed store's bounds outside its catch, and asked through it).
+     */
+    @Test
+    fun aReplacedStoresLookAfterEndsWithIt() = runBlocking {
+        val parks = java.util.concurrent.atomic.AtomicInteger()
+        val server = mockwebserver3.MockWebServer()
+        server.dispatcher = object : mockwebserver3.Dispatcher() {
+            override fun dispatch(request: mockwebserver3.RecordedRequest): mockwebserver3.MockResponse {
+                if ("national_park" in (request.body?.utf8() ?: "") + request.url) parks.incrementAndGet()
+                return mockwebserver3.MockResponse.Builder().addHeader("Content-Type", "application/json").body("""{"elements":[]}""").build()
+            }
+        }
+        server.start()
+        val ended = java.util.Collections.synchronizedList(ArrayList<Throwable>())
+        val was = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { _, e -> ended += e }
+        try {
+            val root = TempFiles.dir("atlas-stores")
+            val target = pack(File(root, "places/region.db").apply { parentFile.mkdirs() }, 1L..3L, "Old")
+            val online = kotlinx.coroutines.flow.MutableStateFlow(false)
+            val overpass = app.atlas.providers.Overpass(app.atlas.providers.Http(), listOf(server.url("/api/interpreter").toString()))
+            val s = Services(RuntimeEnvironment.getApplication(), ServicesConfig(root = root, mapEngine = false, overpass = overpass,
+                connectivity = object : app.atlas.services.Connectivity {
+                    override val online = online
+                    override val metered = kotlinx.coroutines.flow.MutableStateFlow(false)
+                }))
+            assertNotNull(s.placeStores.get(OsmId(OsmType.NODE, 1)))
+            kotlinx.coroutines.delay(200)
+            val next = pack(File(root, "region.db.part"), 101L..500L, "New")
+            s.replacingPlaceStore(target) { assertTrue(next.renameTo(target)) }
+            online.value = true
+            withTimeout(5_000) { while (parks.get() == 0) kotlinx.coroutines.delay(20) }
+            kotlinx.coroutines.delay(1_000)
+            assertEquals("asked by the new store alone", 1, parks.get())
+            assertTrue(ended.toString(), ended.isEmpty())
+            s.close()
+        } finally {
+            Thread.setDefaultUncaughtExceptionHandler(was)
+            server.close()
+        }
+    }
+
+    /** Sets a key of a store's meta table, adding it where it is not there yet. */
+    private fun keep(store: File, key: String, value: String) {
+        val c = BundledSQLiteDriver().open(store.absolutePath)
+        try { c.prepare("INSERT OR REPLACE INTO meta(key, value) VALUES ('$key', '$value')").use { it.step() } } finally { c.close() }
+    }
 }

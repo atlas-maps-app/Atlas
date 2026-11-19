@@ -11,8 +11,9 @@ import java.util.Locale
  * The national parks of the country a region lies in, kept in the region's own store, so a country's largest greens
  * are on the phone however small the region downloaded (the user, 9 November: "Is it somewhere possible to see the
  * largest green areas in your country or around you?", then "Why only online?"). A country has a few dozen at most
- * (the Netherlands about twenty), their tags and outline boxes a few kilobytes: they come with every download, and a
- * store downloaded before takes them once the phone is next online.
+ * (the Netherlands about twenty), their tags and outline boxes a few kilobytes. The app keeps them through the store it
+ * holds on a region's file, once that store is attached and the phone is online, for a new download as for one made
+ * before (`StoreCare`, one connection on the file): a region shows as done some seconds before its parks are in.
  *
  * Ways and relations only: a park drawn as a point has no size to be listed by, and a point of a store's own counts as
  * the store holding the ground around it ([covers]). They are added as places are, with no store finish: the store's

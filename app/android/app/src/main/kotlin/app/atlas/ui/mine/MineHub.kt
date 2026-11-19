@@ -174,17 +174,6 @@ class MineHub(private val services: Services) {
                 }
             }
         },
-        // the country's national parks, so its largest greens are there offline however small the region
-        keepParks = if (services.config.offline) null else { bbox, target ->
-            withContext(Dispatchers.IO) {
-                val store = PlaceStore.open(target)
-                try {
-                    NationalParks(services.overpass).keep(bbox.center, store)
-                } finally {
-                    store.close()
-                }
-            }
-        },
         segments = services.segments,
         segmentSizes = { segmentSizes.get() },
         // the world a country kept by its tiles keeps with them, once the app has its world's files

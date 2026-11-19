@@ -277,6 +277,26 @@ class StoreBehaviourTest {
         assertTrue(wrote, wrote.startsWith("malformed") && "malformed" in wrote.substringAfter(":"))
     }
 
+    /**
+     * Why a region's file has one connection, the store Services holds (the app maintainer, 19 November, B1): a store
+     * reads its tag keys once, and a second connection that writes a place with a key the file lacked adds the key
+     * through itself; the first store's read of that place then fails. Services keeps the parks through the store it
+     * attached (StoreCare); this holds the reason for the next reader.
+     */
+    @Test
+    fun aSecondConnectionsNewKeyIsNotReadByTheFirst() {
+        val target = File(tmp.newFolder(), "region.db")
+        PlaceStore.open(target).use { it.importPlaces((1L..3L).map { i -> place(i, 52.37 + i * 1e-5, 4.88, "amenity" to "cafe", "name" to "C $i") }, regionName = "R") }
+        val held = PlaceStore.open(target, refile = false)
+        assertNotNull(held.get(OsmId(OsmType.NODE, 1)))
+        PlaceStore.open(target, refile = false).use { second ->
+            second.importPlaces(listOf(place(9, 52.371, 4.881, "boundary" to "national_park", "protect_class" to "2", "name" to "Park")))
+        }
+        val read = runCatching { held.get(OsmId(OsmType.NODE, 9)) }
+        assertTrue("the first store reads the second's new key: ${read.getOrNull()?.tags}", read.isFailure)
+        held.close()
+    }
+
     @Test
     fun aStoreOfAnotherSchemaIsRefused() {
         // 3, of the packs published until 17 November 2026 and of the Atlas before alpha 32, and 5, of an Atlas after this
