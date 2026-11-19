@@ -591,6 +591,34 @@ class Runs(unittest.TestCase):
         self.assertNotIn("not looked at", rows[2][5])
         self.assertIn('"Search" (a field\'s, not looked at)', rows[3][5])
 
+    def test_a_type_where_the_focus_is_on_no_field_types_nothing(self):
+        # The app maintainer, 19 November (T5): the focused node is a view, the field has no focus: no typing, a
+        # failed step (one field and one focused node, not one focused field, would type into nothing)
+        self.config({"ui": [ui(("Search or ask", "", "[40,2100][1040,2220]"),
+                               ("Café de Jaren", "", "[40,400][1040,520]", {"focused": "true"}),
+                               ("", "Search", "[40,200][1040,320]", {"class": "android.widget.EditText"}))]})
+        code, calls, rows, out = self.run_flow('type "cafe"\n')
+        self.assertEqual("failed", rows[-1][4], rows)
+        self.assertFalse([s for s in self.shells(calls) if s.startswith("input text")])
+
+    def test_a_summary_whose_write_fails_midway_leaves_the_last_whole_one(self):
+        # The app maintainer, 19 November (T5): the summary is written whole or not at all.
+        r = tester.Runner(self.dir / "half", self.apk, "v0.1.0-alpha.33", "test")
+        r.record(1, "launch", "12:00:00", 800, "ok", "", "")
+        whole = (r.out / "summary.md").read_text()
+        real = Path.write_text
+        def half(path, data, *a, **k):
+            if path.name.startswith("summary.md"):
+                real(path, data[: len(data) // 2], *a, **k)
+                raise OSError("no space left on the device")
+            return real(path, data, *a, **k)
+        r.rows.append(["2", "tap center", "12:00:01", "40", "ok", "", ""])
+        with mock.patch.object(Path, "write_text", half):
+            with self.assertRaises(OSError):
+                r.summary()
+        self.assertEqual(whole, (r.out / "summary.md").read_text())
+        r.logfile.close()
+
     def test_the_command_line(self):
         bad = self.dir / "bad.flow"
         bad.write_text("launch\nfly\n")
