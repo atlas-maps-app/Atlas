@@ -83,6 +83,9 @@ def env_float(name, default):
 SCALE = env_float("ATLAS_TESTER_SCALE", 1.0)
 POLL = env_float("ATLAS_TESTER_POLL", 0.5)
 LOOK = env_float("ATLAS_TESTER_LOOK", 5.0)
+# The settle before the run's last read of the crash and ANR counts: an ANR's line comes five seconds or more after
+# the input that hung (scaled as the runner's other pauses are).
+END_SETTLE = 10
 
 
 # --- the flow --------------------------------------------------------------------------------------------------------
@@ -1122,20 +1125,21 @@ class Runner:
         self.record(step.n, step.text, start, ms, result, detail, shot)
 
     def closing(self):
-        """The run's end, before its exit code: where the last steps' crash and ANR counts could not be read, they are
-        read once more. More than the rows hold is a closing row of its own (crash or anr, and the steps it may have
-        been in); counts that cannot be read at the end either are the harness's failure (exit 3): the run cannot say
-        that Atlas did not crash. Counts read again with nothing new in them add no row."""
-        if not self.unread:
-            return 0
+        """The run's end, before its exit code: after a settle long enough for an ANR's line (it comes five seconds or
+        more after the input that hung), Atlas's crash and ANR counts are read once more, whether or not the last
+        steps' were read. More than the rows hold is a closing row of its own (crash or anr, and the steps it may
+        have been in); counts that cannot be read at the end either are the harness's failure (exit 3): the run
+        cannot say that Atlas did not crash. Counts read again with nothing new in them add no row."""
         since = self.unread
+        self.pause(END_SETTLE)
         read = self.counts()
         if read is None:
-            return self.harness(f"Atlas's crash and ANR counts could not be read from step {since} on: the run "
-                                "cannot say that Atlas did not crash or hang there")
+            return self.harness(f"Atlas's crash and ANR counts could not be read {f'from step {since} on' if since else 'at the run’s end'}: "
+                                "the run cannot say that Atlas did not crash or hang there")
         crashes, anrs = read
         self.log(f"at the run's end: {crashes} crash(es), {anrs} ANR(s) in the device's log")
-        where = f"in step {since} or after it, whose counts could not be read"
+        where = (f"in step {since} or after it, whose counts could not be read" if since else
+                 "in the last step or after it (an ANR is written seconds after the input that hung)")
         if crashes > self.crashes:
             self.record("end", "(the run's end)", utc_stamp(), 0, "crash", f"Atlas crashed ({crashes - self.crashes}) {where}", "")
         if anrs > self.anrs:

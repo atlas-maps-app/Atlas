@@ -52,9 +52,10 @@ Atlas's to say: the query's page shows it, after "Found on the phone in" or "Fou
 A failed step does not end the run: the next step runs. End a line with `or stop` to end the run there when it fails
 (`launch or stop`). The job itself is red only when the harness failed: a flow that does not parse, no such alpha, no
 emulator, an install that failed, or Atlas's crash and ANR counts that could not be read from some step to the run's
-end (then the run cannot say that Atlas did not crash, and the summary says from which step). A crash or an ANR that
-only the run's end finds, after steps whose counts could not be read, is a row of its own, `end`, with the steps it
-may have been in.
+end (then the run cannot say that Atlas did not crash, and the summary says from which step). At its end the run
+waits 10 s and reads the counts once more, since an ANR is written seconds after the input that hung: a crash or an
+ANR that only the end finds is a row of its own, `end`, with the steps it may have been in (the last, or those whose
+counts could not be read).
 
 ## The lines
 

@@ -341,7 +341,7 @@ class Runs(unittest.TestCase):
         self.config({"counts": ["0\n0", "error", "error", "0\n0"]})
         code, calls, rows, out = self.run_flow("launch\ntap center\n")
         asks = [s for s in self.shells(calls) if "logcat -d -b crash" in s]
-        self.assertEqual(4, len(asks), "one after step 1, three after step 2")
+        self.assertEqual(5, len(asks), "one after step 1, three after step 2, one at the end (T2)")
         self.assertNotIn("could not be read", rows[-1][5])
         self.assertEqual(0, code)
 
@@ -566,6 +566,21 @@ class Runs(unittest.TestCase):
         self.assertEqual(["failed", "failed"], [r[4] for r in rows[2:4]], rows)
         for r in rows[2:4]:
             self.assertIn("timed out after 120 s", r[5])
+
+    def test_a_hang_at_the_last_step_is_found_at_the_end(self):
+        # The app maintainer, 19 November (T2): an ANR's line comes five seconds or more after the input, so the last
+        # step's counts can be read in time and miss it; the end reads them always, after a settle long enough.
+        self.config({"counts": ["0\n0", "0\n0", "0\n1"]})
+        pauses, real = [], tester.Runner.pause
+        def pause(runner, seconds):
+            pauses.append(seconds)
+            real(runner, seconds)
+        with mock.patch.object(tester.Runner, "pause", pause):
+            code, calls, rows, out = self.run_flow("launch\ntap center\n")
+        self.assertEqual(["end", "anr"], [rows[-1][0], rows[-1][4]], rows)
+        self.assertIn("in the last step or after it", rows[-1][5])
+        self.assertTrue(any(p >= 10 for p in pauses), pauses)
+        self.assertIn("1 anr, 2 ok", (out / "summary.md").read_text())
 
     def test_the_command_line(self):
         bad = self.dir / "bad.flow"
