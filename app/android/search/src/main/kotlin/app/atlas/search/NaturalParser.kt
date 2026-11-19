@@ -1094,6 +1094,8 @@ internal class NaturalParser(
                 is Item.Comma -> {
                     danglingNear()
                     afterComma = true
+                    // a "not" that nothing took ends with its clause (the reviewer, 18 November, W4)
+                    negateNext = false
                     // a comma ends "with …": "a café with an outlet, charge the car nearby"
                     endWith()
                     cmp = null
@@ -1143,7 +1145,9 @@ internal class NaturalParser(
                             i = end
                             continue
                         }
-                        else -> unknown += item.raw
+                        // a word it does not know takes the "not" before it, which lands on nothing else: "restaurant
+                        // niet te duur in Utrecht" is not "not in Utrecht" (the reviewer, 18 November, W4)
+                        else -> { unknown += item.raw; negateNext = false }
                     }
                 }
                 is Item.Number -> {
@@ -1224,6 +1228,8 @@ internal class NaturalParser(
                         is Meaning.Open -> {
                             recognised++
                             endWith()
+                            // "not open on Monday" is closed then, as "closed on Monday" is (W4)
+                            if (negateNext) { negateNext = false; closedNext = true }
                             val t = m.time
                             if (goes != null && t == OpenTime.Now) {
                                 // "gaat om 8 uur open"
@@ -1251,6 +1257,7 @@ internal class NaturalParser(
                         is Meaning.Day -> {
                             recognised++
                             endWith()
+                            if (negateNext) { negateNext = false; closedNext = true }
                             openPart(i, { o ->
                                 when {
                                     m.weekend -> o.weekend = true

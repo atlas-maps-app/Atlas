@@ -440,4 +440,16 @@ class QueryParserTest {
         // more than a view holds stays a query
         for (t in listOf("restaurant near a park", "charger 150 kW", "how many benches", "cinema after dinner")) assertEquals(t, null, view(t))
     }
+
+    /** The reviewer's W4 (18 November): a "not" that nothing takes does not land on the next thing. */
+    @Test
+    fun aNotThatNothingTakesLandsOnNothingElse() {
+        val dear = parse("restaurant niet te duur in Utrecht", "nl")
+        assertTrue("$dear", find<Query.Not>(dear.query).none { it.part is Query.InArea })
+        assertEquals(listOf("Utrecht"), find<Query.InArea>(dear.query).map { it.name })
+        val monday = parse("restaurant not open on monday")
+        val openMonday = { q: Query -> q is Query.OpenAt && (q.time as? OpenTime.OnDay)?.day == DayOfWeek.MONDAY }
+        assertTrue("${monday.query}", find<Query.ClosedOn>(monday.query).any { it.day == DayOfWeek.MONDAY } ||
+            find<Query.Not>(monday.query).any { n -> find<Query.OpenAt>(n.part).any(openMonday) })
+    }
 }
