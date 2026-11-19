@@ -369,6 +369,40 @@ class RegionEngineTest {
         for (schema in listOf("3", "x")) assertNull(schema, engine(deps({ emptyList() })).readablePlaces(packOfSchema(schema, id = "q$schema")))
     }
 
+    private fun RegionDeps.replacing(replace: (File, () -> Unit) -> Unit) = RegionDeps(
+        packs, packDownloader, importPlaces, segments, segmentSizes, mapBuilder, voices, clock, tilesVersion, keepParks, world, replace,
+    )
+
+    /**
+     * A region's places, from its pack or imported, come onto their path through [RegionDeps.replacePlaces], which lets
+     * go of the store open on the old file first (the reviewer, 18 November, finding 2): the move happens inside it, and
+     * nothing else puts the file there.
+     */
+    @Test
+    fun aRegionsPlacesComeOntoTheirPathThroughTheStoresHand() {
+        val moves = ArrayList<String>()
+        fun hand(target: File, move: () -> Unit) {
+            val before = target.isFile
+            move()
+            moves += "${target.name} ${if (before) "replaced" else "new"} ${target.length()}"
+        }
+        val e = engine(deps({ listOf(thePack()) }).replacing(::hand))
+        val id = RegionEngine.idFor("Around Amsterdam")
+        e.begin(id, "Around Amsterdam", inside, setOf(RegionLayer.PLACES))
+        runBlocking { e.resume(id) }
+        assertEquals(listOf("${files.places(id).name} new 80000"), moves)
+        // imported where the pack's places cannot be read, over a store taken before
+        moves.clear()
+        val around = BBox(4.84, 52.32, 4.96, 52.41)
+        val i = engine(deps({ listOf(packOfSchema("5", box = around)) }, import = { _, _, f, _ -> f.writeText("imported") }).replacing(::hand))
+        val town = RegionEngine.idFor("The town")
+        files.places(town).apply { parentFile?.mkdirs(); writeText("the store taken before") }
+        i.begin(town, "The town", this.town, setOf(RegionLayer.PLACES))
+        runBlocking { i.resume(town) }
+        assertEquals(listOf("${files.places(town).name} replaced 8"), moves)
+        assertEquals("imported", files.places(town).readText())
+    }
+
     /** Where the phone can build the area (a town), the places of a pack it cannot read are imported, as where there is no pack. */
     @Test
     fun aTownWhosePacksPlacesCannotBeOpenedImportsThem() {

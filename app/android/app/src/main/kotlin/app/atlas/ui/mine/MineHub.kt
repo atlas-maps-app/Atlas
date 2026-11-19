@@ -160,6 +160,7 @@ class MineHub(private val services: Services) {
     private fun deps() = RegionDeps(
         packs = { packs.all() },
         packDownloader = PackDownloader(services.http.client),
+        replacePlaces = services::replacingPlaceStore,
         importPlaces = { bbox, name, target, report ->
             withContext(Dispatchers.IO) {
                 target.parentFile?.mkdirs()

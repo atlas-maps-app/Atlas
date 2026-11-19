@@ -53,6 +53,11 @@ class RegionDeps(
     val keepParks: (suspend (BBox, File) -> Unit)? = null,
     /** The world a country kept by its tiles keeps with them ([WorldKeep]); null where this phone keeps none. */
     val world: WorldKeep? = null,
+    /**
+     * Runs the move that puts a region's new places file at the path given, letting go of the store open on the old
+     * one first ([app.atlas.Services.replacingPlaceStore]).
+     */
+    val replacePlaces: (File, () -> Unit) -> Unit = { _, move -> move() },
 )
 
 /**
@@ -427,13 +432,13 @@ class RegionEngine(
                     return
                 }
                 val record = if (way == PlacesWay.PACK && pack != null && packed != null) {
-                    deps.packDownloader.download(packed, target) { report(it.fraction.toFloat()) }
+                    deps.packDownloader.download(packed, target, { move -> deps.replacePlaces(target, move) }) { report(it.fraction.toFloat()) }
                     LayerRecord("pack", target.length(), now, packed.sha256, pack.osmTimestamp)
                 } else {
                     val part = File(target.path + ".part")
                     part.delete()
                     deps.importPlaces(meta.bbox, meta.name, part, report)
-                    if (!part.renameTo(target)) { target.delete(); part.renameTo(target) }
+                    deps.replacePlaces(target) { if (!part.renameTo(target)) { target.delete(); part.renameTo(target) } }
                     LayerRecord("overpass", target.length(), now)
                 }
                 // the country's national parks with the region's places: a few kilobytes, and without them the region is

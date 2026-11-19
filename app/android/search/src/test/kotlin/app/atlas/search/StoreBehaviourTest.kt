@@ -241,6 +241,42 @@ class StoreBehaviourTest {
         }
     }
 
+    /**
+     * The reviewer's open question (18 November, finding 2): a store held open while a new file takes its path, and the
+     * process killed, so the store's log (`-wal`, `-shm`) stays beside the new file. A store that only read leaves a log
+     * of no frames, and the new file reads whole; one that wrote leaves frames of the old file, which SQLite reads into
+     * the new one at its next open: malformed. So nothing but the old file may meet its log: Services closes the store
+     * and removes the log before the move (`ServicesTest.anUpdateClosesTheStoreAndItsLogBeforeTheNewFileTakesItsPath`).
+     */
+    @Test
+    fun aKilledProcesssLogBesideANewFileIsReadIntoIt() {
+        fun leftBehind(wrote: Boolean): String {
+            val dir = tmp.newFolder()
+            val target = File(dir, "region.db")
+            PlaceStore.open(target).use { it.importPlaces((1L..3L).map { i -> place(i, 52.37 + i * 1e-5, 4.88, "amenity" to "cafe", "name" to "Old $i") }, regionName = "Old") }
+            val held = PlaceStore.open(target, refile = false)
+            if (wrote) held.importPlaces(listOf(place(4, 52.371, 4.88, "amenity" to "cafe", "name" to "Old 4")))
+            // the log as the process left it when it was killed: closing the store below would fold it in and remove it
+            val log = listOf("-wal", "-shm").associateWith { File(target.path + it).takeIf(File::exists)?.readBytes() }
+            val next = File(dir, "region.db.part")
+            PlaceStore.open(next).use { s ->
+                s.importPlaces((101L..500L).map { i -> place(i, 52.37 + i * 1e-5, 4.88, "amenity" to "cafe", "name" to "New $i") }, regionName = "New")
+                s.locked { s.exec("PRAGMA journal_mode=DELETE") }
+            }
+            assertTrue(next.renameTo(target))
+            held.close()
+            for ((suffix, bytes) in log) bytes?.let { File(target.path + suffix).writeBytes(it) }
+            return runCatching {
+                PlaceStore.open(target, refile = false).use { s ->
+                    "name=${s.name} places=${s.size} check=" + s.locked { s.stmt("PRAGMA quick_check") { st -> if (st.step()) st.getText(0) else "?" } }
+                }
+            }.getOrElse { "malformed: ${it.message}" }
+        }
+        assertEquals("name=New places=400 check=ok", leftBehind(wrote = false))
+        val wrote = leftBehind(wrote = true)
+        assertTrue(wrote, wrote.startsWith("malformed") && "malformed" in wrote.substringAfter(":"))
+    }
+
     @Test
     fun aStoreOfAnotherSchemaIsRefused() {
         // 3, of the packs published until 17 November 2026 and of the Atlas before alpha 32, and 5, of an Atlas after this

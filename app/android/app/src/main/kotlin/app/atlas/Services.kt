@@ -80,6 +80,8 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import java.io.File
+import java.nio.file.Files
+import java.nio.file.attribute.BasicFileAttributes
 import java.time.Clock
 import kotlin.time.Duration.Companion.days
 import kotlin.time.Duration.Companion.seconds
@@ -206,6 +208,9 @@ class Services(context: Context, val config: ServicesConfig = ServicesConfig()) 
 
     private val openStores = HashMap<File, PlaceStore>()
 
+    /** The file each open store was opened on, by the file's own identity (its inode), so a file put in its place is seen. */
+    private val openKeys = HashMap<File, Any>()
+
     private val unreadable = MutableStateFlow<Map<File, UnreadableStore>>(emptyMap())
 
     /**
@@ -214,23 +219,60 @@ class Services(context: Context, val config: ServicesConfig = ServicesConfig()) 
      */
     val unreadableStores: StateFlow<Map<File, UnreadableStore>> = unreadable.asStateFlow()
 
+    /**
+     * Runs [move], which puts a region's new places file at [file]'s path (an update, or the places taken again), with
+     * the store open on the old file closed first and its log (`-wal`, `-shm`) removed, then attaches the new file; no
+     * look at the files comes between. Held open across the move, the store went on reading the old, unlinked file
+     * until Atlas started again, and its log lay beside the new file, where a process ended with the store open would
+     * leave it to be read into the new file (the reviewer, 18 November, finding 2).
+     */
+    fun replacingPlaceStore(file: File, move: () -> Unit) {
+        if (config.placeStores != null) return move()
+        // made first, outside the lock: its making takes the lock too (a sync)
+        val regions = placeStores
+        synchronized(openStores) {
+            val path = canonical(file)
+            for (f in openStores.keys.filter { canonical(it) == path }) {
+                openStores.remove(f)?.let { regions.detach(it); runCatching { it.close() } }
+                openKeys.remove(f)
+            }
+            for (suffix in listOf("-wal", "-shm")) File(file.path + suffix).delete()
+            try {
+                move()
+            } finally {
+                syncPlaceStores(regions)
+            }
+        }
+    }
+
+    private fun canonical(f: File): String = runCatching { f.canonicalPath }.getOrDefault(f.absolutePath)
+
+    /** The file's identity on its disk (device and inode), or null where the system does not say. */
+    private fun fileKey(f: File): Any? = runCatching { Files.readAttributes(f.toPath(), BasicFileAttributes::class.java).fileKey() }.getOrNull()
+
     /** The offline place stores of the downloaded regions (`places/<region>.db`), all searched at once. */
     val placeStores: Regions by lazy {
         Regions(config.placeStores.orEmpty()).also { if (config.placeStores == null) syncPlaceStores(it) }
     }
 
     /**
-     * Attaches the store files in `places/` that are new and detaches (and closes) the ones that are gone. A store filed
+     * Attaches the store files in `places/` that are new and detaches (and closes) the ones that are gone or were
+     * replaced by another file at their path (seen by the file's identity, where the system says it). A store filed
      * under other category rules (an update of Atlas changed them) is attached as it was filed and filed anew in the
      * background, once; one that cannot be opened goes to [unreadableStores].
      */
     private fun syncPlaceStores(regions: Regions) = synchronized(openStores) {
         val files = dirs.places.listFiles { f -> f.isFile && f.name.endsWith(".db") }.orEmpty().toSet()
-        for (gone in openStores.keys - files) {
+        // gone, or another file at the same path (one written over it outside [replacingPlaceStore]): the store held
+        // reads the old, unlinked file until it is closed
+        val replaced = openStores.keys.filter { it in files && openKeys[it]?.let { k -> k != fileKey(it) } == true }
+        for (gone in openStores.keys - files + replaced) {
             openStores.remove(gone)?.let { regions.detach(it); runCatching { it.close() } }
+            openKeys.remove(gone)
         }
         val refused = HashMap<File, UnreadableStore>()
         for (f in files - openStores.keys) {
+            val key = fileKey(f)
             val opened = runCatching { PlaceStore.open(f, refile = false) }
             val store = opened.getOrNull()
             if (store == null) {
@@ -238,6 +280,7 @@ class Services(context: Context, val config: ServicesConfig = ServicesConfig()) 
                 continue
             }
             openStores[f] = store
+            key?.let { openKeys[f] = it }
             regions.attach(store)
             // a country takes a while: its places answer as they were filed meanwhile, then what is built from them again
             val refile = store.needsRefile
