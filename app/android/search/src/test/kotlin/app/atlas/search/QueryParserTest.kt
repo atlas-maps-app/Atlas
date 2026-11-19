@@ -478,4 +478,14 @@ class QueryParserTest {
             assertTrue("$text: ${r.toInt()} m, and a tenth more is still $n min", Travel.minutes(r * 1.1, mode) >= n)
         }
     }
+
+    /** The reviewer's W7: the sun is not Sunday after "afternoon", "with" or "in the"; "opn sun" still is. */
+    @Test
+    fun theSunIsNotSunday() {
+        for (t in listOf("terrace with afternoon sun", "cafe in the sun", "bench in the evening sun")) {
+            val q = parse(t).query
+            assertTrue("$t: $q", find<Query.OpenAt>(q).none { (it.time as? OpenTime.OnDay)?.day == DayOfWeek.SUNDAY })
+        }
+        assertTrue(find<Query.OpenAt>(parse("bkery opn sun").query).any { (it.time as? OpenTime.OnDay)?.day == DayOfWeek.SUNDAY })
+    }
 }
