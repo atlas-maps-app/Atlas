@@ -10,6 +10,7 @@ Python 3's standard library only; no device.
 import importlib.util
 import json
 import os
+import shutil
 import stat
 import sys
 import tempfile
@@ -337,6 +338,24 @@ class Runs(unittest.TestCase):
         self.assertIn("Atlas crashed (1)", rows[3][5])
         self.assertIn("FATAL EXCEPTION", (out / "crash.txt").read_text())
         self.assertTrue((out / "anr" / "anr_2026-11-17-06-50-01-000").is_file())
+
+    def test_a_crash_count_that_cannot_be_read(self):
+        # The shell's answer for the counts does not parse once: the runner asks again, and the crash is its step's.
+        self.config({"counts": ["0\n0", "error: logcat read failure", "1\n0", "1\n0"],
+                     "crashlog": "FATAL EXCEPTION: main\nProcess: app.atlas\n"})
+        code, calls, rows, out = self.run_flow("launch\ntap center\nback\n")
+        self.assertEqual([r[4] for r in rows[2:]], ["ok", "crash", "ok"], rows)
+        # It never parses after step 2: the step says so, the crash seen later names the steps it may have been in,
+        # and the run's end still keeps the crash buffer.
+        self.config({"counts": ["0\n0"] + ["error"] * 3 + ["1\n0"], "crashlog": "FATAL EXCEPTION: main\nProcess: app.atlas\n"})
+        code, calls, rows, out = self.run_flow("launch\ntap center\nback\n")
+        self.assertEqual([r[4] for r in rows[-3:]], ["ok", "ok", "crash"], rows)
+        self.assertIn("crash and ANR counts could not be read", rows[-2][5])
+        self.assertIn("in this step or since step 2", rows[-1][5])
+        shutil.rmtree(out)
+        self.config({"counts": ["0\n0"] + ["error"] * 3 + ["1\n0"], "crashlog": "FATAL EXCEPTION: main\nProcess: app.atlas\n"})
+        code, calls, rows, out = self.run_flow("launch\ntap center\n")
+        self.assertIn("FATAL EXCEPTION", (out / "crash.txt").read_text())
 
     def test_rotate_checks_the_screen(self):
         self.config({"screen": [[2400, 1080], [2400, 1080], [2400, 1080]]})

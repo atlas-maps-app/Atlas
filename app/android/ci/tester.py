@@ -655,6 +655,7 @@ class Runner:
         self.getevent = None    # getevent -pl's list of input devices
         self.stream = self.stream_file = None
         self.failed = None      # why the harness failed
+        self.unread = None      # the first step after which the crash and ANR counts could not be read, since a read
 
     def log(self, message):
         line = f"{utc_now()} {message}"
@@ -947,11 +948,18 @@ class Runner:
     # -- the run's frame
 
     def counts(self):
-        """How many of Atlas's crashes and ANRs the device's log holds."""
-        r = self.adb.shell(f"logcat -d -b crash | grep -c -e '>>> {PKG} <<<' -e 'Process: {PKG}'; "
-                           f"logcat -d | grep -c 'ANR in {PKG}'", timeout=60)
-        nums = [int(v) for v in re.findall(r"^\d+$", r.out, re.M)]
-        return (nums[0], nums[1]) if len(nums) == 2 else (self.crashes, self.anrs)
+        """How many of Atlas's crashes and ANRs the device's log holds, asked up to three times; None where the shell's
+        answer never parsed (the last counts kept in its place would hide a crash in the step, or put it on a later one)."""
+        for attempt in range(3):
+            if attempt:
+                self.pause(1)
+            r = self.adb.shell(f"logcat -d -b crash | grep -c -e '>>> {PKG} <<<' -e 'Process: {PKG}'; "
+                               f"logcat -d | grep -c 'ANR in {PKG}'", timeout=60)
+            nums = [int(v) for v in re.findall(r"^\d+$", r.out, re.M)]
+            if len(nums) == 2:
+                return nums[0], nums[1]
+            self.log(f"the crash and ANR counts did not parse: {said(r)[:200]!r}")
+        return None
 
     def screenshot(self, name):
         r = self.adb.run("exec-out", "screencap", "-p", binary=True, timeout=60)
@@ -1054,12 +1062,18 @@ class Runner:
         if step.verb not in ("wait", "expect", "shot", "settle"):
             self.pause(self.settle)
         result = "ok" if ok else "failed"
-        crashes, anrs = self.counts()
-        if crashes > self.crashes:
-            result, detail = "crash", f"Atlas crashed ({crashes - self.crashes}); " + detail
-        if anrs > self.anrs:
-            result, detail = "anr", f"Atlas did not answer (ANR); " + detail
-        self.crashes, self.anrs = crashes, anrs
+        read = self.counts()
+        if read is None:
+            detail += "; Atlas's crash and ANR counts could not be read after this step"
+            self.unread = self.unread or step.n
+        else:
+            crashes, anrs = read
+            when = f" (in this step or since step {self.unread}, after which they could not be read)" if self.unread else ""
+            if crashes > self.crashes:
+                result, detail = "crash", f"Atlas crashed ({crashes - self.crashes}){when}; " + detail
+            if anrs > self.anrs:
+                result, detail = "anr", f"Atlas did not answer (ANR){when}; " + detail
+            self.crashes, self.anrs, self.unread = crashes, anrs, None
         base = f"{step.n:02d}-{shot_name(step)}"
         shot = self.screenshot(base + ".png")
         if result != "ok" and self.last_ui:
@@ -1077,6 +1091,12 @@ class Runner:
         if self.adb.gone:
             self.summary()
             return
+        if self.unread:
+            # the last steps' counts could not be read: the run's end reads them once more for what it keeps
+            read = self.counts()
+            if read:
+                self.log(f"after the last step: {read[0]} crash(es), {read[1]} ANR(s) in the device's log")
+                self.crashes, self.anrs = max(self.crashes, read[0]), max(self.anrs, read[1])
         if self.crashes:
             (self.out / "crash.txt").write_text(self.adb.run("logcat", "-d", "-b", "crash").out, encoding="utf-8")
         if self.anrs:
