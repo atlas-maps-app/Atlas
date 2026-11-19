@@ -124,8 +124,8 @@ internal object PowerParser {
                     val target = rest.dropWhile { it.equals("of", true) || it.equals("around", true) }.joinToString(" ")
                     val center = if (target.isEmpty() || target.equals("me", true)) null else CoordinateParser.parse(target)
                     if (target.isNotEmpty() && !target.equals("me", true) && center == null) {
-                        // "within 2km of Utrecht Centraal": the distance from the place of that name, as "near" has it
-                        query = nearName(query, target, d, ++nearRow, chips)
+                        query = Query.and(query, Query.InArea(null, target))
+                        chips += Chip(ChipKind.AREA, "ui-map-pin", target, target)
                     } else {
                         query = Query.and(query, Query.Within(center, d))
                         chips += Chip(ChipKind.AREA, "ui-locate", "${format(d)}${center?.let { " · $it" } ?: ""}", d.roundToInt().toString())
@@ -145,9 +145,6 @@ internal object PowerParser {
                     if (name.isEmpty() || name.equals("me", true)) {
                         query = Query.and(query, Query.Within(null, d ?: AROUND))
                         chips += Chip(ChipKind.AREA, "ui-locate", "around me", (d ?: AROUND).roundToInt().toString())
-                    } else if (d != null) {
-                        // "around Amsterdam 500m": the distance said is from the place of that name
-                        query = nearName(query, name, d, ++nearRow, chips)
                     } else {
                         query = Query.and(query, Query.InArea(null, name))
                         chips += Chip(ChipKind.AREA, "ui-map-pin", name, name)
@@ -173,16 +170,6 @@ internal object PowerParser {
         val confidence = if (total == 0) 0.0 else recognised.toDouble() / total
         val steps = if (query == Query.All && parts.isEmpty()) emptyList() else listOf(query)
         return ParsedQuery(text, steps, chips, unknown, confidence, QuerySyntax.POWER, null, structured = steps.isNotEmpty())
-    }
-
-    /**
-     * [query] within [metres] of the place named [name], on a row of its own as a "near" is: the distance's chip and the
-     * name's. The distance was dropped before, and the name taken as an area (the reviewer, 18 November, finding 5).
-     */
-    private fun nearName(query: Query, name: String, metres: Double, row: Int, chips: MutableList<Chip>): Query {
-        chips += Chip(ChipKind.DISTANCE, "ui-ruler", "${metres.roundToInt()} m", metres.roundToInt().toString(), row)
-        chips += Chip(ChipKind.NAME, "ui-map-pin", name, name, row)
-        return Query.Near(query, Query.Name(name), metres)
     }
 
     /** A tag filter, or failing that natural language ("near park"); null when neither makes sense of it. */

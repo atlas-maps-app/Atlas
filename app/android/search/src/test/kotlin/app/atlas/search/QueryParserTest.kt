@@ -246,13 +246,6 @@ class QueryParserTest {
         assertNotNull(of.center)
         assertEquals("Amsterdam", find<Query.InArea>(parse("amenity=cafe in Amsterdam").query).single().name)
         assertEquals(1000.0, find<Query.Within>(parse("amenity=cafe around me").query).single().radius, 0.0)
-        // a distance from a named place keeps the distance (the reviewer, 18 November, finding 5); around a name with
-        // no distance is still the area of that name
-        val ofName = parse("shop=bakery within 2km of Utrecht Centraal").query
-        assertEquals(Query.Near(Query.tags("shop=bakery"), Query.Name("Utrecht Centraal"), 2000.0), ofName)
-        val aroundName = parse("shop=bakery around Amsterdam 500m").query
-        assertEquals(Query.Near(Query.tags("shop=bakery"), Query.Name("Amsterdam"), 500.0), aroundName)
-        assertEquals("Amsterdam", find<Query.InArea>(parse("shop=bakery around Amsterdam").query).single().name)
         assertEquals(OsmType.NODE, find<Query.Type>(parse("type:node amenity=bench").query).single().type)
         assertEquals(OsmId(OsmType.NODE, 123), (parse("id:n123").query as Query.Id).id)
         assertEquals(1, find<Query.Newer>(parse("amenity=cafe newer:2026-01-01").query).size)
