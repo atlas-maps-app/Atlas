@@ -333,6 +333,23 @@ class StoreBehaviourTest {
     }
 
     /**
+     * A box wider than 214.7 degrees from its pin (a country across the antimeridian, its pin in the west) keeps its east
+     * edge, and a box asked for near it finds it (the reviewer, 18 November, finding 8: two Ints of 1e-7 degree were
+     * taken apart before they were widened, and the box read back with its east at -249.5).
+     */
+    @Test
+    fun aBoxAcrossTheWorldKeepsItsEastEdge() {
+        PlaceStore.inMemory().use { s ->
+            val id = OsmId(OsmType.RELATION, 148838)
+            s.importPlaces(listOf(Place(id, LatLon(39.8, -98.6), mapOf("leisure" to "park", "name" to "Wide"), BBox(-180.0, 18.9, 180.0, 71.4))))
+            val read = s.get(id)?.place?.bbox
+            assertEquals("the box read back: $read", 180.0, read?.east ?: Double.NaN, 1e-6)
+            assertEquals("the box read back: $read", -180.0, read?.west ?: Double.NaN, 1e-6)
+            assertEquals(listOf(id), s.inBox(BBox(170.0, 50.0, 175.0, 60.0)).map { it.place.id })
+        }
+    }
+
+    /**
      * A region's store is opened without making one ([PlaceStore.open]'s create false): a file of no bytes, or an SQLite
      * file without the store's schema row (one cut short, another program's), is no store, and is left as it was (the
      * reviewer, 18 November, finding 6: it opened as a store of this schema with 0 places). A new store is still made

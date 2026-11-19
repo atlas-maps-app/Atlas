@@ -169,10 +169,12 @@ class StoreWriter internal constructor(
                 if (box == null) {
                     for (i in 4..7) st.bindNull(i)
                 } else {
-                    st.bindLong(4, (lat - s).toLong())
-                    st.bindLong(5, (lon - w).toLong())
-                    st.bindLong(6, (n - lat).toLong())
-                    st.bindLong(7, (e - lon).toLong())
+                    // widened before they are taken apart: two Ints of 1e-7 degree differ by up to 3.6e9 (a box across the
+                    // world, its pin in the west: the reviewer, 18 November, finding 8)
+                    st.bindLong(4, lat.toLong() - s)
+                    st.bindLong(5, lon.toLong() - w)
+                    st.bindLong(6, n.toLong() - lat)
+                    st.bindLong(7, e.toLong() - lon)
                 }
                 bindId(st, 8, preset)
                 bindId(st, 9, category)
