@@ -283,6 +283,23 @@ class Runs(unittest.TestCase):
         self.assertEqual(rows[-1][4], "ok", rows)
         self.assertIn('"Café de Jaren"', rows[-1][5])
 
+    def test_the_example_flow_s_search_waits_for_a_result(self):
+        # The example's search, from its type to the wait after it, on a screen with no result (the field, the chips
+        # that follow a kind, the answer for none) and on one with a row (SearchScreensTest's café search).
+        steps = tester.parse((HERE / "tester-example.flow").read_text(encoding="utf-8"))
+        first = next(i for i, s in enumerate(steps) if s.verb == "type")
+        last = next(i for i, s in enumerate(steps) if i > first and s.verb == "wait")
+        search = "\n".join(s.text for s in steps[first:last + 1]).replace(steps[last].text,
+                                                                         f'wait "{steps[last].args["text"]}" 0.3s')
+        field = ("cafe", "Search", "[40,2100][1040,2220]", {"class": "android.widget.EditText", "focused": "true"})
+        none = [field, ("Open now", "", "[40,150][300,230]"), ("Terrace", "", "[320,150][600,230]"),
+                ("No cafes found", "", "[40,400][1040,520]")]
+        self.config({"ui": [ui(*none)]})
+        self.assertEqual(self.run_flow(search)[2][-1][4], "failed", "the example's search waits for words only a result has")
+        row = ("Café Kalkhoven, open until 24:00 \u00b7 Cafe \u00b7 70 m", "", "[40,400][1040,520]")
+        self.config({"ui": [ui(field, row)]})
+        self.assertEqual(self.run_flow(search)[2][-1][4], "ok", "and finds them in a row")
+
     def test_a_screen_that_cannot_be_read(self):
         self.config({"ui": [None]})
         code, calls, rows, out = self.run_flow('expect "Nearest"\ntap "Later"')

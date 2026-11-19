@@ -53,7 +53,9 @@ comment. Several steps can share a line, parted by `;`.
 `"Café" 2`; `center`; or `x y`, in pixels (`540 1200`) or per cent of the screen (`50% 80%`). A text matches what the
 screen shows to accessibility, a node's text or its description, in any case, accents and curly quotes aside: `"cafe"`
 finds "Café", `"What's here"` finds "What’s here". The exact match comes first, then a text that contains it. Text Atlas
-draws itself on the map is not there: use a point.
+draws itself on the map is not there: use a point. `wait` and `expect` never look at a text field or the node that has
+the focus: the search field reads "cafe" as soon as `type "cafe"` is done, whatever Atlas then finds (a tap does find
+the field).
 
 ### The app
 
@@ -108,8 +110,9 @@ Close and open again: `close` then `launch`.
 
 ## Writing a flow
 
-- Wait for what a step needs before the step: after `tap "Search or ask"`, `wait "cafe"` or a list's first entry,
-  not `wait 5s`. A wait's ms is the time a user waits.
+- Wait for what a step needs before the step, and for words only that can show: after a search, a result's own line
+  (`wait "Cafe ·"`, its kind and then its distance), not the words typed, which "No cafes found" holds too, and not
+  `wait 5s`.
 - A text that is not found fails its step with the texts the screen showed instead (in the detail, and in
   `NN-<name>.ui.xml`), so a wrong guess at a label is quick to correct.
 - Put `or stop` where nothing after makes sense without the step: the launch, the home's first appearance.

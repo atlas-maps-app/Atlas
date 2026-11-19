@@ -26,7 +26,7 @@ shot home
 tap "Search or ask"
 type "cafe"
 key enter
-wait "Café" 30s
+wait "Cafe ·" 30s                  # a result's own line: its kind, then its distance or street ("Cafe · 70 m")
 shot cafes
 back 2
 
