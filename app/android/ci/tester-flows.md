@@ -36,16 +36,25 @@ One artifact, `tester-<label>`:
 | `device.txt`, `flow.txt`, `run.log` | the device's facts and Atlas's version, the flow as sent, the runner's own log |
 
 A step's **result** is `ok`, `failed` (it did not do what it said: the detail says why), `crash` or `anr` (Atlas
-crashed or hung during it), or `skipped` (after a stop). **ms** is the step's action alone. For a `wait`, it is how
-long the text took to show **after the wait began**, and that is not the time a user waits: after every action the
-runner settles (1 s, see `settle`), reads Atlas's crash and ANR counts and takes the screenshot, a second or two
-in all, before the next step's clock starts. A search that answers in half a second reads as a `wait` of about 0 ms.
-The time a user waited is from the end of the action that asked (its start plus its ms) to the end of the wait (its
-start plus its ms), both in `steps.tsv`.
+crashed or hung during it), or `skipped` (after a stop). **start** is when the step began, a whole UTC timestamp
+(date and time). **ms** is the step's action alone. For a `wait` it runs from the wait's first look at the screen to
+the look that found the text (or gave up), so it always holds at least one read of the screen (`uiautomator dump`,
+some hundreds of ms on the emulator): it is never about 0 ms, and the tester cannot time anything quicker than a
+read of the screen.
+
+Between the end of one step's action and the next step's first look, the runner does its own work: it settles (1 s,
+see `settle`), reads Atlas's crash and ANR counts (up to three asks), takes the screenshot and writes the row and the
+summary, some seconds whatever Atlas did. So the time from the action that asked to the end of the wait (the wait's
+start plus its ms, less the action's start plus its ms, both in `steps.tsv`) is **at most** how long Atlas took, not
+how long: an answer quicker than that gap reads the same as one that took the whole gap. A lookup's own time is
+Atlas's to say: the query's page shows it, after "Found on the phone in" or "Found online in", in seconds.
 
 A failed step does not end the run: the next step runs. End a line with `or stop` to end the run there when it fails
 (`launch or stop`). The job itself is red only when the harness failed: a flow that does not parse, no such alpha, no
-emulator, an install that failed.
+emulator, an install that failed, or Atlas's crash and ANR counts that could not be read from some step to the run's
+end (then the run cannot say that Atlas did not crash, and the summary says from which step). A crash or an ANR that
+only the run's end finds, after steps whose counts could not be read, is a row of its own, `end`, with the steps it
+may have been in.
 
 ## The lines
 

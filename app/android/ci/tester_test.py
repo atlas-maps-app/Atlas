@@ -292,6 +292,45 @@ class Runs(unittest.TestCase):
         self.assertEqual(rows[-1][4], "ok", rows)
         self.assertIn('"Café de Jaren"', rows[-1][5])
 
+    def test_a_field_without_the_focus_is_no_answer(self):
+        # The app maintainer, 19 November (A4): a field holds its words without the focus too (the query's page), and
+        # every class the runner names as a field is one.
+        for cls in ("android.widget.EditText", "android.widget.AutoCompleteTextView", "android.widget.SearchView$SearchAutoComplete"):
+            field = ("cafe", "Search", "[40,2100][1040,2220]", {"class": cls, "focused": "false"})
+            self.config({"ui": [ui(field, ("Search or ask", "", "[40,400][1040,520]"))]})
+            code, calls, rows, out = self.run_flow('wait "cafe" 0.3s\nexpect "cafe"\n')
+            self.assertEqual(["failed", "failed"], [r[4] for r in rows[-2:]], (cls, rows))
+            # and the failed step says which text was a field's, not looked at
+            self.assertIn('"cafe" (a field\'s, not looked at)', rows[-2][5])
+            shutil.rmtree(out)
+
+    def test_a_wait_gone_does_not_look_at_a_field(self):
+        # By the guide's own sentence a field never counts: the words only a field holds are gone.
+        field = ("Café", "Search", "[40,2100][1040,2220]", {"class": "android.widget.EditText", "focused": "true"})
+        self.config({"ui": [ui(field, ("Search or ask", "", "[40,400][1040,520]"))]})
+        code, calls, rows, out = self.run_flow('wait gone "Café" 0.3s\nexpect no "Café"\n')
+        self.assertEqual(["ok", "ok"], [r[4] for r in rows[-2:]], rows)
+
+    def test_the_counts_are_asked_three_times_before_they_are_unread(self):
+        self.config({"counts": ["0\n0", "error", "error", "0\n0"]})
+        code, calls, rows, out = self.run_flow("launch\ntap center\n")
+        asks = [s for s in self.shells(calls) if "logcat -d -b crash" in s]
+        self.assertEqual(4, len(asks), "one after step 1, three after step 2")
+        self.assertNotIn("could not be read", rows[-1][5])
+        self.assertEqual(0, code)
+
+    def test_an_anr_names_the_steps_since_the_counts_were_read(self):
+        self.config({"counts": ["0\n0", "error", "error", "error", "0\n1"]})
+        code, calls, rows, out = self.run_flow("launch\ntap center\nback\n")
+        self.assertEqual("anr", rows[-1][4], rows)
+        self.assertIn("in this step or since step 2", rows[-1][5])
+
+    def test_a_press_or_a_swipe_of_over_a_minute_does_not_parse(self):
+        for line in ("swipe up 61s", "longpress center 61s"):
+            with self.assertRaises(tester.FlowError, msg=line):
+                tester.parse(line)
+        self.assertEqual(60_000, tester.parse("swipe up 60s")[0].args["ms"])
+
     def test_the_example_flow_s_search_waits_for_a_result(self):
         # The example's search, from its type to the wait after it, on a screen with no result (the field, the chips
         # that follow a kind, the answer for none) and on one with a row (SearchScreensTest's café search).
@@ -319,6 +358,7 @@ class Runs(unittest.TestCase):
             self.config({"ui": [screen]})
             code, calls, rows, out = self.run_flow('wait gone "Café" 0.3s\nexpect no "Café"\n')
             self.assertEqual([r[4] for r in rows[-2:]], ["failed", "failed"], rows)
+            self.assertIn("Atlas is not on the screen", rows[-2][5])
             self.assertIn("Atlas is not on the screen", rows[-1][5])
         # Atlas's own screen without the text: the absence holds, also once Atlas comes back after another screen
         self.config({"ui": [launcher, ui(("Search or ask", "", "[40,2100][1040,2220]"))]})
@@ -365,6 +405,45 @@ class Runs(unittest.TestCase):
         code, calls, rows, out = self.run_flow("launch\ntap center\n")
         self.assertIn("FATAL EXCEPTION", (out / "crash.txt").read_text())
 
+    def test_a_crash_only_the_end_finds_is_not_a_green_run(self):
+        # The app maintainer, 19 November (A1): the counts cannot be read after the last step, and only the end's read
+        # finds the crash: a closing row says so, with the steps it may have been in, and the head counts it.
+        self.config({"counts": ["0\n0"] + ["error"] * 3 + ["1\n0"], "crashlog": "FATAL EXCEPTION: main\nProcess: app.atlas\n"})
+        code, calls, rows, out = self.run_flow("launch\ntap center\n")
+        self.assertIn("FATAL EXCEPTION", (out / "crash.txt").read_text())
+        self.assertEqual(["end", "crash"], rows[-1][0:1] + rows[-1][4:5], rows)
+        self.assertIn("in step 2 or after it, whose counts could not be read", rows[-1][5])
+        head = (out / "summary.md").read_text().split("| step |")[0]
+        self.assertIn("1 crash, 2 ok", head)
+        self.assertEqual(0, code)
+
+    def test_a_crash_and_an_anr_the_end_finds_are_a_row_each(self):
+        self.config({"counts": ["0\n0"] + ["error"] * 3 + ["1\n1"], "crashlog": "FATAL EXCEPTION: main\nProcess: app.atlas\n"})
+        code, calls, rows, out = self.run_flow("launch\ntap center\n")
+        self.assertEqual([("end", "crash"), ("end", "anr")], [(r[0], r[4]) for r in rows[-2:]], rows)
+        self.assertIn("1 anr, 1 crash, 2 ok", (out / "summary.md").read_text())
+
+    def test_counts_read_again_with_nothing_new_add_no_row(self):
+        self.config({"counts": ["0\n0"] + ["error"] * 3 + ["0\n0"]})
+        code, calls, rows, out = self.run_flow("launch\ntap center\n")
+        self.assertEqual(["1", "2"], [r[0] for r in rows[2:]], rows)
+        self.assertEqual(0, code)
+
+    def test_counts_that_never_parse_are_not_a_green_run(self):
+        # The counts never parse to the end: nothing says there was no crash, so the harness failed, from step 2 on (step 1's were read).
+        self.config({"counts": ["0\n0", "error"], "crashlog": ""})
+        code, calls, rows, out = self.run_flow("launch\ntap center\nback\n")
+        self.assertEqual(3, code)
+        head = (out / "summary.md").read_text().split("| step |")[0]
+        self.assertIn("The harness failed:", head)
+        self.assertIn("could not be read from step 2 on", head)
+        # and so for a run ended by "or stop"
+        shutil.rmtree(out)
+        self.config({"counts": ["0\n0", "error"], "crashlog": ""})
+        code, calls, rows, out = self.run_flow("launch\nwait \"Nowhere\" 0.2s or stop\nback\n")
+        self.assertEqual(3, code)
+        self.assertEqual("skipped", rows[-1][4], rows)
+
     def test_rotate_checks_the_screen(self):
         self.config({"screen": [[2400, 1080], [2400, 1080], [2400, 1080]]})
         code, calls, rows, out = self.run_flow("rotate landscape\ntap 10% 50%\n")
@@ -380,7 +459,8 @@ class Runs(unittest.TestCase):
         self.assertEqual(rows[1][1], "install atlas-v0.1.0-alpha.33.apk")
         for r in rows[1:]:
             self.assertEqual(len(r), 7)
-            self.assertRegex(r[2], r"^\d\d:\d\d:\d\d\.\d{3}$")
+            # a whole UTC timestamp (the app maintainer, 19 November, A3): a sum across midnight holds
+            self.assertRegex(r[2], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$")
             self.assertTrue(r[3].isdigit())
         self.assertGreaterEqual(int(rows[3][3]), 200)
         self.assertEqual(rows[4][6], "03-home.png")
@@ -413,7 +493,8 @@ class Runs(unittest.TestCase):
                               "--out", str(out)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         try:
             deadline = time.monotonic() + 30
-            while time.monotonic() < deadline and "\n1\t" not in ((out / "steps.tsv").read_text() if (out / "steps.tsv").exists() else ""):
+            # the summary is what the job shows: polled itself, not the rows written before it
+            while time.monotonic() < deadline and "| 1 | `launch` |" not in ((out / "summary.md").read_text() if (out / "summary.md").exists() else ""):
                 time.sleep(0.05)
         finally:
             p.kill()

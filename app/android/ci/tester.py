@@ -13,12 +13,14 @@ settings, svc, sendevent for two fingers, and the emulator's console (adb emu) f
 keeps a screenshot (shots/NN-<name>.png), when it started, how long its action took and whether it did what it said;
 steps.tsv has them all, summary.md the same as a table for the job's summary. A step that fails is recorded with its
 screenshot (and, for a text it did not find, the screen's texts in shots/NN-<name>.ui.xml) and the run goes on, unless
-its line ends "or stop". A crash or an ANR during a step marks that step. The device's log (logcat.txt), the crash
+its line ends "or stop". A crash or an ANR during a step marks that step; one the run's end finds where the counts
+could not be read after a step is a closing row of its own, naming the steps it may have been in. The device's log (logcat.txt), the crash
 buffer (crash.txt) and the ANR traces (anr/) are kept beside them, with the device's facts (device.txt) and the runner's
 own log (run.log).
 
 Exit status: 0 when the flow ran, whatever its steps did; 2 when the flow does not parse; 3 when the harness failed (no
-device, no APK, an install that failed, the device gone for good during the run).
+device, no APK, an install that failed, the device gone for good during the run, or Atlas's crash and ANR counts that
+could not be read up to the run's end, so the run cannot say that Atlas did not crash).
 Environment: ATLAS_ADB (the adb to run, default adb), ATLAS_TESTER_POLL (seconds between looks at the screen while a step
 waits for a text, default 0.5), ATLAS_TESTER_LOOK (seconds a tap or long press on a text looks for it, default 5),
 ATLAS_TESTER_SCALE (scales the pauses the runner makes on its own, such as the settle after each step; default 1, the
@@ -625,6 +627,12 @@ def utc_now():
     return time.strftime("%H:%M:%S", time.gmtime(t)) + f".{int(t * 1000) % 1000:03d}"
 
 
+def utc_stamp():
+    """A whole UTC timestamp, date included (a step's start: sums across midnight hold)."""
+    t = time.time()
+    return time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(t)) + f".{int(t * 1000) % 1000:03d}Z"
+
+
 def slug(s, limit=28):
     s = re.sub(r"[^a-z0-9]+", "-", fold(s)).strip("-")
     return s[:limit].rstrip("-")
@@ -702,11 +710,17 @@ class Runner:
             return None
 
     def seen(self, nodes):
-        labels = []
+        """The screen's texts for a failed step's detail; those only a field or the focused node shows are marked, since
+        a wait or an expect does not look at them (Node.answers)."""
+        labels, answering = [], set()
         for n in nodes:
             if n.label and n.label not in labels:
                 labels.append(n.label)
-        return "saw: " + (", ".join(f'"{cell(s)[:40]}"' for s in labels[:10]) or "no text at all") + \
+            if n.label and n.answers:
+                answering.add(n.label)
+        def one(s):
+            return f'"{cell(s)[:40]}"' + ("" if s in answering else " (a field's, not looked at)")
+        return "saw: " + (", ".join(one(s) for s in labels[:10]) or "no text at all") + \
             (f" and {len(labels) - 10} more" if len(labels) > 10 else "")
 
     def look(self, text, limit, gone=False, answers=False):
@@ -1030,7 +1044,7 @@ class Runner:
                 return self.harness("the device has not finished booting")
             if not self.apk or not self.apk.is_file():
                 return self.harness(f"no APK at {self.apk}")
-            t0, start = time.monotonic(), utc_now()
+            t0, start = time.monotonic(), utc_stamp()
             r = self.adb.run("install", "-r", str(self.apk), timeout=600)
             ms = int((time.monotonic() - t0) * 1000)
             ok = r.rc == 0 and "Success" in r.out
@@ -1055,7 +1069,7 @@ class Runner:
                     self.log(f"step {step.n} failed and its line says stop: the steps after it are skipped")
             if self.adb.gone:
                 return self.harness("the device left during the run and did not come back")
-            return 0
+            return self.closing()
         except HarnessError as e:
             return self.harness(str(e))
         finally:
@@ -1063,7 +1077,7 @@ class Runner:
 
     def step(self, step):
         self.last_ui = None
-        start, t0 = utc_now(), time.monotonic()
+        start, t0 = utc_stamp(), time.monotonic()
         try:
             ok, detail = getattr(self, f"do_{step.verb}")(step.args)
         except HarnessError:
@@ -1092,6 +1106,28 @@ class Runner:
             (self.shots / (base + ".ui.xml")).write_text(self.last_ui, encoding="utf-8")
         self.record(step.n, step.text, start, ms, result, detail, shot)
 
+    def closing(self):
+        """The run's end, before its exit code: where the last steps' crash and ANR counts could not be read, they are
+        read once more. More than the rows hold is a closing row of its own (crash or anr, and the steps it may have
+        been in); counts that cannot be read at the end either are the harness's failure (exit 3): the run cannot say
+        that Atlas did not crash. Counts read again with nothing new in them add no row."""
+        if not self.unread:
+            return 0
+        since = self.unread
+        read = self.counts()
+        if read is None:
+            return self.harness(f"Atlas's crash and ANR counts could not be read from step {since} on: the run "
+                                "cannot say that Atlas did not crash or hang there")
+        crashes, anrs = read
+        self.log(f"at the run's end: {crashes} crash(es), {anrs} ANR(s) in the device's log")
+        where = f"in step {since} or after it, whose counts could not be read"
+        if crashes > self.crashes:
+            self.record("end", "(the run's end)", utc_stamp(), 0, "crash", f"Atlas crashed ({crashes - self.crashes}) {where}", "")
+        if anrs > self.anrs:
+            self.record("end", "(the run's end)", utc_stamp(), 0, "anr", f"Atlas did not answer (ANR) {where}", "")
+        self.crashes, self.anrs, self.unread = max(self.crashes, crashes), max(self.anrs, anrs), None
+        return 0
+
     def finish(self):
         if self.stream:
             self.stream.terminate()
@@ -1103,12 +1139,6 @@ class Runner:
         if self.adb.gone:
             self.summary()
             return
-        if self.unread:
-            # the last steps' counts could not be read: the run's end reads them once more for what it keeps
-            read = self.counts()
-            if read:
-                self.log(f"after the last step: {read[0]} crash(es), {read[1]} ANR(s) in the device's log")
-                self.crashes, self.anrs = max(self.crashes, read[0]), max(self.anrs, read[1])
         if self.crashes:
             (self.out / "crash.txt").write_text(self.adb.run("logcat", "-d", "-b", "crash").out, encoding="utf-8")
         if self.anrs:
@@ -1138,7 +1168,10 @@ class Runner:
             mark = result if result == "ok" else f"**{result}**"
             table += f"| {n} | `{line.replace('|', '/').replace('`', chr(39))}` | {start} | {ms} | {mark} | " \
                      f"{detail.replace('|', '/')[:300]} |\n"
-        (self.out / "summary.md").write_text(head + table, encoding="utf-8")
+        # whole or not at all: a job killed inside the write keeps the table written before
+        part = self.out / "summary.md.part"
+        part.write_text(head + table, encoding="utf-8")
+        os.replace(part, self.out / "summary.md")
 
 
 def main(argv=None):
