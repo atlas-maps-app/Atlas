@@ -436,32 +436,49 @@ object OverpassCompiler {
      * Latin, Greek or Cyrillic letter ("'t Smalle") narrow nothing and are left out; a digit is kept ("Bar 1"). What
      * else the offline match forgives (a near spelling, the street, the operator) the server cannot, and the client
      * checks the answer as it does offline ([OfflineEvaluator]). The accents are alternatives, not a bracket, so a
-     * server that reads its regex by bytes finds them too.
+     * server that reads its regex by bytes finds them too. What has no row goes exactly as typed, neither lower-cased nor
+     * recomposed, so a server whose case folding knows ASCII alone finds "Երևան" typed as it is spelled (the search
+     * maintainer, 19 November); only a letter of the three alphabets with the marks typed after it is recomposed, for its
+     * row. Words that are all of one letter go as their rows one after the other ("c a" finds "C&A").
      */
     internal fun nameWords(text: String): List<String> {
-        val typed = String(Normalizer.normalize(text, Normalizer.Form.NFC).map { it.lowercaseChar() }.toCharArray())
-        val words = typed.split(NOT_WORD).filter { w -> w.length >= 2 || w.any { it.isDigit() } || w.any { it.isLetter() && !alphabetic(it) } }
-            .distinct()
-            .ifEmpty { listOf(typed.trim()).filter { it.isNotEmpty() } }
-            .ifEmpty { return listOf(regexLiteral(text.trim())) }
-        return words.map { w ->
-            buildString {
-                var i = 0
-                while (i < w.length) {
-                    val pair = if (i + 1 < w.length) PAIRS[w.substring(i, i + 2)] else null
-                    if (pair != null) { append(pair); i += 2; continue }
-                    val c = w[i]
-                    append(JOINED[c] ?: rowOf(c) ?: if (c.isLetterOrDigit() || MARK.matches(c.toString())) c.toString() else regexLiteral(c.toString()))
-                    i++
-                }
+        val typed = text.split(NOT_WORD).filter { it.isNotEmpty() }
+        if (typed.isEmpty()) return listOf(regexLiteral(text.trim()))
+        val words = typed.filter { w ->
+            w.codePoints().filter { Character.isLetter(it) }.count() >= 2 || NUMBER.containsMatchIn(w) || w.any { it.isLetter() && !alphabetic(it) }
+        }
+        if (words.isEmpty()) return listOf(typed.joinToString(".*") { word(it) })
+        return words.map { word(it) }.distinct()
+    }
+
+    /** One word as the server looks for it: each letter of the three alphabets as its row, anything else as typed. */
+    private fun word(w: String): String = buildString {
+        var i = 0
+        while (i < w.length) {
+            // a letter and the marks typed after it ("e" and a combining acute are "é")
+            var j = i + 1
+            while (j < w.length && isMark(w[j])) j++
+            if (j == i + 1 && i + 1 < w.length && (i + 2 >= w.length || !isMark(w[i + 2]))) {
+                val pair = PAIRS[w.substring(i, i + 2).lowercase()]
+                if (pair != null) { append(pair); i += 2; continue }
             }
+            val unit = w.substring(i, j)
+            val one = (if (j > i + 1 && alphabetic(w[i])) Normalizer.normalize(unit, Normalizer.Form.NFC) else unit).singleOrNull()
+            val row = one?.let { JOINED[it.lowercaseChar()] ?: rowOf(it) }
+            if (row != null) append(row)
+            else for (k in i until j) w[k].let { c -> append(if (c.isLetterOrDigit() || isMark(c)) c.toString() else regexLiteral(c.toString())) }
+            i = j
         }
     }
 
+    private fun isMark(c: Char): Boolean = Character.getType(c).let {
+        it == Character.NON_SPACING_MARK.toInt() || it == Character.COMBINING_SPACING_MARK.toInt() || it == Character.ENCLOSING_MARK.toInt()
+    }
+
+    private val NUMBER = Regex("\\p{N}")
+
     /** What is neither a letter, a digit nor a mark: a Thai or Hindi word holds its vowel signs and tone marks. */
     private val NOT_WORD = Regex("[^\\p{L}\\p{N}\\p{M}]+")
-
-    private val MARK = Regex("\\p{M}")
 
     private val ALPHABETS = listOf('A'.code..'Z'.code, 'a'.code..'z'.code, 0x00C0..0x024F, 0x0370..0x03FF, 0x0400..0x04FF, 0x1E00..0x1EFF)
 

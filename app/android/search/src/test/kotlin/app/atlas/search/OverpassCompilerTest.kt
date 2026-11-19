@@ -195,8 +195,8 @@ class OverpassCompilerTest {
 
     /**
      * A name online folds accents and takes its words in any order, as the offline match does (the reviewer, 18
-     * November, finding 3): every name filter in the QL finds the place's name. Java's case-insensitive match is ASCII's
-     * alone, as a server's may be.
+     * November, finding 3): every name filter in the QL finds the place's name, on a matcher that folds ASCII's two cases
+     * alone, as the server the rows are written for does (the search maintainer, 19 November, round 1c's point 3).
      */
     @Test
     fun aNameOnlineFoldsAccentsAndTakesItsWordsInAnyOrder() {
@@ -205,7 +205,8 @@ class OverpassCompilerTest {
             val ql = OverpassCompiler.compile(Query.Name(typed), box)
             val regexes = filter.findAll(ql).map { it.groupValues[1].replace("\\\\", "\\") }.toList()
             assertTrue("a name filter in $ql", regexes.isNotEmpty())
-            return regexes.all { Regex(it, RegexOption.IGNORE_CASE).containsMatchIn(name) }
+            // CASE_INSENSITIVE without UNICODE_CASE: Kotlin's IGNORE_CASE adds it and would forgive what the rows are for
+            return regexes.all { java.util.regex.Pattern.compile(it, java.util.regex.Pattern.CASE_INSENSITIVE).matcher(name).find() }
         }
         assertTrue("cafe de jaren", finds("cafe de jaren", "Café de Jaren"))
         assertTrue("jaren cafe", finds("jaren cafe", "Café de Jaren"))
@@ -235,8 +236,22 @@ class OverpassCompilerTest {
         // a digit is a word: "Bar 1" is not every bar
         assertFalse("Bar 1 in Bar 2", finds("Bar 1", "Bar 2"))
         assertTrue("Bar 1", finds("Bar 1", "Bar 1"))
-        for (forty in listOf("Kőbánya Ștefan Hauptstraße Citroën Αθήνα Noël", "aeiouyaeiouyaeiouyaeiouyaeiouyaeiouyaeio"))
-            println("name regex, 40 letters ($forty): " + OverpassCompiler.nameWords(forty).sumOf { it.toByteArray().size } + " bytes")
+        // what has no row goes exactly as typed: not lower-cased (a script with capitals and no row, a letter outside the
+        // three alphabets' ranges, a full-width letter, a numeral), not recomposed (the one-code-point ज़, a compatibility
+        // ideograph); words all of one letter as their rows one after the other; a single letter of another script narrows
+        for ((typed, name) in listOf(
+            "Երևան" to "Երևան", "Հայաստան" to "Հայաստան", "Ἀθῆναι" to "Ἀθῆναι", "Ԝарқан" to "Ԝарқан", "Ɔdɔ" to "Ɔdɔ", "Ɛwe" to "Ɛwe",
+            "ＦＵＬＬ" to "ＦＵＬＬ", "Ⅷ" to "Ⅷ", "\u092C\u093E\u095B\u093E\u0930" to "\u092C\u093E\u095B\u093E\u0930", "\uFA10" to "\uFA10",
+            "c a" to "C&A", "h m" to "H&M", "東京 駅" to "東京駅",
+        )) assertTrue("$typed in $name", finds(typed, name))
+        assertFalse("東京 駅 in 東京タワー", finds("東京 駅", "東京タワー"))
+        // a numeral is a word, as a digit is: "Bar Ⅷ" is not every bar
+        assertFalse("Bar Ⅷ in Bar Ⅸ", finds("Bar Ⅷ", "Bar Ⅸ"))
+        // and the filters' size has a bound: a 40-letter name within 8,300 bytes
+        for (forty in listOf("Kőbánya Ștefan Hauptstraße Citroën Αθήνα Noël", "aeiouyaeiouyaeiouyaeiouyaeiouyaeiouyaeio", "a".repeat(40))) {
+            val bytes = OverpassCompiler.nameWords(forty).sumOf { it.toByteArray().size }
+            assertTrue("40 letters ($forty): $bytes bytes", bytes <= 8_300)
+        }
         assertFalse("another café", finds("cafe de jaren", "Café Hoppe"))
         assertFalse("a word missing", finds("albert heijn", "Albert Cuyp"))
     }
