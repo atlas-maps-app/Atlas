@@ -311,7 +311,10 @@ object OverpassCompiler {
             }
             is Query.Prefer, Query.All -> listOf(Alt.ANY)
             // checked by the client over what the rest finds: a want keeps what does not say, a rating is not in the map
-            is Query.Want, is Query.Rated, is Query.Than -> listOf(Alt.ANY)
+            is Query.Want, is Query.Rated -> listOf(Alt.ANY)
+            // the measure is checked by the client against the other place's, which must be in the answer: fetched
+            // in the area grown by a town's reach, as it often lies outside the area searched ("taller than the Dom")
+            is Query.Than -> { nearSet(q.other, area, THAN_REACH_M); listOf(Alt.ANY) }
             is Query.ChangesAt -> listOf(Alt("nwr", listOf("[${OverpassQl.quote("opening_hours")}]"), false))
             is Query.Coloured -> listOf(Alt("nwr", listOf("[~${OverpassQl.quote("^(colour|building:colour|roof:colour)$")}~${OverpassQl.quote(".")}]"), false))
             // containment needs set algebra (see set)
@@ -329,7 +332,8 @@ object OverpassCompiler {
             is Query.Not -> when (val p = q.part) {
                 is Query.Tags -> filterAlts(TagFilter.Not(p.filter))
                 is Query.Category -> categoryFilter(p.id)?.let { filterAlts(TagFilter.Not(it)) }
-                is Query.OpenAt, is Query.Prefer, is Query.Want, is Query.Rated, is Query.ChangesAt, is Query.Coloured, is Query.ClosedOn, is Query.Than -> listOf(Alt.ANY)
+                is Query.OpenAt, is Query.Prefer, is Query.Want, is Query.Rated, is Query.ChangesAt, is Query.Coloured, is Query.ClosedOn -> listOf(Alt.ANY)
+                is Query.Than -> { nearSet(p.other, area, THAN_REACH_M); listOf(Alt.ANY) }
                 // "not in the centre" nobody could find narrows nothing
                 is Query.InArea -> if (p.bbox == null && p.name?.startsWith("@") == true) listOf(Alt.ANY) else null
                 else -> null
@@ -400,6 +404,12 @@ object OverpassCompiler {
     }
 
     private const val MAX_ALTERNATIVES = 32
+
+    /**
+     * How far beyond the area searched the other place of a comparison is fetched ("taller than the Dom" asked in
+     * Amsterdam): offline it is looked for anywhere; online a name over the planet is too dear, 50 km takes a region.
+     */
+    private const val THAN_REACH_M = 50_000.0
 
     /** How far from a container's outline a place counts as at it, online (a point container, a mall without an area). */
     private const val INSIDE_AROUND_M = 25.0

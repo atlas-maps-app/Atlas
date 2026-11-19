@@ -256,6 +256,24 @@ class OverpassCompilerTest {
         assertFalse("a word missing", finds("albert heijn", "Albert Cuyp"))
     }
 
+    /**
+     * "Taller than the Dom" online: the Dom's places are in the answer, so the client finds its height there wherever
+     * the Dom is, near the area or not (the reviewer, 18 November, finding 9). The comparison itself still narrows
+     * nothing on the server.
+     */
+    @Test
+    fun aComparisonWithANamedPlaceFetchesThatPlace() {
+        val q = Query.and(Query.tags("man_made=tower"), Query.Than("height", app.atlas.places.CompareOp.GT, Query.Name("Dom")))
+        val ql = OverpassCompiler.compile(q, box)
+        val sets = Regex("""->\.(\w+);""").findAll(ql).map { it.groupValues[1] }.toList()
+        val dom = Regex("""nwr\[~"\^\(name[^\n]*->\.(\w+);""").find(ql)?.groupValues?.get(1)
+        assertTrue("a set of the places called Dom:\n$ql", dom != null && dom in sets)
+        assertTrue("and they are in the answer:\n$ql", ".$dom out tags bb qt;" in ql)
+        // looked for beyond the area searched: a box grown around it
+        assertFalse("the Dom asked only inside the area:\n$ql", Regex("""~"[^"]*",i\]\(52\.37,4\.87,52\.38,4\.89\)""").containsMatchIn(ql))
+        assertTrue("the towers themselves are still the result:\n$ql", "man_made\"=\"tower\"](52.37,4.87,52.38,4.89)" in ql)
+    }
+
     @Test
     fun namesCategoriesAndLimits() {
         // a filter a word, each letter with its accents ([aNameOnlineFoldsAccentsAndTakesItsWordsInAnyOrder])
