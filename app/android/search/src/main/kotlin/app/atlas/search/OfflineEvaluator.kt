@@ -12,6 +12,7 @@ import app.atlas.places.Brands
 import app.atlas.places.Categories
 import app.atlas.places.Facts
 import app.atlas.places.ChangeKind
+import app.atlas.places.OpenSpan
 import app.atlas.places.OpenState
 import app.atlas.places.OpenStatus
 import app.atlas.places.OpeningHours
@@ -658,13 +659,43 @@ class OfflineEvaluator(val source: PlaceSource) {
             val target = q.at.hour * 60 + q.at.minute
             q.side?.let { side ->
                 // one-sided ("opens after 9", "closes before 6"): the day's first opening, not last night's hours running
-                // past midnight (a start at 0); the day's last closing, one that is said (an open end is not)
-                val at = if (q.kind == ChangeKind.OPENS) spans.map { it.start }.filter { it > 0 }.minOrNull()
-                else spans.maxByOrNull { it.end }?.takeIf { !it.openEnd }?.end
-                return at != null && if (side == ChangeSide.AT_OR_AFTER) at >= target else at <= target
+                // past midnight (a start at 0); the day's last closing, one that is said (an open end is not), on the
+                // night's clock: a closing after midnight is past 1440, and so is a time asked before the morning ("before
+                // 2am" is the night's 2 o'clock, 1560)
+                if (q.kind == ChangeKind.OPENS) {
+                    val at = spans.map { it.start }.filter { it > 0 }.minOrNull() ?: return false
+                    return if (side == ChangeSide.AT_OR_AFTER) at >= target else at <= target
+                }
+                val at = lastClosing(oh, date, spans) ?: return false
+                val night = if (target < NIGHT_ENDS) target + DAY_MINUTES else target
+                return if (side == ChangeSide.AT_OR_AFTER) at >= night else at <= night
             }
             val times = if (q.kind == ChangeKind.OPENS) spans.map { it.start } else spans.filter { !it.openEnd }.map { it.end }
             return times.any { t -> kotlin.math.abs(t - target) <= q.withinMinutes || kotlin.math.abs(t - DAY_MINUTES - target) <= q.withinMinutes }
+        }
+
+        /**
+         * When the last of [spans] (the open spans of [date]) closes, minutes from that day's midnight, past 1440 after
+         * midnight: carried on into the next day's hours where they begin as it ends ("00:00-02:00,20:00-24:00" closes
+         * at 26:00); null for an end not said, or hours that never close ("00:00-24:00", "24/7").
+         */
+        private fun lastClosing(oh: OpeningHours, date: java.time.LocalDate, spans: List<OpenSpan>): Int? {
+            val last = spans.maxByOrNull { it.end } ?: return null
+            if (last.openEnd) return null
+            var end = last.end
+            var day = date
+            var carried = 0
+            while (end >= DAY_MINUTES * (carried + 1)) {
+                if (carried == 7) return null
+                day = day.plusDays(1)
+                val at = end - DAY_MINUTES * (carried + 1)
+                val next = oh.weekTable(day, ctx.hours)[day.dayOfWeek.value - 1]
+                    .filter { it.state == OpenState.OPEN && it.start <= at && it.end > at }.maxByOrNull { it.end } ?: break
+                if (next.openEnd) return null
+                carried++
+                end = DAY_MINUTES * carried + next.end
+            }
+            return end
         }
 
         /** How many minutes [r] is open today by its own hours or its brand's, or null when it has neither. */
@@ -1148,6 +1179,9 @@ class OfflineEvaluator(val source: PlaceSource) {
         /** Hours that are a brand's, not the place's own, count a little less. */
         const val INFERRED_FACTOR = 0.96
         const val DAY_MINUTES = 1440
+
+        /** A closing time asked before this ("closes before 2am") is the night's, after the day's midnight. */
+        const val NIGHT_ENDS = 6 * 60
 
         /** A brand's branches that say so make a want likely at its others from this many on. */
         const val LIKELY_BRANCHES = 3

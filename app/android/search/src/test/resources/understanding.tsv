@@ -375,6 +375,17 @@ en	bakeries that open at 7	kind=shop=bakery ; opens=07:00	useful	the opening tim
 en	gyms open after 10pm	kind=leisure=fitness_centre ; open=22:00	useful	open after 22:00 means still open at 22:00
 en	shops that close before 6	kind=shop=* ; closes=<=18:00	rare	one-sided: closing at or before 18:00 today, not around it
 en	shops that open after 9	kind=shop=* ; opens=>=09:00	rare	one-sided: opening at or after 09:00 today, by the day's first opening
+en	bars that close before 2am	kind=amenity=bar ; closes=<=02:00	useful	one-sided, the night's 2 o'clock: a bar closing at 23:00 or 01:00 counts, one at 03:00 not
+nl	winkels die voor 6 uur sluiten	kind=shop=* ; closes=<=18:00	rare	"voor" before a time is "before": one-sided
+nl	winkels die na 9 uur opengaan	kind=shop=* ; opens=>=09:00	rare	one-sided
+de	Geschäfte die vor 18 Uhr schließen	kind=shop=* ; closes=<=18:00	rare	one-sided
+de	Geschäfte die nach 9 Uhr öffnen	kind=shop=* ; opens=>=09:00	rare	one-sided
+fr	magasins qui ferment avant 18h	kind=shop=* ; closes=<=18:00	rare	one-sided
+fr	magasins qui ouvrent après 9h	kind=shop=* ; opens=>=09:00	rare	one-sided
+nl	winkels die voor 18 uur sluiten	kind=shop=* ; closes=<=18:00	rare	the verb at the end: the time waits for it
+de	Geschäfte, die vor 18 Uhr schließen	kind=shop=* ; closes=<=18:00	rare	the verb at the end
+en	shops that open after 2	kind=shop=* ; opens=>=14:00	rare	an opening after 1 to 4 can only be the afternoon's
+en	bars that close before 6	kind=amenity=bar ; closes=<=18:00	rare	"6" alone is the evening's
 en	what time does the hema close	brand=HEMA ; ask=HOURS	common	today's closing time at the nearest branch
 en	shops closing soon	kind=shop=* ; closes=14:30	useful	soon is within about 30 minutes of now (14:00 on the reference clock); the model has no relative times
 en	is the ah open in an hour	brand=Albert Heijn ; open=15:00	useful	an hour after 14:00; a yes or no for the nearest branch

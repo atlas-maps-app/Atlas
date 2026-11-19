@@ -304,6 +304,26 @@ class OfflineEvaluatorTest {
     }
 
     @Test
+    fun aClosingAfterMidnightIsOnTheNightsClock() {
+        fun bar(id: Long, hours: String) = app.atlas.model.Place(
+            OsmId(OsmType.NODE, id), LatLon(52.37, 4.88 + id * 1e-4), mapOf("amenity" to "bar", "name" to "B$id", "opening_hours" to hours),
+        )
+        val mem = MemoryPlaces(listOf(
+            bar(1, "Mo-Su 16:00-23:00"), bar(2, "Mo-Su 18:00-01:00"), bar(3, "Mo-Su 18:00-02:00"),
+            bar(4, "Mo-Su 18:00-03:00"), bar(5, "Mo-Su 18:00+"), bar(6, "Mo-Su 00:00-24:00"),
+        ))
+        val at = EvalContext(location = LatLon(52.37, 4.88), now = Fixtures.saturday.withHour(10))
+        fun names(text: String) = OfflineEvaluator(mem).run(QueryParser.parse(text, now = at.now).query, at).hits.map { it.record.name() }.toSet()
+        // 23:00, 01:00 and 02:00 are before the night's two o'clock; three is after it, an end not said is no
+        // closing, and a place open all day and the next does not close
+        assertEquals(setOf("B1", "B2", "B3"), names("bars that close before 2am"))
+        assertEquals(setOf("B1", "B2"), names("bars that close before 1am"))
+        assertEquals(setOf("B1"), names("bars that close before midnight"))
+        // and before the evening: only the bar that closes at 23:00, not the ones that close after midnight
+        assertEquals(setOf("B1"), names("bars that close before 23:30"))
+    }
+
+    @Test
     fun aBranchWithoutHoursKeepsItsBrandsUnconfirmed() {
         fun branch(id: Long, lon: Double, hours: String?) = app.atlas.model.Place(
             OsmId(OsmType.NODE, id), LatLon(52.37, lon),

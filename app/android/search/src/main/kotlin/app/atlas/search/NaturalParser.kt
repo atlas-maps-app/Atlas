@@ -572,6 +572,8 @@ internal class NaturalParser(
         var lastOpenAt = -1
         var goes: Said? = null
         var goesAt: Pair<LocalTime, Said>? = null
+        // "winkels die voor 18 uur sluiten": a time before or after, waiting for its verb at the end
+        var waitsForVerb: Triple<LocalTime, Said, Boolean>? = null
         var builtWord = false
         var counted = false
         // "per neighbourhood": what a count is told by
@@ -926,6 +928,10 @@ internal class NaturalParser(
             else change = kind to said
         }
 
+        /** The next item after [i] that is not a filler word is a verb of opening or closing ("… 18 uur sluiten"). */
+        fun verbNext(i: Int): Boolean =
+            ((items.subList(i + 1, items.size).firstOrNull { it.role() != Meaning.Role.FILLER } as? Item.M)?.meaning is Meaning.Change)
+
         /** A clock time: when places close or open, an "until", "before" or "after", or plainly when to be open. */
         fun clockTime(at: LocalTime, said: Said, i: Int, ambiguous: Boolean = false) {
             recognised++
@@ -934,10 +940,22 @@ internal class NaturalParser(
                 goesAt = at to said
                 return
             }
+            val op = cmp?.first?.op
+            // "winkels die voor 18 uur sluiten", "Geschäfte, die vor 18 Uhr schließen": a time before or after with the
+            // verb at the end waits for it, as "gaat om 8 uur open" waits for "open": closing before 18:00, not open then
+            if (change == null && until == null && op != null && verbNext(i)) {
+                waitsForVerb = Triple(at, said, ambiguous)
+                return
+            }
             var t = at
             var amb = ambiguous
             // "open until 10", "closes at 8": the evening's
             if (amb && (until != null || change?.first == ChangeKind.CLOSES) && t.hour in 5..11) {
+                t = t.plusHours(12)
+                amb = false
+            }
+            // "opens after 2": no place opens at or after two in the night as an answer, so the afternoon's
+            if (amb && change?.first == ChangeKind.OPENS && (op == CompareOp.GT || op == CompareOp.GE) && t.hour in 1..4) {
                 t = t.plusHours(12)
                 amb = false
             }
@@ -1154,7 +1172,9 @@ internal class NaturalParser(
                         }
                         // "closes at 6", "open until 10", "after 10": hours
                         !isYear && n in 0..24 && (change != null || until != null || c?.dim == Meaning.Dim.YEAR) -> {
-                            val h = if ((change?.first == ChangeKind.CLOSES || until != null) && n in 5..11) n + 12 else n
+                            // "opens after 2": an opening after 1 to 4 can only be the afternoon's
+                            val afterOpens = change?.first == ChangeKind.OPENS && (c?.op == CompareOp.GT || c?.op == CompareOp.GE) && n in 1..4
+                            val h = if ((change?.first == ChangeKind.CLOSES || until != null) && n in 5..11 || afterOpens) n + 12 else n
                             clockTime(LocalTime.of(h % 24, 0), item.said, i)
                         }
                         isYear && (c != null || built != null || lastRole == Meaning.Role.FROM || lastRole == Meaning.Role.IN || lastRole == Meaning.Role.OF || approx != null) ->
@@ -1277,7 +1297,11 @@ internal class NaturalParser(
                             }
                         }
                         Meaning.Built -> { recognised++; built = item.said; builtWord = true }
-                        is Meaning.Change -> { recognised++; change = m.kind to item.said }
+                        is Meaning.Change -> {
+                            recognised++
+                            change = m.kind to item.said
+                            waitsForVerb?.let { (t, said, amb) -> waitsForVerb = null; recognised--; clockTime(t, said, i, amb) }
+                        }
                         is Meaning.AskFor -> {
                             recognised++
                             aside += i
