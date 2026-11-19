@@ -4,6 +4,7 @@ import app.atlas.geo.BBox
 import app.atlas.geo.LatLon
 import app.atlas.providers.OverpassArea
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -192,12 +193,45 @@ class OverpassCompilerTest {
         )
     }
 
+    /**
+     * A name online folds accents and takes its words in any order, as the offline match does (the reviewer, 18
+     * November, finding 3): every name filter in the QL finds the place's name. Java's case-insensitive match is ASCII's
+     * alone, as a server's may be.
+     */
+    @Test
+    fun aNameOnlineFoldsAccentsAndTakesItsWordsInAnyOrder() {
+        val filter = Regex("""\[~"\^\(name[^"]*"~"((?:[^"\\]|\\.)*)",i\]""")
+        fun finds(typed: String, name: String): Boolean {
+            val ql = OverpassCompiler.compile(Query.Name(typed), box)
+            val regexes = filter.findAll(ql).map { it.groupValues[1].replace("\\\\", "\\") }.toList()
+            assertTrue("a name filter in $ql", regexes.isNotEmpty())
+            return regexes.all { Regex(it, RegexOption.IGNORE_CASE).containsMatchIn(name) }
+        }
+        assertTrue("cafe de jaren", finds("cafe de jaren", "Café de Jaren"))
+        assertTrue("jaren cafe", finds("jaren cafe", "Café de Jaren"))
+        assertTrue("Muller", finds("Muller", "Müller"))
+        assertTrue("MULLER", finds("MULLER", "MÜLLER"))
+        assertTrue("strasse", finds("hauptstrasse", "Hauptstraße"))
+        assertTrue("typed with its accent", finds("Café Molen", "Cafe de Molen"))
+        // a name typed as it is spelled is found as before, in any script the folding takes marks from
+        for ((typed, name) in listOf(
+            "Kőbánya" to "Kőbánya", "kobanya" to "Kőbánya", "Αθήνα" to "Αθήνα", "αθηνα" to "Αθήνα", "Йошкар" to "Йошкар-Ола",
+            "Ștefan cel Mare" to "Ștefan cel Mare", "stefan" to "Ștefan cel Mare", "Kadıköy" to "Kadıköy", "kadikoy" to "Kadıköy",
+            "Hà Nội" to "Hà Nội", "Москва" to "Москва", "東京" to "東京駅",
+        )) assertTrue("$typed in $name", finds(typed, name))
+        assertFalse("another café", finds("cafe de jaren", "Café Hoppe"))
+        assertFalse("a word missing", finds("albert heijn", "Albert Cuyp"))
+    }
+
     @Test
     fun namesCategoriesAndLimits() {
+        // a filter a word, each letter with its accents ([aNameOnlineFoldsAccentsAndTakesItsWordsInAnyOrder])
+        val words = OverpassCompiler.nameWords("Café Molen")
+        assertEquals(2, words.size)
         assertEquals(
             """
             [out:json][timeout:60];
-            nwr[~"^(name|name:[a-z_-]+|alt_name|old_name|official_name|short_name|loc_name|brand)${'$'}"~"Café.*Molen",i](52.37,4.87,52.38,4.89)->.result;
+            nwr${words.joinToString("") { "[~\"^(name|name:[a-z_-]+|alt_name|old_name|official_name|short_name|loc_name|brand)${'$'}\"~\"$it\",i]" }}(52.37,4.87,52.38,4.89)->.result;
             .result out tags bb qt;
             """.trimIndent(),
             OverpassCompiler.compile(Query.Name("Café Molen"), box),

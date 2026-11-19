@@ -277,7 +277,7 @@ object OverpassCompiler {
                     Alt("nwr", listOf("[${OverpassQl.quote("brand")}=${OverpassQl.quote(b.brand)}]"), false),
                 )
             }
-            is Query.Name -> listOf(Alt("nwr", listOf("[~${OverpassQl.quote(NAME_KEYS)}~${OverpassQl.quote(nameRegex(q.text))},i]"), false))
+            is Query.Name -> listOf(Alt("nwr", nameWords(q.text).map { w -> "[~${OverpassQl.quote(NAME_KEYS)}~${OverpassQl.quote(w)},i]" }, false))
             // checked by the client; see Alt.selectors for when the server is asked for opening hours
             is Query.OpenAt, is Query.ClosedOn -> listOf(Alt("nwr", emptyList(), false, open = true))
             is Query.Type -> listOf(Alt(typeName(q.type), emptyList(), false))
@@ -426,8 +426,56 @@ object OverpassCompiler {
 
     private fun op(o: CompareOp) = o.symbol
 
-    /** A name as a case-insensitive regex: its words in order, anything between them. */
-    private fun nameRegex(text: String): String = text.trim().split(Regex("\\s+")).joinToString(".*") { regexLiteral(it) }
+    /**
+     * A name as the server can look for it, as close to the offline match as a regex comes: a filter a word, so the
+     * words are found in any order (on one name key or another), and each letter with its accents and either case
+     * ("cafe de jaren" finds "Café de Jaren", "Muller" "Müller", "strasse" "Straße"). Words of one letter ("'t Smalle")
+     * narrow nothing and are left out. What else the offline match forgives (a near spelling, the street, the operator)
+     * the server cannot, and the client checks the answer as it does offline ([OfflineEvaluator]). The accents are
+     * alternatives, not a bracket, so a server that reads its regex by bytes finds them too.
+     */
+    internal fun nameWords(text: String): List<String> {
+        val folded = Words.fold(text)
+        val words = folded.split(NOT_WORD).filter { it.length >= 2 }.distinct()
+            .ifEmpty { listOf(folded.trim()).filter { it.isNotEmpty() } }
+            .ifEmpty { return listOf(regexLiteral(text.trim())) }
+        return words.map { w ->
+            buildString {
+                var i = 0
+                while (i < w.length) {
+                    val two = w.substring(i, minOf(i + 2, w.length))
+                    val joined = JOINED[two]
+                    if (joined != null) { append(joined); i += 2; continue }
+                    val c = w[i]
+                    append(ACCENTED[c] ?: if (c.isLetterOrDigit()) c.toString() else regexLiteral(c.toString()))
+                    i++
+                }
+            }
+        }
+    }
+
+    private val NOT_WORD = Regex("[^\\p{L}\\p{N}]+")
+
+    /**
+     * Each letter [Words.fold] writes, with every letter it folds from, both cases: the Latin, Greek and Cyrillic
+     * letters with marks ("ő", "ț", "ή", "й"), so a name typed as it is spelled is found as before, and one typed
+     * without its marks too. Dotless "ı" folds to itself and is taken with "i" ("kadikoy" finds "Kadıköy").
+     */
+    private val ACCENTED: Map<Char, String> = run {
+        val forms = HashMap<Char, MutableSet<Char>>()
+        val ranges = listOf('A'.code..'Z'.code, 'a'.code..'z'.code, 0x00C0..0x024F, 0x0370..0x03FF, 0x0400..0x04FF, 0x1E00..0x1EFF)
+        for (range in ranges) for (cp in range) {
+            val ch = cp.toChar()
+            if (!ch.isLetter()) continue
+            val f = Words.fold(ch.toString())
+            if (f.length == 1) forms.getOrPut(f[0]) { sortedSetOf() } += ch
+        }
+        forms.getValue('i') += listOf('ı', 'İ')
+        forms.filterValues { it.size > 1 }.mapValues { (_, all) -> all.joinToString("|", "(", ")") }
+    }
+
+    /** The letters [Words.fold] writes as two. */
+    private val JOINED: Map<String, String> = mapOf("ss" to "(ss|ß|SS)", "ae" to "(ae|æ|AE|Æ)", "oe" to "(oe|œ|OE|Œ)")
 
     private fun regexLiteral(s: String): String = s.replace(Regex("""[.*+?^${'$'}()\[\]{}|\\]""")) { "\\" + it.value }
 
