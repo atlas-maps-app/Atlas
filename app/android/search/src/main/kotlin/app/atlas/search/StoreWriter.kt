@@ -397,8 +397,11 @@ class StoreWriter internal constructor(
         return ImportStats(elements, places, trees, skipped, (System.nanoTime() - started) / 1_000_000, addresses, filled, outlines, paths)
     }
 
+    /** Writes a meta row under the store's lock (re-entrant: a caller that holds it already may call it too). */
     internal fun putMeta(key: String, value: String) {
-        store.stmt("INSERT OR REPLACE INTO meta(key, value) VALUES (?1, ?2)") { st -> st.bindText(1, key); st.bindText(2, value); st.step() }
+        store.locked {
+            store.stmt("INSERT OR REPLACE INTO meta(key, value) VALUES (?1, ?2)") { st -> st.bindText(1, key); st.bindText(2, value); st.step() }
+        }
     }
 
     override fun close() {
