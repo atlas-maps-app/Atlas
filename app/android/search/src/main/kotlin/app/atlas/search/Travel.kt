@@ -35,6 +35,25 @@ object Travel {
         return max(1, ceil(hours * 60 + extra).toInt())
     }
 
+    /**
+     * The farthest a place can be, in whole metres, that [minutes] reaches by [mode]: what "within 10 min walk" asks,
+     * so that every result it finds says at most that many minutes ([minutes]), and one a tenth farther says more. None
+     * for less than the mode's own cost (a car's parking, a bike's unlocking).
+     */
+    fun metres(minutes: Double, mode: TravelMode): Double {
+        val n = kotlin.math.floor(minutes + 1e-9).toInt()
+        if (n < 1 || minutes(1.0, mode) > n) return 0.0
+        // minutes() grows with the distance: the last metre at or under n
+        var lo = 1.0
+        var hi = 1.0
+        while (minutes(hi, mode) <= n) hi *= 2
+        while (hi - lo > 1) {
+            val mid = kotlin.math.floor((lo + hi) / 2)
+            if (minutes(mid, mode) <= n) lo = mid else hi = mid
+        }
+        return lo
+    }
+
     /** The way of getting about that reaches [metres] soonest of [modes], and in how many minutes. */
     fun fastest(metres: Double, modes: Collection<TravelMode>): Pair<TravelMode, Int> =
         modes.map { it to minutes(metres, it) }.minBy { it.second }

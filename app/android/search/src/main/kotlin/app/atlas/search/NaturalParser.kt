@@ -494,16 +494,18 @@ internal class NaturalParser(
             val n = number(m.groupValues[1]) ?: return null
             val unit = m.groupValues[2]
             if (unit in MINUTES) {
-                val (speed, used) = mode(words, i + 1)
-                return (n * speed to true) to 1 + used
+                val (mode, used) = mode(words, i + 1)
+                return (Travel.metres(n, mode) to true) to 1 + used
             }
             return (n * (LENGTH[unit] ?: return null) to false) to 1
         }
         val n = (if (words[i].isNumber || NUMBER.matches(w)) number(w) else null) ?: return null
         val unit = words.getOrNull(i + 1)?.text ?: return null
         if (unit in MINUTES) {
-            val (speed, used) = mode(words, i + 2)
-            return (n * speed to true) to 2 + used
+            // the minutes the results' own minutes give back (Travel), not a speed of the parser's (the reviewer, 18
+            // November, W6)
+            val (mode, used) = mode(words, i + 2)
+            return (Travel.metres(n, mode) to true) to 2 + used
         }
         val f = LENGTH[unit] ?: return null
         return (n * f to false) to 2
@@ -511,13 +513,13 @@ internal class NaturalParser(
 
     private fun number(s: String): Double? = s.replace(',', '.').toDoubleOrNull()
 
-    /** The travel mode after "5 min": metres per minute, and how many words it took. Walking unless told. */
-    private fun mode(words: List<Word>, at: Int): Pair<Double, Int> {
+    /** The travel mode after "5 min", and how many words it took. Walking unless told. */
+    private fun mode(words: List<Word>, at: Int): Pair<TravelMode, Int> {
         val texts = words.drop(at).take(4).map { it.text }
         for ((phrase, speed) in MODES) {
             if (texts.size >= phrase.size && texts.subList(0, phrase.size) == phrase) return speed to phrase.size
         }
-        return WALK to 0
+        return TravelMode.WALK to 0
     }
 
     // ------------------------------------------------------------------------------------------------- grammar
@@ -2049,7 +2051,6 @@ internal class NaturalParser(
         const val CHANGE_WINDOW = 30
         const val NOON_HOUR = 12
         const val AROUND_ME = 1_000.0
-        const val WALK = 80.0
 
         /** "Before 8": open at a quarter to. "Closes at 19:30": within this many minutes of it; "around 19:30": within this many. */
         const val BEFORE_MINUTES = 15L
@@ -2216,14 +2217,14 @@ internal class NaturalParser(
             "mi" to 1609.344, "mile" to 1609.344, "miles" to 1609.344, "ft" to 0.3048, "feet" to 0.3048, "foot" to 0.3048,
             "yd" to 0.9144, "yards" to 0.9144,
         )
-        val MODES: List<Pair<List<String>, Double>> = listOf(
-            "walk" to WALK, "walking" to WALK, "on foot" to WALK, "lopen" to WALK, "te voet" to WALK, "wandelen" to WALK,
-            "zu fuss" to WALK, "fuss" to WALK, "a pied" to WALK, "gehen" to WALK, "fussweg" to WALK,
-            "by bike" to 250.0, "by bicycle" to 250.0, "bike" to 250.0, "cycling" to 250.0, "fietsen" to 250.0, "met de fiets" to 250.0,
-            "fiets" to 250.0, "mit dem rad" to 250.0, "mit dem fahrrad" to 250.0, "rad" to 250.0, "fahrrad" to 250.0, "a velo" to 250.0, "velo" to 250.0,
-            "by car" to 600.0, "drive" to 600.0, "driving" to 600.0, "rijden" to 600.0, "met de auto" to 600.0, "auto" to 600.0,
-            "mit dem auto" to 600.0, "fahrt" to 600.0, "en voiture" to 600.0, "voiture" to 600.0,
-        ).map { (p, s) -> p.split(' ') to s }.sortedByDescending { it.first.size }
+        val MODES: List<Pair<List<String>, TravelMode>> = listOf(
+            "walk", "walking", "on foot", "lopen", "te voet", "wandelen", "zu fuss", "fuss", "a pied", "gehen", "fussweg",
+        ).map { it to TravelMode.WALK }.plus(listOf(
+            "by bike", "by bicycle", "bike", "cycling", "fietsen", "met de fiets", "fiets", "mit dem rad", "mit dem fahrrad", "rad",
+            "fahrrad", "a velo", "velo",
+        ).map { it to TravelMode.BIKE }).plus(listOf(
+            "by car", "drive", "driving", "rijden", "met de auto", "auto", "mit dem auto", "fahrt", "en voiture", "voiture",
+        ).map { it to TravelMode.CAR }).map { (p, m) -> p.split(' ') to m }.sortedByDescending { it.first.size }
         val SORT_SYMBOLS = mapOf(
             SortBy.DISTANCE to "ui-navigation", SortBy.RATING to "ui-star", SortBy.OPEN_LONGEST to "ui-clock", SortBy.RELEVANCE to "ui-sparkles",
             SortBy.OLDEST to "ui-history", SortBy.NEWEST to "ui-sparkles", SortBy.TALLEST to "ui-ruler", SortBy.HIGHEST to "ui-mountain",

@@ -74,9 +74,10 @@ class QueryParserTest {
         val within = parse("cafe within 500 m")
         assertEquals(500.0, find<Query.Within>(within.query).single().radius, 0.0)
         val walk = parse("restaurant 5 min walk")
-        assertEquals(400.0, find<Query.Within>(walk.query).single().radius, 0.0)
+        // the minutes Travel gives back, not 80 m a minute (the reviewer's W6)
+        assertEquals(Travel.metres(5.0, TravelMode.WALK), find<Query.Within>(walk.query).single().radius, 0.0)
         val bike = parse("supermarket within 10 minutes by bike")
-        assertEquals(2500.0, find<Query.Within>(bike.query).single().radius, 0.0)
+        assertEquals(Travel.metres(10.0, TravelMode.BIKE), find<Query.Within>(bike.query).single().radius, 0.0)
         val far = parse("café not near a bar")
         assertTrue(far.query is Query.NotNear)
     }
@@ -428,7 +429,7 @@ class QueryParserTest {
         // a time asked about, a circle, an order
         val late = view("restaurant open after 22:00 with vegan options within 10 min walk")!!
         assertEquals(java.time.LocalDateTime.of(2026, 11, 3, 22, 0), late.at)
-        assertEquals(800.0, late.radius!!, 0.0)
+        assertEquals(Travel.metres(10.0, TravelMode.WALK), late.radius!!, 0.0)
         assertEquals(Order.NEAREST, view("nearest pharmacy")!!.order)
         // a cuisine is the restaurants' cuisine; one key's values are their kind's narrowest node with them chosen
         assertEquals(setOf("cuisine=pizza"), view("pizza")!!.selection.ids().toSet())
@@ -461,5 +462,20 @@ class QueryParserTest {
         assertTrue("${between.query}", find<Query.OpenAt>(between.query).isNotEmpty())
         assertEquals(null, parse("bakery open between 7:00 and 8:00").route)
         assertEquals(null, parse("cafe open between 10 pm and 11 pm").route)
+    }
+
+    /** The reviewer's W6: minutes are the metres the results' own minutes give back (Travel), for each way of going. */
+    @Test
+    fun minutesAreTheMetresTheResultsOwnMinutesGiveBack() {
+        for ((text, mode, n) in listOf(
+            Triple("cafe within 10 min walk", TravelMode.WALK, 10), Triple("restaurants within 5 minutes walk", TravelMode.WALK, 5),
+            Triple("pharmacy 10 minutes by bike", TravelMode.BIKE, 10), Triple("beach within 30 minutes drive", TravelMode.CAR, 30),
+            Triple("cafe 10 min by car", TravelMode.CAR, 10), Triple("cafe within 10min walk", TravelMode.WALK, 10),
+            Triple("bar 15min by bike", TravelMode.BIKE, 15),
+        )) {
+            val r = find<Query.Within>(parse(text).query).single().radius
+            assertTrue("$text: ${r.toInt()} m is ${Travel.minutes(r, mode)} min ${mode.name.lowercase()}", Travel.minutes(r, mode) in n - 1..n)
+            assertTrue("$text: ${r.toInt()} m, and a tenth more is still $n min", Travel.minutes(r * 1.1, mode) >= n)
+        }
     }
 }
