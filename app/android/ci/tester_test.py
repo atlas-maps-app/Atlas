@@ -370,7 +370,10 @@ class Runs(unittest.TestCase):
         self.config({"install": "Failure [INSTALL_FAILED_INSUFFICIENT_STORAGE]"})
         out = self.dir / "o2"
         self.assertEqual(tester.Runner(out, self.apk).run(tester.parse("launch")), 3)
-        self.assertIn("The harness failed:** the install failed", (out / "summary.md").read_text())
+        summary = (out / "summary.md").read_text()
+        self.assertIn("The harness failed:** the install failed", summary)
+        self.assertIn("INSTALL_FAILED_INSUFFICIENT_STORAGE", summary)      # the reason, which adb writes to stderr
+        self.assertIn("INSTALL_FAILED_INSUFFICIENT_STORAGE", (out / "steps.tsv").read_text())
         self.config({})
         self.assertEqual(tester.Runner(self.dir / "o3", self.dir / "none.apk").run(tester.parse("launch")), 3)
 

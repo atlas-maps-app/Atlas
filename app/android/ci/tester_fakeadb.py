@@ -54,8 +54,12 @@ def main(args):
     if args[0] in ("wait-for-device", "reconnect", "root"):
         out("")
     if args[0] == "install":
+        # as adb does it: the progress on stdout, and a failure's reason on stderr
         result = answer("install", "Success")
-        out("Performing Streamed Install\n" + result + "\n", 0 if result == "Success" else 1)
+        if result == "Success":
+            out("Performing Streamed Install\nSuccess\n")
+        sys.stderr.write(f"adb: failed to install {args[-1]}: {result}\n")
+        out("Performing Streamed Install\n", 1)
     if args[0] == "exec-out" and args[1:3] == ["screencap", "-p"]:
         w, h = answer("screen", [1080, 2400])
         sys.stdout.buffer.write(png(w, h))

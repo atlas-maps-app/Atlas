@@ -423,6 +423,13 @@ class Adb:
         return self.run("shell", command, timeout=timeout)
 
 
+def said(r):
+    """What a command said, from both its streams: adb and the device's tools write a failure's reason to stderr, often
+    after progress on stdout ("Performing Streamed Install"), so on a failure stderr comes first."""
+    parts = [r.err, r.out] if r.rc != 0 else [r.out, r.err]
+    return cell(" ".join(p for p in parts if p and p.strip()))
+
+
 def sh_quote(s):
     return "'" + s.replace("'", "'\\''") + "'"
 
@@ -733,7 +740,7 @@ class Runner:
         ok = r.rc == 0 and fields.get("Status") == "ok" and "Error" not in r.out
         detail = ", ".join(f"{k} {v}" for k, v in fields.items() if k != "Status")
         if not ok:
-            detail = (detail + "; " if detail else "") + cell(r.out or r.err)[:200]
+            detail = (detail + "; " if detail else "") + said(r)[:200]
         return ok, detail
 
     def do_close(self, a):
@@ -743,7 +750,7 @@ class Runner:
 
     def do_fresh(self, a):
         r = self.adb.shell(f"pm clear {PKG}")
-        return "Success" in r.out, cell(r.out or r.err)[:200]
+        return "Success" in r.out, said(r)[:200]
 
     def do_background(self, a):
         r = self.adb.shell("input keyevent KEYCODE_HOME")
@@ -759,7 +766,7 @@ class Runner:
             for p in PERMISSIONS[w]:
                 r = self.adb.shell(f"pm {verb} {PKG} {p}")
                 if r.rc != 0 or "Exception" in r.out or "Error" in r.out:
-                    failed.append(f"{p}: {cell(r.out or r.err)[:120]}")
+                    failed.append(f"{p}: {said(r)[:120]}")
         return not failed, "; ".join(failed) or f"{verb}ed {', '.join(what)}"
 
     def do_grant(self, a):
@@ -784,7 +791,7 @@ class Runner:
 
     def do_type(self, a):
         r = self.adb.shell("input text " + sh_quote(a["text"].replace(" ", "%s")))
-        return r.rc == 0 and "Exception" not in r.out, f'typed "{a["text"]}"' if r.rc == 0 else cell(r.out or r.err)[:200]
+        return r.rc == 0 and "Exception" not in r.out, f'typed "{a["text"]}"' if r.rc == 0 else said(r)[:200]
 
     def do_key(self, a):
         r = self.adb.shell(f"input keyevent {a['code']}")
@@ -822,7 +829,7 @@ class Runner:
         if not self.touch:
             return False, "no multi-touch screen in getevent -pl (device.txt has its list)"
         r = self.adb.shell(self.touch.script(frames, self.natural, self.rotation), timeout=60)
-        return r.rc == 0, what if r.rc == 0 else f"{what}: {cell(r.out or r.err)[:200]}"
+        return r.rc == 0, what if r.rc == 0 else f"{what}: {said(r)[:200]}"
 
     def _centre(self, a):
         if "at" not in a:
@@ -897,7 +904,7 @@ class Runner:
         r = self.adb.run("emu", "geo", "fix", f"{a['lon']}", f"{a['lat']}")
         ok = r.rc == 0 and "KO" not in r.out
         where = a.get("name", f"{a['lat']}, {a['lon']}")
-        return ok, f"at {where} ({a['lat']}, {a['lon']})" if ok else f"geo fix: {cell(r.out or r.err)[:200]}"
+        return ok, f"at {where} ({a['lat']}, {a['lon']})" if ok else f"geo fix: {said(r)[:200]}"
 
     def addresses(self):
         r = self.adb.shell("ip -o -4 addr show")
@@ -926,7 +933,7 @@ class Runner:
         ok, have = self.await_network(True, 30)
         detail = f"{'slow: speed ' + speed + ', delay ' + delay if mode == 'slow' else 'on'}"
         if not console:
-            detail += "; the emulator's console said " + "; ".join(cell(r.out or r.err)[:80] for r in answers)
+            detail += "; the emulator's console said " + "; ".join(said(r)[:80] for r in answers)
         detail += f"; {', '.join(have)}" if ok else "; no address after 30 s"
         return ok and console, detail
 
@@ -998,7 +1005,7 @@ class Runner:
         try:
             state = self.adb.run("get-state", timeout=30)
             if state.out.strip() != "device":
-                return self.harness(f"no device: adb get-state said {cell(state.out or state.err)[:200]!r}")
+                return self.harness(f"no device: adb get-state said {said(state)[:200]!r}")
             if self.adb.shell("getprop sys.boot_completed").out.strip() != "1":
                 return self.harness("the device has not finished booting")
             if not self.apk or not self.apk.is_file():
@@ -1008,9 +1015,9 @@ class Runner:
             ms = int((time.monotonic() - t0) * 1000)
             ok = r.rc == 0 and "Success" in r.out
             self.record(0, f"install {self.apk.name}", start, ms, "ok" if ok else "failed",
-                        cell(r.out or r.err)[-200:], "")
+                        said(r)[:200], "")
             if not ok:
-                return self.harness(f"the install failed: {cell(r.out or r.err)[-300:]}")
+                return self.harness(f"the install failed: {said(r)[:300]}")
             self.facts()
             self.adb.run("logcat", "-b", "all", "-c")
             self.stream_file = open(self.out / "logcat.txt", "wb")
