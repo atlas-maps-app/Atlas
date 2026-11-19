@@ -20,6 +20,7 @@ import app.atlas.providers.Photon
 import app.atlas.search.SearchContext
 import app.atlas.search.SearchEngine
 import app.atlas.search.SearchItem
+import app.atlas.testing.Nowhere
 import app.atlas.testing.settle
 import app.atlas.testing.testServices
 import java.io.File
@@ -159,7 +160,7 @@ class TesterExampleTest {
         try {
             val s = testServices()
             val engine = SearchEngine(s.placeStores, geocoder = Photon(s.http, server.url("/").toString().trimEnd('/')))
-            val got = runBlocking { engine.search(Flow.typed, SearchContext(location = Services.WESTERKERK, lang = "en", online = true)) }
+            val got = runBlocking { engine.search(Flow.typed, SearchContext(location = Services.WESTERKERK, lang = "en", online = true, hours = Nowhere)) }
             val online = got.items.filterIsInstance<SearchItem.Online>()
             assertEquals(got.items.toString(), 1, online.size)
             val label = online.single().place.extra["label"].toString()

@@ -293,8 +293,8 @@ class OfflineEvaluatorTest {
             shop(1, "Mo-Su 09:00-17:00"), shop(2, "Mo-Su 09:00-18:15"), shop(3, "Mo-Su 09:00-12:00,13:00-21:00"),
             shop(4, "Mo-Su 09:00-17:50"), shop(5, "Mo-Su 09:00-18:00"), shop(6, "Mo-Su 08:00-17:00"),
             shop(7, "Mo-Su 10:00-18:00"), shop(8, "Mo-Su 00:00-02:00,20:00-24:00"), shop(9, "Mo-Su 09:00-17:00+"),
-        ))
-        val at = EvalContext(location = LatLon(52.37, 4.88), now = Fixtures.saturday.withHour(10))
+        ), country = null)
+        val at = EvalContext(location = LatLon(52.37, 4.88), now = Fixtures.saturday.withHour(10), hours = Nowhere)
         fun names(text: String) = OfflineEvaluator(mem).run(QueryParser.parse(text, now = at.now).query, at).hits.map { it.record.name() }.toSet()
         // closing at five, ten to six, six, five, six; not a quarter past six, nine after a lunch break, midnight, or an
         // end that is not said
@@ -324,9 +324,9 @@ class OfflineEvaluatorTest {
             place(22, "shop" to "bakery", "Mo-Su 05:00-23:00"), place(23, "shop" to "bakery", "Mo-Su 06:00-23:00"),
             place(24, "shop" to "bakery", "Mo-Su 07:00-23:30"),
             place(30, "shop" to "clothes", "Mo-Su 09:00-15:00"), place(31, "shop" to "clothes", "Mo-Su 09:00-18:00"),
-        ))
+        ), country = null)
         // a Saturday: P11 keeps its Saturday's hours till four
-        val at = EvalContext(location = LatLon(52.37, 4.88), now = Fixtures.saturday.withHour(10))
+        val at = EvalContext(location = LatLon(52.37, 4.88), now = Fixtures.saturday.withHour(10), hours = Nowhere)
         fun names(text: String) = OfflineEvaluator(mem).run(QueryParser.parse(text, now = at.now).query, at).hits.map { it.record.name() }.toSet()
         // before six or seven in the morning: the bars closing at 23:00 to 06:00 and the carried ones, not an open end or
         // one that never closes
@@ -366,8 +366,8 @@ class OfflineEvaluatorTest {
         val mem = MemoryPlaces(listOf(
             bar(1, "Mo-Su 16:00-23:00"), bar(2, "Mo-Su 18:00-01:00"), bar(3, "Mo-Su 18:00-02:00"),
             bar(4, "Mo-Su 18:00-03:00"), bar(5, "Mo-Su 18:00+"), bar(6, "Mo-Su 00:00-24:00"),
-        ))
-        val at = EvalContext(location = LatLon(52.37, 4.88), now = Fixtures.saturday.withHour(10))
+        ), country = null)
+        val at = EvalContext(location = LatLon(52.37, 4.88), now = Fixtures.saturday.withHour(10), hours = Nowhere)
         fun names(text: String) = OfflineEvaluator(mem).run(QueryParser.parse(text, now = at.now).query, at).hits.map { it.record.name() }.toSet()
         // 23:00, 01:00 and 02:00 are before the night's two o'clock; three is after it, an end not said is no
         // closing, and a place open all day and the next does not close
