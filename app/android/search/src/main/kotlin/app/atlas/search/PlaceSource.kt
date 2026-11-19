@@ -66,10 +66,16 @@ fun PlaceSource.byFilter(filter: TagFilter, box: BBox? = null): List<PlaceRecord
  * it. Anywhere on the land of a downloaded country a place, an address or a named path lies that near.
  */
 fun PlaceSource.covers(p: LatLon): Boolean {
-    if (size == 0 || bounds?.let { p in it } != true) return false
-    return inBox(BBox.around(p, COVER_REACH_M), COVER_PROBE).any { r ->
-        val b = r.place.bbox
-        (b == null || b.width <= COVER_SMALL_DEG && b.height <= COVER_SMALL_DEG) && Geo.distance(p, r.location) <= COVER_REACH_M
+    // a closed store holds nothing (the app maintainer, 19 November, S2): an update closes the region's old store
+    if (this is PlaceStore && closed) return false
+    return try {
+        if (size == 0 || bounds?.let { p in it } != true) return false
+        inBox(BBox.around(p, COVER_REACH_M), COVER_PROBE).any { r ->
+            val b = r.place.bbox
+            (b == null || b.width <= COVER_SMALL_DEG && b.height <= COVER_SMALL_DEG) && Geo.distance(p, r.location) <= COVER_REACH_M
+        }
+    } catch (_: StoreClosedException) {
+        false
     }
 }
 

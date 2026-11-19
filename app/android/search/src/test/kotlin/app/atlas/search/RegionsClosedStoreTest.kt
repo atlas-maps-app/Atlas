@@ -7,6 +7,7 @@ import app.atlas.model.OsmType
 import app.atlas.model.Place
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
@@ -83,5 +84,20 @@ class RegionsClosedStoreTest {
         assertEquals(0, regions.inBox(everywhere).size)
         assertEquals(0, regions.text("open 2").size)
         assertEquals(0, regions.estimate("amenity", "cafe"))
+    }
+
+    /** A closed store holds no point (S2): `covers` answers false and throws nothing, its bounds read before or not. */
+    @Test
+    fun aClosedStoreHoldsNoPoint() {
+        val at = LatLon(52.3701, 4.88)
+        val read = store("read", 1, 52.37)
+        assertTrue(read.covers(at))
+        read.close()
+        assertFalse(read.covers(at))
+        assertFalse(read.coversAll(BBox(4.8799, 52.3700, 4.8801, 52.3702)))
+        val never = store("never", 11, 52.37)
+        never.close()
+        assertFalse(never.covers(at))
+        assertFalse(Regions(listOf(read, never)).covers(at))
     }
 }
