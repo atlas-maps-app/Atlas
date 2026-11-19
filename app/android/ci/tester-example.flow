@@ -1,5 +1,6 @@
-# The example flow (tester-flows.md): Atlas's first launch, a search for a café in central Amsterdam, and a long press
-# on the map for what is nearby. Run it with:
+# The example flow (tester-flows.md): Atlas's first launch on a fresh install, online, at the Westerkerk in Amsterdam; a
+# search for a café, answered online (the install holds no region: "Later" downloads none); and a long press on the
+# map for what is nearby. It has not yet run on an emulator: its first run is its check. Run it with:
 #   gh workflow run tester.yml -R atlas-maps-app/Atlas --ref app -f label=example -f flow="$(cat app/android/ci/tester-example.flow)"
 
 # Where the phone is, before Atlas first asks.
@@ -22,16 +23,22 @@ tap "Done"
 wait "Search or ask" 60s or stop
 shot home
 
-# A search for a café.
+# A search for a café. The home's bar opens the search without focusing its field: the field ("Search", its
+# description) is tapped before the words are typed. No Enter: it would open the first row. With no region on the
+# phone the rows are Photon's, whose line is the place's address ending in its country; nothing else on the sheet
+# says "Netherlands" (TesterExampleTest).
 tap "Search or ask"
+tap "Search"
 type "cafe"
-key enter
-wait "Cafe ·" 30s                  # a result's own line: its kind, then its distance or street ("Cafe · 70 m")
+wait "Netherlands" 30s
 shot cafes
-back 2
+
+# Home again from the start, not by counted backs (a back too many leaves Atlas).
+close
+launch or stop
+wait "Search or ask" 30s
 
 # A long press on the map: what is here.
-wait "Search or ask" 10s
 longpress center
 wait "What's here" 30s
 wait "Nearest" 30s                 # the places around come

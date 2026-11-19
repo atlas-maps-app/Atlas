@@ -10,6 +10,7 @@ Python 3's standard library only; no device.
 import importlib.util
 import json
 import os
+import re
 import shutil
 import stat
 import subprocess
@@ -45,6 +46,11 @@ def ui(*nodes, pkg="app.atlas"):
 
 HOME = ui(("Search or ask", "", "[40,2100][1040,2220]"), ("", "Zoom in", "[960,1000][1040,1080]"),
           ("Café de Jaren", "", "[40,400][1040,520]"), ("Café Hoppe", "", "[40,560][1040,680]"))
+
+# The home with the search's field open over it and focused, as a type needs it.
+TYPING = ui(("Search or ask", "", "[40,2100][1040,2220]"), ("", "Zoom in", "[960,1000][1040,1080]"),
+            ("Café de Jaren", "", "[40,400][1040,520]"), ("Café Hoppe", "", "[40,560][1040,680]"),
+            ("", "Search", "[40,200][1040,320]", {"class": "android.widget.EditText", "focused": "true"}))
 
 GETEVENT = """add device 1: /dev/input/event1
   name:     "Power Button"
@@ -153,7 +159,9 @@ class Parsing(unittest.TestCase):
     def test_example_flow_parses(self):
         steps = tester.parse((HERE / "tester-example.flow").read_text(encoding="utf-8"))
         verbs = {s.verb for s in steps}
-        self.assertTrue({"location", "launch", "wait", "tap", "type", "key", "longpress", "shot", "back"} <= verbs)
+        self.assertTrue({"location", "launch", "wait", "tap", "type", "longpress", "shot", "close"} <= verbs)
+        # no Enter after the words (it opens the first row) and no counted backs (one too many leaves Atlas)
+        self.assertFalse({"key", "back"} & verbs)
         self.assertTrue(steps[[s.verb for s in steps].index("launch")].stop)
 
 
@@ -220,7 +228,7 @@ class Runs(unittest.TestCase):
             'tap "Café" 2', "tap 50% 0%", "longpress center", "swipe up", "zoom in", "turn 90", "back 2", "background",
             "close", "location amsterdam", "network off", "network slow", "network on", "shot after",
         ])
-        self.config({"ip": ["", "1: lo    inet 127.0.0.1/8 scope host lo\n17: wlan0    inet 10.0.2.16/24 scope global wlan0\n"]})
+        self.config({"ui": [TYPING], "ip": ["", "1: lo    inet 127.0.0.1/8 scope host lo\n17: wlan0    inet 10.0.2.16/24 scope global wlan0\n"]})
         code, calls, rows, out = self.run_flow(flow)
         self.assertEqual(code, 0)
         self.assertEqual(calls[0], ["get-state"])
@@ -304,6 +312,23 @@ class Runs(unittest.TestCase):
             self.assertIn('"cafe" (a field\'s, not looked at)', rows[-2][5])
             shutil.rmtree(out)
 
+    def test_a_type_with_no_focused_field_types_nothing_and_fails(self):
+        # The app maintainer, 19 November (A2): the home's bar opens the search without focusing its field, and adb's
+        # input text then types into nothing and says nothing.
+        unfocused = ("", "Search", "[40,200][1040,320]", {"class": "android.widget.EditText", "focused": "false"})
+        for screen in (HOME, ui(unfocused, ("Search or ask", "", "[40,2100][1040,2220]"))):
+            self.config({"ui": [screen]})
+            code, calls, rows, out = self.run_flow('type "cafe"\n')
+            self.assertEqual("failed", rows[-1][4], rows)
+            self.assertIn("no field has the focus: tap a field first", rows[-1][5])
+            self.assertFalse([c for c in self.shells(calls) if c.startswith("input text")])
+            shutil.rmtree(out)
+        # a field that takes the focus a moment after the tap is waited for
+        self.config({"ui": [HOME, TYPING]})
+        code, calls, rows, out = self.run_flow('type "cafe"\n')
+        self.assertEqual("ok", rows[-1][4], rows)
+        self.assertIn("input text 'cafe'", self.shells(calls))
+
     def test_a_wait_gone_does_not_look_at_a_field(self):
         # By the guide's own sentence a field never counts: the words only a field holds are gone.
         field = ("Café", "Search", "[40,2100][1040,2220]", {"class": "android.widget.EditText", "focused": "true"})
@@ -331,22 +356,36 @@ class Runs(unittest.TestCase):
                 tester.parse(line)
         self.assertEqual(60_000, tester.parse("swipe up 60s")[0].args["ms"])
 
-    def test_the_example_flow_s_search_waits_for_a_result(self):
-        # The example's search, from its type to the wait after it, on a screen with no result (the field, the chips
-        # that follow a kind, the answer for none) and on one with a row (SearchScreensTest's café search).
+    def test_the_example_s_and_the_guide_s_texts_are_atlas_s(self):
+        # The app maintainer, 19 November (A2): every text the example taps or waits for, and every text the guide quotes,
+        # is one of Atlas's strings (folded as the runner folds, within it as the runner finds it), or one below.
+        others = {
+            "While using the app": "Android's own question",
+            "Netherlands": "a place's data: the country at the end of Photon's label (Photon.kt), not a string of Atlas's",
+            "Café ·": "a row's line: its kind (the categories' label, not a string) and the dot between the line's parts "
+                      "(TesterExampleTest holds it)",
+            "text": "the guide's stand-in for any text",
+            "The run had not ended": "the tester's own words, in summary.md",
+            "$(cat search.flow)": "the shell's, in the guide's command",
+        }
+        res = HERE.parent / "app" / "src" / "main" / "res" / "values"
+        strings = []
+        for f in sorted(res.glob("strings*.xml")):
+            for v in re.findall(r"<(?:string|item)\b[^>]*>(.*?)</(?:string|item)>", f.read_text(encoding="utf-8"), re.S):
+                v = re.sub(r"%(\d+\$)?[sd]", "\x00", v.replace("\\'", "'").replace('\\"', '"').replace("&amp;", "&"))
+                strings.extend(p for p in v.split("\x00") if p.strip())
+        folded = [tester.fold(v) for v in strings]
         steps = tester.parse((HERE / "tester-example.flow").read_text(encoding="utf-8"))
-        first = next(i for i, s in enumerate(steps) if s.verb == "type")
-        last = next(i for i, s in enumerate(steps) if i > first and s.verb == "wait")
-        search = "\n".join(s.text for s in steps[first:last + 1]).replace(steps[last].text,
-                                                                         f'wait "{steps[last].args["text"]}" 0.3s')
-        field = ("cafe", "Search", "[40,2100][1040,2220]", {"class": "android.widget.EditText", "focused": "true"})
-        none = [field, ("Open now", "", "[40,150][300,230]"), ("Terrace", "", "[320,150][600,230]"),
-                ("No cafes found", "", "[40,400][1040,520]")]
-        self.config({"ui": [ui(*none)]})
-        self.assertEqual(self.run_flow(search)[2][-1][4], "failed", "the example's search waits for words only a result has")
-        row = ("Café Kalkhoven, open until 24:00 \u00b7 Cafe \u00b7 70 m", "", "[40,400][1040,520]")
-        self.config({"ui": [ui(field, row)]})
-        self.assertEqual(self.run_flow(search)[2][-1][4], "ok", "and finds them in a row")
+        texts = [s.args["text"] for s in steps if "text" in s.args and s.verb != "type"]
+        texts += [s.args["target"][1] for s in steps if s.args.get("target", ("point",))[0] == "text"]
+        guide = (HERE / "tester-flows.md").read_text(encoding="utf-8")
+        texts += re.findall(r'["\u201c]([^"\u201c\u201d\n]+)["\u201d]', guide)
+        self.assertIn("Netherlands", texts)
+        missing = sorted({t for t in texts if t not in others and not any(tester.fold(t) in v for v in folded)})
+        self.assertEqual([], missing, "texts that are no string of Atlas's and not listed with what they are")
+        # and none listed that Atlas does say, nor one that is no longer quoted
+        self.assertEqual([], [t for t in others if any(tester.fold(t) == v for v in folded)])
+        self.assertEqual([], sorted(set(others) - set(texts)))
 
     def test_an_absence_counts_only_where_atlas_is_on_the_screen(self):
         # One back too many leaves the launcher; a crash leaves Android's dialog; a permission sheet is the system's.

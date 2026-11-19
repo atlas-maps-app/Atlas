@@ -22,7 +22,7 @@ Exit status: 0 when the flow ran, whatever its steps did; 2 when the flow does n
 device, no APK, an install that failed, the device gone for good during the run, or Atlas's crash and ANR counts that
 could not be read up to the run's end, so the run cannot say that Atlas did not crash).
 Environment: ATLAS_ADB (the adb to run, default adb), ATLAS_TESTER_POLL (seconds between looks at the screen while a step
-waits for a text, default 0.5), ATLAS_TESTER_LOOK (seconds a tap or long press on a text looks for it, default 5),
+waits for a text, default 0.5), ATLAS_TESTER_LOOK (seconds a tap or long press on a text looks for it, and a type for a focused field, default 5),
 ATLAS_TESTER_SCALE (scales the pauses the runner makes on its own, such as the settle after each step; default 1, the
 tests set 0).
 
@@ -814,6 +814,19 @@ class Runner:
         return r.rc == 0, f"pressed {a['ms']} ms " + detail
 
     def do_type(self, a):
+        # adb's input text goes to whatever has the focus, and says nothing where nothing takes it (the home's bar
+        # opens the search without focusing its field): no focused field, no typing (the app maintainer, 19 November).
+        t0, nodes = time.monotonic(), None
+        while True:
+            got = self.dump()
+            nodes = got if got is not None else nodes
+            if got is not None and any(n.editable and n.focused for n in got):
+                break
+            if time.monotonic() - t0 >= LOOK:
+                if nodes is None:
+                    return False, f"the screen could not be read, so no field is known to have the focus: {self.dump_error}"
+                return False, f"no field has the focus: tap a field first; {self.seen(nodes)}"
+            time.sleep(POLL)
         r = self.adb.shell("input text " + sh_quote(a["text"].replace(" ", "%s")))
         return r.rc == 0 and "Exception" not in r.out, f'typed "{a["text"]}"' if r.rc == 0 else said(r)[:200]
 

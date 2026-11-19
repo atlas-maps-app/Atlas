@@ -88,7 +88,7 @@ Close and open again: `close` then `launch`.
 |---|---|
 | `tap <place>` | taps it. A text is looked for for up to 5 s; for longer, `wait` for it first |
 | `longpress <place> [2s]` | presses it for 1 s (or as long as said): `longpress center` on the map is "what's here" |
-| `type "text"` | types into the field that has the focus. Plain ASCII only: Atlas's search folds accents, so `type "cafe"` |
+| `type "text"` | types into the field that has the focus, so tap the field first: the home's bar opens the search without focusing it (`tap "Search or ask"`, then `tap "Search"`). Where no field has the focus within 5 s the step fails and types nothing. Plain ASCII only: Atlas's search folds accents, so `type "cafe"` finds "Café" |
 | `key enter` | presses a key: `enter back home tab delete search menu recents escape space up down left right`, or `KEYCODE_...` |
 | `back [n]` | presses Back, once or n times |
 | `swipe up\|down\|left\|right [from <place>] [ms]` | the finger moves that way (`swipe up` brings what is below into view): through the middle of the screen, or from the place, over 40 % of the screen, in 300 ms or as said |
@@ -103,7 +103,7 @@ Close and open again: `close` then `launch`.
 |---|---|
 | `wait 5s` | waits that long (`500ms`, `2m`). A wait is at most `10m`, and a press, a swipe or `settle` at most `1m`: the job has 60 minutes in all |
 | `wait "text" [30s]` | until the text shows, up to the limit (30 s when none is said); fails if it never does |
-| `wait gone "text" [30s]` | until the text no longer shows on Atlas's screen: a spinner, "Searching". The launcher, a crash dialog or a permission sheet is not Atlas's, and the wait goes on |
+| `wait gone "text" [30s]` | until the text no longer shows on Atlas's screen: `wait gone "What’s here"` after a `back`. The launcher, a crash dialog or a permission sheet is not Atlas's, and the wait goes on. Atlas shows no words while it looks (a search draws boxes where its rows will be): wait for what comes, not for a text to go |
 | `expect "text"` | the text shows now (no waiting) |
 | `expect no "text"` | the text does not show now on Atlas's screen: `expect no "unreadable"`; fails where Atlas is not on the screen |
 | `shot <name>` | a screenshot named `NN-<name>.png` (every step has one; this one has your name) |
@@ -122,9 +122,14 @@ Close and open again: `close` then `launch`.
 
 ## Writing a flow
 
-- Wait for what a step needs before the step, and for words only that can show: after a search, a result's own line
-  (`wait "Cafe ·"`, its kind and then its distance), not the words typed, which "No cafes found" holds too, and not
-  `wait 5s`.
+- Wait for what a step needs before the step, and for words only that can show. After a search with no region on the
+  phone, the rows are found online and their line is the place's address, its country last: `wait "Netherlands"` in
+  the Netherlands. With a region, a row's line is its kind, then a dot (`wait "Café ·"`). Not the words typed: the
+  field holds them, and so does "Nothing here for “cafe”". And not `wait 5s`.
+- Do not press Enter after typed words to see the rows: it opens the first of them (a place's page, a way, an answer).
+- Come back to the home with `close`, `launch` and a wait for "Search or ask", not with a count of backs: a back too
+  many leaves Atlas.
+- `tester-example.flow` has not yet run on an emulator: its first run is its check.
 - A text that is not found fails its step with the texts the screen showed instead (in the detail, and in
   `NN-<name>.ui.xml`), so a wrong guess at a label is quick to correct.
 - Put `or stop` where nothing after makes sense without the step: the launch, the home's first appearance.
