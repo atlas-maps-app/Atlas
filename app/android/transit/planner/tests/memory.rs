@@ -7,7 +7,8 @@
 //! `atlas_transit_open` costs on a phone. The second test says them for a country's file:
 //! `ATLAS_TRANSIT_FILE=<file> cargo test --test memory -- --ignored --nocapture`.
 
-use atlas_transit::{IndexTooLarge, Limits, Place, Planner, Query, Timetable};
+use atlas_transit::plan::{CELL_BYTES, LABEL_BYTES};
+use atlas_transit::{Answer, How, IndexTooLarge, Limits, Mode, Place, Planner, Query, Timetable, What, Wish};
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 use std::sync::{Mutex, MutexGuard};
@@ -21,6 +22,8 @@ struct Counting;
 const START: usize = 1 << 48;
 static LIVE: AtomicUsize = AtomicUsize::new(START);
 static MOST: AtomicUsize = AtomicUsize::new(START);
+/// The largest single piece of memory asked for.
+static LARGEST: AtomicUsize = AtomicUsize::new(0);
 static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
 
 /// One test at a time, whatever became of the one before.
@@ -44,6 +47,12 @@ fn more(bytes: usize) {
     }
 }
 
+fn piece(bytes: usize) {
+    if counted() {
+        LARGEST.fetch_max(bytes, Relaxed);
+    }
+}
+
 fn fewer(bytes: usize) {
     if counted() {
         LIVE.fetch_sub(bytes, Relaxed);
@@ -54,11 +63,13 @@ fn fewer(bytes: usize) {
 unsafe impl GlobalAlloc for Counting {
     unsafe fn alloc(&self, l: Layout) -> *mut u8 {
         more(l.size());
+        piece(l.size());
         unsafe { System.alloc(l) }
     }
 
     unsafe fn alloc_zeroed(&self, l: Layout) -> *mut u8 {
         more(l.size());
+        piece(l.size());
         unsafe { System.alloc_zeroed(l) }
     }
 
@@ -68,6 +79,7 @@ unsafe impl GlobalAlloc for Counting {
     }
 
     unsafe fn realloc(&self, p: *mut u8, l: Layout, new: usize) -> *mut u8 {
+        piece(new);
         if new >= l.size() {
             more(new - l.size());
         } else {
@@ -84,6 +96,7 @@ static COUNTING: Counting = Counting;
 fn taken<T>(f: impl FnOnce() -> T) -> (T, usize, usize) {
     LIVE.store(START, Relaxed);
     MOST.store(START, Relaxed);
+    LARGEST.store(0, Relaxed);
     COUNTED.with(|c| c.set(true));
     let out = f();
     COUNTED.with(|c| c.set(false));
@@ -212,6 +225,48 @@ fn a_file_takes_what_the_readme_says() {
     assert_eq!(most - t.index.1, 68 * n as usize + 2 * 8 * tt.stops().div_ceil(64) as usize);
     // kept: the pair of stops each way and its number, and what many rules say alike once
     assert!((20.0..40.0).contains(&each), "{each}");
+}
+
+/// What the labels' cap costs is what the cap says. A label is `LABEL_BYTES`, and the list of a search's labels has
+/// room for as many as the cap and never more: it grows by doubling as far as the cap, not past it, so a cap that
+/// is no power of two is not paid for as the next one. Whoever sets the cap by a phone's memory multiplies, as the
+/// interface's header says (`ATLAS_TRANSIT_Q_LABELS`). And beside the labels a planner keeps `CELL_BYTES` a stop
+/// for each ride a journey may have and one more, which is what `max_rides` costs.
+#[test]
+fn the_labels_take_what_their_cap_says() {
+    let _one = alone();
+    let bytes = read("utrecht-20261117.tt");
+    let tt = Timetable::open(&bytes).unwrap();
+    // two hours between two points, with wishes that cost and every option asked for: searches with many labels
+    let stops: Vec<u32> = (0..tt.stops()).filter(|s| tt.stop(*s).kind == 0 && tt.routes_at(*s).0 != tt.routes_at(*s).1).collect();
+    let (a, z) = (tt.stop(stops[stops.len() / 7]), tt.stop(stops[stops.len() * 5 / 7]));
+    let mut q = Query::new(Place::Point { lat: a.lat + 2500, lon: a.lon - 1500 }, Place::Point { lat: z.lat - 1500, lon: z.lon + 2500 }, 0, 7 * 3600);
+    (q.window, q.weigh, q.limits.options, q.limits.bag) = (7200, false, 1024, 16);
+    q.wishes = vec![Wish { what: What::Mode(Mode::Bus), how: How::Avoid(240) }, Wish { what: What::Stop { stop: stops[stops.len() / 2], through: true }, how: How::Avoid(300) }];
+    let mut kept_at = Vec::new();
+    for (cap, rides) in [(5000u32, 8u32), (9000, 8), (12_000, 8), (12_000, 16)] {
+        let mut planner = Planner::new(tt).unwrap();
+        (q.limits.labels, q.max_rides) = (cap, rides);
+        let (answer, kept, most) = taken(|| planner.plan(&q));
+        let largest = LARGEST.load(Relaxed);
+        println!("a cap of {cap} labels and {rides} rides on Utrecht's {} stops: {} labels made; the largest piece {largest} bytes, {kept} kept, {most} at the most", tt.stops(), answer.labels);
+        // the cap was met, and the labels are the largest piece of all: the cap's worth to the byte
+        assert!(answer.cut_by & Answer::LABELS != 0 && answer.labels == cap, "the cap of {cap} was not met: {} labels", answer.labels);
+        assert!(cap as usize * LABEL_BYTES > tt.stops() as usize * (rides as usize + 1) * CELL_BYTES);
+        assert_eq!(largest, cap as usize * LABEL_BYTES, "a cap of {cap} labels");
+        kept_at.push(kept);
+    }
+    // and a plan takes what it needs, not what it may: under a cap it does not meet, the list has room for what
+    // was made and less than as much again
+    let mut planner = Planner::new(tt).unwrap();
+    (q.limits.labels, q.max_rides) = (1_000_000, 8);
+    let (answer, _, _) = taken(|| planner.plan(&q));
+    let (largest, made) = (LARGEST.load(Relaxed), answer.labels as usize * LABEL_BYTES);
+    assert!(answer.cut_by == 0 && answer.labels > 8192 && (made..2 * made).contains(&largest), "{} labels, the largest piece {largest}", answer.labels);
+    // eight rides more a journey: eight cells more a stop, and for each round the heads of four small lists
+    let more = kept_at[3] - kept_at[2];
+    let cells = 8 * tt.stops() as usize * CELL_BYTES;
+    assert!((cells..=cells + 8 * 128).contains(&more), "{more} bytes for eight rides more, {cells} of them cells");
 }
 
 #[test]

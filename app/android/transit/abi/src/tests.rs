@@ -239,6 +239,28 @@ fn the_header_names_the_same_numbers() {
     for words in ["3 a generic node, 4 a boarding area", "-1 is a latitude and a longitude like any other", "built for 64-bit targets alone", "after every other call on that timetable has returned", "a second atlas_transit_plan on that timetable is refused (0), and so are atlas_transit_answer", "atlas_transit_trim (0: the memory is in use)"] {
         assert!(said.contains(words), "the header no longer says: {words}");
     }
+    // what the planner takes where a number is left out, and what the labels cost at their cap and at the most:
+    // the header's own figures, worked out here from the planner's
+    let own = Query::new(Place::Stop(0), Place::Stop(0), 0, 0);
+    let mb = |labels: u32| labels as usize * LABEL_BYTES / 1_000_000;
+    for words in [
+        format!("0 asks for the one moment ({})", own.window),
+        format!("the most rides a journey may have ({})", own.max_rides),
+        format!("in metres by the straight line ({})", own.reach_m),
+        format!("walking speed in mm/s ({})", own.walk_mm_s),
+        format!("journeys returned ({})", own.limits.options),
+        format!("moments searched ({})", own.limits.departures),
+        format!("a journey may be under way, in seconds ({})", own.limits.horizon),
+        format!("with one count of rides ({})", own.limits.bag),
+        format!("the labels a plan may hold at once ({})", own.limits.labels),
+        format!("in thousands ({})", own.limits.steps / 1000),
+        format!("{} MB at the planner's own 2,000,000, {} MB at ATLAS_TRANSIT_MAX_LABELS", mb(own.limits.labels), mb(MAX_LABELS)),
+        format!("at the planner's own {} rides", own.max_rides),
+        "the planner's own 100,000,000 is seconds".to_string(),
+    ] {
+        assert!(said.contains(&words), "the header no longer says: {words}");
+    }
+    assert_eq!((own.limits.labels, own.limits.steps), (2_000_000, 100_000_000));
     // and each function the library gives is declared there
     for function in ["abi", "open", "close", "number", "text", "meta", "plan", "stop", "answer", "trim"] {
         assert!(header.contains(&format!("atlas_transit_{function}(")), "{function}");
@@ -1029,6 +1051,135 @@ fn a_plan_is_stopped_from_another_thread() {
     }
     println!("300 plans of {},000 steps told to stop from another thread: {stopped} stopped (the soonest after {fewest},000 steps), {late} done before the word came, {refused} refused", whole[A_STEPS_K]);
     assert!(stopped >= 100 && fewest * 4 < whole[A_STEPS_K], "{stopped} stopped, the soonest after {fewest},000 of {},000 steps", whole[A_STEPS_K]);
+}
+
+/// A number outside what the header says it is held to is taken as the nearest inside: the answer is the bound's
+/// own, number for number, and for each bound on a question where the number matters (a number one further inside
+/// gives another answer, where one can be had cheaply). No query is refused for a number too large or too small.
+/// Not held here, and why: the most labels and the most steps (an answer that needs 512 MB, or minutes, to tell
+/// them from one below is no test); the most a bag holds and the most rides (no question of these files fills a
+/// bag of 16 or needs a seventeenth ride); the most moments (a window has no more than a day's seconds); and the
+/// day and the longest change, where every number past the bound is answered alike whatever it is (a day outside
+/// the file has no service, a change longer than the horizon is none): those two bounds keep the sums in 32 bits.
+#[test]
+fn a_number_outside_its_bounds_is_the_nearest_inside() {
+    let b = bytes("utrecht-20261117.tt");
+    let tt = Timetable::open(&b).unwrap();
+    let t = Open::of(&b);
+    let with = |base: &Sent, at: usize, v: i32| {
+        let mut sent = base.clone();
+        sent.query[at] = v;
+        t.plan(&sent)
+    };
+    let mut tried = 0;
+    // outside is the bound; and `other`, inside, is not
+    let mut held = |base: &Sent, at: usize, outside: i32, bound: i64, other: Option<i64>| {
+        let at_bound = with(base, at, bound as i32);
+        assert!(at_bound.len() >= A_HEAD, "number {at}: a query with {bound} was refused");
+        assert_eq!(with(base, at, outside), at_bound, "number {at}: {outside} is not taken as {bound}");
+        if let Some(other) = other {
+            assert_ne!(with(base, at, other as i32), at_bound, "number {at}: {other} and {bound} give the same, so the question does not show the bound");
+        }
+        tried += 1;
+    };
+    let long = send(&a_long_question(&tt));
+    // what an answer may cost, from below: 0 is the least of each
+    held(&long, Q_LABELS, 0, MIN_LABELS as i64, Some(MIN_LABELS as i64 + 1));
+    held(&long, Q_STEPS_K, 0, MIN_STEPS_K as i64, Some(MIN_STEPS_K as i64 + 5));
+    held(&long, Q_BAG, 0, 1, Some(2));
+    held(&long, Q_OPTIONS, 0, 1, Some(2));
+    held(&long, Q_DEPARTURES, 0, 1, Some(2));
+    held(&long, Q_MAX_RIDES, 0, 1, Some(2));
+    // and from above. The most options are met by a day between the two busiest stops, with every moment
+    // searched. No question here fills a bag of 16, and none can have more moments than a day has seconds, so of
+    // those two the test holds only that a number past the bound is answered as the bound is.
+    let mut busy: Vec<(u32, u32)> = (0..tt.stops()).filter(|s| tt.stop(*s).kind == 0).map(|s| (tt.routes_at(s).1 - tt.routes_at(s).0, s)).collect();
+    busy.sort_unstable_by(|a, b| b.cmp(a));
+    let mut day = Query::new(Place::Stop(busy[0].1), Place::Stop(busy[1].1), 0, hm(4, 0));
+    (day.window, day.limits.departures) = (MAX_WINDOW, MAX_DEPARTURES);
+    let day = send(&day);
+    held(&day, Q_OPTIONS, i32::MAX, MAX_OPTIONS as i64, Some(MAX_OPTIONS as i64 - 1));
+    let most = with(&day, Q_OPTIONS, i32::MAX);
+    assert_eq!((most[A_JOURNEYS], most[A_CUT_SHORT]), (MAX_OPTIONS as i32, CUT_OPTIONS));
+    held(&long, Q_BAG, i32::MAX, MAX_BAG as i64, None);
+    held(&day, Q_DEPARTURES, i32::MAX, MAX_DEPARTURES as i64, None);
+    held(&long, Q_MAX_RIDES, i32::MAX, MAX_RIDES as i64, None);
+    // the horizon, followed whole: the answer says how far
+    let mut whole = long.clone();
+    (whole.query[Q_WHOLE], whole.query[Q_WINDOW]) = (1, 0);
+    held(&whole, Q_HORIZON, 0, MIN_HORIZON as i64, Some(MIN_HORIZON as i64 + 600));
+    held(&whole, Q_HORIZON, i32::MAX, MAX_HORIZON as i64, Some(MAX_HORIZON as i64 - 600));
+    assert_eq!(with(&whole, Q_HORIZON, 0)[A_HORIZON], MIN_HORIZON as i32);
+    assert_eq!(with(&whole, Q_HORIZON, i32::MAX)[A_HORIZON], MAX_HORIZON as i32);
+    // between two points: how far a stop may be, and how fast one walks
+    held(&long, Q_REACH_M, i32::MAX, MAX_REACH_M as i64, Some(MAX_REACH_M as i64 / 50));
+    held(&long, Q_WALK_MM_S, 0, MIN_WALK_MM_S as i64, Some(2 * MIN_WALK_MM_S as i64));
+    held(&long, Q_WALK_MM_S, i32::MAX, MAX_WALK_MM_S as i64, Some(MAX_WALK_MM_S as i64 / 2));
+    held(&long, Q_CHANGE_S, i32::MAX, MAX_CHANGE_S as i64, Some(600));
+    // on foot all the way between two points 400 m apart: the walk is an option, and its time says the speed
+    let a = tt.stop(busy[0].1);
+    let near = send(&Query::new(Place::Point { lat: a.lat + 500, lon: a.lon }, Place::Point { lat: a.lat + 36_500, lon: a.lon }, 0, hm(7, 0)));
+    held(&near, Q_WALK_MM_S, 0, MIN_WALK_MM_S as i64, Some(2 * MIN_WALK_MM_S as i64));
+    held(&near, Q_WALK_MM_S, i32::MAX, MAX_WALK_MM_S as i64, Some(MAX_WALK_MM_S as i64 / 2));
+    // how far a stop may be, from above: from a point 60 km from every stop nothing is in reach, and between two
+    // points 110 km apart nobody walks all the way (at the fastest walk, so that only the reach stands in the way)
+    let mut far = Query::new(Place::Point { lat: a.lat + 5_400_000, lon: a.lon }, Place::Stop(busy[1].1), 0, hm(7, 0));
+    far.walk_mm_s = MAX_WALK_MM_S;
+    let mut apart = Query::new(Place::Point { lat: a.lat, lon: a.lon }, Place::Point { lat: a.lat + 9_900_000, lon: a.lon }, 0, hm(7, 0));
+    apart.walk_mm_s = MAX_WALK_MM_S;
+    for q in [far, apart] {
+        let sent = send(&q);
+        held(&sent, Q_REACH_M, i32::MAX, MAX_REACH_M as i64, None);
+        assert_eq!(with(&sent, Q_REACH_M, i32::MAX)[A_JOURNEYS], 0);
+    }
+    // a wish's seconds count for a day at most: the cost of a journey by bus says so
+    let mut dear = long.clone();
+    assert_eq!((dear.wishes[0], dear.wishes[1]), (W_MODE, H_AVOID));
+    dear.wishes[2] = i32::MAX;
+    let (at_most, mut a_day) = (t.plan(&dear), dear.clone());
+    a_day.wishes[2] = MAX_PENALTY as i32;
+    assert_eq!(at_most, t.plan(&a_day));
+    assert!(received(&at_most).0.iter().any(|j| j.penalty >= MAX_PENALTY), "no journey of the answer rides a bus");
+    // the day, the time and the window, on the feed of seven days: a day too far has no service, a time past three
+    // days is the third midnight (the answer leaves before the time asked for), a window past a day is a day
+    let b = bytes("tiny.tt");
+    let tiny = Timetable::open(&b).unwrap();
+    let t = Open::of(&b);
+    let with = |base: &Sent, at: usize, v: i32| {
+        let mut sent = base.clone();
+        sent.query[at] = v;
+        t.plan(&sent)
+    };
+    let stop = |id: &str| (0..tiny.stops()).find(|s| tiny.stop_text(*s, StopText::Id) == id).unwrap();
+    let week = send(&Query::new(Place::Stop(stop("A")), Place::Stop(stop("E")), 0, hm(6, 0)));
+    for (at, outside, bound) in [(Q_DAY, i32::MAX, MAX_DAY as i32), (Q_DAY, i32::MIN, -MAX_DAY), (Q_TIME, i32::MAX, MAX_QUERY_TIME as i32), (Q_WINDOW, i32::MAX, MAX_WINDOW as i32)] {
+        let at_bound = with(&week, at, bound);
+        assert!(at_bound.len() >= A_HEAD);
+        assert_eq!(with(&week, at, outside), at_bound, "number {at}: {outside} is not taken as {bound}");
+        let journeys = received(&at_bound).0;
+        match at {
+            Q_DAY => assert!(journeys.is_empty()),
+            Q_TIME => assert!(journeys.iter().any(|j| j.depart >= bound && j.depart < bound + 86_400), "{journeys:?}"),
+            _ => assert!(journeys.len() > received(&with(&week, at, 3 * 3600)).0.len() && journeys.iter().all(|j| j.depart <= hm(6, 0) as i32 + bound), "{journeys:?}"),
+        }
+        tried += 1;
+    }
+    // the horizon from above, arriving by: on Sunday evening the last bus from A to E left on Friday at 23:30. By
+    // 23:00 that is inside two days and is the answer; by 23:59 it is not, however long a horizon is asked for
+    let mut sunday = Query::new(Place::Stop(stop("A")), Place::Stop(stop("E")), 6, hm(23, 0));
+    (sunday.arrive_by, sunday.limits.patient) = (true, false);
+    let sunday = send(&sunday);
+    let friday = received(&with(&sunday, Q_HORIZON, i32::MAX)).0;
+    assert!(friday.len() == 1 && friday[0].depart == hm(23, 30) as i32 - 2 * 86_400, "{friday:?}");
+    let mut later = sunday.clone();
+    later.query[Q_TIME] = hm(23, 59) as i32;
+    for (base, journeys) in [(&sunday, 1), (&later, 0)] {
+        let at_bound = with(base, Q_HORIZON, MAX_HORIZON as i32);
+        assert_eq!(with(base, Q_HORIZON, i32::MAX), at_bound);
+        assert_eq!(at_bound[A_JOURNEYS], journeys);
+        tried += 1;
+    }
+    assert_eq!(tried, 26);
 }
 
 // The bytes the tests' own thread asks for and gives back, as the planner's tests/memory.rs counts them: the

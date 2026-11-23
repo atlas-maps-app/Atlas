@@ -259,6 +259,17 @@ pub const H_PREFER: i32 = 2;
 /// As many wishes as the planner reads.
 pub const MAX_WISHES: usize = 64;
 
+// What the planner holds a query's numbers to, by the planner's own names (`atlas_transit::query`); the steps in
+// thousands, as they cross. And what a label and a stop's round take in memory.
+pub use atlas_transit::plan::{CELL_BYTES, LABEL_BYTES};
+pub use atlas_transit::query::{
+    MAX_BAG, MAX_CHANGE_S, MAX_DAY, MAX_DEPARTURES, MAX_HORIZON, MAX_LABELS, MAX_OPTIONS, MAX_PENALTY, MAX_QUERY_TIME, MAX_REACH_M, MAX_RIDES, MAX_WALK_MM_S, MAX_WINDOW, MIN_HORIZON, MIN_LABELS, MIN_WALK_MM_S,
+};
+pub const MIN_STEPS_K: u32 = (atlas_transit::query::MIN_STEPS / 1000) as u32;
+pub const MAX_STEPS_K: u32 = (atlas_transit::query::MAX_STEPS / 1000) as u32;
+/// A walk of a caller's own ([`P_WALKS`]) takes fewer seconds than this, or its stop is left out.
+pub const MAX_WALK_S: u32 = atlas_transit::file::MAX_TIME;
+
 // An answer's numbers: its head, then each journey's head and legs.
 pub const A_HEAD: usize = 8;
 pub const A_JOURNEYS: usize = 0;
@@ -414,6 +425,27 @@ pub const NAMES: &[(&str, i64)] = &[
     ("H_AVOID", H_AVOID as i64),
     ("H_PREFER", H_PREFER as i64),
     ("MAX_WISHES", MAX_WISHES as i64),
+    ("MAX_DAY", MAX_DAY as i64),
+    ("MAX_QUERY_TIME", MAX_QUERY_TIME as i64),
+    ("MAX_WINDOW", MAX_WINDOW as i64),
+    ("MAX_RIDES", MAX_RIDES as i64),
+    ("MAX_REACH_M", MAX_REACH_M as i64),
+    ("MIN_WALK_MM_S", MIN_WALK_MM_S as i64),
+    ("MAX_WALK_MM_S", MAX_WALK_MM_S as i64),
+    ("MAX_CHANGE_S", MAX_CHANGE_S as i64),
+    ("MAX_WALK_S", MAX_WALK_S as i64),
+    ("MAX_PENALTY", MAX_PENALTY as i64),
+    ("MAX_OPTIONS", MAX_OPTIONS as i64),
+    ("MAX_DEPARTURES", MAX_DEPARTURES as i64),
+    ("MIN_HORIZON", MIN_HORIZON as i64),
+    ("MAX_HORIZON", MAX_HORIZON as i64),
+    ("MAX_BAG", MAX_BAG as i64),
+    ("MIN_LABELS", MIN_LABELS as i64),
+    ("MAX_LABELS", MAX_LABELS as i64),
+    ("MIN_STEPS_K", MIN_STEPS_K as i64),
+    ("MAX_STEPS_K", MAX_STEPS_K as i64),
+    ("LABEL_BYTES", LABEL_BYTES as i64),
+    ("CELL_BYTES", CELL_BYTES as i64),
     ("A_HEAD", A_HEAD as i64),
     ("A_JOURNEYS", A_JOURNEYS as i64),
     ("A_CUT_SHORT", A_CUT_SHORT as i64),

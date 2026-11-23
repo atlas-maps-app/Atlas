@@ -86,7 +86,10 @@
 use crate::file::{MAX_TIME, PatternStop, Route, Rule, Timetable};
 use crate::geo::distance_mm;
 use crate::journey::{Journey, Leg, Spot};
-use crate::query::{Limits, MAX_PENALTY, MAX_QUERY_TIME, MAX_RIDES, MAX_WINDOW, Place, Prefs, Query, bit, cost};
+use crate::query::{
+    Limits, MAX_BAG, MAX_CHANGE_S, MAX_DAY, MAX_DEPARTURES, MAX_HORIZON, MAX_LABELS, MAX_OPTIONS, MAX_PENALTY, MAX_REACH_M, MAX_RIDES, MAX_STEPS, MAX_WALK_MM_S, MAX_WINDOW, MIN_LABELS, MIN_STEPS,
+    MIN_WALK_MM_S, Place, Prefs, Query, bit, cost,
+};
 use crate::NONE;
 use alloc::collections::{BinaryHeap, VecDeque};
 use alloc::vec;
@@ -143,8 +146,12 @@ struct Label {
     kind: u8,
 }
 
-// (README, "What it takes in memory"; the interface's header says what the labels' cap may cost by it)
-const _: () = assert!(size_of::<Label>() == 32 && size_of::<Cell>() == 16);
+/// What a label takes in memory, and a stop for each round of a search (a ride more a round, and one for none):
+/// what [`crate::Limits::labels`] and [`crate::Query::max_rides`] cost by (README, "What it takes in memory"; the
+/// interface's header says both numbers to whoever sets the caps).
+pub const LABEL_BYTES: usize = 32;
+pub const CELL_BYTES: usize = 16;
+const _: () = assert!(size_of::<Label>() == LABEL_BYTES && size_of::<Cell>() == CELL_BYTES);
 
 /// A trip being ridden along a route, in a round.
 #[derive(Clone, Copy)]
@@ -555,7 +562,7 @@ const KEPT_DAYS: usize = 16;
 /// most (a day's window and two days on), and a day may begin two hours off where the clock changes: 28 days
 /// between the earliest service day that can matter and the latest, 29 in all.
 const MAX_OFFSETS: usize = 32;
-const _: () = assert!((2 * MAX_TIME as usize + MAX_WINDOW as usize + 2 * 86_400 + 2 * 7200) / 86_400 + 2 <= MAX_OFFSETS);
+const _: () = assert!((2 * MAX_TIME as usize + MAX_WINDOW as usize + MAX_HORIZON as usize + 2 * 7200) / 86_400 + 2 <= MAX_OFFSETS);
 
 /// A stop in a round: the first label of the bag of those who arrived there by a ride (0) and of those ready to
 /// board (1), and the earliest time of any such label with that many rides or fewer. Together, so that a route's
@@ -625,6 +632,20 @@ struct Work {
     along: Vec<u32>,
     /// The stops still open in the count of least seconds from the journey's end, the nearest first.
     heap: BinaryHeap<Reverse<(u32, u32)>>,
+}
+
+impl Work {
+    /// Adds a label. The list grows by doubling (from room for 1,024) as far as `most`, the cap of the query, and
+    /// never past it: so the cap is what the labels take, [`LABEL_BYTES`] each, and a cap that is no power of two
+    /// is not paid for as the next one. (Whoever calls has seen that the list is below the cap.)
+    #[inline]
+    fn label(&mut self, label: Label, most: usize) {
+        if self.labels.len() == self.labels.capacity() {
+            let have = self.labels.len();
+            self.labels.reserve_exact(have.max(1024).min(most.saturating_sub(have)).max(1));
+        }
+        self.labels.push(label);
+    }
 }
 
 /// A timetable ready to be asked.
@@ -918,10 +939,10 @@ impl<'a> Planner<'a> {
                 }
             }
             Place::Point { lat, lon } => {
-                let reach = q.reach_m.min(50_000) as i64;
+                let reach = q.reach_m.min(MAX_REACH_M) as i64;
                 let span = (reach * 10_000_000 / 111_195 + 2) as i32;
                 let (south, north) = (lat.saturating_sub(span), lat.saturating_add(span));
-                let speed = q.walk_mm_s.clamp(100, 100_000) as u64;
+                let speed = q.walk_mm_s.clamp(MIN_WALK_MM_S, MAX_WALK_MM_S) as u64;
                 let from = self.ix.by_lat.partition_point(|s| tt.stop(*s).lat < south);
                 for &s in self.ix.by_lat[from..].iter().take_while(|s| tt.stop(**s).lat <= north) {
                     let st = tt.stop(s);
@@ -997,12 +1018,10 @@ impl<'a> Planner<'a> {
         let ends = self.ends(q);
         let prefs = self.prefs(q);
         let back = q.arrive_by;
-        let time = q.time.min(MAX_QUERY_TIME) as i32;
-        let window = q.window.min(MAX_WINDOW) as i32;
+        let (time, window, horizon) = q.held();
         let (earliest, latest) = q.followed();
-        let horizon = latest - earliest - window;
         let (off_lo, off_hi, every_day) = self.offsets(earliest, latest);
-        let day = q.day.clamp(-100_000, 100_000);
+        let day = q.day.clamp(-MAX_DAY, MAX_DAY);
         // the lists of the days this search can touch; a day outside the file has no trips and needs none
         let mut day_lists = [usize::MAX; MAX_OFFSETS];
         for off in off_lo..=off_hi {
@@ -1045,13 +1064,13 @@ impl<'a> Planner<'a> {
             off_lo,
             off_hi,
             limit: start + window + horizon,
-            change: q.change_s.unwrap_or(self.tt.change_seconds()).min(MAX_TIME - 1) as i32,
+            change: q.change_s.unwrap_or(self.tt.change_seconds()).min(MAX_CHANGE_S) as i32,
             change_asked: q.change_s.is_some(),
             rules: q.rules && !self.ix.rules_by_to.is_empty(),
             max_rides,
-            bag: if prefs.soft() { q.limits.bag.clamp(1, 16) as usize } else { 1 },
-            max_labels: q.limits.labels.clamp(1024, 16_000_000) as usize,
-            steps: Steps::new(q.limits.steps.clamp(10_000, 10_000_000_000), go_on),
+            bag: if prefs.soft() { q.limits.bag.clamp(1, MAX_BAG) as usize } else { 1 },
+            max_labels: q.limits.labels.clamp(MIN_LABELS, MAX_LABELS) as usize,
+            steps: Steps::new(q.limits.steps.clamp(MIN_STEPS, MAX_STEPS), go_on),
             aimed: false,
             lazy: false,
             cut: false,
@@ -1074,7 +1093,7 @@ impl<'a> Planner<'a> {
         // A window holds its last moment, and the search from its far end is from a second after that: what leaves
         // after the window counts against what leaves inside it, the last moment's journeys too.
         let span = if window > 0 { window + 1 } else { 0 };
-        let cap = q.limits.departures.clamp(1, 100_000) as usize;
+        let cap = q.limits.departures.clamp(1, MAX_DEPARTURES) as usize;
         let mut searches = 0u32;
         let mut journeys: Vec<Journey> = Vec::new();
         if s.weigh {
@@ -1122,7 +1141,7 @@ impl<'a> Planner<'a> {
             searches += s.sweep(first, last, start, span, far, q.limits.patient && !s.soft, true, cap);
             searches += s.fewer_rides(first, last, start, span, cap, &[]);
         }
-        let followed = (s.short.unwrap_or(s.limit) - start - window).clamp(0, 2 * DAY) as u32;
+        let followed = (s.short.unwrap_or(s.limit) - start - window).clamp(0, MAX_HORIZON as i32) as u32;
         journeys.append(&mut s.kept);
         for f in s.w.found.iter() {
             if let Some(j) = s.journey(f) {
@@ -1135,8 +1154,8 @@ impl<'a> Planner<'a> {
         let mut on_foot: Option<i32> = None;
         if let (Place::Point { lat: a, lon: b }, Place::Point { lat: c, lon: d }) = (&q.from, &q.to) {
             let mm = distance_mm(*a, *b, *c, *d);
-            if mm <= 2 * q.reach_m.min(50_000) as u64 * 1000 {
-                let secs = (mm * 130 / 100).div_ceil(q.walk_mm_s.clamp(100, 100_000) as u64) as i32;
+            if mm <= 2 * q.reach_m.min(MAX_REACH_M) as u64 * 1000 {
+                let secs = (mm * 130 / 100).div_ceil(q.walk_mm_s.clamp(MIN_WALK_MM_S, MAX_WALK_MM_S) as u64) as i32;
                 let depart = if back { time - secs } else { time };
                 let leg = Leg::Walk { from: Spot::Origin, to: Spot::Destination, depart, arrive: depart + secs };
                 journeys.push(Journey { depart, arrive: depart + secs, rides: 0, penalty: 0, walking: secs as u32, legs: vec![leg] });
@@ -1172,7 +1191,7 @@ impl<'a> Planner<'a> {
             keep
         };
         let mut keep = best(&journeys);
-        let options = q.limits.options.clamp(1, 1024) as usize;
+        let options = q.limits.options.clamp(1, MAX_OPTIONS) as usize;
         // Asked for one moment, with more options than may be shown: the fastest stay (the earliest arrivals;
         // arriving by, the latest departures). Weighing, the fastest are those that are in first with their cost
         // added, which is what the wishes say an arrival is worth: of a bus in at 10:00 that costs a quarter of
@@ -2065,7 +2084,7 @@ impl<'s> Search<'s, '_> {
         let at = stop as usize * self.w.rounds;
         let w = &mut *self.w;
         let index = w.labels.len() as u32;
-        w.labels.push(label);
+        w.label(label, self.max_labels);
         let which = ready as usize;
         // the bag anew: the label first, then the ones it does not beat
         let mut old = w.cells[at + round].head[which];
@@ -2434,7 +2453,7 @@ impl<'s> Search<'s, '_> {
                 }
                 self.w.later_seen[round].push((stop, trip, off, cost));
                 let (from, to) = if self.back { (pos, e.pos) } else { (e.pos, pos) };
-                self.w.labels.push(Label { time, cost, prev: e.from, next: NONE, stop, trip, from: from as u16, to: to as u16, off: off as i8, kind: RIDE });
+                self.w.label(Label { time, cost, prev: e.from, next: NONE, stop, trip, from: from as u16, to: to as u16, off: off as i8, kind: RIDE }, self.max_labels);
                 self.w.later.push(self.w.labels.len() as u32 - 1);
             }
         }
@@ -2472,7 +2491,7 @@ impl<'s> Search<'s, '_> {
         }
         self.touch(stop);
         let label = self.w.labels.len() as u32;
-        self.w.labels.push(Label { time, cost, prev, next: NONE, stop, trip: NONE, from: 0, to: 0, off: 0, kind: CHANGE });
+        self.w.label(Label { time, cost, prev, next: NONE, stop, trip: NONE, from: 0, to: 0, off: 0, kind: CHANGE }, self.max_labels);
         self.w.held[round].push(Held { label, ..held });
         self.w.held_rounds[stop as usize] |= 1 << round;
         self.mark(round, stop);
@@ -2644,7 +2663,7 @@ impl<'s> Search<'s, '_> {
                 return;
             }
             seen.push((stop, e.trip, e.off, cost));
-            self.w.labels.push(label);
+            self.w.label(label, self.max_labels);
             self.w.special.push(self.w.labels.len() as u32 - 1);
             self.w.labels.len() as u32 - 1
         } else {

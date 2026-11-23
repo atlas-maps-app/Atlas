@@ -167,11 +167,13 @@ const uint8_t *atlas_transit_meta(const atlas_transit *t, const uint8_t *key, si
  *                                   ATLAS_TRANSIT_P_POINT    latitude, longitude: the stops within reach of it
  *                                   ATLAS_TRANSIT_P_WALKS    0, 0: the stops in `from_walks` (or `to_walks`)
  *   ATLAS_TRANSIT_Q_DAY           the service day
- *   ATLAS_TRANSIT_Q_TIME          seconds of that day: the earliest departure, or the latest arrival
- * and, each of which may be left out (a shorter array) or be negative, and is then the planner's own:
- *   ATLAS_TRANSIT_Q_WINDOW        how far the moment may move, in seconds; 0 asks for the one moment
+ *   ATLAS_TRANSIT_Q_TIME          seconds of that day: the earliest departure, or the latest arrival (below 0, the
+ *                                 query is refused)
+ * and, each of which may be left out (a shorter array) or be negative, and is then the planner's own, which its
+ * brackets say:
+ *   ATLAS_TRANSIT_Q_WINDOW        how far the moment may move, in seconds; 0 asks for the one moment (0)
  *   ATLAS_TRANSIT_Q_ARRIVE_BY     1: the time is the latest arrival
- *   ATLAS_TRANSIT_Q_MAX_RIDES     the most rides a journey may have (8; 16 at most)
+ *   ATLAS_TRANSIT_Q_MAX_RIDES     the most rides a journey may have (8)
  *   ATLAS_TRANSIT_Q_REACH_M       how far from a point a stop may be, in metres by the straight line (1000)
  *   ATLAS_TRANSIT_Q_WALK_MM_S     walking speed in mm/s (1250), over the straight line taken 30 % longer
  *   ATLAS_TRANSIT_Q_CHANGE_S      what a change at one stop takes, in seconds (the file's, a stop's own)
@@ -182,15 +184,22 @@ const uint8_t *atlas_transit_meta(const atlas_transit *t, const uint8_t *key, si
  *   ATLAS_TRANSIT_Q_DEPARTURES    moments searched (2048)
  *   ATLAS_TRANSIT_Q_HORIZON       how long after the asked moment a journey may be under way, in seconds (86400)
  *   ATLAS_TRANSIT_Q_WHOLE         1: the search goes as far as the horizon at once (it gives the same, later)
- *   ATLAS_TRANSIT_Q_BAG, _Q_LABELS, _Q_STEPS_K   what one answer may cost (steps in thousands): see the
- *                                 planner's Limits. An answer that met one says it was cut short.
+ *   ATLAS_TRANSIT_Q_BAG           where wishes cost: the ways kept apart to one stop with one count of rides (8)
+ *   ATLAS_TRANSIT_Q_LABELS        the labels a plan may hold at once (2000000): its memory
+ *   ATLAS_TRANSIT_Q_STEPS_K       the steps a plan may take, in thousands (100000): its time
+ * An answer that met _Q_OPTIONS, _Q_DEPARTURES, _Q_BAG, _Q_LABELS or _Q_STEPS_K says that it was cut short, and by
+ * which. No query is refused for a number too large or too small: each is held to a least and a most, and one
+ * outside is taken as the nearest inside. ATLAS_TRANSIT_MAX_DAY and what follows it below are those bounds, with
+ * what the largest cost.
  *
  * `from_walks`, `to_walks`: for a place of kind ATLAS_TRANSIT_P_WALKS, pairs of a stop and the seconds on foot to
- * it (or from it), from whoever knows the streets.
+ * it (or from it), from whoever knows the streets. A pair of ATLAS_TRANSIT_MAX_WALK_S seconds or more, or of no
+ * stop of the file, is left out.
  *
  * `wishes`: one after another, each ATLAS_TRANSIT_W_HEAD numbers (what, how, seconds, how many numbers follow) and
  * then those that follow. How: ATLAS_TRANSIT_H_NEVER (not at all; seconds 0), _H_AVOID (each use costs so many
- * seconds), _H_PREFER (each use of anything else does). What, and what follows:
+ * seconds), _H_PREFER (each use of anything else does); the seconds count for ATLAS_TRANSIT_MAX_PENALTY at most.
+ * What, and what follows:
  *   ATLAS_TRANSIT_W_STOP      a stop; 1 where riding past it counts too, else 0
  *   ATLAS_TRANSIT_W_STATION   a station; the same
  *   ATLAS_TRANSIT_W_LINE      a line
@@ -278,6 +287,48 @@ int32_t atlas_transit_trim(atlas_transit *t);
 #define ATLAS_TRANSIT_Q_LABELS 21
 #define ATLAS_TRANSIT_Q_STEPS_K 22
 #define ATLAS_TRANSIT_Q_LEN 23 /* and so many at most */
+
+/* What the planner holds a query's numbers to: one outside is taken as the nearest inside, and nothing says so. */
+#define ATLAS_TRANSIT_MAX_DAY 100000        /* _Q_DAY, and as far below 0; a day outside the file has no service */
+#define ATLAS_TRANSIT_MAX_QUERY_TIME 259200 /* _Q_TIME: three days */
+#define ATLAS_TRANSIT_MAX_WINDOW 86400      /* _Q_WINDOW: a day */
+#define ATLAS_TRANSIT_MAX_RIDES 16          /* _Q_MAX_RIDES, from 1 */
+#define ATLAS_TRANSIT_MAX_REACH_M 50000     /* _Q_REACH_M */
+#define ATLAS_TRANSIT_MIN_WALK_MM_S 100     /* _Q_WALK_MM_S, from this */
+#define ATLAS_TRANSIT_MAX_WALK_MM_S 100000  /* to this */
+#define ATLAS_TRANSIT_MAX_CHANGE_S 1048575  /* _Q_CHANGE_S */
+#define ATLAS_TRANSIT_MAX_WALK_S 1048576    /* a walk of `from_walks` or `to_walks` takes fewer seconds than this */
+#define ATLAS_TRANSIT_MAX_PENALTY 86400     /* a wish's seconds: a day */
+#define ATLAS_TRANSIT_MAX_OPTIONS 1024      /* _Q_OPTIONS, from 1 */
+#define ATLAS_TRANSIT_MAX_DEPARTURES 100000 /* _Q_DEPARTURES, from 1 (a window has no more moments than seconds) */
+#define ATLAS_TRANSIT_MIN_HORIZON 3600      /* _Q_HORIZON, from an hour */
+#define ATLAS_TRANSIT_MAX_HORIZON 172800    /* to two days */
+#define ATLAS_TRANSIT_MAX_BAG 16            /* _Q_BAG, from 1 */
+#define ATLAS_TRANSIT_MIN_LABELS 1024       /* _Q_LABELS, from this */
+#define ATLAS_TRANSIT_MAX_LABELS 16000000   /* to this */
+#define ATLAS_TRANSIT_MIN_STEPS_K 10        /* _Q_STEPS_K, from this */
+#define ATLAS_TRANSIT_MAX_STEPS_K 10000000  /* to this */
+
+/* What they cost, for whoever sets them for a phone. A timetable keeps its working memory from one plan to the
+ * next, as large as the largest plan so far made it, until atlas_transit_trim or atlas_transit_close:
+ * - the labels, ATLAS_TRANSIT_LABEL_BYTES each, and never room for more of them than _Q_LABELS: 64 MB at the
+ *   planner's own 2,000,000, 512 MB at ATLAS_TRANSIT_MAX_LABELS. Their list grows by doubling, as far as the cap and
+ *   not past it, and each time the C library may hold the old list beside the new while it copies: for that moment
+ *   up to twice as much. A plan takes what it needs, not what it may: the cap is what the worst question can cost;
+ * - ATLAS_TRANSIT_CELL_BYTES a stop for each ride a journey may have, and for one more: for the 65,221 stops of the
+ *   Netherlands 9.4 MB at the planner's own 8 rides and 17.7 MB at ATLAS_TRANSIT_MAX_RIDES;
+ * - the lists of the days asked about lately, which no number of a query bounds: sixteen days at most, 25 to 27 MB
+ *   for the Netherlands once questions have gone over three weeks;
+ * - the last answer, 4 bytes a number.
+ * Memory that malloc refuses ends the process, and a phone's system ends the app long before: _Q_LABELS is the
+ * number to set by the memory there is.
+ *
+ * Steps are time. Where they were measured (one core of a desktop computer; a phone is slower) a second is some
+ * 30 million steps, and the slowest of sixty questions across the Netherlands at 17:30 took 12 million. So the
+ * planner's own 100,000,000 is seconds and ATLAS_TRANSIT_MAX_STEPS_K is minutes: atlas_transit_stop is how a plan
+ * that nobody waits for is ended. */
+#define ATLAS_TRANSIT_LABEL_BYTES 32
+#define ATLAS_TRANSIT_CELL_BYTES 16
 
 #define ATLAS_TRANSIT_P_STOP 0
 #define ATLAS_TRANSIT_P_STATION 1

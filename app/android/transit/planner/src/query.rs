@@ -167,9 +167,11 @@ pub struct Wish {
 /// The caps that bound a search's work. A search that meets one returns what it has, marked as cut short.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Limits {
-    /// Labels (a moment at a stop, with how one got there) a search may make.
+    /// Labels (a moment at a stop, with how one got there) a plan may hold at once: the searches of a window keep
+    /// theirs for one another. Each takes [`crate::plan::LABEL_BYTES`], in one list that never has room for more
+    /// than this cap, so the cap times that is the most the labels take ([`MIN_LABELS`] to [`MAX_LABELS`]).
     pub labels: u32,
-    /// Steps (a stop along a route, a walk, a trip looked at) a search may take.
+    /// Steps (a stop along a route, a walk, a trip looked at) a plan may take ([`MIN_STEPS`] to [`MAX_STEPS`]).
     pub steps: u64,
     /// Departures inside the window that each get a search of their own; and, asked for one moment, the later
     /// moments tried to see whether a journey can leave later.
@@ -267,16 +269,55 @@ impl Query {
     /// The real seconds a search follows: nothing before the first, nothing after the second. From the asked
     /// moment over the window and the horizon, in the direction asked.
     pub fn followed(&self) -> (i32, i32) {
-        let time = self.time.min(MAX_QUERY_TIME) as i32;
-        let span = self.window.min(MAX_WINDOW) as i32 + self.limits.horizon.clamp(3600, 2 * 86_400) as i32;
+        let (time, window, horizon) = self.held();
+        let span = window + horizon;
         if self.arrive_by { (time - span, time) } else { (time, time + span) }
+    }
+
+    /// The asked moment, its window and the horizon as the planner takes them: each held to its bound, here and
+    /// nowhere else.
+    pub(crate) fn held(&self) -> (i32, i32, i32) {
+        (self.time.min(MAX_QUERY_TIME) as i32, self.window.min(MAX_WINDOW) as i32, self.limits.horizon.clamp(MIN_HORIZON, MAX_HORIZON) as i32)
     }
 }
 
-pub(crate) const MAX_RIDES: u32 = 16;
-pub(crate) const MAX_WINDOW: u32 = 86_400;
-pub(crate) const MAX_PENALTY: u32 = 86_400;
-pub(crate) const MAX_QUERY_TIME: u32 = 3 * 86_400;
+// What a query's numbers are held to. One outside is taken as the nearest inside, and nothing says so: the planner
+// reads every query, whatever it holds. Each is used where its number is read (here and in plan.rs), and the
+// interface's header names each one for whoever fills a query in (../../abi/include/atlas_transit.h, held to these
+// by the interface's own test).
+
+/// [`Query::day`] is held to this many days either side of the file's first: a day outside the file has no service.
+pub const MAX_DAY: i32 = 100_000;
+/// [`Query::time`]: three days.
+pub const MAX_QUERY_TIME: u32 = 3 * 86_400;
+/// [`Query::window`]: a day.
+pub const MAX_WINDOW: u32 = 86_400;
+/// [`Query::max_rides`], from 1.
+pub const MAX_RIDES: u32 = 16;
+/// [`Query::reach_m`]: fifty kilometres.
+pub const MAX_REACH_M: u32 = 50_000;
+/// [`Query::walk_mm_s`]: from 0.36 km/h to 360.
+pub const MIN_WALK_MM_S: u32 = 100;
+pub const MAX_WALK_MM_S: u32 = 100_000;
+/// [`Query::change_s`]: below the most a file's time may be.
+pub const MAX_CHANGE_S: u32 = crate::file::MAX_TIME - 1;
+/// The seconds of a wish ([`How`]): a day.
+pub const MAX_PENALTY: u32 = 86_400;
+/// [`Limits::options`], from 1.
+pub const MAX_OPTIONS: u32 = 1024;
+/// [`Limits::departures`], from 1.
+pub const MAX_DEPARTURES: u32 = 100_000;
+/// [`Limits::horizon`]: from an hour to two days.
+pub const MIN_HORIZON: u32 = 3600;
+pub const MAX_HORIZON: u32 = 2 * 86_400;
+/// [`Limits::bag`], from 1.
+pub const MAX_BAG: u32 = 16;
+/// [`Limits::labels`]. A label is 32 bytes, so the most is 512 MB.
+pub const MIN_LABELS: u32 = 1024;
+pub const MAX_LABELS: u32 = 16_000_000;
+/// [`Limits::steps`].
+pub const MIN_STEPS: u64 = 10_000;
+pub const MAX_STEPS: u64 = 10_000_000_000;
 
 /// A query's wishes worked out against a file: what is closed, and what costs how much.
 pub(crate) struct Prefs {
