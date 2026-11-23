@@ -507,3 +507,108 @@ fn a_walk_is_as_long_as_the_ground_says_at_any_latitude() {
     }
     assert!(journeys > 20, "{journeys}");
 }
+
+/// Along a route a search keeps the boardings that others are ahead of who could not have boarded their trips, for
+/// what waits for those trips further on: 64 at most a route and a round. Past that the newest is let go, and the
+/// answer says that a bag was full. (With no cap the list grows with a file's rules, a boarding a rule, and every
+/// boarding after reads all of it.)
+///
+/// Put into a piece of the real timetable (the city of Utrecht): the route with the most trips, and twelve stops
+/// to start from at once, of which nothing of that route is a ride or a walk away. One ride from them ends at 78
+/// stops. For each of the first so many of those, in the order they are reached, a rule: one bus of the route waits
+/// at its first stop for whatever arrives there, each arrival's own, the first to leave once it is in that no
+/// arrival before it has. So in the round after, each arrival boards its one bus at the route's first stop; the
+/// earliest rides, and every other is kept behind it (the one vehicle of one arrival is no other's). With 65
+/// rules that is 64 kept, and the answer is whole; with 66 it is cut short and says by a full bag. Either way the
+/// journey is the one by the first bus, at the route's last stop at 08:09 where the file without the rules is
+/// there at 08:26; it can be made, and it is the scan's.
+#[test]
+fn more_boardings_kept_along_a_route_than_a_search_holds() {
+    let b = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/utrecht-20261117.tt")).unwrap();
+    let tt = Timetable::open(&b).unwrap();
+    let route = (0..tt.routes()).max_by_key(|r| (tt.route(*r).trips, *r)).unwrap();
+    let r = tt.route(route);
+    let along: Vec<u32> = (0..r.stops).map(|pos| tt.pattern_stop(r.first_stop + pos).stop).collect();
+    let (first, end) = (along[0], *along.last().unwrap());
+    let walks = |s: u32| -> Vec<u32> {
+        let (lo, hi) = tt.walks_from(s);
+        (lo..hi).map(|w| tt.walk(w).0).collect()
+    };
+    // the stops a ride from `s` ends at
+    let rides = |s: u32| -> Vec<u32> {
+        let (lo, hi) = tt.routes_at(s);
+        (lo..hi).map(|e| tt.route_at(e)).flat_map(|(r, pos)| (pos + 1..tt.route(r).stops).map(move |k| tt.pattern_stop(tt.route(r).first_stop + k).stop)).collect()
+    };
+    // Where to start: the stops from which no stop of the route is reached by a ride, with a walk before it or
+    // after or neither; of those, the twelve with the most stops a ride away. So whoever boards the route in the
+    // round after the first ride does so by a rule of this test, and by nothing else.
+    let served: Vec<u32> = (0..tt.stops()).filter(|s| tt.routes_at(*s).0 != tt.routes_at(*s).1).collect();
+    let mut starts: Vec<(usize, u32)> = Vec::new();
+    for o in served.iter().copied() {
+        let mut near = walks(o);
+        near.push(o);
+        let mut reached: Vec<u32> = near.iter().flat_map(|s| rides(*s)).collect();
+        reached.extend(near);
+        let more: Vec<u32> = reached.iter().flat_map(|s| walks(*s)).collect();
+        if !reached.iter().chain(more.iter()).any(|s| along.contains(s)) {
+            let mut ends = rides(o);
+            ends.sort_unstable();
+            ends.dedup();
+            starts.push((ends.len(), o));
+        }
+    }
+    starts.sort_unstable_by(|a, b| b.cmp(a));
+    let from = Place::Walks(starts.iter().take(12).map(|e| (e.1, 0)).collect());
+    let at = hm(8, 0);
+    // the stops one ride ends at, and when: asked of the planner, one ride at most
+    let mut plain = Planner::new(tt).unwrap();
+    let mut ends: Vec<(i32, u32)> = Vec::new();
+    for f in served.iter().copied() {
+        let mut q = Query::new(from.clone(), Place::Stop(f), 0, at);
+        (q.max_rides, q.limits.patient) = (1, false);
+        let a = plain.plan(&q);
+        assert!(!a.cut_short);
+        if let Some([Leg::Ride { to, arrive, .. }]) = a.journeys.first().map(|j| &j.legs[..]) {
+            if *to == f {
+                ends.push((*arrive, f));
+            }
+        }
+    }
+    ends.sort_unstable();
+    assert!(ends.len() >= 70, "{} stops a ride away", ends.len());
+    // each arrival its own bus: the first to leave the route's first stop once it is in, that no arrival before it has
+    let mut leaving: Vec<(i32, u32)> = (r.first_trip..r.first_trip + r.trips).filter(|t| tt.runs(tt.trip(*t).service, 0)).map(|t| (tt.time(tt.trip_times(t), 0).1 as i32, t)).collect();
+    leaving.sort_unstable();
+    let mut next = 0;
+    let rules: Vec<[u32; 8]> = ends
+        .iter()
+        .map(|e| {
+            next = next.max(leaving.partition_point(|t| t.0 < e.0));
+            next += 1;
+            [e.1, first, NONE, NONE, NONE, leaving[next - 1].1, 1, NONE]
+        })
+        .collect();
+    let mut q = Query::new(from.clone(), Place::Stop(end), 0, at);
+    q.limits.patient = false;
+    let bare = plain.plan(&q);
+    assert!(!bare.cut_short && bare.journeys.iter().map(|j| (j.depart, j.arrive, j.rides)).collect::<Vec<_>>() == [(hm(8, 3) as i32, hm(8, 26) as i32, 2)], "{:?}", bare.journeys);
+    let mut answers = Vec::new();
+    for (n, cut_by) in [(1, 0), (64, 0), (65, 0), (66, Answer::BAG), (70, Answer::BAG)] {
+        let ruled = with_rules(&b, rules[..n].iter().copied());
+        let ruled = Timetable::open(&ruled).unwrap();
+        ruled.verify().unwrap();
+        let mut planner = Planner::new(ruled).unwrap();
+        let a = planner.plan(&q);
+        assert_eq!((a.cut_by, a.cut_short), (cut_by, cut_by != 0), "{n} rules");
+        for j in a.journeys.iter() {
+            assert_eq!(impossible(&planner, &q, j), None, "{n} rules: {j:?}");
+        }
+        // (what was let go is a bus that leaves later than the one ridden, and nothing waits for it further on:
+        // so here the answer cut short is whole all the same, and the scan says so)
+        let scan = Reference::new(&planner, 0, -86_400, 3 * 86_400);
+        assert_eq!(scan.moment_differs(&planner, &q, &a.journeys), None, "{n} rules");
+        assert_eq!(a.journeys.iter().map(|j| (j.depart, j.arrive, j.rides)).collect::<Vec<_>>(), [(hm(8, 0) as i32, hm(8, 9) as i32, 2)], "{n} rules");
+        answers.push(a.journeys);
+    }
+    assert!(answers.windows(2).all(|w| w[0] == w[1]));
+}

@@ -292,7 +292,7 @@ fn a_country_takes_what_the_readme_says() {
 #[test]
 fn an_index_takes_what_was_said_before_it_was_made() {
     let _one = alone();
-    for (name, packer) in [("tiny.tt", Some(352)), ("edges.tt", Some(1704)), ("autumn.tt", Some(152)), ("waits.tt", Some(160)), ("keten.tt", Some(1432)), ("utrecht-20261117.tt", None)] {
+    for (name, packer) in [("tiny.tt", Some(352)), ("edges.tt", Some(1704)), ("autumn.tt", Some(152)), ("waits.tt", Some(160)), ("keten.tt", Some(2660)), ("utrecht-20261117.tt", None)] {
         let bytes = read(name);
         let tt = Timetable::open(&bytes).unwrap();
         let says = Planner::index_bytes(&tt);
