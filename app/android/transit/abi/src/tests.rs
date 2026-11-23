@@ -1276,3 +1276,33 @@ fn a_timetable_gives_its_working_memory_back() {
     assert_eq!(read(n), whole);
 }
 
+
+/// What a panic says is one line with a 0 after it, as C ends a string: `atlas_transit: panic at <file>:<line>`.
+/// On a phone the standard error is closed, and the line goes to the crash's record (bionic's abort message, which
+/// takes a C string): so the 0 is there whatever the file's name, a name too long keeps its end, and no letter is
+/// cut in two.
+#[test]
+fn a_panic_says_where_in_one_line() {
+    let said = |at: Option<(&str, u32)>| {
+        let mut buf = [0xAAu8; PANIC_LINE];
+        let n = panic_line(at, &mut buf);
+        assert!(n < PANIC_LINE && buf[n] == 0, "{at:?}: {n}");
+        assert!(!buf[..n].contains(&0) && !buf[..n].contains(&b'\n'), "{at:?}");
+        String::from_utf8(buf[..n].to_vec()).unwrap()
+    };
+    assert_eq!(said(Some(("src/plan.rs", 2410))), "atlas_transit: panic at src/plan.rs:2410");
+    assert_eq!(said(Some(("src/lib.rs", 0))), "atlas_transit: panic at src/lib.rs:0");
+    assert_eq!(said(Some(("a.rs", u32::MAX))), "atlas_transit: panic at a.rs:4294967295");
+    assert_eq!(said(None), "atlas_transit: panic");
+    // a path longer than the line holds: its end stays, with the line's number, and the line is full to the last byte
+    let long = format!("{}/planner/src/plan.rs", "a/very/long/way/to".repeat(20));
+    let line = said(Some((&long, 77)));
+    assert!(line.starts_with("atlas_transit: panic at ") && line.ends_with("/planner/src/plan.rs:77") && line.len() == PANIC_LINE - 1, "{line}");
+    // (and one whose cut would fall inside a letter of two bytes gives that letter up whole)
+    for pad in 0..4 {
+        let odd = format!("{}{}/plan.rs", "é".repeat(200), "x".repeat(pad));
+        let line = said(Some((&odd, 4_000_000_000)));
+        assert!(line.ends_with(&format!("éé{}/plan.rs:4000000000", "x".repeat(pad))), "{line}");
+        assert_eq!(line.len(), PANIC_LINE - 1 - pad % 2, "{line}");
+    }
+}

@@ -25,7 +25,10 @@
  *
  * What it gets: a query that cannot be read is refused whole (atlas_transit_plan gives 0) and never planned without
  * the part that was not understood; a number out of range names nothing (ATLAS_TRANSIT_NONE, or no bytes); a null
- * timetable answers nothing. Memory comes from malloc; where the planner finds itself wrong, it aborts.
+ * timetable answers nothing. Memory comes from malloc; where the planner finds itself wrong, it says where in one
+ * line ("atlas_transit: panic at <file>:<line>") and aborts: on the standard error, and on Android also as the
+ * abort message of the crash's record: in logcat at once, in the tombstone, and so in what an app reads of its
+ * own native crash afterwards (android.app.ApplicationExitInfo, getTraceInputStream).
  *
  * The library is built for 64-bit targets alone (arm64-v8a and x86_64 on Android): it takes malloc's memory as
  * aligned to 16 bytes, which a 32-bit C library does not give, and does not compile for one.

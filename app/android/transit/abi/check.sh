@@ -3,6 +3,7 @@
 # only the header (tests/host.c), and what it says on the hand-written feed held to tests/host.expected.
 #   ./check.sh            builds, links, runs, compares
 #   ./check.sh --write    writes tests/host.expected anew (read the difference before it is kept)
+#   ./check.sh --android  the same, and fails where the Android targets are not installed (see below)
 # It needs cargo and the C and C++ compilers of the machine (cc and c++; CC and CXX choose others): nothing is
 # fetched.
 set -eu
@@ -30,6 +31,30 @@ if echo "$ASKS" | grep -E '^(_Unwind|_?_?rust_|_ZN|_R[a-zA-Z0-9]|__cxa|__gxx)' |
     echo "check.sh: the library asks for more than the C library has (the lines above)" >&2
     exit 1
 fi
+
+# On a phone nobody reads the standard error, so there a panic's line goes to bionic as well, for the crash's
+# record (android_set_abort_message; the panic handler in src/lib.rs). The library built for Android must ask for
+# that call, and this machine's must not. A static library needs no linker, so no NDK: only the target's own core
+# and alloc, which a machine that builds the app has (rustup target add). Where a target is not installed its
+# library is not checked, and that is said; with --android it fails there instead.
+if echo "$ASKS" | grep -qx android_set_abort_message; then
+    echo "check.sh: this machine's library asks for android_set_abort_message" >&2
+    exit 1
+fi
+for target in aarch64-linux-android x86_64-linux-android; do
+    if [ ! -d "$(rustc --print target-libdir --target "$target")" ]; then
+        echo "check.sh: $target is not installed here, and its library is not checked" >&2
+        [ "${1:-}" != "--android" ] || exit 1
+        continue
+    fi
+    cargo build --locked --release --target "$target" >&2
+    nm -u "${CARGO_TARGET_DIR:-target}/$target/release/libatlas_transit_abi.a" > "$T/asks-$target.txt"
+    if ! awk 'NF { print $NF }' "$T/asks-$target.txt" | grep -qx android_set_abort_message; then
+        echo "check.sh: the library for $target does not give a panic's line to android_set_abort_message" >&2
+        exit 1
+    fi
+    echo "check.sh: the library for $target gives a panic's line to android_set_abort_message" >&2
+done
 
 if [ "${1:-}" = "--write" ]; then
     "$T/atlas-transit-host" ../planner/tests/data/edges.tt > tests/host.expected

@@ -52,6 +52,10 @@ mod runtime {
         fn posix_memalign(out: *mut *mut c_void, align: usize, size: usize) -> i32;
         fn write(fd: i32, buf: *const u8, n: usize) -> isize;
         fn abort() -> !;
+        /// Bionic's own (the NDK's `<android/set_abort_message.h>`, in its C library, so "the C library alone"
+        /// holds): it copies the text for the crash's record, where `abort()` alone leaves none.
+        #[cfg(target_os = "android")]
+        fn android_set_abort_message(text: *const core::ffi::c_char);
     }
 
     /// The C library's allocator; posix_memalign where an alignment is past malloc's 16 bytes.
@@ -105,28 +109,61 @@ mod runtime {
 
     #[panic_handler]
     fn panic(info: &core::panic::PanicInfo) -> ! {
-        // where, without the formatting machinery: `atlas_transit: panic at <file>:<line>`
-        say(b"atlas_transit: panic at ");
-        if let Some(at) = info.location() {
-            say(at.file().as_bytes());
-            let mut digits = [0u8; 10];
-            let mut n = at.line();
-            let mut k = digits.len();
-            loop {
-                k -= 1;
-                digits[k] = b'0' + (n % 10) as u8;
-                n /= 10;
-                if n == 0 || k == 0 {
-                    break;
-                }
-            }
-            say(b":");
-            say(&digits[k..]);
-        }
+        // where, without the formatting machinery and without memory of its own: one line on the stack
+        let mut line = [0u8; super::PANIC_LINE];
+        let n = super::panic_line(info.location().map(|at| (at.file(), at.line())), &mut line);
+        say(&line[..n]);
         say(b"\n");
+        // An Android app has no standard error: there the line goes into the crash's record as well (the
+        // tombstone's and logcat's "Abort message").
+        // SAFETY: a C string, the 0 after the line being `panic_line`'s to write; bionic copies it
+        #[cfg(target_os = "android")]
+        unsafe {
+            android_set_abort_message(line.as_ptr().cast())
+        };
         // SAFETY: the C library's abort
         unsafe { abort() }
     }
+}
+
+/// The most a panic's line takes, the 0 after it counted.
+pub(crate) const PANIC_LINE: usize = 160;
+
+/// What a panic says, written into `buf` with a 0 after it (C's end of a string): `atlas_transit: panic at
+/// <file>:<line>`, or `atlas_transit: panic` where the place is not known. A file's name too long for the line
+/// keeps its end, cut where a letter begins. Gives the line's length, the 0 not counted. (Outside `runtime`, which
+/// the tests do not build, so that a test can read it.)
+pub(crate) fn panic_line(at: Option<(&str, u32)>, buf: &mut [u8; PANIC_LINE]) -> usize {
+    let mut n = 0;
+    let mut put = |bytes: &[u8]| {
+        buf[n..n + bytes.len()].copy_from_slice(bytes);
+        n += bytes.len();
+    };
+    put(b"atlas_transit: panic");
+    if let Some((file, line)) = at {
+        let mut digits = [0u8; 10];
+        let (mut left, mut k) = (line, digits.len());
+        loop {
+            k -= 1;
+            digits[k] = b'0' + (left % 10) as u8;
+            left /= 10;
+            if left == 0 {
+                break;
+            }
+        }
+        // what is left for the name: the line less " at ", the colon, the digits and the 0
+        let room = PANIC_LINE - 20 - 4 - 1 - (digits.len() - k) - 1;
+        let mut from = file.len().saturating_sub(room);
+        while !file.is_char_boundary(from) {
+            from += 1;
+        }
+        put(b" at ");
+        put(&file.as_bytes()[from..]);
+        put(b":");
+        put(&digits[k..]);
+    }
+    buf[n] = 0;
+    n
 }
 
 // Every number the two sides share. The header has each as ATLAS_TRANSIT_<name>, and a test holds the two lists
