@@ -238,4 +238,26 @@ class SheetMovesTest {
         assertTrue("tiles over places beyond c2's circle ($read): ${far(after)}", far(after).isEmpty())
         s.close()
     }
+
+    /**
+     * [SearchSheetModel.busy] names each of the model's jobs (Search's ask, the app maintainer, 23 November 2026, batch
+     * 7 point 6): a reading it misses makes [rest] return early, so a job added unnamed would have the sheet read in
+     * flight, alpha 39's kind of race. With each of the model's fields of the type `Job` set to one under way, `busy`
+     * names each by its name less "Job", and nothing else.
+     */
+    @Test
+    fun busyNamesEachOfTheModelsJobs() {
+        val s = testServices()
+        val m = SearchSheetModel(s, c1, "en")
+        rest(m)
+        val fields = SearchSheetModel::class.java.declaredFields.filter { kotlinx.coroutines.Job::class.java.isAssignableFrom(it.type) }
+        assertTrue("the model's jobs found", fields.isNotEmpty())
+        val under = fields.map { f -> kotlinx.coroutines.Job().also { f.isAccessible = true; f.set(m, it) } }
+        try {
+            assertEquals("the model's jobs ${fields.map { it.name }}", fields.map { it.name.removeSuffix("Job") }.toSet(), m.busy)
+        } finally {
+            under.forEach { it.cancel() }
+            s.close()
+        }
+    }
 }
