@@ -879,7 +879,8 @@ class WindowLookupsTest {
      * first. The phone keeps [off]'s own window, so what it holds after is never none. [lookup] runs the first and
      * gives each answer to its `report` as the error and the names; where [byAnswer] the second begins once an answer
      * held [nearOff], else (the wheel, which shows nothing) once Overpass was asked, the phone holds the first's ten
-     * windows, and a little more, for the first's own look at them. The last answer.
+     * windows, and the first looked at them once they all came (the app maintainer, 23 November 2026, batch 7 point 8:
+     * it slept 200 ms for that look). The last answer.
      */
     private fun afterAnotherLookup(byAnswer: Boolean = true, lookup: suspend (LocalData, Overpass, (String?, Set<String>) -> Unit) -> Unit): Pair<String?, Set<String>> = runBlocking {
         val release = CountDownLatch(1)
@@ -898,7 +899,19 @@ class WindowLookupsTest {
         val dir = tmp.newFolder("shown")
         File(dir, "${tile.z}-${tile.x}-${tile.y}.json.gz").writeBytes(cafeAt(tile.x, tile.y))
         for (dx in -1..1) for (dy in -1..1) File(dir, "${WindowPlaces.LEVEL}-${far.x + dx}-${far.y + dy}.json.gz").writeBytes(cafeAt(far.x + dx, far.y + dy))
-        val windows = WindowPlaces({ dir }, packed = { x, y -> cafeAt(x, y) })
+        // in turn, the first lookup's looks (each reads the phone's folder, off the test's thread) and its windows'
+        // coming from the packs: the wheel's case waits for its look once they all came, which its lookup makes next,
+        // one look after another
+        val test = Thread.currentThread()
+        val order = AtomicInteger()
+        val looked = AtomicInteger()
+        val cameLast = AtomicInteger()
+        val windows = WindowPlaces({
+            if (Thread.currentThread() != test) looked.accumulateAndGet(order.incrementAndGet()) { a, b -> maxOf(a, b) }
+            dir
+        }, packed = { x, y ->
+            cafeAt(x, y).also { if (x > far.x + 2) cameLast.accumulateAndGet(order.incrementAndGet()) { a, b -> maxOf(a, b) } }
+        })
         val local = LocalData(stores = { null }, packs = { null }, overpass = { op }, isOnline = { true }, windowPlaces = windows, countryAt = { null })
         val shown = CountDownLatch(1)
         val answers = java.util.Collections.synchronizedList(ArrayList<Pair<String?, Set<String>>>())
@@ -912,7 +925,9 @@ class WindowLookupsTest {
         else {
             assertTrue("Overpass was asked", requested.await(10, TimeUnit.SECONDS))
             assertEquals("the first lookup's windows came", 10, heldIn(windows, BBox.around(off, 2_000.0), off, 10))
-            Thread.sleep(200)
+            val end = System.nanoTime() + 10_000_000_000L
+            while (looked.get() <= cameLast.get() && System.nanoTime() < end) Thread.sleep(10)
+            assertTrue("the first lookup looked once its windows came", cameLast.get() > 0 && looked.get() > cameLast.get())
         }
         val farBox = BBox.around(far.bbox.center, 3_000.0)
         val held = windows.fetched(farBox, far.bbox.center, 10_000L, waitForPart = true)

@@ -226,6 +226,22 @@ class Services(context: Context, val config: ServicesConfig = ServicesConfig()) 
     @Volatile
     internal var regionsCounted: Int = -1
 
+    /** How many regions' stores went this run, each once it was detached ([syncPlaceStores], under its lock). */
+    @Volatile
+    internal var storesGone: Int = 0
+        private set
+
+    /**
+     * Keeps [size] as [regionsCounted], a count of the regions' places made after [gone] stores had gone
+     * ([storesGone]), where none went since (the app maintainer, 23 November 2026, batch 7 point 8:
+     * [app.atlas.ui.search.HereContext] read the stores' size, then wrote it, so a store let go between had the -1 of
+     * its going written over by the count it was in, and a frame read on what the deleted region said). Under
+     * [syncPlaceStores]' lock: a count waits while the stores are opened.
+     */
+    internal fun counted(size: Int, gone: Int) = synchronized(openStores) {
+        if (storesGone == gone) regionsCounted = size
+    }
+
     /** The offline place stores of the downloaded regions (`places/<region>.db`), all searched at once. */
     val placeStores: Regions by lazy {
         Regions(config.placeStores.orEmpty()).also { if (config.placeStores == null) syncPlaceStores(it) }
@@ -240,7 +256,9 @@ class Services(context: Context, val config: ServicesConfig = ServicesConfig()) 
         val files = dirs.places.listFiles { f -> f.isFile && f.name.endsWith(".db") }.orEmpty().toSet()
         for (gone in openStores.keys - files) {
             openStores.remove(gone)?.let { regions.detach(it); runCatching { it.close() } }
-            // what the regions said with it a frame reads no more, till they are asked again ([regionsCounted])
+            // what the regions said with it a frame reads no more, till they are asked again ([regionsCounted]); a
+            // count made as it went is not kept ([counted]), told once it is detached: a count after it is without it
+            storesGone++
             regionsCounted = -1
         }
         val refused = HashMap<File, UnreadableStore>()

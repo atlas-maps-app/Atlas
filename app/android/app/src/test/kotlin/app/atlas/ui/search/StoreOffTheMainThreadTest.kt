@@ -219,6 +219,40 @@ class StoreOffTheMainThreadTest {
     }
 
     /**
+     * A region deleted as the regions are counted is forgotten (the app maintainer, 23 November 2026, batch 7 point 8):
+     * the count was read, then written, so the -1 of the store's going was written over by the count it was in, and a
+     * frame read the deleted region's state on. Here a third store's count deletes Bavaria, as the Maps board does, and
+     * waits till its going is written; the count it was in is not kept.
+     */
+    @Test
+    fun aRegionDeletedAsTheRegionsAreCountedIsForgotten() {
+        val (s, bavaria) = bavariaAndTheNetherlands("atlas-deleted-counted")
+        val armed = java.util.concurrent.atomic.AtomicBoolean(false)
+        // its one café far from both, so that it says nothing at Bayreuth or Amsterdam
+        val third = object : PlaceSource by MemoryPlaces(listOf(place(7_790, LatLon(0.0, 0.0), "amenity" to "cafe")), country = null) {
+            override val size: Int
+                get() {
+                    if (armed.compareAndSet(true, false)) {
+                        assertTrue(bavaria.delete())
+                        s.reloadRegions()
+                        val end = System.currentTimeMillis() + 20_000
+                        while (s.regionsCounted != -1 && System.currentTimeMillis() < end) Thread.sleep(10)
+                    }
+                    return 1
+                }
+        }
+        s.placeStores.attach(third)
+        assertEquals("DE-BY", runBlocking(Dispatchers.IO) { HereContext.region(s, bayreuth) }.subdivision)
+        assertEquals("DE-BY", HereContext.regionNow(s, bayreuth).subdivision)
+        armed.set(true)
+        runBlocking(Dispatchers.IO) { HereContext.region(s, amsterdam) }
+        assertTrue("Bavaria deleted as the regions were counted", !armed.get())
+        assertEquals("the Netherlands and the third left", 2, s.placeStores.stores.size)
+        assertEquals(null, HereContext.regionNow(s, bayreuth).subdivision)
+        s.close()
+    }
+
+    /**
      * The season page's market reads its hours by the regions off the main thread, which the page's produceState runs
      * on (the app maintainer, 19 November 2026, batch 6 B9: read on it, it passed every test). The market is the local
      * finder's own answer, so the store is asked only for the hours.

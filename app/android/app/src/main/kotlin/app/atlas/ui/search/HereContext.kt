@@ -262,8 +262,12 @@ object HereContext {
      */
     private fun regionsSay(services: Services, at: LatLon): HereRegion? {
         val store = services.placeStores
+        // kept for the frames where no region's store went as it was counted ([Services.counted]; the app maintainer,
+        // 23 November 2026, batch 7 point 8: a store let go between the count and its write had the -1 of its going
+        // written over by the count it was in)
+        val gone = services.storesGone
         val size = store.size
-        services.regionsCounted = size
+        services.counted(size, gone)
         if (size == 0) return null
         // the regions' files written since their packs were read are read again first: a pack named since lets go what
         // was said without it
