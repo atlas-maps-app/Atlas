@@ -406,7 +406,7 @@ class RegionEngine(
                         val target = files.atlas(meta.id)
                         val part = File(target.path + ".part")
                         deps.mapBuilder.invoke(meta.id, meta.name, meta.bbox, part, report)
-                        if (!part.renameTo(target)) { target.delete(); part.renameTo(target) }
+                        moveIn(part, target)
                         LayerRecord(MapKind.ATLAS.id, target.length(), now)
                     }
                     else -> throw RegionException("There is no map pack for this area yet. Pick a country or city from the list.")
@@ -433,14 +433,9 @@ class RegionEngine(
                     val part = File(target.path + ".part")
                     part.delete()
                     deps.importPlaces(meta.bbox, meta.name, part, report)
-                    // the second move's result read too: a layer recorded over no file was opened as a store of no places
-                    // (the reviewer, 18 November, finding 6)
-                    deps.replacePlaces(target) {
-                        if (!part.renameTo(target)) {
-                            target.delete()
-                            if (!part.renameTo(target)) throw IOException("The places could not be moved to ${target.name}")
-                        }
-                    }
+                    // a move that fails leaves the old store where it was, and the update fails with its error (the
+                    // reviewer, 18 November, finding 6; the app maintainer, 23 November, round 1d's point 3)
+                    deps.replacePlaces(target) { moveIn(part, target) }
                     LayerRecord("overpass", target.length(), now)
                 }
                 // the region is whole without its country's national parks: the store attached at the hand takes them
@@ -576,6 +571,25 @@ class RegionEngine(
     private fun buildable(bbox: BBox): Boolean = area(bbox) <= BUILD_MAX_KM2
 
     companion object {
+        /**
+         * Moves [part] in as [target]. Where the plain move fails (a folder in its place, the part gone), the old file is
+         * moved aside, the new one moved in and the old one deleted; where the move in fails then, the old one is moved
+         * back and the move throws: a region's good old file is never deleted before its new one is in (the app
+         * maintainer, 23 November, round 1d's point 3).
+         */
+        internal fun moveIn(part: File, target: File) {
+            if (part.renameTo(target)) return
+            val aside = File(target.path + ".old")
+            if (aside.exists() && !aside.deleteRecursively()) throw IOException("${aside.name} is in the way of ${target.name}")
+            val had = target.exists()
+            if (had && !target.renameTo(aside)) throw IOException("The old ${target.name} could not be moved aside")
+            if (!part.renameTo(target)) {
+                if (had && !aside.renameTo(target)) throw IOException("${target.name} could not be moved in, nor the old one back")
+                throw IOException("${part.name} could not be moved to ${target.name}")
+            }
+            if (had) aside.deleteRecursively()
+        }
+
         val LAYER_ORDER = listOf(RegionLayer.MAP, RegionLayer.PLACES, RegionLayer.ROUTING, RegionLayer.VOICE)
 
         /** The kind of a places layer left out: its pack's store is of a schema this Atlas cannot open ([readablePlaces]). */
