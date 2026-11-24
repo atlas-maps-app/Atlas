@@ -1,6 +1,7 @@
 package app.atlas.route
 
 import app.atlas.geo.LatLon
+import app.atlas.route.cells.CellStore
 import btools.mapaccess.MatchedWaypoint
 import btools.router.AtlasTrackAccess
 import btools.router.OsmNodeNamed
@@ -34,12 +35,15 @@ sealed interface EngineOutcome {
 /**
  * Runs BRouter in this process. Each [run] builds a [RoutingContext], runs a [RoutingEngine] on [dispatcher] and copies
  * the result through [AtlasTrackAccess]. Cancelling the calling coroutine terminates the engine.
+ * With [cells], a square no 5° file in [segmentDir] holds is read from the store's regions (CELLS.md), and a waypoint
+ * whose cell a region lists needs no file.
  */
 class BRouterEngine(
     val segmentDir: File,
     private val memoryClassMb: Int = 64,
     private val maxRunningMillis: Long = 60_000,
     private val dispatcher: CoroutineDispatcher = kotlinx.coroutines.Dispatchers.Default,
+    private val cells: CellStore? = null,
 ) {
     /** Running engines, each with a flag saying whether we stopped it (as opposed to it failing on its own). */
     private val running = ConcurrentHashMap<RoutingEngine, AtomicBoolean>()
@@ -103,7 +107,8 @@ class BRouterEngine(
     ): EngineOutcome {
         if (waypoints.size < 2) return EngineOutcome.Failed(RouteResult.Invalid("need at least two waypoints"))
         if (cancels.get() != since) return EngineOutcome.Failed(RouteResult.Cancelled)
-        val missing = waypoints.map { SegmentStore.tileName(it.point) }.distinct().filter { !File(segmentDir, it).isFile }
+        val missing = waypoints.filter { cells?.lists(it.point) != true }
+            .map { SegmentStore.tileName(it.point) }.distinct().filter { !File(segmentDir, it).isFile }
         if (missing.isNotEmpty()) return EngineOutcome.Failed(RouteResult.NoData(missing))
 
         val rc = RoutingContext().apply {
@@ -118,6 +123,8 @@ class BRouterEngine(
                 forceUseStartDirection = true
             }
         }
+        val session = cells?.session()
+        rc.cellSource = session
         val wps = waypoints.mapIndexed { i, w ->
             OsmNodeNamed().apply {
                 name = when (i) {
@@ -165,6 +172,11 @@ class BRouterEngine(
         currentCoroutineContext().ensureActive()
         val millis = System.currentTimeMillis() - started
         val error = engine.errorMessage
+        // a listed cell the route could not have: known from the store, never read as empty land
+        val lacking = session?.missing.orEmpty()
+        if (lacking.isNotEmpty()) {
+            return EngineOutcome.Failed(RouteResult.Error("routing cells not on the phone: ${lacking.sortedBy { it.toString() }.joinToString()}"))
+        }
         if (error != null) return EngineOutcome.Failed(classify(error, stopped.get(), millis))
         val track = engine.foundTrack
         if (track == null || track.nodes.size < 2) return EngineOutcome.Failed(RouteResult.NoRoute("no track found"))
