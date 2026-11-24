@@ -109,6 +109,19 @@ class SignEverywhereTest {
         assertMark("Buurtsuper", openedPin(buurt, nl), buurt)
     }
 
+    @Test
+    fun whatsHeresSpotTileWearsTheRule() {
+        assertEquals("albertheijn-1cf55d", spotLookOf(ah, nl).sign?.id)
+        assertEquals("jumbo-1cf55d", spotLookOf(jumbo, nl).sign?.id)
+        for (p in listOf(eko, buurt)) {
+            val look = spotLookOf(p, nl)
+            val (symbol, colour) = markOf(p, nl)
+            assertNull("${p.tags["name"]}: no sign", look.sign)
+            assertEquals(symbol, look.symbol)
+            assertEquals(colour, look.colour)
+        }
+    }
+
     // the pictures
 
     private fun show(vararg dest: Dest, places: List<Place>, dark: Boolean = false) {
@@ -158,5 +171,15 @@ class SignEverywhereTest {
     @Test fun aColourOnlyChainOpenedOnTheMap() = opened(jumbo, "colour_only")
     @Test fun aColourOnlyChainOpenedOnTheMapAtNight() = opened(jumbo, "colour_only_dark", dark = true)
     @Test fun aPlaceOfNoChainOpenedOnTheMap() = opened(buurt, "no_chain")
+
+    private fun spot(p: Place, name: String) {
+        show(Dest.WhatsHere(p.location.lat, p.location.lon), places = shops)
+        compose.waitUntil(20_000) { compose.onAllNodes(hasText(p.tags["name"]!!)).fetchSemanticsNodes().isNotEmpty() }
+        capture("sign_spot_$name")
+    }
+
+    @Test fun aLogoChainsSpot() = spot(ah, "logo")
+    @Test fun aColourOnlyChainsSpot() = spot(jumbo, "colour_only")
+    @Test fun aSpotOfNoChain() = spot(buurt, "no_chain")
 
 }
