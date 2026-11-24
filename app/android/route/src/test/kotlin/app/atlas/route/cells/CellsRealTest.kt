@@ -71,7 +71,7 @@ class CellsRealTest {
         var extra = 0
         var extraBytes = 0L
         java.io.RandomAccessFile(routing, "r").use { mineRa ->
-            for (n in NAMES) Rd5File(File(rd5, "$n.cut0.rd5")).use { f ->
+            for (n in NAMES) Rd5File(File(work, "his/$n.rd5")).use { f -> // his cut, under BRouter's name
                 Rd5File(File(rd5, "$n.rd5")).use { whole ->
                     for (t in 0 until 25) {
                         val lonDeg = f.lonDegree0 + t / 5

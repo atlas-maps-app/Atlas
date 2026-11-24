@@ -4,7 +4,7 @@ A country's routing data, published beside its map: BRouter's own data, cut to t
 
 ## What it is for, and what follows from that
 
-- **A route takes the cells it needs, not 263 MB.** BRouter's file of a 5° square (`E5_N50.rd5`, 183 MB) holds Belgium, the Netherlands and north-west Germany. A cell is 1/32° (about 3.5 by 2.1 km in the Netherlands), 5.8 KB at the median of the Netherlands' cells, 152 KB the largest; the whole country is about 60 MB. A phone asks for a cell's bytes by HTTP range and keeps them.
+- **A route takes the cells it needs, not 263 MB.** BRouter's file of a 5° square (`E5_N50.rd5`, 183 MB) holds Belgium, the Netherlands and north-west Germany. A cell is 1/32° (about 3.5 by 2.1 km in the Netherlands), 10.6 KB on average of the Netherlands' cells that hold data, 152 KB the largest; the whole country is about 60 MB. A phone asks for a cell's bytes by HTTP range and keeps them.
 - **A cell's bytes are BRouter's, unchanged,** its own checksum at its end. Nothing here decodes a cell, so BRouter decodes it as it decodes one of its file's.
 - **A cell is listed or it is not.** A listed cell lies inside the cut: it may be empty (the sea, a field), and that is an answer, "no way here". A cell that is not listed is unknown to this region's files: the reader treats it as BRouter treats a file it lacks, as a border. The two are never confused.
 - **What the phone cannot have, it never reads as empty.** A listed cell that is not on the phone, or whose checksum is wrong when it arrives, stops the search: an empty answer would give a worse route without a word.
@@ -50,7 +50,7 @@ Everything a phone needs to find and read a cell without the 5° file. All integ
 
 A square that has no listed cell is not there. A square is there only for a source the cut was given: a square the outline meets in a 5° file the cutter was not given has no listed cells (the summary names those files `absent`). A square of a source with no bytes in it (the sea) is there with its listed cells empty.
 
-The Netherlands' index is about 30 KB: 18 squares and 6,000 cells.
+The Netherlands' index is 34,667 bytes: 17 squares, 8,042 listed cells.
 
 ### What a reader checks
 
@@ -85,4 +85,10 @@ Where two regions list one cell (a border, once a second country is out), the re
 
 ## Measured
 
-On the files of 17 Nov 2026 (`E0_N50.rd5`, `E5_N50.rd5`, 262.6 MB) and Geofabrik's outline of the Netherlands; the numbers are in `~/atlas/home/notes/routecells/report-1.md`.
+On the files of 17 Nov 2026 (`E0_N50.rd5`, `E5_N50.rd5`, 262.6 MB) and Geofabrik's outline of the Netherlands (`CellsRealTest`, with the data given as its comment says):
+
+- the cut lists 8,042 cells of 41,984 in the two files; 5,688 of them hold data, 60,143,262 bytes; the index is 34,667 bytes; it takes under a second;
+- it holds every cell of the Architect's cut (5,682 cells, 60,110,499 bytes), byte for byte, and 6 more (32,763 bytes): each a corner the outline clips by less than his sampling's step of a quarter cell;
+- the 31 routes in `atlas-walk`, `trekking` and `car-vario` give the same track and cost from the cell store as from his cut files, in all 93; where his cut differs from the whole files (11 of the 93, the same 11 as in his own results), the store differs the same way.
+
+The rest is in `~/atlas/home/notes/routecells/report-1.md`.
