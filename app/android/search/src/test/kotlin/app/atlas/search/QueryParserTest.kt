@@ -609,4 +609,11 @@ class QueryParserTest {
         }
         for (t in listOf("bkery opn sun", "open sun afternoon", "cafes open sun morning")) assertTrue("$t: Sunday", sunday(t))
     }
+
+    /** "Cafes 10 min away" is "cafes within 10 min", not near a brand called Away (Search's W11). */
+    @Test
+    fun aDistanceAwayIsWithinIt() {
+        assertEquals(parse("cafes within 10 min").query, parse("cafes 10 min away").query)
+        assertEquals(parse("bakeries within 500 m").query, parse("bakeries 500 m away").query)
+    }
 }
