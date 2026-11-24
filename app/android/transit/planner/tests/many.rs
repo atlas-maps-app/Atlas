@@ -1278,16 +1278,20 @@ fn an_arrival_under_many_rules_on_a_countrys_file() {
     let file = std::env::var("ATLAS_TRANSIT_FILE").expect("ATLAS_TRANSIT_FILE names no timetable file");
     let b = std::fs::read(&file).unwrap();
     let tt = Timetable::open(&b).unwrap();
-    let (hub, line, a, x) = hub_and_an_arrival(&tt);
+    let (hub, line, a, to) = hub_and_an_arrival(&tt);
     let (lo, hi) = tt.routes_at(hub);
     let mut lines: Vec<u32> = (lo..hi).map(|e| tt.route(tt.route_at(e).0).line).collect();
     lines.sort_unstable();
     lines.dedup();
-    let of_line = (lo..hi).filter(|e| tt.route(tt.route_at(*e).0).line == line).count();
-    println!("{file}: {} routes call at stop {hub}, of {} lines ({of_line} of the first's); the arrival is at stop {x} from {a}", hi - lo, lines.len());
-    let mut q = Query::new(Place::Stop(a), Place::Stop(x), 0, hm(8, 0));
+    let of_line = (lo..hi).filter(|e| tt.route(tt.route_at(*e).0).line == line).count() as u64;
+    let mut q = Query::new(Place::Stop(a), Place::Stop(to), 0, hm(8, 0));
     // (the cap on the steps out of the way: this measures what an arrival takes, however much)
     (q.max_rides, q.limits.steps) = (1, 10_000_000_000);
+    // The arrival the rules are about: where the answer's ride ends, and the line it is by. (Not always the stop
+    // asked for: on a day the busiest route does not run, the way there is another line's to a stop beside it.)
+    let (x, came_by) = Planner::new(tt).unwrap().plan(&q).journeys.iter().flat_map(|j| j.legs.iter()).find_map(|l| if let Leg::Ride { route, to, .. } = l { Some((*to, tt.route(*route).line)) } else { None }).expect("no ride from the busiest route's first stop to its second");
+    assert!(x != hub);
+    println!("{file}: {} routes call at stop {hub}, of {} lines ({of_line} of the first's); the arrival is at stop {x} from {a}", hi - lo, lines.len());
     let measure = |name: &str, bytes: &[u8]| {
         let mut p = Planner::new(Timetable::open(bytes).unwrap()).unwrap();
         let (mut least, mut steps) = (std::time::Duration::MAX, 0);
@@ -1302,9 +1306,12 @@ fn an_arrival_under_many_rules_on_a_countrys_file() {
         steps
     };
     let without = measure("without the rules", &b);
-    // (the line of the ride the answer is by: its arrival is one the search holds)
-    let came_by = Planner::new(tt).unwrap().plan(&q).journeys[0].legs.iter().find_map(|l| if let Leg::Ride { route, .. } = l { Some(tt.route(*route).line) } else { None }).unwrap();
     let same = measure("60,000 rules that say the same (the first line waits)", &with_rules(&b, (0..60_000u32).map(|k| [x, hub, NONE, line, NONE, NONE, 1, k])));
     let any = measure("60,000 rules by which whatever leaves there waits for the line one came by", &with_rules(&b, (0..60_000u32).map(|k| [x, hub, came_by, NONE, NONE, NONE, 1, k])));
-    assert!(same - without < 61_000 && any - without < 61_000 + 100_000 && any > without + 60_000, "{without} {same} {any}");
+    // Reading them, and one working out: a step for each route at the hub, and for each of the line's another for
+    // every service day in reach (eight at the most here).
+    let once = (hi - lo) as u64 + 8 * of_line + 100;
+    assert!(same > without + 60_000 && same - without < 60_000 + once, "{without} {same}");
+    // (whatever leaves the hub: every route there is of a line the rule fits, so one working out reads them all)
+    assert!(any > without + 60_000 && any - without < 60_000 + 9 * (hi - lo) as u64 + 100, "{without} {any}");
 }
