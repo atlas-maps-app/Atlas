@@ -1,0 +1,136 @@
+package app.atlas.ui.search
+
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onRoot
+import app.atlas.Services
+import app.atlas.geo.LatLon
+import app.atlas.mapview.Marker
+import app.atlas.mapview.MarkerStyle
+import app.atlas.model.OsmId
+import app.atlas.model.OsmType
+import app.atlas.model.Place
+import app.atlas.nav.AtlasRoot
+import app.atlas.nav.BackStackNavigator
+import app.atlas.nav.Dest
+
+import app.atlas.search.MemoryPlaces
+import app.atlas.testing.settle
+import app.atlas.testing.shotsDir
+import app.atlas.testing.testServices
+import app.atlas.ui.kit.BrandSigns
+import app.atlas.ui.kit.markOf
+import app.atlas.ui.kit.signOf
+import com.github.takahirom.roborazzi.captureRoboImage
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import java.io.File
+
+/**
+ * One rule wherever a place is pinned or tiled by itself: a chain with a colour of its own on its sign ([signOf]), any
+ * other place on its kind's mark ([markOf]), as among the search's pins. The place's page pins it so on its own map, the
+ * Map home its opened place, What's here the spot's tile, Eat's map each chain. A chain with a logo (Albert Heijn, at
+ * Eat McDonald's) and one with a colour and no logo (Jumbo, at Eat New York Pizza) wear their sign; a chain whose colour
+ * is not known (Ekoplaza, at Eat Bram Ladage) and a place of no chain wear what they wore before.
+ */
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [34], qualifiers = "w412dp-h915dp-xhdpi")
+class SignEverywhereTest {
+    @get:Rule
+    val compose = createComposeRule()
+
+    private val here = Services.WESTERKERK
+    private val nl = "NL"
+
+    private fun place(id: Long, north: Double, east: Double, tags: Map<String, String>) =
+        Place(OsmId(OsmType.NODE, id), LatLon(here.lat + north, here.lon + east), tags)
+
+    private val hours = "Mo-Su 08:00-22:00"
+    private val ah = place(1, 0.0008, -0.0012, mapOf("shop" to "supermarket", "name" to "Albert Heijn", "brand" to "Albert Heijn", "brand:wikidata" to "Q1653985", "opening_hours" to hours))
+    private val jumbo = place(2, 0.0012, 0.0, mapOf("shop" to "supermarket", "name" to "Jumbo", "brand" to "Jumbo", "brand:wikidata" to "Q2262314", "opening_hours" to hours))
+    private val eko = place(3, 0.0008, 0.0012, mapOf("shop" to "supermarket", "name" to "Ekoplaza", "brand" to "Ekoplaza", "brand:wikidata" to "Q47017915"))
+    private val buurt = place(4, -0.0008, 0.0006, mapOf("shop" to "supermarket", "name" to "Buurtsuper", "opening_hours" to hours))
+    private val shops = listOf(ah, jumbo, eko, buurt)
+
+    private val bench = place(99, -0.003, 0.0, mapOf("amenity" to "bench"))
+
+    /** [m] wears [p]'s chain's sign: a brand pin, the brand's id its logo, the sign's colour its own. */
+    private fun assertSign(what: String, m: Marker, p: Place, brand: String) {
+        assertEquals("$what: style", MarkerStyle.BRAND, m.style)
+        assertEquals("$what: logo", brand, m.logo)
+        assertEquals("$what: colour", BrandSigns.argb(signOf(p, nl)).toLong() and 0xFFFFFFFFL, m.colour)
+    }
+
+    /** [m] wears [p]'s kind's mark, as before: a pin of [markOf]'s symbol on its colour, or on [colour] where given. */
+    private fun assertMark(what: String, m: Marker, p: Place, colour: Long? = null) {
+        val (symbol, own) = markOf(p, nl)
+        assertEquals("$what: style", MarkerStyle.PIN, m.style)
+        assertNull("$what: logo", m.logo)
+        assertEquals("$what: symbol", symbol, m.symbol)
+        assertEquals("$what: colour", colour ?: (own.toLong() and 0xFFFFFFFFL), m.colour)
+    }
+
+    /** What every pin keeps: its id, chosen or not, its priority, its place. */
+    private fun assertKept(what: String, m: Marker, p: Place, selected: Boolean, priority: Int) {
+        assertEquals("$what: id", p.key, m.id)
+        assertEquals("$what: chosen", selected, m.selected)
+        assertEquals("$what: priority", priority, m.priority)
+        assertEquals("$what: place", p, m.place)
+    }
+
+    @Test
+    fun thePlacesPageWearsTheRuleOnItsPin() {
+        for (p in shops) assertKept(p.tags["name"]!!, placePin(p, nl), p, selected = true, priority = 1_000)
+        assertSign("Albert Heijn", placePin(ah, nl), ah, "albertheijn-1cf55d")
+        assertSign("Jumbo", placePin(jumbo, nl), jumbo, "jumbo-1cf55d")
+        assertMark("Ekoplaza", placePin(eko, nl), eko)
+        assertMark("Buurtsuper", placePin(buurt, nl), buurt)
+    }
+
+    // the pictures
+
+    private fun show(vararg dest: Dest, places: List<Place>, dark: Boolean = false) {
+        val s = testServices(stores = listOf(MemoryPlaces(places + bench, country = null)))
+        compose.setContent { AtlasRoot(s, BackStackNavigator(listOf(Dest.Home()) + dest), dark = dark) }
+        compose.settle(15_000)
+    }
+
+    /** Lets the screen settle: capture until three frames in a row come out the same, as [ColourOnlyBrandsTest] does. */
+    private fun capture(name: String) {
+        val end = System.currentTimeMillis() + 30_000
+        var last: android.graphics.Bitmap? = null
+        var same = 0
+        while (System.currentTimeMillis() < end && same < 3) {
+            compose.waitForIdle()
+            val now = compose.onRoot().captureToImage().asAndroidBitmap()
+            if (last != null && now.sameAs(last)) same++ else same = 0
+            last = now
+            Thread.sleep(120)
+        }
+        val f = File(shotsDir, "$name.png")
+        compose.onRoot().captureRoboImage(f.absolutePath)
+        assertTrue(f.isFile && f.length() > 1000)
+    }
+
+    private fun page(p: Place, name: String, dark: Boolean = false) {
+        show(Dest.Place.of(p), places = shops, dark = dark)
+        compose.waitUntil(20_000) { compose.onAllNodes(hasText(p.tags["name"]!!)).fetchSemanticsNodes().isNotEmpty() }
+        capture("sign_page_$name")
+    }
+
+    @Test fun aLogoChainsPage() = page(ah, "logo")
+    @Test fun aColourOnlyChainsPage() = page(jumbo, "colour_only")
+    @Test fun aColourOnlyChainsPageAtNight() = page(jumbo, "colour_only_dark", dark = true)
+    @Test fun aPageOfNoChain() = page(buurt, "no_chain")
+
+}
