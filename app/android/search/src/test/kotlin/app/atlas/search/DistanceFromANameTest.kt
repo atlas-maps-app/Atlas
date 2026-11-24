@@ -119,5 +119,17 @@ class DistanceFromANameTest {
 
     // ------------------------------------------------------------------------------------- part 2: the evaluator
 
+    /**
+     * Where one place is named so whole, it is the target, not those whose name only begins so (part 2): a town the
+     * stores hold only as a place, through the engine and by the evaluator alone.
+     */
+    @Test
+    fun thePlaceNamedSoWholeIsTheTarget() {
+        assertEquals(setOf("H1"), names("bakeries within 2 km of Haarlem"))
+        val q = QueryParser.parse("bakeries within 2 km of Haarlem", now = Fixtures.saturday).query
+        val hits = OfflineEvaluator(store).run(q, EvalContext(location = ctx.location, now = Fixtures.saturday, hours = Nowhere)).hits
+        assertEquals(setOf("H1"), hits.mapNotNull { it.record.name() }.toSet())
+    }
+
     // ---------------------------------------------------------------------------------- part 3: the power parser
 }

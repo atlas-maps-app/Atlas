@@ -18,6 +18,7 @@ import app.atlas.places.OpenStatus
 import app.atlas.places.OpeningHours
 import app.atlas.places.Presets
 import app.atlas.places.TagFilter
+import app.atlas.places.Text
 import app.atlas.places.Years
 import java.time.DayOfWeek
 import java.time.LocalDateTime
@@ -953,9 +954,20 @@ class OfflineEvaluator(val source: PlaceSource) {
                 own == null -> coverage
                 else -> intersect(coverage, own)
             }
-            val set = NearSet(candidates(other, box).filter { matches(other, it, null) }, coverage)
+            val found = candidates(other, box).filter { matches(other, it, null) }
+            val set = NearSet(if (q is Query.Near && other is Query.Name) namedWhole(other, found) else found, coverage)
             nearSets[q] = set
             return set
+        }
+
+        /**
+         * The target of a distance from a name (Search's distance brief, part 2): where places are named so whole, they,
+         * and not those whose name only begins so ("Amsterdam" is not "Amsterdamsestraatweg"); else all [found].
+         */
+        private fun namedWhole(name: Query.Name, found: List<PlaceRecord>): List<PlaceRecord> {
+            val asked = Text.fold(name.text)
+            val whole = found.filter { r -> SearchText.names(r.tags).any { Text.fold(it) == asked } }
+            return whole.ifEmpty { found }
         }
 
         private fun covers(have: BBox?, need: BBox?): Boolean = when {
