@@ -640,6 +640,52 @@ class Looks(unittest.TestCase):
         code, calls, rows, out = self.run_flow('expect no "Retry"\nwait gone "Retry" 0.3s\nexpect "Retry"\n')
         self.assertEqual(["failed", "failed", "ok"], [r[4] for r in rows[-3:]], rows)
 
+    def test_a_close_that_could_not_look_fails(self):
+        for answer in ({"out": "", "rc": 124}, {"out": "", "rc": 255}):
+            self.config({"pidof": answer})
+            code, calls, rows, out = self.run_flow("close\n")
+            self.assertEqual("failed", rows[-1][4], (answer, rows))
+            self.assertIn("could not look whether Atlas still runs: pidof app.atlas failed", rows[-1][5])
+            shutil.rmtree(out)
+        self.config({"pidof": "4321\n"})
+        code, calls, rows, out = self.run_flow("close\n")
+        self.assertEqual(("failed", "still running as 4321"), (rows[-1][4], rows[-1][5]), rows)
+
+    def test_a_network_that_could_not_be_looked_at_fails(self):
+        for mode in ("off", "on"):
+            self.config({"ip": {"out": "", "rc": 1}})
+            code, calls, rows, out = self.run_flow(f"network {mode}\n")
+            self.assertEqual("failed", rows[-1][4], (mode, rows))
+            self.assertIn(f"could not look whether it is {mode}: ip -o -4 addr show failed", rows[-1][5])
+            shutil.rmtree(out)
+
+    def test_a_shot_without_its_picture_fails(self):
+        self.config({"screencap": "fail"})
+        code, calls, rows, out = self.run_flow("shot after\n")
+        self.assertEqual("failed", rows[-1][4], rows)
+        self.assertIn("no picture: exec-out screencap -p failed: screencap failed", rows[-1][5])
+
+    def test_the_counts_line_says_where_a_logcat_failed(self):
+        # the line the runner sends, run by a shell, with a logcat that fails and one that answers
+        bin_ = self.dir / "bin"
+        bin_.mkdir()
+        logcat = bin_ / "logcat"
+        def run(script):
+            logcat.write_text("#!/bin/sh\n" + script)
+            logcat.chmod(0o755)
+            p = subprocess.run(["/bin/sh", "-c", tester.counts_command("app.atlas")], capture_output=True, text=True,
+                               env={"PATH": f"{bin_}:/usr/bin:/bin"})
+            return [int(v) for v in re.findall(r"^\d+$", p.stdout, re.M)], p.stdout
+        nums, said = run('case "$*" in *crash*) echo "error: logcat read failure" >&2; exit 1;; esac\n'
+                         'echo "ANR in app.atlas (app.atlas/.MainActivity)"\n')
+        self.assertNotEqual(2, len(nums), said)
+        self.assertIn("the crash log could not be read", said)
+        nums, said = run('case "$*" in *crash*) echo "--------- beginning of crash"; echo ">>> app.atlas <<<";; '
+                         '*) echo "ANR in app.atlas (app.atlas/.MainActivity)"; echo "ANR in app.atlas again";; esac\n')
+        self.assertEqual([1, 2], nums, said)
+        nums, said = run('exit 0\n')
+        self.assertEqual([0, 0], nums, said)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

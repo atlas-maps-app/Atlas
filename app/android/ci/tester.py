@@ -437,6 +437,15 @@ class Adb:
         return self.run("shell", command, timeout=timeout)
 
 
+def counts_command(pkg):
+    """The shell line that counts pkg's crashes and ANRs in the device's log: two numbers, or a word where a logcat
+    failed (round 1d's point 6: a crash log that could not be read counted 0, as grep counts nothing in nothing)."""
+    return (f"if c=$(logcat -d -b crash); then printf '%s\\n' \"$c\" | grep -c -e '>>> {pkg} <<<' -e 'Process: {pkg}'; "
+            f"else echo 'the crash log could not be read'; fi; "
+            f"if a=$(logcat -d); then printf '%s\\n' \"$a\" | grep -c 'ANR in {pkg}'; "
+            f"else echo 'the log could not be read'; fi")
+
+
 def said(r):
     """What a command said, from both its streams: adb and the device's tools write a failure's reason to stderr, often
     after progress on stdout ("Performing Streamed Install"), so on a failure stderr comes first."""
@@ -663,6 +672,8 @@ class Runner:
         self.shots.mkdir(parents=True, exist_ok=True)
         self.apk = Path(apk) if apk else None
         self.tag, self.label = tag, label
+        # what the last look that failed said: ip's, the screenshot's, the counts' (round 1d's point 6)
+        self.ip_error = self.shot_error = self.counts_error = ""
         self.logfile = open(self.out / "run.log", "a", encoding="utf-8")
         self.adb = Adb(self.log)
         self.natural = (1080, 2400)
@@ -773,8 +784,15 @@ class Runner:
 
     def do_close(self, a):
         self.adb.shell(f"am force-stop {PKG}")
-        pid = self.adb.shell(f"pidof {PKG}").out.strip()
-        return not pid, "closed" if not pid else f"still running as {pid}"
+        r = self.adb.shell(f"pidof {PKG}")
+        pid = r.out.strip()
+        # pidof says 1 and nothing where no process has the name: anything else is a look that failed, not a closing
+        # (round 1d's point 6: a pidof that timed out read as closed)
+        if r.rc == 1 and not pid:
+            return True, "closed"
+        if r.rc == 0 and pid:
+            return False, f"still running as {pid}"
+        return False, f"could not look whether Atlas still runs: pidof {PKG} failed: {said(r)[:200] or f'exit {r.rc}'}"
 
     def do_fresh(self, a):
         r = self.adb.shell(f"pm clear {PKG}")
@@ -950,14 +968,23 @@ class Runner:
         return ok, f"at {where} ({a['lat']}, {a['lon']})" if ok else f"geo fix: {said(r)[:200]}"
 
     def addresses(self):
+        """The device's addresses but its own; None where ip failed, which is no answer (round 1d's point 6: a failed
+        ip read as no address, so "network off" passed without looking)."""
         r = self.adb.shell("ip -o -4 addr show")
+        if r.rc != 0:
+            self.ip_error = f"ip -o -4 addr show failed: {said(r)[:200] or f'exit {r.rc}'}"
+            return None
         return [m.group(1) + " " + m.group(2) for m in re.finditer(r"^\d+:\s+(\S+)\s+inet (\S+)", r.out, re.M)
                 if m.group(1) != "lo" and not m.group(1).startswith("dummy")]
 
     def await_network(self, up, limit):
+        """Whether the device came to have an address (up) or none within limit seconds, and what it has; (False, None)
+        where it could not be looked at."""
         t0 = time.monotonic()
         while True:
             have = self.addresses()
+            if have is None:
+                return False, None
             if bool(have) == up or time.monotonic() - t0 >= limit:
                 return bool(have) == up, have
             time.sleep(max(POLL, 0.05))
@@ -967,6 +994,8 @@ class Runner:
         if mode == "off":
             self.adb.shell("svc wifi disable; svc data disable")
             ok, have = self.await_network(False, 15)
+            if have is None:
+                return False, "could not look whether it is off: " + self.ip_error
             return ok, "off" if ok else f"still has {', '.join(have)} after 15 s"
         self.adb.shell("svc wifi enable; svc data enable")
         speed = a.get("speed", "full")
@@ -974,6 +1003,8 @@ class Runner:
         answers = [self.adb.run("emu", "network", "speed", speed), self.adb.run("emu", "network", "delay", delay)]
         console = all(r.rc == 0 and "KO" not in r.out for r in answers)
         ok, have = self.await_network(True, 30)
+        if have is None:
+            return False, "could not look whether it is on: " + self.ip_error
         detail = f"{'slow: speed ' + speed + ', delay ' + delay if mode == 'slow' else 'on'}"
         if not console:
             detail += "; the emulator's console said " + "; ".join(said(r)[:80] for r in answers)
@@ -995,11 +1026,11 @@ class Runner:
         for attempt in range(3):
             if attempt:
                 self.pause(1)
-            r = self.adb.shell(f"logcat -d -b crash | grep -c -e '>>> {PKG} <<<' -e 'Process: {PKG}'; "
-                               f"logcat -d | grep -c 'ANR in {PKG}'", timeout=60)
+            r = self.adb.shell(counts_command(PKG), timeout=60)
             nums = [int(v) for v in re.findall(r"^\d+$", r.out, re.M)]
             if len(nums) == 2:
                 return nums[0], nums[1]
+            self.counts_error = f"logcat said {said(r)[:160]!r}"
             self.log(f"the crash and ANR counts did not parse: {said(r)[:200]!r}")
         return None
 
@@ -1008,7 +1039,8 @@ class Runner:
         if r.rc == 0 and png_size(r.out):
             (self.shots / name).write_bytes(r.out)
             return name
-        self.log(f"no screenshot for {name}: {r.err.strip() or 'not a PNG'}")
+        self.shot_error = f"exec-out screencap -p {'failed: ' + (r.err.strip() or f'exit {r.rc}') if r.rc != 0 else 'gave no PNG'}"
+        self.log(f"no screenshot for {name}: {self.shot_error}")
         return ""
 
     def record(self, n, line, start, ms, result, detail, shot):
@@ -1109,7 +1141,7 @@ class Runner:
         result = "ok" if ok else "failed"
         read = self.counts()
         if read is None:
-            detail += "; Atlas's crash and ANR counts could not be read after this step"
+            detail += f"; Atlas's crash and ANR counts could not be read after this step ({self.counts_error})"
             self.unread = self.unread or step.n
         else:
             crashes, anrs = read
@@ -1121,6 +1153,9 @@ class Runner:
             self.crashes, self.anrs, self.unread = crashes, anrs, None
         base = f"{step.n:02d}-{shot_name(step)}"
         shot = self.screenshot(base + ".png")
+        # a shot is its picture: without one the step failed, and says which command (round 1d's point 6)
+        if step.verb == "shot" and not shot and result == "ok":
+            result, detail = "failed", f"no picture: {self.shot_error}; " + detail
         if result != "ok" and self.last_ui:
             (self.shots / (base + ".ui.xml")).write_text(self.last_ui, encoding="utf-8")
         self.record(step.n, step.text, start, ms, result, detail, shot)
