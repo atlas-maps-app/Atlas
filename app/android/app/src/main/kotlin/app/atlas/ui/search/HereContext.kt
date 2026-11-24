@@ -349,11 +349,12 @@ object PlaceZone {
     }
 
     /**
-     * [country]'s own clock at [p], where [guess] does not read it by the sun's hour: its islands' ([islands]), else
-     * the table's ([Countries.timezone]), but in [SEVERAL].
+     * [country]'s own clock at [p], where [guess] does not read it by the sun's hour: its islands' ([islands]), that of
+     * a country no zone is named for ([unnamed]), else the table's ([Countries.timezone]), but in [SEVERAL].
      */
     private fun own(country: String?, p: LatLon): ZoneId? {
         islands(country, p)?.let { return ZoneId.of(it) }
+        unnamed(country)?.let { return ZoneId.of(it) }
         if (country in SEVERAL) return null
         return Countries.timezone(country, p).takeIf { it != "UTC" }?.let { id -> runCatching { ZoneId.of(id) }.getOrNull() }
     }
@@ -368,6 +369,13 @@ object PlaceZone {
         country == "CL" && p.lon < -100.0 -> "Pacific/Easter"
         else -> null
     }
+
+    /**
+     * The clock of a country that neither the system's ICU data nor the table names a zone for: Kosovo's (`XK`, a code
+     * ISO 3166 leaves to its users) is Belgrade's (the app maintainer, 23 November 2026, batch 7 point 1: it read the
+     * sun's whole hour, +1 all year, an hour behind in summer, near the phone and far from it alike).
+     */
+    private fun unnamed(country: String?): String? = if (country == "XK") "Europe/Belgrade" else null
 
     /**
      * The countries of several clocks, read by the sun's hour (batch 5 A8): those the engine's table cuts by longitude
