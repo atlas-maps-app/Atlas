@@ -163,4 +163,47 @@ class RegionsClosedStoreTest {
         assertEquals("tag key 7 is not in the dictionary", e.message)
         open.close()
     }
+
+    /** A store of two parks named [name], with their outlines, north of [lat]. */
+    private fun parks(name: String, first: Long, lat: Double): PlaceStore {
+        val f = File(dir, "$name.db")
+        PlaceStore.open(f).use { s ->
+            s.importPlaces((0L..1L).map { i ->
+                val at = LatLon(lat + i * 1e-2, 4.88)
+                Place(OsmId(OsmType.WAY, first + i), at, mapOf("leisure" to "park", "name" to "$name ${i + 1}"), BBox.around(at, 200.0 * (i + 1)))
+            }, regionName = name)
+        }
+        return PlaceStore.open(f, refile = false)
+    }
+
+    /** The largest places skip a store closed under them (Search's S7): the others' places, no throw, closed before or while. */
+    @Test
+    fun theLargestSkipAStoreClosedUnderThem() {
+        val park = app.atlas.places.TagFilter.Equals("leisure", "park")
+        fun names(r: List<PlaceRecord>) = r.mapNotNull { it.name() }.sorted()
+        val gone = parks("gone", 101, 50.0)
+        val open = parks("open", 1, 52.37)
+        gone.close()
+        assertEquals(listOf("open 1", "open 2"), names(Largest.of(listOf(Regions(listOf(gone, open))), park, 5)))
+        assertEquals(listOf("open 1", "open 2"), names(Largest.of(listOf(gone, open), park, 5)))
+        // closed from another thread while the question waits for its lock
+        val late = parks("late", 201, 51.0)
+        var got: List<String>? = null
+        var thrown: Throwable? = null
+        late.lock.lock()
+        try {
+            val asker = thread { try { got = names(Largest.of(listOf(Regions(listOf(late, open))), park, 5)) } catch (e: Throwable) { thrown = e } }
+            val until = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
+            while (!late.lock.hasQueuedThread(asker) && System.nanoTime() < until) Thread.sleep(1)
+            assertTrue("the question waits for the store's lock", late.lock.hasQueuedThread(asker))
+            late.close()
+            late.lock.unlock()
+            asker.join(10_000)
+        } finally {
+            if (late.lock.isHeldByCurrentThread) late.lock.unlock()
+        }
+        assertNull("$thrown", thrown)
+        assertEquals(listOf("open 1", "open 2"), got)
+        open.close()
+    }
 }
