@@ -12,7 +12,9 @@
 
 use atlas_transit::file::{StopText, TripText};
 use atlas_transit::reference::{Reference, between_mm, day_start, impossible, places};
-use atlas_transit::{Answer, How, Journey, Leg, Place, Planner, Query, Timetable, What, Wish};
+use atlas_transit::plan::{LOOK_EVERY, REMEMBERED};
+use atlas_transit::{Answer, How, Journey, Leg, Limits, Place, Planner, Query, Timetable, What, Wish};
+use std::cell::Cell;
 
 const NONE: u32 = u32::MAX;
 
@@ -611,4 +613,347 @@ fn more_boardings_kept_along_a_route_than_a_search_holds() {
         answers.push(a.journeys);
     }
     assert!(answers.windows(2).all(|w| w[0] == w[1]));
+}
+
+/// The hub of a file and an arrival beside it: the stop most routes call at, with the line of the first of them;
+/// and the route with the most trips that does not call there, its first stop and its second.
+fn hub_and_an_arrival(tt: &Timetable) -> (u32, u32, u32, u32) {
+    let served: Vec<u32> = (0..tt.stops()).filter(|s| tt.routes_at(*s).0 != tt.routes_at(*s).1).collect();
+    let hub = *served.iter().max_by_key(|s| (tt.routes_at(**s).1 - tt.routes_at(**s).0, **s)).unwrap();
+    let (lo, hi) = tt.routes_at(hub);
+    let route = (0..tt.routes()).filter(|r| !(lo..hi).any(|e| tt.route_at(e).0 == *r)).max_by_key(|r| (tt.route(*r).trips, *r)).unwrap();
+    let first = tt.route(route).first_stop;
+    (hub, tt.route(tt.route_at(lo).0).line, tt.pattern_stop(first).stop, tt.pattern_stop(first + 1).stop)
+}
+
+/// A file may say the same of two rides any number of times: 60,000 rules by which the hub's line waits for
+/// whatever arrives at one stop, alike but for a least time that means nothing there. What waits for an arrival
+/// is worked out once for each thing its rules can name, so they cost the reading of them and no more: one step a
+/// rule. (Each rule had the hub's 22 routes read on every day in reach: 5,353,147 steps for the one ride of this
+/// question where 13,065 do without the rules, and 105 ms where it takes one.) Forward the arrival is at the
+/// rules' near stop; searching back it is the ride that leaves the hub, and the rules are read from their far end.
+#[test]
+fn rules_that_say_the_same_of_one_arrival_are_worked_out_once() {
+    let b = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/utrecht-20261117.tt")).unwrap();
+    let tt = Timetable::open(&b).unwrap();
+    let (hub, line, a, x) = hub_and_an_arrival(&tt);
+    let (lo, hi) = tt.routes_at(hub);
+    assert!(hi - lo >= 20 && hub != x && hub != a, "{} routes at the hub", hi - lo);
+    // a ride away from the hub, for the search back: the first of its routes that goes on from there
+    let (r, pos) = (lo..hi).map(|e| tt.route_at(e)).find(|(r, pos)| pos + 1 < tt.route(*r).stops).unwrap();
+    let next = tt.pattern_stop(tt.route(r).first_stop + pos + 1).stop;
+    let many = with_rules(&b, (0..60_000u32).map(|k| [x, hub, NONE, line, NONE, NONE, 1, k]));
+    let ruled = Timetable::open(&many).unwrap();
+    ruled.verify().unwrap();
+    let (mut plain, mut waiting) = (Planner::new(tt).unwrap(), Planner::new(ruled).unwrap());
+    let mut forward = Query::new(Place::Stop(a), Place::Stop(x), 0, hm(8, 0));
+    forward.max_rides = 1;
+    let mut back = Query::new(Place::Stop(hub), Place::Stop(next), 0, hm(9, 0));
+    (back.max_rides, back.arrive_by) = (1, true);
+    for (name, q) in [("forward", forward), ("back", back)] {
+        let (without, with) = (plain.plan(&q), waiting.plan(&q));
+        assert!(!without.cut_short && !with.cut_short && !without.journeys.is_empty(), "{name}");
+        assert_eq!(with.journeys, without.journeys, "{name}");
+        let more = with.steps - without.steps;
+        println!("{name}: {} steps without the rules, {more} more with 60,000 that say the same", without.steps);
+        // (read once, a step a rule, for each ride of the question that they are looked at for: one forward, and
+        // back the four buses that leave the hub for the next stop in time)
+        assert!(more >= 60_000 && more % 60_001 < 1_000 && more / 60_001 <= 4, "{name}: {more} steps more");
+    }
+}
+
+/// And a file may have any number of rules that each name another vehicle: here one for every trip that calls at
+/// the hub, 2,128 of them, each to be worked out for the arrival. That is counted, a step for every route read and
+/// every day, and the search looks at its cap between two of them: given 20,000 steps where the question takes
+/// 13,065 without the rules, it ends within one working out of them and says the steps. (It went on to the last
+/// rule whatever the cap.) A plan told to stop ends as soon.
+#[test]
+fn the_cap_is_looked_at_between_the_rules_of_one_arrival() {
+    let b = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/utrecht-20261117.tt")).unwrap();
+    let tt = Timetable::open(&b).unwrap();
+    let (hub, _, a, x) = hub_and_an_arrival(&tt);
+    let (lo, hi) = tt.routes_at(hub);
+    let mut trips: Vec<u32> = (lo..hi).map(|e| tt.route(tt.route_at(e).0)).flat_map(|r| r.first_trip..r.first_trip + r.trips).collect();
+    trips.sort_unstable();
+    trips.dedup();
+    let many = with_rules(&b, trips.iter().map(|t| [x, hub, NONE, NONE, NONE, *t, 1, NONE]));
+    let ruled = Timetable::open(&many).unwrap();
+    ruled.verify().unwrap();
+    let (mut plain, mut waiting) = (Planner::new(tt).unwrap(), Planner::new(ruled).unwrap());
+    let mut q = Query::new(Place::Stop(a), Place::Stop(x), 0, hm(8, 0));
+    q.max_rides = 1;
+    let (without, whole) = (plain.plan(&q), waiting.plan(&q));
+    assert!(!without.cut_short && !whole.cut_short && whole.journeys == without.journeys);
+    // one working out: every route at the hub, and the days in reach for the one its trip is of
+    let one = (hi - lo) as u64 + 8;
+    println!("{} trips at the hub, a rule each: {} steps without them, {} with ({} a rule)", trips.len(), without.steps, whole.steps, (whole.steps - without.steps) / trips.len() as u64);
+    assert!(trips.len() > 2000 && without.steps < 20_000 - trips.len() as u64 && whole.steps > 20_000 + 20 * one, "{} {} {}", trips.len(), without.steps, whole.steps);
+    q.limits.steps = 20_000;
+    let cut = waiting.plan(&q);
+    assert_eq!((cut.cut_short, cut.cut_by), (true, Answer::STEPS));
+    assert!(cut.steps > 20_000 && cut.steps <= 20_000 + one, "{} steps with a cap of 20,000", cut.steps);
+    // told to stop at each look in turn
+    q.limits.steps = Limits::default().steps;
+    let asked = Cell::new(0u64);
+    let again = waiting.plan_while(&q, &|| {
+        asked.set(asked.get() + 1);
+        true
+    });
+    let all = asked.get();
+    assert!(again.steps == whole.steps && all > 40, "asked {all} times in {} steps", again.steps);
+    let mut most_after = 0;
+    for looks in 0..all {
+        let asked = Cell::new(0u64);
+        let got = waiting.plan_while(&q, &|| {
+            asked.set(asked.get() + 1);
+            asked.get() <= looks
+        });
+        assert_eq!((got.cut_short, got.cut_by, asked.get()), (true, Answer::STOPPED, looks + 1), "told to stop at look {looks}");
+        most_after = most_after.max(got.steps.saturating_sub((looks + 1) * LOOK_EVERY));
+    }
+    // (a look comes late by what was counted at once before it, as an arrival's rules are: in all no more than the
+    // whole run's steps past its looks' own; and told to stop, the plan ends within the steps of one look more)
+    let late = whole.steps - all * LOOK_EVERY;
+    println!("told to stop at each of {all} looks: {most_after} steps past the look's own at most, of which {late} may be its lateness");
+    assert!(most_after <= late + LOOK_EVERY, "{most_after} {late}");
+}
+
+/// What is worked out once is worked out for what the rule names, and for nothing wider. In Utrecht's piece: the
+/// stop most lines call at, a stop beside it on the busiest route there, and for the arrivals a stop a long way
+/// from both that no route joins to either, with the most lines of those. Rules from that stop into each of the two, the far stop's lines in three
+/// groups, so that no rule's vehicle is also another's: for the lines of the first, whatever leaves there waits;
+/// for the second's, each line that calls there; for the third's, each of forty trips of the busiest route by
+/// name. So one arrival has rules that differ in the stop alone, in the line alone, in the trip alone and in
+/// naming nothing on the far side, forward; and searching back one vehicle has rules that name it, its line and
+/// neither. Every answer is the scan's on the same file (it reads each rule in its own way, pair of rides by pair)
+/// and can be made.
+#[test]
+fn rules_that_name_a_stop_a_line_a_trip_or_none_each_hold_their_own() {
+    let b = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/utrecht-20261117.tt")).unwrap();
+    let tt = Timetable::open(&b).unwrap();
+    let lines_at = |s: u32| {
+        let (lo, hi) = tt.routes_at(s);
+        let mut lines: Vec<u32> = (lo..hi).map(|e| tt.route(tt.route_at(e).0).line).collect();
+        lines.sort_unstable();
+        lines.dedup();
+        lines
+    };
+    let served: Vec<u32> = (0..tt.stops()).filter(|s| tt.routes_at(*s).0 != tt.routes_at(*s).1).collect();
+    let most = *served.iter().max_by_key(|s| (lines_at(**s).len(), tt.routes_at(**s).1 - tt.routes_at(**s).0, **s)).unwrap();
+    let (lo, hi) = tt.routes_at(most);
+    // The stop beside it: on the route with the most trips for which that can be so, the stop before or after
+    // whose number is on the other side of this one's than its place along the route. The rules are read in the
+    // order of the stops' numbers, so what is worked out for the first read is the later vehicle: one remembered
+    // for the wrong stop is then a vehicle that waits too long.
+    let beside = |(r, pos): (u32, u32)| {
+        let at = |k: u32| tt.pattern_stop(tt.route(r).first_stop + k).stop;
+        let after = (pos + 1 < tt.route(r).stops).then(|| at(pos + 1)).filter(|s| *s < most);
+        after.or((pos > 0).then(|| at(pos - 1)).filter(|s| *s > most))
+    };
+    let (route, _) = (lo..hi).map(|e| tt.route_at(e)).filter(|e| beside(*e).is_some()).max_by_key(|(r, _)| (tt.route(*r).trips, *r)).unwrap();
+    let other = (lo..hi).map(|e| tt.route_at(e)).find(|e| e.0 == route).and_then(beside).unwrap();
+    let apart = |s: u32, of: u32| (tt.stop(s).lat - tt.stop(of).lat).abs().max((tt.stop(s).lon - tt.stop(of).lon).abs() * 6 / 10);
+    // the stops with a ride to a stop
+    let before = |s: u32| {
+        let (lo, hi) = tt.routes_at(s);
+        let mut stops: Vec<u32> = (lo..hi).map(|e| tt.route_at(e)).flat_map(|(r, pos)| (0..pos).map(move |k| (r, k))).map(|(r, k)| tt.pattern_stop(tt.route(r).first_stop + k).stop).collect();
+        stops.sort_unstable();
+        stops.dedup();
+        stops
+    };
+    // (far: more than two kilometres off by latitude or longitude alone, no route calls at it and at either, and
+    // eight stops or more have a ride to it)
+    let rides_to = |s: u32, to: u32| {
+        let (lo, hi) = tt.routes_at(s);
+        (lo..hi).map(|e| tt.route_at(e).0).any(|r| (0..tt.route(r).stops).any(|k| tt.pattern_stop(tt.route(r).first_stop + k).stop == to))
+    };
+    let far = *served.iter().filter(|s| apart(**s, most) > 180_000 && apart(**s, other) > 180_000 && !rides_to(**s, most) && !rides_to(**s, other) && before(**s).len() >= 8).max_by_key(|s| (lines_at(**s).len(), tt.routes_at(**s).1 - tt.routes_at(**s).0, **s)).unwrap();
+    let named: Vec<u32> = (0..40.min(tt.route(route).trips)).map(|k| tt.route(route).first_trip + k * (tt.route(route).trips / 40).max(1)).collect();
+    let mut rules: Vec<[u32; 8]> = Vec::new();
+    for to in [most, other] {
+        for (i, came_by) in lines_at(far).into_iter().enumerate() {
+            match i % 3 {
+                0 => rules.push([far, to, came_by, NONE, NONE, NONE, 1, NONE]),
+                1 => rules.extend(lines_at(to).iter().map(|l| [far, to, came_by, *l, NONE, NONE, 1, NONE])),
+                _ => rules.extend(named.iter().map(|t| [far, to, came_by, NONE, NONE, *t, 1, NONE])),
+            }
+        }
+    }
+    println!("{} rules from stop {far} ({} lines) into stops {most} ({} lines) and {other} ({} lines); the route has {} trips", rules.len(), lines_at(far).len(), lines_at(most).len(), lines_at(other).len(), tt.route(route).trips);
+    assert!(lines_at(most).len() >= 3 && lines_at(other).len() >= 2 && lines_at(far).len() >= 3 && named.len() >= 20);
+    let with = with_rules(&b, rules.iter().copied());
+    let ruled = Timetable::open(&with).unwrap();
+    ruled.verify().unwrap();
+    let (mut p, mut plain) = (Planner::new(ruled).unwrap(), Planner::new(tt).unwrap());
+    let scans: Vec<Reference> = (0..2).map(|day| Reference::new(&p, day, -86_400, 3 * 86_400)).collect();
+    // from stops with a ride to the far stop, to stops further along the routes that call at the first
+    let towards = before(far);
+    let mut along: Vec<u32> = (lo..hi).map(|e| tt.route_at(e)).flat_map(|(r, pos)| (pos + 2..tt.route(r).stops).map(move |k| (r, k))).map(|(r, k)| tt.pattern_stop(tt.route(r).first_stop + k).stop).filter(|s| *s != other).collect();
+    along.sort_unstable();
+    along.dedup();
+    assert!(towards.len() >= 4 && along.len() >= 4, "{} {}", towards.len(), along.len());
+    let (mut journeys, mut other, mut full) = (0, [0, 0], 0);
+    for i in 0..150usize {
+        let mut q = Query::new(Place::Stop(towards[(i * 7 + 3) % towards.len()]), Place::Stop(along[(i * 5) % along.len()]), (i / 2 % 2) as i32, 6 * 3600 + 421 * i as u32);
+        // (half of them leaving, half arriving; of each, half for one moment and half over half an hour)
+        (q.arrive_by, q.window, q.max_rides) = (i % 2 == 1, if i % 4 < 2 { 0 } else { 1800 }, 16);
+        let got = p.plan(&q);
+        for j in got.journeys.iter() {
+            assert_eq!(impossible(&p, &q, j), None, "question {i}: {q:?}\n{j:?}");
+        }
+        // (so many vehicles wait at one stop that a search may keep more boardings along a route than it holds:
+        // it says so, an option may be missing, and such an answer is not held to the scan)
+        if got.cut_short {
+            assert_eq!(got.cut_by, Answer::BAG, "question {i}: {q:?}");
+            full += 1;
+            continue;
+        }
+        let scan = &scans[q.day as usize];
+        let differs = if q.window == 0 { scan.moment_differs(&p, &q, &got.journeys) } else { scan.window_differs(&p, &q, &got.journeys) };
+        assert_eq!(differs, None, "question {i}: {q:?}");
+        journeys += got.journeys.len();
+        other[q.arrive_by as usize] += (got.journeys != plain.plan(&q).journeys) as u32;
+    }
+    println!("150 questions, of which {full} say a bag was full; in the others {journeys} journeys, and the rules change {} answers leaving and {} arriving", other[0], other[1]);
+    assert!(full <= 15 && journeys > 150 && other[0] >= 10 && other[1] >= 10, "{full} {journeys} {other:?}");
+}
+
+/// What is remembered for one arrival is a list no longer than the planner says (`REMEMBERED`: 1,024 things named),
+/// whatever the file. Two rules alike for each of the hub's 2,128 trips: the first 1,024 trips named are worked
+/// out once, each of the others twice, as if nothing were remembered, and counted all the same. To the step: what
+/// the second rule of every trip adds, less the reading of it, is what the trips past the first 1,024 add to a
+/// file that names the first 1,024, less the reading of theirs.
+#[test]
+fn what_is_remembered_for_an_arrival_is_a_list_no_longer_than_it_says() {
+    let b = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/utrecht-20261117.tt")).unwrap();
+    let tt = Timetable::open(&b).unwrap();
+    let (hub, _, a, x) = hub_and_an_arrival(&tt);
+    let (lo, hi) = tt.routes_at(hub);
+    let mut trips: Vec<u32> = (lo..hi).map(|e| tt.route(tt.route_at(e).0)).flat_map(|r| r.first_trip..r.first_trip + r.trips).collect();
+    trips.sort_unstable();
+    trips.dedup();
+    let mut q = Query::new(Place::Stop(a), Place::Stop(x), 0, hm(8, 0));
+    q.max_rides = 1;
+    let plain = Planner::new(tt).unwrap().plan(&q);
+    // the steps of the question under rules for these trips, so many alike for each
+    let steps = |named: &[u32], alike: u32| {
+        let with = with_rules(&b, named.iter().flat_map(|t| (0..alike).map(move |k| [x, hub, NONE, NONE, NONE, *t, 1, k])));
+        let ruled = Timetable::open(&with).unwrap();
+        ruled.verify().unwrap();
+        let got = Planner::new(ruled).unwrap().plan(&q);
+        assert!(!got.cut_short && got.journeys == plain.journeys);
+        got.steps
+    };
+    // (rules are read in the order of the trips' numbers, so the first 1,024 named are the first 1,024 here)
+    let (n, past) = (trips.len() as u64, &trips[REMEMBERED..]);
+    let (once, twice, first_alone) = (steps(&trips, 1), steps(&trips, 2), steps(&trips[..REMEMBERED], 1));
+    // (what the trips past the first 1,024 add to a file that names those: a step each to read, and the rest)
+    let working_out_past = once - first_alone - past.len() as u64;
+    println!("{n} trips named: {once} steps with a rule each, {twice} with two; the {} past the first {REMEMBERED} take {working_out_past} to work out", past.len());
+    assert!(past.len() >= 1000 && working_out_past >= 20 * past.len() as u64 && first_alone > plain.steps + 20 * REMEMBERED as u64);
+    assert_eq!(twice - once - n, working_out_past);
+}
+
+/// Searching back the arrival is a vehicle that leaves, and what is remembered for it is the vehicle that left
+/// before it, of those a rule's near side speaks of: another for a rule that names the trip, its line, or neither.
+/// On paper, at Terug's P (`keten.tt`; `chains.rs` has the island): T2a leaves at 10:10, T4a of another line at
+/// 10:12, T2b at 10:14; T2a is at S at 10:20, T2b at 10:24. A rule added from a stop of another island into P,
+/// by which what leaves P waits for a line there, holds for each arrival the first vehicle to leave at that
+/// moment or later: of any line where it names none (T2a up to 10:10, T4a up to 10:12, T2b after), of line T2
+/// where it names that (T2a up to 10:10, T2b after), T2b alone where it names the trip. Five lines that arrive
+/// somewhere: two whose last bus by 10:14 is early (Q1a and R1a, in at 10:00), two whose last is in after T2a
+/// has left and no later than T4a leaves (ZX2 at 10:11, L2c at 10:12; ZX1 and L2b before them are in at 10:10,
+/// for T2a), one in after T4a (W2b at 10:14). Two rules in a file, for every two of the five and for every pair
+/// of what the two name: the answer from each line's first stop is its own rule's, on paper, whatever the other
+/// rule names and whichever of the two is read first; asked to be at S by 10:24, and to leave when that answer
+/// does. Each answer is the scan's too.
+#[test]
+fn a_vehicle_waits_as_each_rule_names_it_whatever_another_rule_names() {
+    let b = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/keten.tt")).unwrap();
+    let tt = Timetable::open(&b).unwrap();
+    let line_of = |id: &str| tt.route(tt.route_of_trip(trip(&tt, id))).line;
+    let (p_stop, s_stop, t2, t2b) = (stop(&tt, "TP"), stop(&tt, "TS"), line_of("T2b"), trip(&tt, "T2b"));
+    assert_eq!(line_of("T2a"), t2);
+    assert_ne!(line_of("T4a"), t2);
+    // (the stop arrived at, a trip of the line, where it comes from; and the answer where the rule names no
+    // vehicle, the line T2, the trip T2b: when it leaves, when it is at S, by what)
+    let sides = [
+        ("QA", "Q1a", "QO", [(hm(9, 50), hm(10, 20), "Q1a T2a"), (hm(9, 50), hm(10, 20), "Q1a T2a"), (hm(9, 50), hm(10, 24), "Q1a T2b")]),
+        ("RA", "R1a", "RO", [(hm(9, 50), hm(10, 20), "R1a T2a"), (hm(9, 50), hm(10, 20), "R1a T2a"), (hm(9, 50), hm(10, 24), "R1a T2b")]),
+        ("ZD", "ZX2", "ZB", [(hm(10, 2), hm(10, 20), "ZX1 T2a"), (hm(10, 3), hm(10, 24), "ZX2 T2b"), (hm(10, 3), hm(10, 24), "ZX2 T2b")]),
+        ("LP", "L2c", "LA", [(hm(10, 4), hm(10, 20), "L2b T2a"), (hm(10, 6), hm(10, 24), "L2c T2b"), (hm(10, 6), hm(10, 24), "L2c T2b")]),
+        ("WP", "W2b", "WB", [(hm(10, 5), hm(10, 24), "W2b T2b"), (hm(10, 5), hm(10, 24), "W2b T2b"), (hm(10, 5), hm(10, 24), "W2b T2b")]),
+    ];
+    // what a rule names of the vehicle that waits: nothing, its line, its trip, both (a trip named is that trip
+    // whatever line is named beside it)
+    let names = [(NONE, NONE), (t2, NONE), (NONE, t2b), (t2, t2b)];
+    let rule = |side: usize, name: usize| [stop(&tt, sides[side].0), p_stop, line_of(sides[side].1), names[name].0, NONE, names[name].1, 1, NONE];
+    let mut files = 0;
+    for one in 0..sides.len() {
+        for two in one + 1..sides.len() {
+            // (searching back, rules into a stop are read in the order of the stops they come from: of every
+            // two, each of the four names is read first beside each of the four)
+            for (name_one, name_two) in (0..16).map(|k| (k / 4, k % 4)) {
+                let with = with_rules(&b, [rule(one, name_one), rule(two, name_two)].into_iter());
+                let ruled = Timetable::open(&with).unwrap();
+                ruled.verify().unwrap();
+                assert_eq!(ruled.rules(), tt.rules() + 2);
+                let mut planner = Planner::new(ruled).unwrap();
+                let scan = Reference::new(&planner, 0, -86_400, 3 * 86_400);
+                for (side, name) in [(one, name_one), (two, name_two)] {
+                    let want = sides[side].3[name.min(2)];
+                    for arrive_by in [true, false] {
+                        let mut q = Query::new(Place::Stop(stop(&tt, sides[side].2)), Place::Stop(s_stop), 0, if arrive_by { hm(10, 24) } else { want.0 });
+                        q.arrive_by = arrive_by;
+                        let said = format!("rules {:?} and {:?}, from {}, arriving {arrive_by}", rule(one, name_one), rule(two, name_two), sides[side].2);
+                        assert_eq!(ask(&mut planner, &q), [(want.0, want.1, want.2.to_string())], "{said}");
+                        let got = planner.plan(&q);
+                        assert_eq!(scan.moment_differs(&planner, &q, &got.journeys), None, "{said}");
+                    }
+                }
+                files += 1;
+            }
+        }
+    }
+    assert_eq!(files, 160);
+}
+
+/// The same on a country's file, where a stop has hundreds of routes: the one ride of the question, its arrival
+/// under 60,000 rules that say the same, in steps and in milliseconds (the least of five).
+/// `ATLAS_TRANSIT_FILE=<file> cargo test --release --test many -- --ignored --nocapture`
+#[test]
+#[ignore = "needs the whole country's file: ATLAS_TRANSIT_FILE=<file> cargo test --release --test many -- --ignored --nocapture"]
+fn an_arrival_under_many_rules_on_a_countrys_file() {
+    let file = std::env::var("ATLAS_TRANSIT_FILE").expect("ATLAS_TRANSIT_FILE names no timetable file");
+    let b = std::fs::read(&file).unwrap();
+    let tt = Timetable::open(&b).unwrap();
+    let (hub, line, a, x) = hub_and_an_arrival(&tt);
+    let (lo, hi) = tt.routes_at(hub);
+    let mut lines: Vec<u32> = (lo..hi).map(|e| tt.route(tt.route_at(e).0).line).collect();
+    lines.sort_unstable();
+    lines.dedup();
+    let of_line = (lo..hi).filter(|e| tt.route(tt.route_at(*e).0).line == line).count();
+    println!("{file}: {} routes call at stop {hub}, of {} lines ({of_line} of the first's); the arrival is at stop {x} from {a}", hi - lo, lines.len());
+    let mut q = Query::new(Place::Stop(a), Place::Stop(x), 0, hm(8, 0));
+    // (the cap on the steps out of the way: this measures what an arrival takes, however much)
+    (q.max_rides, q.limits.steps) = (1, 10_000_000_000);
+    let measure = |name: &str, bytes: &[u8]| {
+        let mut p = Planner::new(Timetable::open(bytes).unwrap()).unwrap();
+        let (mut least, mut steps) = (std::time::Duration::MAX, 0);
+        for _ in 0..5 {
+            let began = std::time::Instant::now();
+            let got = p.plan(&q);
+            least = least.min(began.elapsed());
+            assert!(!got.cut_short && !got.journeys.is_empty(), "{name}");
+            steps = got.steps;
+        }
+        println!("{name}: {steps} steps, {:.3} ms", least.as_secs_f64() * 1000.0);
+        steps
+    };
+    let without = measure("without the rules", &b);
+    // (the line of the ride the answer is by: its arrival is one the search holds)
+    let came_by = Planner::new(tt).unwrap().plan(&q).journeys[0].legs.iter().find_map(|l| if let Leg::Ride { route, .. } = l { Some(tt.route(*route).line) } else { None }).unwrap();
+    let same = measure("60,000 rules that say the same (the first line waits)", &with_rules(&b, (0..60_000u32).map(|k| [x, hub, NONE, line, NONE, NONE, 1, k])));
+    let any = measure("60,000 rules by which whatever leaves there waits for the line one came by", &with_rules(&b, (0..60_000u32).map(|k| [x, hub, came_by, NONE, NONE, NONE, 1, k])));
+    assert!(same - without < 61_000 && any - without < 61_000 + 100_000 && any > without + 60_000, "{without} {same} {any}");
 }

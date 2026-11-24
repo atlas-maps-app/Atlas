@@ -376,6 +376,11 @@ fn adds(r: &Rule, stops: u32) -> Adds {
 /// The fewest steps a plan is given, whatever its query asks for: [`MIN_STEPS`]. This crate's own tests give a
 /// plan as few as they ask (plan/tests.rs): a question on a feed written by hand takes a few hundred steps, and is
 /// cut short there at every one of them.
+/// How many of the things the rules of one arrival name are remembered with their answer (`hold_what_waits`): a
+/// feed's rules for one arrival name a few, and a file may name any number, each of which is worked out all the
+/// same, counted, with the cap looked at.
+pub const REMEMBERED: usize = 1024;
+
 #[cfg(not(test))]
 const LEAST_STEPS: u64 = MIN_STEPS;
 #[cfg(test)]
@@ -619,6 +624,9 @@ struct Work {
     /// later trip of a route ridden to a stop where a vehicle waits for it (`Search::later_arrivals`).
     special: Vec<u32>,
     later: Vec<u32>,
+    /// For the arrival whose rules are being read, forward: when the vehicle leaves that waits for it, by what a
+    /// rule's far side names (stop, trip, line), in that order. [`REMEMBERED`] at most.
+    firsts: Vec<((u32, u32, u32), i32)>,
     /// By round: the labels held apart, and where those of the search under way begin (the earlier ones boarded
     /// all they could in the search that made them); and a bit a round for each stop that has one.
     held: Vec<Vec<Held>>,
@@ -2334,18 +2342,46 @@ impl<'s> Search<'s, '_> {
         let line = self.tt.route(self.tt.route_of_trip(lab.trip)).line;
         let (lo, hi) = self.rules_from(lab.stop);
         self.steps.add((hi - lo) as u64 + 1);
+        // What waits is worked out once for this arrival for each thing a rule can name: forward the far stop with
+        // its trip and line (the first `REMEMBERED` of them: the list is no longer, whatever the file); back this
+        // ride's own side, a trip or none and a line or none. A file may say the same of two rides any number of
+        // times, and each working out reads every route at a stop on every day in reach.
+        self.w.firsts.clear();
+        let mut befores = [None; 4];
         for i in lo..hi {
             let (rule, r) = self.rule_at(i);
             let (from, to) = self.sides(&r);
             if !(matches!(r.kind, 1 | 4) && from.0 == lab.stop && fits(from.1, lab.trip) && fits(from.2, line) && (from.1 != NONE || from.2 != NONE || to.1 != NONE || to.2 != NONE)) {
                 continue;
             }
+            // (each working out is counted, and a file may have any number of rules that each name another trip:
+            // the cap on the steps, and a plan told to stop, end them here)
+            if self.steps.over() {
+                break;
+            }
             let held = if self.back {
-                let before = self.left_before(lab.stop, from.1, from.2, -lab.time);
+                let named = (from.1 != NONE) as usize + 2 * (from.2 != NONE) as usize;
+                let before = match befores[named] {
+                    Some(before) => before,
+                    None => {
+                        let before = self.left_before(lab.stop, from.1, from.2, -lab.time);
+                        befores[named] = Some(before);
+                        before
+                    }
+                };
                 let until = |left: i32| if left == i32::MIN { NEVER } else { -left - 1 };
                 Held { label: 0, rule, last: until(before[0].0), own: before[0].1, own_last: until(before[1].0) }
             } else {
-                let first = self.first_leaving(to.0, to.1, to.2, lab.time, (lab.trip, lab.off as i32));
+                let first = match self.w.firsts.binary_search_by_key(&to, |known| known.0) {
+                    Ok(at) => self.w.firsts[at].1,
+                    Err(at) => {
+                        let first = self.first_leaving(to.0, to.1, to.2, lab.time, (lab.trip, lab.off as i32));
+                        if self.w.firsts.len() < REMEMBERED {
+                            self.w.firsts.insert(at, (to, first));
+                        }
+                        first
+                    }
+                };
                 if first > self.limit {
                     continue;
                 }
