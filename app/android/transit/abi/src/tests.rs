@@ -994,9 +994,13 @@ fn a_long_question(tt: &Timetable) -> Query {
 /// One plan at a time on a timetable, and the library holds to it: while a plan runs, a second plan is refused and
 /// so is a reading of the answer and a giving back of the working memory (0, all three), and none touches what the
 /// plan is writing. So three threads that plan the same question, read its answer and have the working memory
-/// given back, with no lock between them, each get the whole answer or nothing.
+/// given back, with no lock between them, each get the whole answer or nothing. (How often two of them meet is
+/// the machine's to say: on a busy one the three made their forty plans each almost one after the other, and
+/// three refusals were seen where a quiet one sees a hundred thousand. So they go on until each kind of refusal
+/// has been seen more than a hundred times among them.)
 #[test]
 fn a_plan_under_way_refuses_a_second_plan_and_a_reading() {
+    use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
     struct Shared(*mut AtlasTransit);
     // SAFETY: the interface's own word since this test: a plan or a reading that meets a plan under way is refused
     unsafe impl Sync for Shared {}
@@ -1007,20 +1011,25 @@ fn a_plan_under_way_refuses_a_second_plan_and_a_reading() {
     let sent = send(&a_long_question(&tt));
     let whole = t.plan(&sent);
     assert!(whole.len() > A_HEAD + J_HEAD && whole[A_CUT_SHORT] == 0 && whole[A_STEPS_K] > 100, "{:?}", &whole[..A_HEAD.min(whole.len())]);
+    // the plans, the readings and the givings back refused so far, among the three
+    let seen = [AtomicU32::new(0), AtomicU32::new(0), AtomicU32::new(0)];
     let counts = std::thread::scope(|scope| {
         let threads: Vec<_> = (0..3)
             .map(|_| {
-                let (shared, sent, whole) = (&shared, &sent, &whole);
+                let (shared, sent, whole, seen) = (&shared, &sent, &whole, &seen);
                 scope.spawn(move || {
                     let (mut planned, mut refused, mut read, mut unread, mut trimmed, mut untrimmed) = (0u32, 0u32, 0u32, 0u32, 0u32, 0u32);
                     let mut out = vec![0i32; whole.len()];
                     // (until this thread has made forty plans of its own, so that the three are at it together
-                    // for the whole run and not one after the others have given up)
-                    while planned < 40 {
+                    // for the whole run and not one after the others have given up; and on until the refusals
+                    // have been seen, 4,000 plans at the most, so that a library that refuses nothing fails
+                    // the count below and does not run for ever)
+                    while planned < 40 || (planned < 4000 && seen.iter().any(|kind| kind.load(Relaxed) <= 100)) {
                         // SAFETY: an open timetable and four arrays with their lengths
                         let n = unsafe { atlas_transit_plan(shared.0, sent.query.as_ptr(), sent.query.len(), sent.from.as_ptr(), sent.from.len(), sent.to.as_ptr(), sent.to.len(), sent.wishes.as_ptr(), sent.wishes.len()) };
                         if n == 0 {
                             refused += 1;
+                            seen[0].fetch_add(1, Relaxed);
                             std::thread::yield_now();
                         } else {
                             assert_eq!(n, whole.len());
@@ -1031,7 +1040,10 @@ fn a_plan_under_way_refuses_a_second_plan_and_a_reading() {
                             while planned % 10 == 0 {
                                 // SAFETY: an open timetable
                                 match unsafe { atlas_transit_trim(shared.0) } {
-                                    0 => untrimmed += 1,
+                                    0 => {
+                                        untrimmed += 1;
+                                        seen[2].fetch_add(1, Relaxed);
+                                    }
                                     _ => {
                                         trimmed += 1;
                                         break;
@@ -1044,15 +1056,20 @@ fn a_plan_under_way_refuses_a_second_plan_and_a_reading() {
                         let m = unsafe { atlas_transit_answer(shared.0, out.as_mut_ptr(), out.len()) };
                         if m == 0 {
                             unread += 1;
+                            seen[1].fetch_add(1, Relaxed);
                         } else {
                             assert_eq!((m, &out), (whole.len(), whole));
                             read += 1;
                         }
-                        // (and now and then it is asked for in the middle of the others' plans)
-                        if refused % 64 == 1 {
+                        // (and it is asked for in the middle of the others' plans: where this thread's plan was
+                        // refused, one of theirs is under way or just over)
+                        if n == 0 {
                             // SAFETY: an open timetable
                             match unsafe { atlas_transit_trim(shared.0) } {
-                                0 => untrimmed += 1,
+                                0 => {
+                                    untrimmed += 1;
+                                    seen[2].fetch_add(1, Relaxed);
+                                }
                                 _ => trimmed += 1,
                             }
                         }
@@ -1064,7 +1081,7 @@ fn a_plan_under_way_refuses_a_second_plan_and_a_reading() {
         threads.into_iter().map(|h| h.join().unwrap()).fold([0u32; 6], |sum, one| core::array::from_fn(|k| sum[k] + one[k]))
     });
     println!("three threads at one timetable: {} plans made and {} refused, {} answers read and {} refused, its working memory given back {} times and {} times not", counts[0], counts[1], counts[2], counts[3], counts[4], counts[5]);
-    assert!(counts[0] == 120 && counts[1] > 100 && counts[2] > 0 && counts[3] > 100 && counts[4] >= 12 && counts[5] > 100, "{counts:?}");
+    assert!(counts[0] >= 120 && counts[1] > 100 && counts[2] > 0 && counts[3] > 100 && counts[4] >= 12 && counts[5] > 100, "{counts:?}");
     // and when all is quiet the answer is there, whole
     assert_eq!(t.plan(&sent), whole);
 }
