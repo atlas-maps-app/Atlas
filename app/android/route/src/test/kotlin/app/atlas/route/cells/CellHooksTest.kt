@@ -228,8 +228,27 @@ class CellHooksTest {
         CellStore.open(dir).use { s ->
             val outcome = BRouterEngine(tmp.newFolder(), cells = s).run(profileFile(), emptyMap(), listOf(from, to))
             val failure = (outcome as EngineOutcome.Failed).failure
-            assertTrue("$failure", failure is RouteResult.Error)
+            assertEquals(RouteResult.CellsMissing(listOf(CellKey("testland", CellCutTest.WEST, CellCutTest.LAT, startCell))), failure)
             assertTrue(failure.message, failure.message.contains("routing cells not on the phone: testland cell 4.96875,50.31250"))
+        }
+    }
+
+    @Test
+    fun aMissingCellEndsARouteOfThreePointsAtOnceNotLegByLeg() = runBlocking {
+        // the start's cell holds bytes the phone does not have; every leg from it would need it again
+        val startCell = 10 * 32 + 31
+        val (dir, cut) = storeOf(mapOf(CellCutTest.SQ_WEST to mapOf(startCell to 64)))
+        cut.close()
+        File(dir, "testland.routing").delete()
+        val bytes = CountingBytes(FileCellBytes(File(dir, "testland.routing")))
+        val region = CellRegion("testland", CellIndex.read(File(dir, "testland.routing.idx").readBytes()), bytes)
+        CellStore(listOf(region)).use { s ->
+            val via = EngineWaypoint(LatLon(50.345, 4.985))
+            val outcome = BRouterEngine(tmp.newFolder(), cells = s).run(profileFile(), emptyMap(), listOf(from, via, to))
+            val failure = (outcome as EngineOutcome.Failed).failure
+            assertTrue("$failure", failure is RouteResult.CellsMissing)
+            // a run of the engine stops at its first ask for the cell: one ask, one run, no leg retried
+            assertEquals("the engine ran once", 1, bytes.reads)
         }
     }
 }

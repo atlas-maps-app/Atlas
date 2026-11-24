@@ -67,7 +67,8 @@ class BRouterEngine(
      * Routes through [waypoints] with [profile]. When BRouter fails on a multi-point request for its own reasons
      * (an internal error, not "no route"), each leg is routed on its own and the legs are joined. This happens in practice:
      * BRouter's elevation repair after joining legs (`RoutingEngine.postElevationCheck`) throws a NullPointerException when
-     * a via point lies inside a stretch without elevation data, as on Amsterdam's Dam square.
+     * a via point lies inside a stretch without elevation data, as on Amsterdam's Dam square. Missing routing cells
+     * ([RouteResult.CellsMissing]) are not BRouter's failure: they end the route at once, as every leg would need them too.
      * A search whose caller began before a later [cancelAll] ([since] is the [cancelEpoch] it saw) ends as cancelled.
      */
     suspend fun run(
@@ -175,7 +176,7 @@ class BRouterEngine(
         // a listed cell the route could not have: known from the store, never read as empty land
         val lacking = session?.missing.orEmpty()
         if (lacking.isNotEmpty()) {
-            return EngineOutcome.Failed(RouteResult.Error("routing cells not on the phone: ${lacking.sortedBy { it.toString() }.joinToString()}"))
+            return EngineOutcome.Failed(RouteResult.CellsMissing(lacking.sortedBy { it.toString() }))
         }
         if (error != null) return EngineOutcome.Failed(classify(error, stopped.get(), millis))
         val track = engine.foundTrack
