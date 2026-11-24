@@ -57,8 +57,8 @@
 # apart off the diagonal or not run, VK bench's still pills failing ci/pillcheck.py with the core's glass or passing it
 # with their tint alone, (once the map's core draws the home) the home's frosted pills failing
 # it or further than MAD 2 from HWUI's on the TextureView, the core's first map frame above §3's emulator limits (3 s
-# first, 1.5 s warm), a home that does not rest within 60 s of its first frame, a map frame from three of the emulator's
-# frames (4 s at the least) after a swipe, a Java heap above 96 MB at the canal ring, a jump away from the
+# first, 1.5 s warm), a home that does not rest within 60 s of its first frame, a swipe after which it does not rest
+# as the home does or draws again once it has, a Java heap above 96 MB at the canal ring, a jump away from the
 # core's tiles and back without its lines, a script of the eight scripts' names without its glyphs, its eight sprites
 # handed or six of them drawn, no honest state under atlas.vk.off, or a world that does not come from
 # world-latest or draw whole at 25 and 100 km ("WORLD FAILED", world_phase). A frame that never comes is "NO FRAME", a
@@ -368,6 +368,14 @@ vk_rest() {
 vk_frame_ms() {
   since_marker "$1" | grep 'AtlasMap: vk frame ' | tail -3 | awk '{ c = $(NF - 2) + 0; g = $NF + 0; print (g > c ? g : c) }' |
     sort -n | awk '{ v[NR] = $1 } END { printf "%d", NR ? v[int((NR + 1) / 2)] : 0 }'
+}
+
+# Seconds from the AtlasMap line that ends in $2 (since marker $1) to the core's last frame after it; 0.0 where none came.
+vk_last_after() {
+  since_marker "$1" | awk -v mark="$2" 'function t(s,  a) { split(s, a, ":"); return a[1] * 3600 + a[2] * 60 + a[3] }
+    !on && index($0, "AtlasMap: " mark) && substr($0, length($0) - length(mark) + 1) == mark { t0 = t($2); on = 1; next }
+    on && /AtlasMap: vk frame / { last = t($2) - t0; if (last < 0) last += 86400 }
+    END { printf "%.1f", last + 0 }'
 }
 
 # --- the debug loop: every screen, at the debug build's first launch ---------------------------------------------------
@@ -866,21 +874,26 @@ first_frame() { since_marker "$1" | grep -m1 -o 'vk first frame -*[0-9]* [a-z]*'
 # on runners whose own work was slower alike (the ten tiles' build 2,599.9 ms against 1,019.3, VK bench's pipelines 2.5
 # to 3.5 times as long, the emulator's boot 36.1 s against 24.7), none of it the commit's; ENGINE.md's gain 7, stage T kept on disk, is what makes a warm
 # start quick, and the phone's first picture is measured on the phone, ENGINE.md step 1), the warm home at rest within
-# 60 s of its first frame, no frame from three of the emulator's frames after a swipe on it, 4 s at the least (CI's `vk
-# frame` lines: the swipe's fling and the emulator's frames of a second or more took its last frame past 2 s on 25
-# October; lavapipe's frames take about 2 s with the water's light on by default, 30 October), the Java
+# 60 s of its first frame, the same rest after a swipe on it and no frame once it has come (CI's `vk frame` lines; until
+# 24 November a clock of the swipe's own, no frame from three of the emulator's frames after it and 4 s at the least:
+# its last frame came past 2 s on 25 October and 4.0 s after it on 30 October, lavapipe's frames taking about 2 s with
+# the water's light on by default, and past the 4 s on 23 November, on an emulator of 985 ms a frame), the Java
 # heap at the canal ring at most 96 MB, a jump from the core's tiles to a place without them and back (the away script:
 # at Lille the core draws its own cover and the map says it has no data there, CI's runs building no windows; back at
 # the start its picture is complete again: `vk script: away no map data: …` and `vk script: back ready`; until 5
 # November the transitional rule's switch to today's map and back), and T2's honest state under atlas.vk.off.
 map_phase() {
-  local run line ms kind limit before after heap frame_ms tail script handed drawn
+  local run line ms kind limit before after heap frame_ms quiet rest_limit rested last script handed drawn
   for run in mapfirst mapwarm; do
     vk_launch "$run" --es atlas.screen home --ez atlas.ci true --ez atlas.vk.ci true
     wait_line "$run" 60 "vk first frame" || echo "MAP FAILED: no 'vk first frame' within 60 s ($run)"
     line=$(first_frame "$run"); ms=${line% *}; kind=${line#* }
     limit=45000
     echo "map: $run first frame ${line:-none} (limit ${limit} ms)"
+    # The start's frames (ENGINE.md's audit, B1): the paper's, drawn again while it waits for the core's first complete
+    # picture and while it fades (its `vk cover gone` line), and the core's from its surface to that picture.
+    wait_line "$run" 10 "vk cover gone: " > /dev/null
+    echo "map: $run start: $(since_marker "$run" | grep -m1 -o 'vk cover gone: .*' | tr -d '\r' | sed 's/.*alone; //'); the core drew $(since_marker "$run" | sed -n '/AtlasMap: vk surface /,/AtlasMap: vk first frame /p' | grep -c 'AtlasMap: vk frame ') frames before its first complete one"
     if ! [[ $ms =~ ^[0-9]+$ ]] || [ "$ms" -gt "$limit" ]; then echo "MAP FAILED: the core's first frame ($run): ${line:-none}"; FAIL=1; fi
     [ "$run" = mapwarm ] && [ "$kind" != warm ] && { echo "MAP FAILED: the second launch was not warm (${line:-none})"; FAIL=1; }
     vk_crashes "$run"; vk_anr "$run"
@@ -889,31 +902,40 @@ map_phase() {
     [ "$run" = mapfirst ] && { adb shell input keyevent KEYCODE_HOME; sleep 3; }
   done
   # A swipe on the warm home once it rests (its first picture's late parts in: the sun's bits, one frame a run), then
-  # rest: frames while it moves, the rest picture and a fade's frame, none from three of the emulator's frames after it
-  # (4 s at the least), and none through the 6 s that follow (a map that does not rest draws on). With the water's light
-  # on by default lavapipe's frames take about 2 s: on 30 October the swipe's last came 4.0 s after it.
-  vk_rest mapwarm 4 60 || { echo "MAP FAILED: the home drew on for 60 s after its first frame (the map does not rest)"; FAIL=1; }
+  # rest as the home rests: frames while it moves, the rest picture and a fade's frame, then the home's own quiet
+  # stretch within the home's own limit (vk_rest), on an emulator of any speed. Until 24 November the swipe had a clock
+  # of its own (no frame from three of the emulator's median frames after it, 4 s at the least, through the 6 s that
+  # follow), and run 45282852228's emulator, the slowest of five at 985 ms a frame, drew the green runs' four frames
+  # with two of them past the 4 s. A frame once the quiet stretch has begun still fails: none may come while the heap
+  # is read below (a map that does not rest draws on).
+  quiet=4; rest_limit=60
+  vk_rest mapwarm "$quiet" "$rest_limit" || { echo "MAP FAILED: the home drew on for $rest_limit s after its first frame (the map does not rest)"; FAIL=1; }
   echo "map: the home drew $(since_marker mapwarm | sed -n '/AtlasMap: vk first frame /,$p' | grep -c 'AtlasMap: vk frame ') frames after its first complete one, then rested"
   frame_ms=$(vk_frame_ms mapwarm)
-  tail=$(( (3 * frame_ms + 999) / 1000 ))
-  [ "$tail" -ge 4 ] || tail=4
   adb shell log -t AtlasMap "vk swipe: start"
   adb shell input swipe 540 1500 540 900 300
   adb shell log -t AtlasMap "vk swipe: done"
-  sleep "$tail"
-  adb shell log -t AtlasMap "vk swipe: $tail s after"
-  sleep 6
-  before=$(since_marker mapwarm | sed -n '/AtlasMap: vk swipe: start$/,/AtlasMap: vk swipe: [0-9]* s after$/p' | grep -c 'AtlasMap: vk frame ')
-  after=$(since_marker mapwarm | sed -n '/AtlasMap: vk swipe: [0-9]* s after$/,$p' | grep -c 'AtlasMap: vk frame ')
-  echo "map: the swipe drew $before frames, $after from $tail s after it (the emulator's frames $frame_ms ms at the median)"
+  if vk_rest mapwarm "$quiet" "$rest_limit"; then
+    adb shell log -t AtlasMap "vk swipe: at rest"
+    rested="then rested"
+  else
+    adb shell log -t AtlasMap "vk swipe: no rest"
+    rested="and did not rest within $rest_limit s"
+    echo "MAP FAILED: the swipe's frames went on for $rest_limit s after it (the map does not rest)"; FAIL=1
+  fi
+  before=$(since_marker mapwarm | sed -n '/AtlasMap: vk swipe: start$/,/AtlasMap: vk swipe: [a-z]* rest$/p' | grep -c 'AtlasMap: vk frame ')
+  last=$(vk_last_after mapwarm "vk swipe: done")
+  echo "map: the swipe drew $before frames, the last $last s after it, $rested (the emulator's frames $frame_ms ms at the median)"
   [ "$before" -gt 0 ] || { echo "MAP FAILED: the swipe drew no frame (the map did not move)"; FAIL=1; }
-  [ "$after" -eq 0 ] || { echo "MAP FAILED: $after frames from $tail s after the swipe (the map does not rest)"; FAIL=1; }
   # The Java heap at the canal ring, after the swipe (dumpsys' Dalvik heap in use); the native heap and graphics reported.
   PEAK_ALLOC=0; PEAK_NATIVE=0; PEAK_GFX=0; mem_poll; heap=$((PEAK_ALLOC / 1024))
   echo "map: Java heap at the canal ring ${heap} MB (native heap $((PEAK_NATIVE / 1024)) MB, graphics $((PEAK_GFX / 1024)) MB)"
   [ "$heap" -le 96 ] || { echo "MAP FAILED: the Java heap at the canal ring is ${heap} MB (at most 96)"; FAIL=1; }
+  after=$(since_marker mapwarm | sed -n '/AtlasMap: vk swipe: at rest$/,$p' | grep -c 'AtlasMap: vk frame ')
+  [ "$after" -eq 0 ] || { echo "MAP FAILED: $after frames after the swipe came to rest (the map does not rest)"; FAIL=1; }
   adb exec-out screencap -p > "$OUT/map-swipe.png"
-  since_marker mapwarm | grep -E 'AtlasMap: (vk (first frame|map|tiles|config|path|surface|window|honest|swipe)|vk frame )' | sed 's/.*AtlasMap: //' > "$OUT/map.txt"
+  hidden_check
+  since_marker mapwarm | grep -E 'AtlasMap: (vk (first frame|map|tiles|config|path|surface|window|honest|swipe|hidden)|vk frame )' | sed 's/.*AtlasMap: //' > "$OUT/map.txt"
   # Away from the core's tiles (its own cover, and the map's line) and back to its picture.
   vk_launch mapaway --es atlas.screen home --ez atlas.ci true --es atlas.vk.script away
   wait_line mapaway 420 "vk script done" || { echo "MAP FAILED: the away script did not finish within 420 s"; FAIL=1; }
@@ -955,6 +977,49 @@ map_phase() {
   adb exec-out screencap -p > "$OUT/map-off.png"
   vk_crashes mapoff; vk_anr mapoff
   map_tiles
+}
+
+# Hidden (ENGINE.md's audit, B1): the warm home at rest goes to the background as a phone leaves it, for HIDDEN_S seconds
+# (75: the live moment's tick of a minute falls inside), and comes back as the launcher brings it. While hidden the core
+# draws no frame: no `vk frame` line between `vk hidden: on` and `vk hidden: off`. Back, it draws at once: a frame
+# within HIDDEN_BACK_S seconds (60: where the surface went at the stop the core makes its pipelines again first, 9 s
+# and over 10 s on the emulator), the same process (no second `vk first frame`). Called in the map phase, after the
+# swipe. The two lines themselves have 30 s each: the render thread logs them, behind whatever it is at.
+hidden_check() {
+  local hidden=${HIDDEN_S:-75} wait=${HIDDEN_BACK_S:-60} frames back delay firsts surface i
+  adb shell input keyevent KEYCODE_HOME
+  if ! wait_line mapwarm 30 "vk hidden: on"; then
+    echo "MAP FAILED: no 'vk hidden: on' within 30 s of the home key (the core was not told the app went to the background)"
+    FAIL=1
+    return
+  fi
+  sleep "$hidden"
+  adb shell am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n $PKG/.MainActivity > /dev/null
+  wait_line mapwarm 30 "vk hidden: off" || { echo "MAP FAILED: no 'vk hidden: off' within 30 s of the return"; FAIL=1; }
+  # The first frame back: at once where the surface outlived the stop; where it did not, once the core has made its
+  # pipelines again for the new one (9 s and over 10 s on the emulator, 18 November), so up to $wait s; then 2 s more.
+  for i in $(seq 1 "$wait"); do
+    since_marker mapwarm | sed -n '/AtlasMap: vk hidden: off/,$p' | grep -q 'AtlasMap: vk frame ' && break
+    sleep 1
+  done
+  sleep 2
+  frames=$(since_marker mapwarm | sed -n '/AtlasMap: vk hidden: on/,/AtlasMap: vk hidden: off/p' | grep -c 'AtlasMap: vk frame ')
+  back=$(since_marker mapwarm | sed -n '/AtlasMap: vk hidden: off/,$p' | grep -c 'AtlasMap: vk frame ')
+  delay=$(since_marker mapwarm | awk 'function t(s,  a) { split(s, a, ":"); return a[1] * 3600 + a[2] * 60 + a[3] }
+    /AtlasMap: vk hidden: off/ { off = t($2) } off && /AtlasMap: vk frame / { d = t($2) - off; if (d < 0) d += 86400; printf "%.1f", d; exit }')
+  firsts=$(since_marker mapwarm | grep -c 'AtlasMap: vk first frame ')
+  # A window whose surface did not outlive the stop comes back with a new one, and the core makes its pipelines again
+  # for it (Session::release_window) before the first frame: say which, as that is the delay's cause.
+  if since_marker mapwarm | sed -n '/AtlasMap: vk hidden: off/,$p' | grep -q 'AtlasMap: vk window: surface created'; then
+    surface="a new surface (the old one went at the stop), the pipelines made again"
+  else
+    surface="the surface kept"
+  fi
+  echo "map: hidden for $hidden s: $frames frames drawn; back: $back frames, the first ${delay:-none} s after 'vk hidden: off', $surface; $(since_marker mapwarm | grep -o 'vk hidden: off.*' | tail -1)"
+  [ "$frames" -eq 0 ] || { echo "MAP FAILED: the core drew $frames frames while the app was hidden (none, ENGINE.md's audit B1)"; FAIL=1; }
+  [ "$back" -gt 0 ] || { echo "MAP FAILED: no frame within $wait s of the return from the background"; FAIL=1; }
+  [ "$firsts" -le 1 ] || { echo "MAP FAILED: the return started the map again ($firsts 'vk first frame' lines)"; FAIL=1; }
+  adb exec-out screencap -p > "$OUT/map-hidden-back.png"
 }
 
 # The phone's own way to its map (ENGINE.md step 3, one pack per country), which nothing above takes: CI's runs draw the
