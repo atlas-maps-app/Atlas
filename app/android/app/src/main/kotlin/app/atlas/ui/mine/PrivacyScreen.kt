@@ -216,12 +216,12 @@ fun PrivacyScreen(args: Dest.Privacy, nav: Navigator) {
  * 14, grey).
  */
 @Composable
-private fun OnlineRow(name: String, host: String?, line: String, asked: String? = null) {
+private fun OnlineRow(name: String, host: String?, line: String?, asked: String? = null) {
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Top) {
         Box(Modifier.padding(top = 5.dp).size(6.dp).bbox(0xFF2E7BFF, cr(3f)))
         BText(name, bt(13f, 800, 17f), INK, Modifier.widthIn(max = 170.dp), lines = 2)
         Column(Modifier.weight(1f).padding(top = 1.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            BText(if (host != null) "$line · $host" else line, bt(12f, 400, 15.5f), SOFT, lines = 3)
+            BText(listOfNotNull(line, host).joinToString(" · "), bt(12f, 400, 15.5f), SOFT, lines = 3)
             if (asked != null) BText(asked, bt(11f, 400, 14f), SOFT, lines = 3)
         }
     }
@@ -269,32 +269,40 @@ internal fun askedAt(ms: Long, now: Instant, zone: ZoneId, twelve: Boolean): Str
     else stringResource(R.string.mine_asked_on, SettingsModel.dayMonth(day, LocalConfiguration.current.locales[0]), time)
 }
 
-/** What each source is sent, in a few plain words. */
+/**
+ * What each source is sent, in a few plain words: a line chosen for each source the screen can list ([SourcesModel.ALL]),
+ * and no line for one without ([SENT]; a test holds that every source has one, as it holds every host to a list).
+ */
 @Composable
-internal fun sentLine(id: String): String = stringResource(
-    when (id) {
-        "overpass" -> R.string.mine_sent_area
-        // the chargers around where the user looks, or along the route planned: not "nothing about you"
-        "osm-chargers", "ocm", "afdc" -> R.string.mine_sent_chargers
-        "ndw", "bnetza", "iss-orbit" -> R.string.mine_sent_nothing
-        "photon" -> R.string.mine_sent_words
-        "nominatim" -> R.string.mine_sent_reverse
-        "mangrove" -> R.string.mine_sent_mangrove
-        "foursquare", "yelp", "tripadvisor" -> R.string.mine_sent_ratings
-        "open-meteo", "met-norway" -> R.string.mine_sent_weather
-        "wikidata" -> R.string.mine_sent_wikidata
-        "commons" -> R.string.mine_sent_images
-        "osm-notes" -> R.string.mine_sent_notes
-        "osm-edits" -> R.string.mine_sent_edits
-        "atlas-packs" -> R.string.mine_sent_windows
-        "openaddresses" -> R.string.mine_sent_addresses
-        "brouter" -> R.string.mine_sent_brouter
-        "panoramax" -> R.string.mine_sent_photo
-        "open-prices" -> R.string.mine_sent_prices
-        "transitous" -> R.string.mine_sent_transit
-        "tankerkoenig" -> R.string.mine_sent_fuel
-        else -> R.string.mine_sent_area
-    },
+internal fun sentLine(id: String): String? = SENT[id]?.let { stringResource(it) }
+
+/** [sentLine]'s table: every source of [SourcesModel.ALL], by id, and nothing else. */
+internal val SENT: Map<String, Int> = mapOf(
+    "overpass" to R.string.mine_sent_area,
+    "nominatim" to R.string.mine_sent_reverse,
+    "photon" to R.string.mine_sent_words,
+    "mangrove" to R.string.mine_sent_mangrove,
+    "foursquare" to R.string.mine_sent_ratings, "yelp" to R.string.mine_sent_ratings, "tripadvisor" to R.string.mine_sent_ratings,
+    // the chargers around where the user looks, or along the route planned: not "nothing about you"
+    "ocm" to R.string.mine_sent_chargers, "osm-chargers" to R.string.mine_sent_chargers,
+    // a national register: the whole file, the same for everyone
+    "ndw" to R.string.mine_sent_nothing, "bnetza" to R.string.mine_sent_nothing,
+    "open-meteo" to R.string.mine_sent_weather, "met-norway" to R.string.mine_sent_weather,
+    "wikidata" to R.string.mine_sent_wikidata,
+    // the article of the place opened, by its title (Wikipedia.article): which place is read about, not an area
+    "wikipedia" to R.string.mine_sent_article,
+    "commons" to R.string.mine_sent_images,
+    "osm-notes" to R.string.mine_sent_notes,
+    "osm-edits" to R.string.mine_sent_edits,
+    // the search's centre to the metre and a radius (the EEA), a box around it (the Dutch register)
+    "bathing-water" to R.string.mine_sent_bathing,
+    "openaddresses" to R.string.mine_sent_addresses,
+    "atlas-packs" to R.string.mine_sent_windows,
+    "brouter" to R.string.mine_sent_brouter,
+    "panoramax" to R.string.mine_sent_photo,
+    "open-prices" to R.string.mine_sent_prices,
+    "iss-orbit" to R.string.mine_sent_nothing,
+    "tankerkoenig" to R.string.mine_sent_fuel,
 )
 
 /**

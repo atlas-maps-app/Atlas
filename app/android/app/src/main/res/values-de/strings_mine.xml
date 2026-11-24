@@ -194,6 +194,8 @@
     <string name="mine_sent_photo">der Ort, den du ansiehst, um dort ein Foto zu finden</string>
     <string name="mine_sent_prices">das Gebiet um dich, auf 100 m genau, und die Art des Produkts</string>
     <string name="mine_sent_nothing">nichts über dich: dieselbe Datei für alle</string>
+    <string name="mine_sent_article">der Titel des Artikels zu einem Ort, den du öffnest</string>
+    <string name="mine_sent_bathing">der Ort, um den du suchst, um Badestellen dort zu finden</string>
     <string name="mine_data_crumb">Einstellungen · Daten</string>
     <string name="mine_data_title">Woher jede Zahl kommt</string>
     <string name="mine_data_text">Offene Daten, das Ja eines Partners oder ein Link nach außen. Atlas gibt sich nie als Browser oder Person aus, um eine andere App zu kopieren, und nennt die Quelle jeder Zahl. %1$d Quellen sind jetzt an.</string>

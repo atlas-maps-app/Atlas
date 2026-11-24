@@ -194,6 +194,8 @@
     <string name="mine_sent_photo">de plek waar je naar kijkt, om er een foto te vinden</string>
     <string name="mine_sent_prices">het gebied om je heen, tot 100 m, en het soort product</string>
     <string name="mine_sent_nothing">niets over jou: hetzelfde bestand voor iedereen</string>
+    <string name="mine_sent_article">de titel van het artikel over een plek die je opent</string>
+    <string name="mine_sent_bathing">de plek waaromheen je zoekt, om er zwemwater te vinden</string>
     <string name="mine_data_crumb">Instellingen · Gegevens</string>
     <string name="mine_data_title">Waar elk getal vandaan komt</string>
     <string name="mine_data_text">Open data, een ja van een partner, of een link naar buiten. Atlas doet zich nooit voor als browser of persoon om een andere app te kopiëren, en noemt de bron van elk getal. %1$d bronnen staan nu aan.</string>

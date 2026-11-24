@@ -194,6 +194,8 @@
     <string name="mine_sent_photo">le point que vous regardez, pour y trouver une photo</string>
     <string name="mine_sent_prices">la zone autour de vous, à 100 m près, et le type de produit</string>
     <string name="mine_sent_nothing">rien sur vous : le même fichier pour tous</string>
+    <string name="mine_sent_article">le titre de l\'article d\'un lieu que vous ouvrez</string>
+    <string name="mine_sent_bathing">le point autour duquel vous cherchez, pour y trouver des eaux de baignade</string>
     <string name="mine_data_crumb">Réglages · Données</string>
     <string name="mine_data_title">D\'où vient chaque chiffre</string>
     <string name="mine_data_text">Données ouvertes, l\'accord d\'un partenaire ou un lien. Atlas ne se fait jamais passer pour un navigateur ou une personne, et nomme la source de chaque chiffre. %1$d sources sont actives.</string>
