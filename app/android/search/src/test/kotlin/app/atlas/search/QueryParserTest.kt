@@ -560,4 +560,17 @@ class QueryParserTest {
         }
         assertTrue(wrong.joinToString("\n"), wrong.isEmpty())
     }
+
+    /**
+     * A phrase of the lexicon that begins at the "to" word is what the line says, whatever its chip (Search's W8): "de la
+     * bière au soleil" is a search, as "du café à l'ombre" is; "de paris au mans" stays a way, and so does "from home to
+     * work", whose "to work" is an aim's phrase.
+     */
+    @Test
+    fun aPhraseThatBeginsAtTheToWordIsWhatTheLineSays() {
+        fun route(text: String, lang: String) = QueryParser.parse(text, lang).route
+        for (t in listOf("de la bière au soleil", "du café à l'ombre")) assertEquals(t, null, route(t, "fr"))
+        assertEquals("paris" to "mans", route("de paris au mans", "fr")?.let { it.from to it.to })
+        assertEquals("home" to "work", route("from home to work", "en")?.let { it.from to it.to })
+    }
 }

@@ -133,7 +133,7 @@ object QueryParser {
         // "de supermarkt open tot 22 uur", "du pain à proximité": an end whose "to" word is part of what it says (until
         // a time, near, to take away) is no place, with a place after it or not, and so is an end that is only a time;
         // a lone word after a plain "to" is a name ("van eindhoven naar best", "de lyon à orange": towns)
-        r.toWord?.let { w -> if (Words.fold(r.to) !in HERE && saysNoPlace(NaturalParser(lang, now, country).parse("$w ${r.to}"))) return null }
+        r.toWord?.let { w -> if (Words.fold(r.to) !in HERE && saysNoPlace(NaturalParser(lang, now, country).parse("$w ${r.to}"), w.length)) return null }
         // "des cafés à Paris": French "des" is "some" before a kind, unless the start is a name ("des Halles à Bastille",
         // "des jardins du luxembourg"); a line all in capitals has no capital to go by ("DES CAFÉS À PARIS")
         if (r.fromWord.equals("des", ignoreCase = true)) {
@@ -148,17 +148,19 @@ object QueryParser {
     }
 
     /**
-     * An end read with its "to" word ([p]) that says when, how near or how a place serves with that word, its first
-     * chip beginning at the word ("tot 22 uur", "jusqu'à 23h", "à proximité", "à emporter"), or that is only times,
-     * distances and "around me" ("to 18h", "tot vrijdag", "à 5 minutes", "to nearby").
+     * An end read with its "to" word ([p], the word [toLength] letters long) that is a phrase of the lexicon beginning at
+     * the word and going on past it, whatever its chip ("tot 22 uur", "jusqu'à 23h", "à proximité", "à emporter", "à
+     * l'ombre", "au soleil": Search's W8), but for an aim ("from home to work") or a place (an area: where a way goes);
+     * the word alone read as something ("ins" as a kind) is no phrase. Or an end that is only times, distances and
+     * "around me" ("to 18h", "tot vrijdag", "à 5 minutes", "to nearby").
      */
-    private fun saysNoPlace(p: ParsedQuery): Boolean =
-        p.chips.any { it.start == 0 && (it.kind in NO_PLACE || near(it)) } ||
+    private fun saysNoPlace(p: ParsedQuery, toLength: Int): Boolean =
+        p.chips.any { it.start == 0 && it.end > toLength && (it.kind !in PLACE_OR_AIM || near(it)) } ||
             p.unknown.isEmpty() && p.chips.isNotEmpty() && p.chips.all { it.kind == ChipKind.OPEN || it.kind == ChipKind.DISTANCE || near(it) }
 
     private fun near(c: Chip): Boolean = c.kind == ChipKind.AREA && c.symbol == "ui-locate"
 
-    private val NO_PLACE = setOf(ChipKind.OPEN, ChipKind.PROPERTY, ChipKind.DISTANCE)
+    private val PLACE_OR_AIM = setOf(ChipKind.AIM, ChipKind.AREA)
 
     /**
      * A start that holds a name, in lower case as well: a word no kind reads with a hyphen or an inner "de", "du" or
