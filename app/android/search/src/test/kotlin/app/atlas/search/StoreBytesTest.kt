@@ -2,26 +2,42 @@ package app.atlas.search
 
 import app.atlas.geo.BBox
 import app.atlas.geo.LatLon
+import app.atlas.model.OsmId
 import app.atlas.model.OsmType
+import app.atlas.model.Place
 import app.atlas.providers.OverpassElement
 import androidx.sqlite.SQLiteStatement
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 import java.security.MessageDigest
 
 /**
  * What a store holds, held by a hash (the reviewer, 18 November, finding 7): fixed places in, every table's rows out in
  * a fixed order, the text indexes by their words and the rows that hold each, and their SHA-256 pinned beside
- * [StoreSchema.VERSION] in [StoreSchema.BYTES]. A change of what the writer puts in a store (the lookup keys, the fold,
- * the importance, the kind tokens, the brands) changes the hash, and asks for a new VERSION: the old stores are then
- * refused and taken again, where today they would answer by the old rules and nothing would say so.
+ * [StoreSchema.VERSION] in [StoreSchema.BYTES]. A change of what the writer puts in a store (the lookup keys and the
+ * longest value held by its id, the fold, the importance, the kind tokens, the brands, the boxes, the outlines' and
+ * paths' encoding) changes the hash, and asks for a new VERSION: the old stores are then refused and taken again, where
+ * today they would answer by the old rules and nothing would say so.
+ *
+ * Not what a filing anew rewrites, which is no reason for a version ([StoreSchema]'s KDoc; the app maintainer, 23
+ * November, round 1d's point 1): the places are filed under rules of the test's own, which file none ([UNFILED]), so
+ * `categories.json` reaches no row; and a place's symbol (kinds, symbols), which a filing anew and the reader itself
+ * take from the tables of the day, is left out with the dictionary's strings that are only symbols.
  *
  * The rows, not the file: SQLite's pages and FTS5's segments may differ between two SQLite builds with the same rows.
  */
 class StoreBytesTest {
+    @get:Rule
+    val tmp = TemporaryFolder()
+
     private fun node(id: Long, lat: Double, lon: Double, vararg tags: Pair<String, String>) =
         OverpassElement(OsmType.NODE, id, mapOf(*tags), lat, lon)
+
+    /** A store filed under no rules of `categories.json`'s, made fresh in its own file. */
+    private fun store(name: String): PlaceStore = PlaceStore.open(tmp.newFile("$name.db").also { it.delete() }, UNFILED, refile = false)
 
     /** The fixed places: written here, so no fixture's change moves the hash. */
     private fun write(s: PlaceStore) = s.writer(regionName = "Pinned", country = "NL").use { w ->
@@ -33,11 +49,29 @@ class StoreBytesTest {
             "outdoor_seating" to "yes", "opening_hours" to "Mo-Su 10:00-01:00", "addr:street" to "Egelantiersgracht", "addr:housenumber" to "12"))
         w.add(node(3, 52.3760, 4.8850, "shop" to "supermarket", "brand" to "Albert Heijn", "brand:wikidata" to "Q1653985", "name" to "Albert Heijn"))
         w.add(node(4, 52.3789, 4.9003, "railway" to "station", "public_transport" to "station", "name" to "Amsterdam Centraal", "operator" to "NS"))
-        // an area with its box (a park), a church with its tower's height
+        // a restaurant with three cuisines, a value held by its id of 31 to 40 letters, one too long to be, an edit time
+        w.add(OverpassElement(OsmType.NODE, 5, mapOf("amenity" to "restaurant", "name" to "De Kas", "cuisine" to "italian;pizza;vegan",
+            "memorial" to "a_kind_of_memorial_of_thirty_six_ch", "denomination" to "a_denomination_written_out_at_length_beyond_forty_letters"),
+            52.3550, 4.9200, timestamp = "2026-10-01T12:00:00Z"))
+        // an area with its box (a park), its outline with a hole and its paths; a church with its tower's height
         w.add(OverpassElement(OsmType.WAY, 10, mapOf("leisure" to "park", "name" to "Vondelpark", "wheelchair" to "yes"),
             center = LatLon(52.3580, 4.8686), bounds = BBox(4.8580, 52.3550, 4.8820, 52.3620)))
+        w.putOutline(OsmId(OsmType.WAY, 10), listOf(
+            intArrayOf(523550000, 48580000, 523550000, 48820000, 523620000, 48820000, 523620000, 48580000, 523550000, 48580000),
+            intArrayOf(523570000, 48650000, 523600000, 48650000, 523600000, 48700000, 523570000, 48650000),
+        ), listOf(false, true))
+        w.putPaths(OsmId(OsmType.WAY, 10), listOf(
+            intArrayOf(523555000, 48590000, 523580000, 48680000, 523610000, 48810000),
+            intArrayOf(523560000, 48800000, 523615000, 48600000),
+        ), 2.0)
         w.add(OverpassElement(OsmType.WAY, 11, mapOf("amenity" to "place_of_worship", "religion" to "christian", "building" to "church",
             "name" to "Westerkerk", "height" to "85"), center = LatLon(52.3745, 4.8838), bounds = BBox(4.8832, 52.3742, 4.8845, 52.3749)))
+        // a relation whose box goes round the world from a pin in the east (round 1d, 12)
+        w.add(OverpassElement(OsmType.RELATION, 12, mapOf("type" to "boundary", "boundary" to "national_park", "name" to "Wide East"),
+            center = LatLon(60.0, 100.0), bounds = BBox(-180.0, 41.0, 180.0, 82.0)))
+        // a place of a provider's
+        w.add(Place(null, LatLon(52.3700, 4.8900), mapOf("amenity" to "charging_station", "name" to "Hub"), source = "ocm",
+            extra = mapOf("rating" to "4.5")))
         // address points under their streets, one twice
         for (hn in listOf("261", "263", "263-H", "265")) {
             w.add(node(100 + hn.hashCode().toLong().and(0xffff), 52.3752, 4.8840, "addr:street" to "Prinsengracht", "addr:housenumber" to hn,
@@ -76,10 +110,17 @@ class StoreBytesTest {
                     "$w ${rows.joinToString(",")}"
                 }
             } else {
-                // the import's time is no part of what a store says
+                // the import's time is no part of what a store says; a place's symbol is the tables' of the day (above)
                 val where = if (t == "meta") " WHERE key <> 'imported'" else ""
-                val n = s.stmt("SELECT * FROM $t LIMIT 0") { st -> st.getColumnCount() }
-                s.stmt("SELECT * FROM $t$where ORDER BY ${(1..n).joinToString(",")}") { st -> buildList { while (st.step()) add(row(st)) } }
+                val cols = s.stmt("SELECT * FROM $t LIMIT 0") { st -> (0 until st.getColumnCount()).map { st.getColumnName(it) } }
+                val select = cols.map { c ->
+                    when {
+                        t == "place" && c == "symbol" -> "NULL"
+                        t == "tagvalue" && c == "v" -> "CASE WHEN id IN (SELECT symbol FROM place) THEN '(a symbol)' ELSE v END"
+                        else -> c
+                    }
+                }
+                s.stmt("SELECT ${select.joinToString(",")} FROM $t$where ORDER BY ${(1..cols.size).joinToString(",")}") { st -> buildList { while (st.step()) add(row(st)) } }
                     .joinToString("\n")
             }
         }
@@ -90,12 +131,14 @@ class StoreBytesTest {
 
     @Test
     fun aStoresRowsAreTheOnesItsVersionWasPinnedWith() {
-        val tables = PlaceStore.inMemory().use { s -> write(s); dump(s) }
+        val tables = store("pinned").use { s -> write(s); dump(s) }
         val hash = sha(tables.entries.joinToString("\n\n") { (t, d) -> "$t\n$d" })
         assertEquals("the newest pinned version is this Atlas's", StoreSchema.VERSION, StoreSchema.BYTES.keys.max())
         assertEquals(
-            "what a store holds has changed: give StoreSchema a new VERSION and pin this hash under it (never change an old " +
-                "one). Each table now:\n" + tables.entries.joinToString("\n") { (t, d) -> "  $t ${sha(d).take(12)} (${d.lines().size} lines)" },
+            "what a store holds has changed. Where the writer's rows changed on purpose, give StoreSchema a new VERSION and " +
+                "pin this hash under it (never change an old one). A change of categories.json, kinds or symbols alone must " +
+                "not reach this test (a filing anew repairs it): where it does, the dump takes in what it must leave out. " +
+                "The hash now: $hash. Each table now:\n" + tables.entries.joinToString("\n") { (t, d) -> "  $t ${sha(d).take(12)} (${d.lines().size} lines)" },
             StoreSchema.BYTES[StoreSchema.VERSION], hash,
         )
     }
@@ -103,12 +146,21 @@ class StoreBytesTest {
     /** Two stores written alike hold alike: the hash is the rows', not a run's. */
     @Test
     fun twoStoresWrittenAlikeHoldAlike() {
-        val one = PlaceStore.inMemory().use { s -> write(s); dump(s) }
-        val two = PlaceStore.inMemory().use { s -> write(s); dump(s) }
+        val one = store("one").use { s -> write(s); dump(s) }
+        val two = store("two").use { s -> write(s); dump(s) }
         assertEquals(one, two)
         // and the dump holds what was written: the text index's words, the trees, the address points
         assertTrue(one.getValue("place_fts"), "vondelpark" in one.getValue("place_fts"))
         assertEquals(2, one.getValue("tree").lines().size)
         assertTrue(one.getValue("address").lines().size >= 5)
+        assertEquals(1, one.getValue("outline").lines().size)
+        assertEquals(1, one.getValue("paths").lines().size)
+        // filed under no rules: no category in any row
+        assertTrue(one.getValue("place"), one.getValue("place").lines().all { it.split("|")[8] == "null" })
+    }
+
+    private companion object {
+        /** The test's own rules: they file no place, so a change of `categories.json` reaches no row. */
+        val UNFILED = Filing("StoreBytesTest: unfiled") { null }
     }
 }
