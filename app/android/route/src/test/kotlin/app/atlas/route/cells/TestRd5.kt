@@ -28,7 +28,8 @@ object TestRd5 {
     /**
      * Writes `<name>` into [dir]: [cells] gives each square (0 to 24, `lonMod5 * 5 + latMod5`) its cells' sizes by subIdx
      * (absent: 0, empty); a square absent from it has no bytes. [lookup] and [minor] are the top 16 bits of the first two
-     * longs; [oldFormat] writes the trailer's checksum without the xor 2 of the 1/32° format.
+     * longs; [oldFormat] writes the trailer's checksum without the xor 2 of the 1/32° format; [elevationType] null writes
+     * a trailer without its last byte, as files before it had.
      */
     fun write(
         dir: File,
@@ -37,7 +38,7 @@ object TestRd5 {
         lookup: Int = 11,
         minor: Int = 2,
         oldFormat: Boolean = false,
-        elevationType: Int = 1,
+        elevationType: Int? = 1,
         created: Long = CREATED,
         tag: (square: Int, subIdx: Int) -> Int = { t, _ -> tagOf(name, t) },
         damage: ((square: Int, subIdx: Int, bytes: ByteArray) -> Unit)? = null,
@@ -77,7 +78,7 @@ object TestRd5 {
             val crc = Crc32.crc(h, 0, 200)
             o.writeInt(if (oldFormat) crc else crc xor 2)
             for (t in 0 until 25) o.writeInt(squares[t]?.let { Crc32.crc(it, 0, 4096) } ?: 0)
-            o.writeByte(elevationType)
+            if (elevationType != null) o.writeByte(elevationType)
         }
         return File(dir, name).also { it.writeBytes(out.toByteArray()) }
     }

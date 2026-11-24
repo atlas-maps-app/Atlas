@@ -197,6 +197,50 @@ class CellCutTest {
     }
 
     @Test
+    fun aSourceWithoutItsElevationByteReadsAsType3AndIsRefused() {
+        // as BRouter's PhysicalFile reads such a file: type 3 (the reader's fault 10 read it as 1)
+        val src = tmp.newFolder("src")
+        val files = listOf(TestRd5.write(src, "E0_N50.rd5", WEST_CELLS, elevationType = null))
+        refused("E0_N50.rd5: elevation type 3, not 1") { CellCutter.cut(files, OUTLINE, "testland", tmp.newFolder("out")) }
+    }
+
+    @Test
+    fun theTopRowOfSquaresOfA5DegreeFileIsCutAsTheOthers() {
+        // lat 54 to 55 is E5_N50's top row, square 4 (lonMod5 0, latMod5 4); the reader's fault 4 left it out
+        val src = tmp.newFolder("src")
+        val out = tmp.newFolder("out")
+        val outline = Outline.parsePoly("top\n1\n 5.01 54.30\n 5.04 54.30\n 5.04 54.40\n 5.01 54.40\nEND\nEND\n")
+        val s = CellCutter.cut(listOf(TestRd5.write(src, "E5_N50.rd5", mapOf(4 to mapOf(sub(0, 10) to 50)))), outline, "toprow", out)
+        assertEquals(emptyList<String>(), s.absent)
+        assertEquals(1, s.squares)
+        assertEquals(8, s.cellsListed)
+        assertEquals(1, s.cellsListedWithData)
+        CellStore.open(out).use { store ->
+            assertEquals(50, store.session().square(185, 144)!!.read(sub(0, 10), ByteArray(64)))
+        }
+    }
+
+    @Test
+    fun theRoutingHoldsItsSquaresByLatitudeThenLongitude() {
+        // four squares, two by two: lon 4.95 to 5.05, lat 50.95 to 51.05, a cell with bytes in each
+        val src = tmp.newFolder("src")
+        val out = tmp.newFolder("out")
+        val files = listOf(
+            TestRd5.write(src, "E0_N50.rd5", mapOf(20 to mapOf(sub(31, 31) to 40), 21 to mapOf(sub(31, 0) to 60))),
+            TestRd5.write(src, "E5_N50.rd5", mapOf(0 to mapOf(sub(0, 31) to 50), 1 to mapOf(sub(0, 0) to 70))),
+        )
+        val outline = Outline.parsePoly("four\n1\n 4.95 50.95\n 5.05 50.95\n 5.05 51.05\n 4.95 51.05\nEND\nEND\n")
+        CellCutter.cut(files, outline, "fourland", out)
+        val idx = CellIndex.read(File(out, "fourland.routing.idx").readBytes())
+        // CELLS.md: squares in order of latDegree, then lonDegree (the reader's fault 9 swapped them)
+        assertEquals(listOf(WEST to LAT, EAST to LAT, WEST to LAT + 1, EAST to LAT + 1), idx.squares.map { it.lonDegree to it.latDegree })
+        assertEquals(listOf(0L, 40L, 90L, 150L), idx.squares.map { it.offset })
+        val routing = File(out, "fourland.routing").readBytes()
+        assertEquals(220, routing.size)
+        assertArrayEquals(TestRd5.cell(TestRd5.tagOf("E5_N50.rd5", 0), sub(0, 31), 50), routing.copyOfRange(40, 90))
+    }
+
+    @Test
     fun theCutterRefusesACellWithAWrongChecksum() {
         val src = tmp.newFolder("src")
         val bad = INSIDE_WEST.first { it % 2 == 0 }

@@ -121,6 +121,21 @@ class CellHooksTest {
     }
 
     @Test
+    fun aCellSourcesSquareGivesItsElevationTypeToTheRoute() {
+        // BRouter's ascent filter asks NodesCache for the type; without the hook's word it would be 3 (the reader's fault 7)
+        val fake = object : CellSource {
+            override fun square(lonDegree: Int, latDegree: Int): CellSource.Square = object : CellSource.Square {
+                override fun name() = "fake"
+                override fun elevationType(): Byte = 1
+                override fun read(subIdx: Int, buffer: ByteArray): Int = 0
+            }
+        }
+        val nc = nodesCache(tmp.newFolder("segments"), fake)
+        nc.getSegmentFor(ilon(4.97), ilat(50.35))
+        assertEquals(1, nc.getElevationType(ilon(4.97), ilat(50.35)))
+    }
+
+    @Test
     fun theSourceComesInWithTheRoute() {
         val profile = File(lookupsFile().parentFile, "trekking.brf")
         fun run(source: CellSource?): RoutingEngine {
@@ -215,6 +230,16 @@ class CellHooksTest {
             // a listed cell with bytes is read from the file: the count counts
             assertEquals(64, session.square(CellCutTest.WEST, CellCutTest.LAT)!!.read(full, ByteArray(256)))
             assertEquals(1, bytes.reads)
+        }
+    }
+
+    @Test
+    fun aWaypointInACellNotListedOfAListedSquareStillNeedsItsFile() = runBlocking {
+        // lon 4.90 is cell 28 of row 11: in the square the store lists, outside its cut (the reader's fault 3)
+        val (_, store) = storeOf(mapOf(CellCutTest.SQ_WEST to emptyMap()))
+        store.use {
+            val outcome = BRouterEngine(tmp.newFolder(), cells = store).run(profileFile(), emptyMap(), listOf(from, EngineWaypoint(LatLon(50.35, 4.90))))
+            assertEquals(RouteResult.NoData(listOf("E0_N50.rd5")), (outcome as EngineOutcome.Failed).failure)
         }
     }
 

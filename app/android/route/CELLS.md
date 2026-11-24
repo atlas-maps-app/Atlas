@@ -81,7 +81,7 @@ The vendored BRouter asks a `CellSource` (`btools.mapaccess.CellSource`, Atlas's
 
 `AreaReader` opens 5° files itself, in BRouter's round-trip mode only (`RoutingEngine` line 676, for a single waypoint of type `WAYPOINT_TYPE_ROUNDTRIP`), which Atlas does not use: its round walks are `RoundWalks.kt`, and nothing in `:route` or `:app` sets that type. It is left as it is.
 
-Where two regions list one cell (a border, once a second country is out), the region whose square's source is newer answers.
+Where two regions list one cell (a border, once a second country is out), the region whose square's source is newer answers; between two equally new, the region whose id comes first.
 
 ## Measured
 

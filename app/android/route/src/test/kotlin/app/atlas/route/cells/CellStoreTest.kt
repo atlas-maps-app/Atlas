@@ -210,6 +210,50 @@ class CellStoreTest {
     }
 
     @Test
+    fun theLastCellOfTheRoutingIsRead() {
+        val (dir, store) = store()
+        store.use { s ->
+            // the east square comes last, and its last listed cell with bytes is 12 * 32 + 1 (the reader's fault 5)
+            val last = 12 * 32 + 1
+            val sq = s.regions.single().index.squares.last()
+            assertEquals(EAST, sq.lonDegree)
+            assertEquals(File(dir, "testland.routing").length(), sq.offset + sq.start(last) + sq.size(last))
+            assertEquals(200 + last, s.session().square(EAST, LAT)!!.read(last, ByteArray(1024)))
+        }
+    }
+
+    /** A region over the west column (lon 4.95 to 4.99, lat 50.30 to 50.35), from its own E0_N50 of [created], its cells [tagged]. */
+    private fun westRegion(dir: File, id: String, created: Long, tagged: Int) {
+        val cells = mapOf(SQ_WEST to ((9..11).flatMap { r -> listOf(r * 32 + 30, r * 32 + 31) }.associateWith { 300 + it % 50 }))
+        val file = TestRd5.write(tmp.newFolder(), "E0_N50.rd5", cells, created = created, tag = { t, s -> tagged + t * 7 + s % 3 })
+        val outline = Outline.parsePoly("w\n1\n 4.95 50.30\n 4.99 50.30\n 4.99 50.35\n 4.95 50.35\nEND\nEND\n")
+        CellCutter.cut(listOf(file), outline, id, dir)
+    }
+
+    @Test
+    fun theNewerRegionAnswersWhateverItsNameAndEquallyNewOnesByName() {
+        val both = 9 * 32 + 30
+        val buf = ByteArray(1024)
+        // zuiderland is newer and comes after testland in the alphabet (the reader's fault 6 let the alphabet decide)
+        val dir = tmp.newFolder("cells")
+        CellCutTest.cutPair(tmp.newFolder("src"), dir)
+        westRegion(dir, "zuiderland", TestRd5.CREATED + 2 * 86_400_000L, 9_000)
+        CellStore.open(dir).use { s ->
+            assertEquals(listOf("testland", "zuiderland"), s.regions.map { it.id })
+            assertEquals(300 + both % 50, s.session().square(WEST, LAT)!!.read(both, buf))
+            assertArrayEquals(TestRd5.cell(9_000 + SQ_WEST * 7 + both % 3, both, 300 + both % 50), buf.copyOf(300 + both % 50))
+        }
+        // two equally new: the region whose id comes first
+        val tie = tmp.newFolder("tie")
+        westRegion(tie, "westland", TestRd5.CREATED, 7_000)
+        westRegion(tie, "eastland", TestRd5.CREATED, 8_000)
+        CellStore.open(tie).use { s ->
+            assertEquals(300 + both % 50, s.session().square(WEST, LAT)!!.read(both, buf))
+            assertArrayEquals(TestRd5.cell(8_000 + SQ_WEST * 7 + both % 3, both, 300 + both % 50), buf.copyOf(300 + both % 50))
+        }
+    }
+
+    @Test
     fun whereTwoRegionsListOneCellTheNewerSourceAnswersAndANotListedCellIsNeverEmpty() {
         val dir = tmp.newFolder("cells")
         CellCutTest.cutPair(tmp.newFolder("src"), dir) // testland: created 17 Nov
