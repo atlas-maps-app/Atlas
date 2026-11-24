@@ -214,9 +214,14 @@ class SignEverywhereTest {
     @Test fun aColourOnlyChainOpenedOnTheMapAtNight() = opened(jumbo, "colour_only_dark", dark = true)
     @Test fun aPlaceOfNoChainOpenedOnTheMap() = opened(buurt, "no_chain")
 
+    /**
+     * The place alone, at the one point about the Westerkerk where What's here takes a place as its spot and not a
+     * building of the bundled map; the spot's card then names it.
+     */
     private fun spot(p: Place, name: String) {
-        show(Dest.WhatsHere(p.location.lat, p.location.lon), places = shops)
-        compose.waitUntil(20_000) { compose.onAllNodes(hasText(p.tags["name"]!!)).fetchSemanticsNodes().isNotEmpty() }
+        val at = p.copy(location = jumbo.location)
+        show(Dest.WhatsHere(at.location.lat, at.location.lon), places = listOf(at))
+        compose.waitUntil(20_000) { compose.onAllNodes(hasText(p.tags["name"]!!) and hasText("At this spot", substring = true, ignoreCase = true)).fetchSemanticsNodes().isNotEmpty() }
         capture("sign_spot_$name")
     }
 
