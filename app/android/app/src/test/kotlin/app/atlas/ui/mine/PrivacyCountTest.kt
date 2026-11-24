@@ -202,6 +202,40 @@ class PrivacyCountTest {
         shown("asked 3 times")
     }
 
+    /**
+     * The trail's file is read whole by [TrailStore.count]: at opening, once; not again when the screen comes back. (With
+     * the trail's switch on, its first value read adds one at opening, as before the count came.)
+     */
+    @Test
+    fun comingBackReadsTheCountAgainAndNotTheTrail() {
+        val s = services()
+        s.mine.trail.record(Services.WESTERKERK, s.clock.instant())
+        show(s)
+        assertEquals("the trail read once at opening", 1, s.mine.trail.counted)
+        compose.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
+        s.asked.sent(Overpass.INFO.id)
+        compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
+        compose.settle(30_000)
+        shown("asked 1 time")
+        assertEquals("and not on coming back", 1, s.mine.trail.counted)
+    }
+
+    /** The time a line is judged by is read again on coming back: past midnight, yesterday's time carries its date. */
+    @Test
+    fun comingBackAfterMidnightGivesYesterdaysTimeItsDate() {
+        val clock = Moving(Instant.parse("2026-10-12T21:50:00Z"))
+        val s = services(clock = clock)
+        s.asked.sent(Overpass.INFO.id)
+        clock.at = Instant.parse("2026-10-12T21:55:00Z")
+        show(s)
+        shown("asked 1 time, last at 23:50")
+        compose.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
+        clock.at = Instant.parse("2026-10-12T22:10:00Z")
+        compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
+        compose.settle(30_000)
+        shown("asked 1 time, last on Oct 12 at 23:50")
+    }
+
     @Test
     fun everyLanguageSaysItWithoutSinceAtlasWasOpened() {
         val app = RuntimeEnvironment.getApplication()

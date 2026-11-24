@@ -75,10 +75,12 @@ fun PrivacyScreen(args: Dest.Privacy, nav: Navigator) {
     val work by services.go.store.work.collectAsStateWithLifecycle(null)
     val osmUser by services.osmAccount.user.collectAsStateWithLifecycle()
     val twelve by settings.flow(MineKeys.CLOCK_12, false).collectAsStateWithLifecycle(false)
+    // After a forget, what is kept is read again (the trail's file is read whole: at opening and then only so).
     var tick by remember { mutableStateOf(0) }
-    // Back at the front, what is kept and what was asked are read again.
+    // Back at the front, what was asked is read again, and the time it is judged by; nothing else.
+    var back by remember { mutableStateOf(0) }
     LifecycleResumeEffect(Unit) {
-        tick++
+        back++
         onPauseOrDispose {}
     }
     val trail = remember(trailOn, tick) { services.mine.trail.let { it.count() to it.bytes() } }
@@ -167,8 +169,8 @@ fun PrivacyScreen(args: Dest.Privacy, nav: Navigator) {
             CardLabel(stringResource(R.string.mine_privacy_online), Modifier.padding(bottom = 9.dp))
             val live = SourcesModel.asked(rows)
             // what each was asked, as it stands when the screen is opened or comes back to the front; since when, once
-            val counts = remember(off, keys, tick) { services.asked.all() }
-            val now = remember(tick) { services.clock.instant() }
+            val counts = remember(off, keys, back) { services.asked.all() }
+            val now = remember(back) { services.clock.instant() }
             val zone = services.clock.zone
             BText(stringResource(R.string.mine_asked_since, askedAt(services.asked.started, now, zone, twelve)), bt(11f, 400, 14f), SOFT, Modifier.padding(bottom = 9.dp), lines = 2)
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
