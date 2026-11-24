@@ -1207,6 +1207,68 @@ fn searching_back_a_vehicle_that_waits_reads_no_route_past_its_wait() {
     assert!(more.iter().all(|m| *m < more[0] + routes) && more[2] < earlier as u64, "{more:?}");
 }
 
+/// Where the feed has rules for a change, reading them is counted, a step a rule each time: where an arrival's
+/// rules are read; for each trip they are asked about (may it be boarded, and when); and to ask whether they speak
+/// of a route at all, which decides how a trip boarded there is held behind the others. That last asking is for
+/// a trip that is boarded: it is made when the first one is, once, and a label that boards nothing on a route
+/// has not read the rules for it. (It was made for every route such a label stood before, whatever came of it:
+/// 3 to 11 % of the steps of a country's questions.) **This holds the count and not the answer:** the answers are
+/// the same either way, and each case says so only of itself, with the rules and without.
+///
+/// On paper, `edges`. Island M: M1a is in at MS at 08:10 and by the feed needs five minutes for M2a (08:12), so
+/// M2b (08:20) is boarded. Island T: T1a is in at TB at 08:10, needs eight minutes for T2a at TC (08:16), and
+/// T2b (08:25) and T2c (09:13) follow. A hundred more rules for the same two stops, which name two other trips
+/// and fit nothing, cost each case a hundred times the steps a rule that it says.
+#[test]
+fn the_rules_are_asked_about_a_route_when_a_trip_of_it_is_boarded() {
+    let b = bytes();
+    let tt = Timetable::open(&b).unwrap();
+    let (s, t) = (|id: &str| stop(&tt, id), |id: &str| trip(&tt, id));
+    let never = |id: &str| Wish { what: What::Trip(t(id)), how: How::Never };
+    let m2 = tt.route(tt.route_of_trip(t("M2a"))).line;
+    let (m, on_t) = (["MA", "MZ", "MS", "MS", "M2a", "M1a"], ["TA", "TZ", "TB", "TC", "T2a", "T1a"]);
+    // the island (its ends, the two stops of its rule, two trips no arrival fits), arriving by or not, the moment,
+    // the wishes, weighed or not; and the steps a rule
+    let cases: [(&str, [&str; 6], bool, u32, Vec<Wish>, bool, u64); 6] = [
+        // the arrival reads them; they are asked about M2a, which they bar, and about M2b; and whether they speak
+        // of the route, as M2b is boarded
+        ("M as the feed is", m, false, hm(8, 0), vec![], true, 4),
+        // nothing is boarded and no trip is asked about: the arrival reads them, in each of the plan's two
+        // searches (the second, further, since the first found nothing), and that is all
+        ("M, both trips of M2 closed", m, false, hm(8, 0), vec![never("M2a"), never("M2b")], true, 2),
+        // (as where the label never stands before the route)
+        ("M, the line M2 closed", m, false, hm(8, 0), vec![Wish { what: What::Line(m2), how: How::Never }], true, 2),
+        // the one trip left is asked about and barred: nothing is boarded
+        ("M, M2b closed", m, false, hm(8, 0), vec![never("M2b")], true, 4),
+        // searching back from M2a, the one trip before it is asked about and barred: nothing is boarded
+        ("M, arriving by 08:20", m, true, hm(8, 20), vec![], true, 4),
+        // two trips are boarded in one boarding, the costlier T2b and then T2c: the arrival reads them, they are
+        // asked about T2a, T2b and T2c, and once whether they speak of the route
+        ("T, T2b avoided and every option asked for", on_t, false, hm(8, 0), vec![Wish { what: What::Trip(t("T2b")), how: How::Avoid(600) }], false, 5),
+    ];
+    let mut counts = Vec::new();
+    for (name, island, back, time, wishes, weigh, a_rule) in cases {
+        let under = |more: u32| {
+            let file = with_rules(&b, (0..more).map(|i| [s(island[2]), s(island[3]), NONE, NONE, t(island[4]), t(island[5]), 2, 600 + i]));
+            let mut planner = Planner::new(Timetable::open(&file).unwrap()).unwrap();
+            let mut q = Query::new(Place::Stop(s(island[0])), Place::Stop(s(island[1])), 0, time);
+            (q.arrive_by, q.wishes, q.weigh) = (back, wishes.clone(), weigh);
+            let a = planner.plan(&q);
+            assert!(!a.cut_short, "{name}");
+            for j in a.journeys.iter() {
+                assert_eq!(impossible(&planner, &q, j), None, "{name}: {j:?}");
+            }
+            a
+        };
+        let (plain, more) = (under(0), under(100));
+        assert_eq!(more.journeys, plain.journeys, "{name}");
+        assert_eq!(more.steps - plain.steps, 100 * a_rule, "{name}: {} steps, and {} under a hundred rules more", plain.steps, more.steps);
+        counts.push((name, plain.journeys.len(), plain.steps));
+    }
+    // (and the cases are what their names say: a journey where a trip is boarded, none where none is)
+    assert_eq!(counts.iter().map(|c| c.1).collect::<Vec<_>>(), [1, 0, 0, 0, 0, 2], "{counts:?}");
+}
+
 /// The same on a country's file, where a stop has hundreds of routes: the one ride of the question, its arrival
 /// under 60,000 rules that say the same, in steps and in milliseconds (the least of five).
 /// `ATLAS_TRANSIT_FILE=<file> cargo test --release --test many -- --ignored --nocapture`

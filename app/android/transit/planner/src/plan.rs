@@ -2833,6 +2833,7 @@ impl<'s> Search<'s, '_> {
 
     /// Whether any of those rules could bar a trip of this route, whatever its time: one that says no change is
     /// possible, or gives a least time, from the ride before to the route's line or to one of its trips.
+    /// Reading them is counted, a step a rule; `board` asks when it boards the route's first trip, and once.
     fn speaks_of(&mut self, b: &Before, route: &Route) -> bool {
         self.steps.add((b.hi - b.lo) as u64);
         (b.lo..b.hi).any(|i| {
@@ -3036,10 +3037,10 @@ impl<'s> Search<'s, '_> {
             return;
         }
         let before = if held.is_some() { self.before(lab, stop) } else { None };
-        let how = match (held, &before) {
-            (Some(at), Some(b)) if self.speaks_of(b, route) => Boarded::Under(at),
-            _ => Boarded::Freely,
-        };
+        // How a trip boarded here is boarded: under the feed's rules where they speak of this route, freely
+        // otherwise. Asked when the first trip is boarded, and once: reading the rules for it is counted, and a
+        // label that boards nothing on this route has not read them.
+        let mut how: Option<Boarded> = None;
         let least = cost(&self.prefs.route_least, r);
         // The earliest boarding so far; where trips differ in cost, the earliest at the least any trip of the route
         // costs. Whoever has that has nothing to gain from a later service day, none of whose trips leaves before
@@ -3096,6 +3097,17 @@ impl<'s> Search<'s, '_> {
                     if !trip_costs || c <= least {
                         best = best.min(time);
                     }
+                    let how = match how {
+                        Some(how) => how,
+                        None => {
+                            let asked = match (held, &before) {
+                                (Some(at), Some(b)) if self.speaks_of(b, route) => Boarded::Under(at),
+                                _ => Boarded::Freely,
+                            };
+                            how = Some(asked);
+                            asked
+                        }
+                    };
                     self.join(riding, Riding { trip, times, off, cost: base.saturating_add(c), from: l, pos, how }, pos);
                 }
                 // (no trip of this route costs less than that: nothing later is cheaper)
