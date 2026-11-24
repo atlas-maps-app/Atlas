@@ -662,9 +662,12 @@ class OfflineEvaluator(val source: PlaceSource) {
         private fun changesAt(q: Query.ChangesAt, r: PlaceRecord, found: Found?): Boolean {
             val (oh, own) = hoursOrBrand(r) ?: return false
             if (!own) found?.let { it.inferred = true }
-            val date = q.day?.let { now.toLocalDate().with(TemporalAdjusters.nextOrSame(it)) } ?: now.toLocalDate()
-            val spans = oh.weekTable(date, ctx.hours)[date.dayOfWeek.value - 1].filter { it.state == OpenState.OPEN }
             val target = q.at.hour * 60 + q.at.minute
+            // "bars that close before 2" asked at 00:30: the night under way, the evening's bars (Search's H4)
+            val nowAt = now.hour * 60 + now.minute
+            val underWay = q.day == null && q.kind == ChangeKind.CLOSES && q.side == ChangeSide.AT_OR_BEFORE && target < NIGHT_ENDS && nowAt < target
+            val date = q.day?.let { now.toLocalDate().with(TemporalAdjusters.nextOrSame(it)) } ?: now.toLocalDate().let { if (underWay) it.minusDays(1) else it }
+            val spans = oh.weekTable(date, ctx.hours)[date.dayOfWeek.value - 1].filter { it.state == OpenState.OPEN }
             q.side?.let { side ->
                 // one-sided ("opens after 9", "closes before 6"): the day's first opening, not last night's hours running
                 // past midnight (a start at 0); the day's last closing, one that is said (an open end is not), on the

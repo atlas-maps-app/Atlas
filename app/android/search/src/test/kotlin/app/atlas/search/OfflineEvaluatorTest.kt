@@ -456,6 +456,20 @@ class OfflineEvaluatorTest {
         assertEquals(listOf("closes before 04:00"), openChips("bars that close before 4"))
     }
 
+    /** "Close before" asked between midnight and the hour looks at the night under way (Search's H4). */
+    @Test
+    fun aCloseBeforeAskedInTheNightLooksAtTheNightUnderWay() {
+        val bar = "amenity" to "bar"
+        // Friday night till half past one; Saturday night till one; every night till four
+        val mem = MemoryPlaces(listOf(
+            hoursPlace(1, bar, "Fr 18:00-01:30; Sa off"), hoursPlace(2, bar, "Fr off; Sa 18:00-01:00"), hoursPlace(3, bar, "Mo-Su 18:00-04:00"),
+        ), country = null)
+        // Saturday 00:30: Friday's night is under way
+        assertEquals(setOf("P1"), namesAt(mem, Fixtures.saturday.withHour(0).withMinute(30))("bars that close before 2"))
+        // Saturday 10:00: the coming night
+        assertEquals(setOf("P2"), namesAt(mem, Fixtures.saturday.withHour(10))("bars that close before 2"))
+    }
+
     @Test
     fun aBranchWithoutHoursKeepsItsBrandsUnconfirmed() {
         fun branch(id: Long, lon: Double, hours: String?) = app.atlas.model.Place(
