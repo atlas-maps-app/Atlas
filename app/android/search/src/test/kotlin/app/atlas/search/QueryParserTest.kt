@@ -573,4 +573,21 @@ class QueryParserTest {
         assertEquals("paris" to "mans", route("de paris au mans", "fr")?.let { it.from to it.to })
         assertEquals("home" to "work", route("from home to work", "en")?.let { it.from to it.to })
     }
+
+    /**
+     * "Ins", "in die", "zum" and "zur" after "von" or "vom" lead to the end, and the French "d'" starts a way (Search's
+     * W9); "ins kino" alone stays a search, and "d'autres cafés à paris" is "some".
+     */
+    @Test
+    fun theGermanAndFrenchWaysThatWereMissing() {
+        fun route(text: String, lang: String) = QueryParser.parse(text, lang).route?.let { it.from to it.to }
+        assertEquals("flughafen" to "zentrum", route("vom flughafen ins zentrum", "de"))
+        assertEquals("bahnhof" to "altstadt", route("vom bahnhof in die altstadt", "de"))
+        assertEquals("flughafen" to "zentrum", route("vom flughafen zum zentrum", "de"))
+        assertEquals("köln" to "innenstadt", route("von köln zur innenstadt", "de"))
+        assertEquals(null, route("ins kino", "de"))
+        assertEquals("avignon" to "orange", route("d'avignon à orange", "fr"))
+        assertEquals(route("de lyon à orange", "fr")?.second, route("d'avignon à orange", "fr")?.second)
+        assertEquals(null, route("d'autres cafés à paris", "fr"))
+    }
 }

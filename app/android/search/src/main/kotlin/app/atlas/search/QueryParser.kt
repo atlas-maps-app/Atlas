@@ -135,8 +135,9 @@ object QueryParser {
         // a lone word after a plain "to" is a name ("van eindhoven naar best", "de lyon à orange": towns)
         r.toWord?.let { w -> if (Words.fold(r.to) !in HERE && saysNoPlace(NaturalParser(lang, now, country).parse("$w ${r.to}"), w.length)) return null }
         // "des cafés à Paris": French "des" is "some" before a kind, unless the start is a name ("des Halles à Bastille",
-        // "des jardins du luxembourg"); a line all in capitals has no capital to go by ("DES CAFÉS À PARIS")
-        if (r.fromWord.equals("des", ignoreCase = true)) {
+        // "des jardins du luxembourg"); a line all in capitals has no capital to go by ("DES CAFÉS À PARIS"); and so is
+        // "d'" ("d'autres cafés à Paris", but "d'avignon à orange" is a way: Search's W9)
+        if (r.fromWord.equals("des", ignoreCase = true) || r.fromWord.equals("d", ignoreCase = true)) {
             val start = r.from ?: ""
             val read = NaturalParser(lang, now, country).parse(start)
             val named = start.firstOrNull()?.isUpperCase() == true && text.any { it.isLowerCase() } || holdsName(start, read, country)

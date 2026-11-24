@@ -177,10 +177,11 @@ internal object RouteWords {
             val to = raw(lead.size, words.size) ?: continue
             return Found(null, to, mode ?: m, null, explicit = true)
         }
-        // "from A to B"
+        // "from A to B"; "vom Flughafen ins Zentrum" (Search's W9)
         if (texts[0] in FROM) {
+            val tos = if (texts[0] in FROM_DE) TO_DE else TO
             for (j in 2 until texts.size) {
-                val toLen = TO.firstNotNullOfOrNull { p -> p.size.takeIf { j + it <= texts.size && texts.subList(j, j + it) == p } } ?: continue
+                val toLen = tos.firstNotNullOfOrNull { p -> p.size.takeIf { j + it <= texts.size && texts.subList(j, j + it) == p } } ?: continue
                 val from = raw(1, j) ?: continue
                 val to = raw(j + toLen, words.size) ?: continue
                 return Found(from, to, mode, words[0].raw, explicit = true, toWord = raw(j, j + toLen))
@@ -310,13 +311,19 @@ internal object RouteWords {
         m("CAR", "driving route to,autoroute naar,route met de auto naar")
     }.sortedByDescending { it.first.size }
 
-    private val FROM = setOf("from", "van", "vanaf", "von", "vom", "ab", "de", "du", "des", "depuis")
+    private val FROM = setOf("from", "van", "vanaf", "von", "vom", "ab", "de", "d", "du", "des", "depuis")
+
+    /** The German "from" words, after which "ins" and "in die" lead to the end as "zum" does ("vom Flughafen ins Zentrum"). */
+    private val FROM_DE = setOf("von", "vom")
 
     /** The start said after the end ("route to B from A"): only words that are not also parts of names ("van Gogh"). */
     private val FROM_AFTER = setOf("from", "vanaf", "ab", "depuis")
 
     /** The words between the start and the end, longest first. */
     private val TO = phrases("to,naar,tot,nach,zu,zum,zur,bis,bis zum,bis zur,a,au,aux,vers,jusqu a,jusqu au,jusque").sortedByDescending { it.size }
+
+    /** [TO] and, after "von" or "vom", "ins", "in die" and "in den". */
+    private val TO_DE = (TO + phrases("ins,in die,in den")).sortedByDescending { it.size }
 
     /** The words for "to" that lead a way alone ("naar Utrecht"); not "to", which leads "to go" and "to do". */
     private val BARE_LEADS = setOf("naar", "nach", "vers")
