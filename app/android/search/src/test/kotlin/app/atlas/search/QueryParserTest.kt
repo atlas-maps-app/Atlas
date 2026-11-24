@@ -590,4 +590,23 @@ class QueryParserTest {
         assertEquals(route("de lyon à orange", "fr")?.second, route("d'avignon à orange", "fr")?.second)
         assertEquals(null, route("d'autres cafés à paris", "fr"))
     }
+
+    /**
+     * The sun in the afternoon, in the morning or with a terrace is the sun, as "terrace with afternoon sun" is, not
+     * Sunday; "terras met zon" too (Search's W10). A "sun" by an opening stays Sunday.
+     */
+    @Test
+    fun theSunIsTheSunAndSundayStaysSunday() {
+        fun sunday(text: String, lang: String = "en") = "SUNDAY" in parse(text, lang).query.toString()
+        fun sun(text: String, lang: String = "en") = parse(text, lang).chips.any { it.symbol == "ui-sun" && it.kind != ChipKind.OPEN }
+        assertTrue(sun("terrace with afternoon sun"))
+        assertFalse(sunday("terrace with afternoon sun"))
+        for ((t, l) in listOf(
+            "terrace in the afternoon sun" to "en", "cafe in the morning sun" to "en", "terrace with sun" to "en", "terras met zon" to "nl",
+        )) {
+            assertTrue("$t: the sun", sun(t, l))
+            assertFalse("$t: not Sunday", sunday(t, l))
+        }
+        for (t in listOf("bkery opn sun", "open sun afternoon", "cafes open sun morning")) assertTrue("$t: Sunday", sunday(t))
+    }
 }
