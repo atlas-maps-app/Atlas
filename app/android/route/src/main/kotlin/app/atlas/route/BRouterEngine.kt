@@ -174,9 +174,10 @@ class BRouterEngine(
         val millis = System.currentTimeMillis() - started
         val error = engine.errorMessage
         // a listed cell the route could not have: known from the store, never read as empty land
-        val lacking = session?.missing.orEmpty()
+        val lacking = session?.failures.orEmpty()
         if (lacking.isNotEmpty()) {
-            return EngineOutcome.Failed(RouteResult.CellsMissing(lacking.sortedBy { it.toString() }))
+            val cells = lacking.keys.sortedBy { it.toString() }
+            return EngineOutcome.Failed(RouteResult.CellsMissing(cells, "routing cells the route needs and cannot have: " + cells.joinToString { "$it ${lacking[it]}" }))
         }
         if (error != null) return EngineOutcome.Failed(classify(error, stopped.get(), millis))
         val track = engine.foundTrack

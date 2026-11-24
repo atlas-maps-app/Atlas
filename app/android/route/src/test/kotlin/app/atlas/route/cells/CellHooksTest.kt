@@ -228,8 +228,28 @@ class CellHooksTest {
         CellStore.open(dir).use { s ->
             val outcome = BRouterEngine(tmp.newFolder(), cells = s).run(profileFile(), emptyMap(), listOf(from, to))
             val failure = (outcome as EngineOutcome.Failed).failure
-            assertEquals(RouteResult.CellsMissing(listOf(CellKey("testland", CellCutTest.WEST, CellCutTest.LAT, startCell))), failure)
-            assertTrue(failure.message, failure.message.contains("routing cells not on the phone: testland cell 4.96875,50.31250"))
+            assertEquals(listOf(CellKey("testland", CellCutTest.WEST, CellCutTest.LAT, startCell)), (failure as RouteResult.CellsMissing).cells)
+            assertTrue(failure.message, failure.message.contains("testland cell 4.96875,50.31250 is not on the phone"))
+        }
+    }
+
+    @Test
+    fun aStoreThatCannotReadACellEndsTheRouteForThatCellAndNeverAsNoRoute() = runBlocking {
+        // an IOException without words, as a closed channel throws one: BRouter alone would pass on its null message
+        val startCell = 10 * 32 + 31
+        val (dir, cut) = storeOf(mapOf(CellCutTest.SQ_WEST to mapOf(startCell to 64)))
+        cut.close()
+        val broken = object : CellBytes {
+            override fun read(offset: Long, buffer: ByteArray, size: Int): Boolean = throw java.io.IOException()
+            override fun close() {}
+        }
+        val region = CellRegion("testland", CellIndex.read(File(dir, "testland.routing.idx").readBytes()), broken)
+        CellStore(listOf(region)).use { s ->
+            val outcome = BRouterEngine(tmp.newFolder(), cells = s).run(profileFile(), emptyMap(), listOf(from, to))
+            val failure = (outcome as EngineOutcome.Failed).failure
+            assertTrue("$failure", failure is RouteResult.CellsMissing)
+            assertEquals(listOf(CellKey("testland", CellCutTest.WEST, CellCutTest.LAT, startCell)), (failure as RouteResult.CellsMissing).cells)
+            assertTrue(failure.message, failure.message.contains("testland cell 4.96875,50.31250 could not be read (java.io.IOException)"))
         }
     }
 

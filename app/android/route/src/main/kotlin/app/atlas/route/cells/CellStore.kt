@@ -9,7 +9,6 @@ import java.nio.ByteBuffer
 import java.nio.channels.FileChannel
 import java.nio.file.StandardOpenOption
 import java.util.BitSet
-import java.util.Collections
 import java.util.concurrent.ConcurrentHashMap
 
 /** Where a region's cells' bytes are: [read] fills [buffer] with the [size] bytes at [offset] of its `.routing`, or says they are not here. */
@@ -130,15 +129,19 @@ class CellStore(regions: List<CellRegion>, val refused: Map<String, String> = em
 }
 
 /**
- * The cell store as one route sees it. A listed cell that cannot be had (not on the phone, or its checksum wrong when it
- * is first taken in) stops the search with a [CellSource.CellMissingException] and is kept in [missing]: BRouter has no
- * word for "missing", and an empty answer would give a worse route without a word.
+ * The cell store as one route sees it. A listed cell that cannot be had (not on the phone, its bytes not to be read, or
+ * its checksum wrong when it is first taken in) stops the search with a [CellSource.CellMissingException] and is kept in
+ * [missing], with why in [failures]: BRouter has no word for "missing", passes on an exception's message only (none, for
+ * many an [IOException]), and an empty answer would give a worse route without a word.
  */
 class CellSession internal constructor(private val store: CellStore) : CellSource {
-    private val missingCells: MutableSet<CellKey> = Collections.newSetFromMap(ConcurrentHashMap())
+    private val failed = ConcurrentHashMap<CellKey, String>()
 
     /** The listed cells this route could not have. */
-    val missing: Set<CellKey> get() = missingCells.toSet()
+    val missing: Set<CellKey> get() = failed.keys.toSet()
+
+    /** Why each of [missing] could not be had, the first time it was asked. */
+    val failures: Map<CellKey, String> get() = HashMap(failed)
 
     override fun square(lonDegree: Int, latDegree: Int): CellSource.Square? {
         val list = store.square(lonDegree, latDegree) ?: return null
@@ -158,7 +161,11 @@ class CellSession internal constructor(private val store: CellStore) : CellSourc
                 val size = sq.size(subIdx)
                 if (size == 0 || size > buffer.size) return size
                 val key = Outline.squareKey(lonDegree, latDegree)
-                val ok = region.bytes.read(sq.offset + sq.start(subIdx), buffer, size)
+                val ok = try {
+                    region.bytes.read(sq.offset + sq.start(subIdx), buffer, size)
+                } catch (e: IOException) {
+                    fail(CellKey(region.id, lonDegree, latDegree, subIdx), "could not be read (${e.message ?: e.javaClass.name})")
+                }
                 if (!ok) fail(CellKey(region.id, lonDegree, latDegree, subIdx), "is not on the phone")
                 if (!region.checked(key, subIdx)) {
                     if (!CellCheck.valid(buffer, 0, size)) fail(CellKey(region.id, lonDegree, latDegree, subIdx), "has a wrong checksum")
@@ -170,7 +177,7 @@ class CellSession internal constructor(private val store: CellStore) : CellSourc
         }
 
         private fun fail(cell: CellKey, why: String): Nothing {
-            missingCells += cell
+            failed.putIfAbsent(cell, why)
             throw CellSource.CellMissingException("routing $cell $why")
         }
     }
