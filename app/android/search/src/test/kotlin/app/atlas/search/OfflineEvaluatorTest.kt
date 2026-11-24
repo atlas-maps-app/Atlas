@@ -472,4 +472,14 @@ class OfflineEvaluatorTest {
             assertTrue("$lang: $twin is open now: ${Twins.read(twin, lang)}", "OpenAt(time=Now" in Twins.read(twin, lang))
         }
     }
+
+    /** The night's clock and the day's meet at noon (Search's S8): "before 11:59" is the night's, "before 12:00" the day's. */
+    @Test
+    fun theNightsClockEndsAtNoon() {
+        val bars = Twins.mem
+        val at = Twins.at
+        fun names(text: String) = OfflineEvaluator(bars).run(QueryParser.parse(text, now = at.now).query, at).hits.mapNotNull { it.record.name() }.toSet()
+        assertEquals(setOf("P21", "P22", "P23", "P24"), names("bars that close before 11:59"))
+        assertEquals(emptySet<String>(), names("bars that close before 12:00"))
+    }
 }

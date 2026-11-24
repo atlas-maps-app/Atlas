@@ -139,7 +139,6 @@ class PlaceStore private constructor(val file: File?, private val conn: SQLiteCo
         }
     }
 
-    /** Places by their store keys, in no particular order. */
     /** The places of [keys], in the keys' order (the text index's: the most important first). */
     internal fun byKeys(keys: Collection<Long>): List<PlaceRecord> {
         if (keys.isEmpty()) return emptyList()

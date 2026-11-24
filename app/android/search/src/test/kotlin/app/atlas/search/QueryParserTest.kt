@@ -539,4 +539,25 @@ class QueryParserTest {
         assertEquals(q("shops open on sunday", "en"), q("shops not closed on sunday", "en"))
         assertTrue(q("shops not closed on sunday", "en"), find<Query.ClosedOn>(parse("shops not closed on sunday").query).isEmpty())
     }
+
+    /** Each way of [aTownNamedLikeAWordIsAPlace] goes from its start to its end (Search's S8: a way, not any way). */
+    @Test
+    fun aTownNamedLikeAWordIsAPlaceFromItsStartToItsEnd() {
+        val wrong = ArrayList<String>()
+        for ((t, l, ends) in listOf(
+            Triple("van eindhoven naar best", "nl", "eindhoven" to "best"), Triple("van eindhoven naar Best", "nl", "eindhoven" to "Best"),
+            Triple("van tilburg naar best", "nl", "tilburg" to "best"), Triple("de bilt naar best", "nl", "bilt" to "best"),
+            Triple("from eindhoven to best", "en", "eindhoven" to "best"), Triple("from eindhoven to best buy", "en", "eindhoven" to "best buy"),
+            Triple("de lyon à orange", "fr", "lyon" to "orange"), Triple("from avignon to orange", "en", "avignon" to "orange"),
+            Triple("from anaheim to orange", "en", "anaheim" to "orange"), Triple("von köln nach billig", "de", "köln" to "billig"),
+            Triple("de cannes à nice", "fr", "cannes" to "nice"), Triple("from the dam to there", "en", "the dam" to "there"),
+            Triple("from Westerkerk to here", "en", "Westerkerk" to "here"), Triple("van schiphol naar het centrum", "nl", "schiphol" to "het centrum"),
+            Triple("from home to the nearest pharmacy", "en", "home" to "the nearest pharmacy"), Triple("van het werk naar huis", "nl", "het werk" to "huis"),
+            Triple("from heathrow to terminal 5", "en", "heathrow" to "terminal 5"),
+        )) {
+            val r = QueryParser.parse(t, l).route
+            if (r == null || r.from to r.to != ends) wrong += "$t ($l): ${r?.from} to ${r?.to}"
+        }
+        assertTrue(wrong.joinToString("\n"), wrong.isEmpty())
+    }
 }
