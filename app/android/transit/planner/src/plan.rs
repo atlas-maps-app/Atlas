@@ -376,9 +376,9 @@ fn adds(r: &Rule, stops: u32) -> Adds {
 /// The fewest steps a plan is given, whatever its query asks for: [`MIN_STEPS`]. This crate's own tests give a
 /// plan as few as they ask (plan/tests.rs): a question on a feed written by hand takes a few hundred steps, and is
 /// cut short there at every one of them.
-/// How many of the things the rules of one arrival name are remembered with their answer (`hold_what_waits`): a
-/// feed's rules for one arrival name a few, and a file may name any number, each of which is worked out all the
-/// same, counted, with the cap looked at.
+/// How many of the things the rules of one arrival name are remembered, so that each is worked out and held once
+/// (`hold_what_waits`): a feed's rules for one arrival name a few, and a file may name any number, each of which is
+/// worked out all the same, counted, with the cap looked at.
 pub const REMEMBERED: usize = 1024;
 
 #[cfg(not(test))]
@@ -624,9 +624,10 @@ struct Work {
     /// later trip of a route ridden to a stop where a vehicle waits for it (`Search::later_arrivals`).
     special: Vec<u32>,
     later: Vec<u32>,
-    /// For the arrival whose rules are being read, forward: when the vehicle leaves that waits for it, by what a
-    /// rule's far side names (stop, trip, line), in that order. [`REMEMBERED`] at most.
-    firsts: Vec<((u32, u32, u32), i32)>,
+    /// For the arrival whose rules are being read: what their far sides have named so far (stop, trip, line), in
+    /// that order, each with a bit for what the rule named of the near side (`Search::hold_what_waits`).
+    /// [`REMEMBERED`] at most.
+    said: Vec<((u32, u32, u32), u8)>,
     /// By round: the labels held apart, and where those of the search under way begin (the earlier ones boarded
     /// all they could in the search that made them); and a bit a round for each stop that has one.
     held: Vec<Vec<Held>>,
@@ -2342,11 +2343,14 @@ impl<'s> Search<'s, '_> {
         let line = self.tt.route(self.tt.route_of_trip(lab.trip)).line;
         let (lo, hi) = self.rules_from(lab.stop);
         self.steps.add((hi - lo) as u64 + 1);
-        // What waits is worked out once for this arrival for each thing a rule can name: forward the far stop with
-        // its trip and line (the first `REMEMBERED` of them: the list is no longer, whatever the file); back this
-        // ride's own side, a trip or none and a line or none. A file may say the same of two rides any number of
-        // times, and each working out reads every route at a stop on every day in reach.
-        self.w.firsts.clear();
+        // A file may say the same of two rides any number of times, and each working out reads every route at a
+        // stop on every day in reach, each label held is boarded apart. So what waits is worked out and held once
+        // for each thing the arrival's rules name. Forward that is a rule's far side: the stop with its trip and
+        // line. Back the far side too, where the label is held and whose rides may board it, with what the rule
+        // names of this vehicle, its trip or none and its line or none: all that the vehicle before it depends
+        // on, and that is worked out once for each of the four. (The list of what was named is no longer than
+        // `REMEMBERED`, whatever the file; a thing named past it is worked out and held as often as it is named.)
+        self.w.said.clear();
         let mut befores = [None; 4];
         for i in lo..hi {
             let (rule, r) = self.rule_at(i);
@@ -2359,8 +2363,14 @@ impl<'s> Search<'s, '_> {
             if self.steps.over() {
                 break;
             }
+            let named = if self.back { (from.1 != NONE) as usize + 2 * (from.2 != NONE) as usize } else { 0 };
+            match self.w.said.binary_search_by_key(&to, |known| known.0) {
+                Ok(at) if self.w.said[at].1 >> named & 1 == 1 => continue,
+                Ok(at) => self.w.said[at].1 |= 1 << named,
+                Err(at) if self.w.said.len() < REMEMBERED => self.w.said.insert(at, (to, 1 << named)),
+                Err(_) => {}
+            }
             let held = if self.back {
-                let named = (from.1 != NONE) as usize + 2 * (from.2 != NONE) as usize;
                 let before = match befores[named] {
                     Some(before) => before,
                     None => {
@@ -2372,16 +2382,7 @@ impl<'s> Search<'s, '_> {
                 let until = |left: i32| if left == i32::MIN { NEVER } else { -left - 1 };
                 Held { label: 0, rule, last: until(before[0].0), own: before[0].1, own_last: until(before[1].0) }
             } else {
-                let first = match self.w.firsts.binary_search_by_key(&to, |known| known.0) {
-                    Ok(at) => self.w.firsts[at].1,
-                    Err(at) => {
-                        let first = self.first_leaving(to.0, to.1, to.2, lab.time, (lab.trip, lab.off as i32));
-                        if self.w.firsts.len() < REMEMBERED {
-                            self.w.firsts.insert(at, (to, first));
-                        }
-                        first
-                    }
-                };
+                let first = self.first_leaving(to.0, to.1, to.2, lab.time, (lab.trip, lab.off as i32));
                 if first > self.limit {
                     continue;
                 }
