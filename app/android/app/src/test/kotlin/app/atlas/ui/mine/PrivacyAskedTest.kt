@@ -58,7 +58,8 @@ class PrivacyAskedTest {
     /** A card's label, which [CardLabel] draws in capitals. */
     private fun label(text: String) = shown(text.uppercase())
 
-    private fun at(services: Services) = app.atlas.ui.go.GoFormat.clock(services.clock.instant(), services.clock.zone)
+    /** The time of [services]' "now" as the screen writes it: by Atlas's setting, 24 hours by default. */
+    private fun at(services: Services) = services.clock.instant().atZone(services.clock.zone).let { SettingsModel.clock(it.hour, it.minute, false) }
 
     @Test
     fun eachRowSaysWhatWasAsked() {

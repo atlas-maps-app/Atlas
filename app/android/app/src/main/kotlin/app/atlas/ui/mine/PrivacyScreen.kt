@@ -30,6 +30,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -46,7 +47,6 @@ import app.atlas.nav.LocalServices
 import app.atlas.nav.Navigator
 import app.atlas.services.SettingsKeys
 import app.atlas.ui.kit.Atlas
-import app.atlas.ui.go.GoFormat
 import app.atlas.ui.kit.Symbol
 import app.atlas.ui.mine.offline.RegionEngine
 import kotlinx.coroutines.Dispatchers
@@ -54,8 +54,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.time.Instant
 import java.time.ZoneId
-import java.time.format.DateTimeFormatter
-import java.util.Locale
 
 /**
  * On this phone, the privacy board: the promise, what is kept here with a switch or a button to forget each thing (where
@@ -76,6 +74,7 @@ fun PrivacyScreen(args: Dest.Privacy, nav: Navigator) {
     val home by services.go.store.home.collectAsStateWithLifecycle(null)
     val work by services.go.store.work.collectAsStateWithLifecycle(null)
     val osmUser by services.osmAccount.user.collectAsStateWithLifecycle()
+    val twelve by settings.flow(MineKeys.CLOCK_12, false).collectAsStateWithLifecycle(false)
     var tick by remember { mutableStateOf(0) }
     // Back at the front, what is kept and what was asked are read again.
     LifecycleResumeEffect(Unit) {
@@ -171,9 +170,9 @@ fun PrivacyScreen(args: Dest.Privacy, nav: Navigator) {
             val counts = remember(off, keys, tick) { services.asked.all() }
             val now = remember(tick) { services.clock.instant() }
             val zone = services.clock.zone
-            BText(stringResource(R.string.mine_asked_since, askedAt(services.asked.started, now, zone)), bt(11f, 400, 14f), SOFT, Modifier.padding(bottom = 9.dp), lines = 2)
+            BText(stringResource(R.string.mine_asked_since, askedAt(services.asked.started, now, zone, twelve)), bt(11f, 400, 14f), SOFT, Modifier.padding(bottom = 9.dp), lines = 2)
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                for (r in live) OnlineRow(r.info.name, r.host, sentLine(r.info.id), askedLine(counts[r.info.id], now, zone))
+                for (r in live) OnlineRow(r.info.name, r.host, sentLine(r.info.id), askedLine(counts[r.info.id], now, zone, twelve))
                 if (live.isEmpty()) BText(stringResource(R.string.mine_privacy_online_none), bt(12f, 400, 15.5f), SOFT, lines = 3)
             }
             // What a download you start asks of its server (these hosts see your address and what you asked for), where its
@@ -193,7 +192,7 @@ fun PrivacyScreen(args: Dest.Privacy, nav: Navigator) {
             if (earlier.isNotEmpty()) {
                 CardLabel(stringResource(R.string.mine_privacy_held), Modifier.padding(top = 14.dp, bottom = 9.dp))
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    for (r in earlier) OnlineRow(r.info.name, r.host, sentLine(r.info.id), askedLine(counts[r.info.id], now, zone))
+                    for (r in earlier) OnlineRow(r.info.name, r.host, sentLine(r.info.id), askedLine(counts[r.info.id], now, zone, twelve))
                 }
             }
         }
@@ -230,12 +229,12 @@ private fun OnlineRow(name: String, host: String?, line: String, asked: String? 
  * What a source was asked since Atlas started ([Services.asked], which the screen's head dates), each part only where it
  * holds and in this order: how often it was asked and when last, how often it was held back and when last, and the hosts
  * beyond its list its requests went to ([SHOWN_HOSTS] of them, then how many more). Neither asked nor held back: "not
- * asked". A time as [askedAt] writes it, against [now].
+ * asked". A time as [askedAt] writes it, against [now], in 12 hours where [twelve].
  */
 @Composable
-internal fun askedLine(c: Asked.Count?, now: Instant, zone: ZoneId): String {
+internal fun askedLine(c: Asked.Count?, now: Instant, zone: ZoneId, twelve: Boolean): String {
     @Composable
-    fun at(ms: Long?) = ms?.let { askedAt(it, now, zone) }.orEmpty()
+    fun at(ms: Long?) = ms?.let { askedAt(it, now, zone, twelve) }.orEmpty()
     val sent = (c?.sent ?: 0L).toInt()
     val refused = (c?.refused ?: 0L).toInt()
     val hosts = c?.hosts.orEmpty().sorted()
@@ -256,15 +255,16 @@ private const val SHOWN_HOSTS = 3
 
 /**
  * When something was asked, [ms] in Unix ms: "at 14:05" today (by [now] in [zone]), else "on 12 Oct at 14:05". The time
- * of day as the app's clocks write it ([GoFormat.clock]: 12 hours where the locale's country writes them so, else 24).
+ * of day as the Mine screens beside this one write it, by Atlas's own setting (Settings, "24h / 12h": [twelve],
+ * [SettingsModel.clock]); the day and its month as the screen's language writes them ([SettingsModel.dayMonth]).
  */
 @Composable
-internal fun askedAt(ms: Long, now: Instant, zone: ZoneId): String {
-    val at = Instant.ofEpochMilli(ms)
-    val time = GoFormat.clock(at, zone)
-    val day = at.atZone(zone).toLocalDate()
+internal fun askedAt(ms: Long, now: Instant, zone: ZoneId, twelve: Boolean): String {
+    val at = Instant.ofEpochMilli(ms).atZone(zone)
+    val time = SettingsModel.clock(at.hour, at.minute, twelve)
+    val day = at.toLocalDate()
     return if (day == now.atZone(zone).toLocalDate()) stringResource(R.string.mine_asked_at, time)
-    else stringResource(R.string.mine_asked_on, DateTimeFormatter.ofPattern("d MMM", Locale.getDefault()).format(day), time)
+    else stringResource(R.string.mine_asked_on, SettingsModel.dayMonth(day, LocalConfiguration.current.locales[0]), time)
 }
 
 /** What each source is sent, in a few plain words. */

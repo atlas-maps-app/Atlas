@@ -16,7 +16,6 @@ import app.atlas.providers.Wikipedia
 import app.atlas.services.SettingsKeys
 import app.atlas.testing.settle
 import app.atlas.testing.testServices
-import app.atlas.ui.go.GoFormat
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -74,7 +73,9 @@ class PrivacyCountTest {
 
     private fun name(id: String) = SourcesModel.ALL.first { it.id == id }.name
 
-    private fun at(services: Services) = GoFormat.clock(services.clock.instant(), services.clock.zone)
+    /** The time of [services]' "now" as the screen writes it: by Atlas's setting, 24 hours unless [twelve]. */
+    private fun at(services: Services, twelve: Boolean = false) =
+        services.clock.instant().atZone(services.clock.zone).let { SettingsModel.clock(it.hour, it.minute, twelve) }
 
     // H9: every source asked or held back since the start is shown.
 
@@ -143,21 +144,49 @@ class PrivacyCountTest {
         s.asked.sent(Overpass.INFO.id)
         clock.at = Instant.parse("2026-10-13T17:30:00Z")
         show(s)
-        // the time of day as the app writes it (the test's locale is en-US: 12 hours)
-        val t = GoFormat.clock(Instant.parse("2026-10-12T08:05:00Z"), clock.zone)
-        shown("Counted since Atlas started, on 12 Oct at $t. Nothing of it is kept.")
-        shown("asked 1 time, last on 12 Oct at $t")
+        // the test's language is American English, which writes the month first; the time by Atlas's setting, 24 hours
+        shown("Counted since Atlas started, on Oct 12 at 10:05. Nothing of it is kept.")
+        shown("asked 1 time, last on Oct 12 at 10:05")
     }
 
+    /** By Atlas's own setting (Settings, "24h / 12h"), as Weather, Watch, Power and Layers write theirs: not by the locale. */
     @Test
     @Config(qualifiers = "en-rUS-w412dp-h915dp-xhdpi")
     fun aTimeOfDayIsWrittenAsTheAppWritesOne() {
         val s = services()
         s.asked.sent(Overpass.INFO.id)
         show(s)
-        val t = at(s)
-        assertTrue(t, t.endsWith("PM"))
-        shown("asked 1 time, last at $t")
+        shown("asked 1 time, last at 19:30")
+        runBlocking { s.settings.set(MineKeys.CLOCK_12, true) }
+        compose.settle(30_000)
+        shown("asked 1 time, last at 7:30 pm")
+        shown("Counted since Atlas started, at 7:30 pm.")
+    }
+
+    /** A real date in each language, as the screen writes it: the day and its month in the language's order and marks. */
+    @Test
+    fun eachLanguageWritesADateAsItWritesOne() {
+        val app = RuntimeEnvironment.getApplication()
+        val zone = ZoneId.of("Europe/Amsterdam")
+        val asked = Instant.parse("2026-10-12T08:05:00Z").toEpochMilli()
+        val now = Instant.parse("2026-10-13T17:30:00Z")
+        val want = linkedMapOf(
+            "en-US" to "on Oct 12 at 10:05", "en-GB" to "on 12 Oct at 10:05", "de" to "am 12. Okt. um 10:05",
+            "fr" to "le 12 oct. à 10:05", "nl" to "op 12 okt. om 10:05",
+        )
+        compose.setContent {
+            androidx.compose.foundation.layout.Column {
+                for (tag in want.keys) {
+                    val c = android.content.res.Configuration(app.resources.configuration).apply { setLocale(java.util.Locale.forLanguageTag(tag)) }
+                    val ctx = app.createConfigurationContext(c)
+                    androidx.compose.runtime.CompositionLocalProvider(
+                        androidx.compose.ui.platform.LocalContext provides ctx, androidx.compose.ui.platform.LocalConfiguration provides c,
+                    ) { androidx.compose.foundation.text.BasicText("$tag: " + askedAt(asked, now, zone, twelve = false)) }
+                }
+            }
+        }
+        compose.waitForIdle()
+        for ((tag, line) in want) assertEquals(tag, listOf("$tag: $line"), texts("$tag: "))
     }
 
     @Test
@@ -180,8 +209,9 @@ class PrivacyCountTest {
             val c = android.content.res.Configuration(app.resources.configuration).apply { setLocale(java.util.Locale.forLanguageTag(lang)) }
             val r = app.createConfigurationContext(c).resources
             val at = r.getString(R.string.mine_asked_at, "14:02")
-            val on = r.getString(R.string.mine_asked_on, "12 Oct", "14:02")
-            assertTrue("$lang: $on", "12 Oct" in on && "14:02" in on)
+            val day = SettingsModel.dayMonth(java.time.LocalDate.of(2026, 10, 12), java.util.Locale.forLanguageTag(lang))
+            val on = r.getString(R.string.mine_asked_on, day, "14:02")
+            assertTrue("$lang: $on", day in on && "14:02" in on && "12" in day)
             val head = r.getString(R.string.mine_asked_since, at)
             assertTrue("$lang: $head", "14:02" in head)
             for (n in listOf(1, 2, 12)) {
