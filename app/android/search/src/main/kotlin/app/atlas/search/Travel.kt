@@ -22,6 +22,9 @@ enum class TravelMode(val kmh: Double, val detour: Double, val minutesExtra: Dou
  * more; this answers at once and offline.
  */
 object Travel {
+    /** The longest a "within N min" asks for: a day. */
+    private const val DAY_MINUTES = 1_440
+
     fun minutes(metres: Double, mode: TravelMode): Int {
         val way = metres * mode.detour
         val hours = when (mode) {
@@ -41,7 +44,10 @@ object Travel {
      * for less than the mode's own cost (a car's parking, a bike's unlocking).
      */
     fun metres(minutes: Double, mode: TravelMode): Double {
-        val n = kotlin.math.floor(minutes + 1e-9).toInt()
+        // none is no circle; more than a day is a day's, so that any figure typed is read at once (Search's S1: "cafe
+        // 9999999999 min" never came back, the doubling below held for ever where minutes() stood at Int.MAX_VALUE)
+        if (minutes.isNaN() || minutes < 1) return 0.0
+        val n = kotlin.math.floor(minOf(minutes, DAY_MINUTES.toDouble()) + 1e-9).toInt()
         if (n < 1 || minutes(1.0, mode) > n) return 0.0
         // minutes() grows with the distance: the last metre at or under n
         var lo = 1.0

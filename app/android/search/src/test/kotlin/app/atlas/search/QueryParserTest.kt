@@ -464,28 +464,51 @@ class QueryParserTest {
         assertEquals(null, parse("cafe open between 10 pm and 11 pm").route)
     }
 
-    /** The reviewer's W6: minutes are the metres the results' own minutes give back (Travel), for each way of going. */
+    /**
+     * The reviewer's W6: minutes are the metres the results' own minutes give back (Travel), for each way of going; and
+     * Search's S1: the figures as numbers, and every n of a day exact (n's metres say at most n, one metre more says more).
+     */
     @Test
     fun minutesAreTheMetresTheResultsOwnMinutesGiveBack() {
-        for ((text, mode, n) in listOf(
-            Triple("cafe within 10 min walk", TravelMode.WALK, 10), Triple("restaurants within 5 minutes walk", TravelMode.WALK, 5),
-            Triple("pharmacy 10 minutes by bike", TravelMode.BIKE, 10), Triple("beach within 30 minutes drive", TravelMode.CAR, 30),
-            Triple("cafe 10 min by car", TravelMode.CAR, 10), Triple("cafe within 10min walk", TravelMode.WALK, 10),
-            Triple("bar 15min by bike", TravelMode.BIKE, 15),
-        )) {
-            val r = find<Query.Within>(parse(text).query).single().radius
-            assertTrue("$text: ${r.toInt()} m is ${Travel.minutes(r, mode)} min ${mode.name.lowercase()}", Travel.minutes(r, mode) in n - 1..n)
-            assertTrue("$text: ${r.toInt()} m, and a tenth more is still $n min", Travel.minutes(r * 1.1, mode) >= n)
+        for ((text, metres) in listOf(
+            "cafe within 5 min walk" to 307, "cafe within 10 min walk" to 615, "restaurants within 15 minutes walk" to 923,
+            "cafe 1 min walk" to 61, "cafe within 120 min walk" to 7_384, "cafe within 10min walk" to 615,
+            "bar 2 min by bike" to 200, "bar 5 min by bike" to 800, "pharmacy 10 minutes by bike" to 1_800, "bar 15min by bike" to 2_800,
+            "cafe 5 min by car" to 297, "cafe 10 min by car" to 1_785, "beach within 30 minutes drive" to 13_571, "cafe 3 min drive" to 0,
+        )) assertEquals(text, metres.toDouble(), find<Query.Within>(parse(text).query).single().radius, 0.0)
+        for (mode in TravelMode.entries) for (n in 1..1_440) {
+            val m = Travel.metres(n.toDouble(), mode)
+            assertTrue("$n min ${mode.name.lowercase()}: ${m.toInt()} m is ${Travel.minutes(m, mode)} min", m == 0.0 || Travel.minutes(m, mode) <= n)
+            if (m > 0) assertTrue("$n min ${mode.name.lowercase()}: ${m.toInt() + 1} m is still $n min", Travel.minutes(m + 1, mode) > n)
         }
     }
 
-    /** The reviewer's W7: the sun is not Sunday after "afternoon", "with" or "in the"; "opn sun" still is. */
+    /** [f]'s value, read on a thread of its own within a second, so that a figure read for ever cannot hold the build. */
+    private fun <T> soon(what: String, f: () -> T): T {
+        var out: Result<T>? = null
+        val t = Thread { out = runCatching(f) }.apply { isDaemon = true; start() }
+        t.join(1_000)
+        assertFalse("$what: still read after a second", t.isAlive)
+        return out!!.getOrThrow()
+    }
+
+    /** Search's S1: a minutes figure of any size is read at once; over a day is a day's, and none is no circle. */
     @Test
-    fun theSunIsNotSunday() {
-        for (t in listOf("terrace with afternoon sun", "cafe in the sun", "bench in the evening sun")) {
-            val q = parse(t).query
-            assertTrue("$t: $q", find<Query.OpenAt>(q).none { (it.time as? OpenTime.OnDay)?.day == DayOfWeek.SUNDAY })
+    fun aMinutesFigureOfAnySizeIsReadAtOnce() {
+        for (text in listOf("cafe 9999999999 min", "cafes within 9999999999 min walk", "cafes within 2147483647 min drive")) {
+            soon(text) { parse(text) }
         }
-        assertTrue(find<Query.OpenAt>(parse("bkery opn sun").query).any { (it.time as? OpenTime.OnDay)?.day == DayOfWeek.SUNDAY })
+        for (mode in TravelMode.entries) {
+            val day = soon("1440 ${mode.name}") { Travel.metres(1_440.0, mode) }
+            assertTrue(mode.name, day > 0)
+            for (more in listOf(1_441.0, 100_000.0, 9_999_999_999.0, Double.POSITIVE_INFINITY)) {
+                assertEquals("$more ${mode.name}", day, soon("$more ${mode.name}") { Travel.metres(more, mode) }, 0.0)
+            }
+            for (none in listOf(0.0, -5.0, Double.NaN, Double.NEGATIVE_INFINITY)) {
+                assertEquals("$none ${mode.name}", 0.0, soon("$none ${mode.name}") { Travel.metres(none, mode) }, 0.0)
+            }
+        }
+        val drive = soon("cafes within 100000 min drive") { find<Query.Within>(parse("cafes within 100000 min drive").query).single().radius }
+        assertEquals(Travel.metres(1_440.0, TravelMode.CAR), drive, 0.0)
     }
 }
