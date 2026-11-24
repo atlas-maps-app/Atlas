@@ -71,7 +71,8 @@ object CellCutter {
     /**
      * Cuts [sources] to [outline] into [outDir]. Refuses (an [IOException]) a source of the old format, a damaged one, one
      * whose lookup version is not [lookups]', two sources of one square, or a cell whose checksum is wrong: a phone could
-     * not read what it would publish. A square the outline meets in no given source is not listed, and named in `absent`.
+     * not read what it would publish. And a source whose elevation type is not [ELEVATION_TYPE]: its terrain may not be
+     * passed on. A square the outline meets in no given source is not listed, and named in `absent`.
      */
     fun cut(sources: List<File>, outline: Outline, region: String, outDir: File, lookups: LookupVersion = LookupVersion.vendored): Summary {
         require(REGION.matches(region)) { "not a region id: $region" }
@@ -81,6 +82,12 @@ object CellCutter {
             for (f in files) {
                 if (f.lookupVersion != lookups.version) throw IOException(
                     "${f.name}: lookup version ${f.lookupVersion}, the vendored BRouter's lookups.dat has ${lookups.version}"
+                )
+            }
+            for (f in files) {
+                if (f.elevationType != ELEVATION_TYPE) throw IOException(
+                    "${f.name}: elevation type ${f.elevationType}, not 1: only type 1 (BRouter's 1-arc-second terrain, made from " +
+                        "Sonny's models, CC BY 4.0) may be passed on; type 3 is CGIAR's SRTM, which may not be without CIAT's written permission"
                 )
             }
             val first = files.first()
@@ -190,6 +197,12 @@ object CellCutter {
     }
 
     val REGION = Regex("[a-z0-9][a-z0-9_-]*")
+
+    /**
+     * The only elevation type the cutter passes on (the rd5 trailer's last byte): BRouter's 1-arc-second terrain, made
+     * from Sonny's LiDAR models (CC BY 4.0). Type 3, CGIAR's SRTM, may not be passed on without CIAT's written permission.
+     */
+    const val ELEVATION_TYPE: Byte = 1
 
     private const val USAGE = """usage:
   cut --region <id> --poly <outline.poly> --out <folder> [--summary <file.json>] <E0_N50.rd5> ...

@@ -176,6 +176,21 @@ class CellCutTest {
     }
 
     @Test
+    fun theCutterRefusesATerrainOtherThanType1AndNamesTheFile() {
+        val src = tmp.newFolder("src")
+        val files = listOf(
+            TestRd5.write(src, "E0_N50.rd5", WEST_CELLS),
+            TestRd5.write(src, "E5_N50.rd5", EAST_CELLS, elevationType = 3),
+        )
+        val out = tmp.newFolder("out")
+        refused("E5_N50.rd5: elevation type 3, not 1") { CellCutter.cut(files, OUTLINE, "testland", out) }
+        refused("may not be") { CellCutter.cut(files, OUTLINE, "testland", out) }
+        assertEquals("nothing written", emptyList<String>(), out.list()!!.toList())
+        // and the files of today, type 1, are cut
+        assertEquals(listOf(1.toByte(), 1.toByte()), cutPair(tmp.newFolder("src1"), tmp.newFolder("out1")).sources.map { it.elevationType })
+    }
+
+    @Test
     fun theCutterRefusesACellWithAWrongChecksum() {
         val src = tmp.newFolder("src")
         val bad = INSIDE_WEST.first { it % 2 == 0 }

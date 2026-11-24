@@ -62,7 +62,7 @@ A cell's checksum is checked once, when the cell is first taken in, before BRout
 
 A cell is listed when its rectangle meets the country's outline (Geofabrik's `.poly`: rings of `lon lat`, holes among them, inside by even-odd over all rings): a segment of a ring crosses or touches the closed rectangle (Liang–Barsky, with a tolerance of 10⁻⁹ of a cell), or the cell's centre lies inside. No margin. This is the Architect's `rd5cut.py` (17 Nov 2026) made exact: his sampled four points a cell's width along a segment and could miss a cell the outline clips at a corner.
 
-The cutter refuses (and writes nothing in the region's names): a source of the old 1/80° format, one whose checksums are wrong (the header's, a square's index, a kept cell's), one whose lookup version is not the vendored `lookups.dat`'s, sources of differing minor versions, a file given twice. A phone could not read what it would publish.
+The cutter refuses (and writes nothing in the region's names): a source of the old 1/80° format, one whose checksums are wrong (the header's, a square's index, a kept cell's), one whose lookup version is not the vendored `lookups.dat`'s, sources of differing minor versions, a file given twice. A phone could not read what it would publish. And a source whose elevation type (the trailer's last byte) is not 1: type 1 is BRouter's 1-arc-second terrain, made from Sonny's LiDAR models (CC BY 4.0); type 3 is CGIAR's SRTM, which may not be passed on without CIAT's written permission. The refusal names the file.
 
 ## The commands
 
