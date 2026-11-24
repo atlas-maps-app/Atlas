@@ -1188,7 +1188,8 @@ internal class NaturalParser(
                         }
                         // a word it does not know takes the "not" before it, which lands on nothing else: "restaurant
                         // niet te duur in Utrecht" is not "not in Utrecht" (the reviewer, 18 November, W4)
-                        else -> { unknown += item.raw; negateNext = false }
+                        // but a degree word passes it on: "not too close to the motorway" is not close to it (Search's S3)
+                        else -> { unknown += item.raw; if (f !in DEGREE) negateNext = false }
                     }
                 }
                 is Item.Number -> {
@@ -1511,7 +1512,18 @@ internal class NaturalParser(
                                 Meaning.Role.APPROX -> { recognised++; approx = item.said }
                                 Meaning.Role.UNTIL -> { recognised++; until = item.said }
                                 // "closed on Monday"; the end of "gaat … dicht", "macht … zu"
-                                Meaning.Role.CLOSED -> {
+                                // "nicht zu nah": "zu" with more of its clause after it is the degree word, and the "not"
+                                // goes on to that word (Search's S3), not "not closed"
+                                Meaning.Role.CLOSED -> if (negateNext && goes == null && Words.fold(item.raw) in DEGREE && !lastInClause(i)) {
+                                    recognised++
+                                } else if (negateNext && goes == null) {
+                                    // "shops not closed on sunday": not closed is open, as "shops open on sunday" (Search's S3)
+                                    recognised++
+                                    negateNext = false
+                                    endWith()
+                                    openNow(i, item.said)
+                                    lastWasRowNoun = false
+                                } else {
                                     recognised++
                                     val before = (i - 1 downTo 0).firstOrNull { items[it].role() != Meaning.Role.FILLER }
                                     val day = lastOpen?.takeIf { before == lastOpenAt && !items.timeFollows(i) }
@@ -2087,6 +2099,8 @@ internal class NaturalParser(
          * The tag a comparison with another place compares ("taller than", "older than"); not a year's "before", whose
          * word after is more often a time than a place ("before the war").
          */
+        /** Words of degree, which neither take a "not" nor end it: the next word does ("not too close"). */
+        val DEGREE = setOf("too", "very", "so", "te", "zo", "erg", "heel", "zu", "sehr", "trop", "tres", "si")
         val THAN_KEYS = mapOf(Meaning.Dim.TALL to HEIGHT, Meaning.Dim.ELEVATION to ELE, Meaning.Dim.AGE to START_DATE)
 
         /** "Next to", "naast", "neben", "à côté de": nearer than near. */

@@ -511,4 +511,32 @@ class QueryParserTest {
         val drive = soon("cafes within 100000 min drive") { find<Query.Within>(parse("cafes within 100000 min drive").query).single().radius }
         assertEquals(Travel.metres(1_440.0, TravelMode.CAR), drive, 0.0)
     }
+
+    /** Search's S3: a degree word ("too", "te", "zu") neither takes a "not" nor ends it; "not closed" is not closed. */
+    @Test
+    fun aDegreeWordPassesANotOn() {
+        fun q(t: String, l: String) = parse(t, l).query.toString()
+        for ((t, twin, l) in listOf(
+            Triple("hotel not too close to the motorway", "hotel not close to the motorway", "en"),
+            Triple("hotel niet te dicht bij de snelweg", "hotel niet dicht bij de snelweg", "nl"),
+            Triple("hotel nicht zu nah an der autobahn", "hotel nicht nah an der autobahn", "de"),
+            Triple("camping not too far from the beach", "camping not far from the beach", "en"),
+        )) assertEquals(t, q(twin, l), q(t, l))
+        // the twins read not near; the German one does not ("nah" is a word the parser does not know, older than W4):
+        // reported to Search and left
+        for ((twin, l) in listOf("hotel not close to the motorway" to "en", "hotel niet dicht bij de snelweg" to "nl"))
+            assertTrue("$twin: ${q(twin, l)}", find<Query.NotNear>(parse(twin, l).query).isNotEmpty())
+        // W4's own lines stay: nothing negated where the "not" lands on an unknown word
+        for ((t, l) in listOf("restaurant niet te duur in Utrecht" to "nl", "restaurants not too expensive in utrecht" to "en", "restaurants not expensive in utrecht" to "en")) {
+            val p = parse(t, l).query
+            assertEquals("$t: $p", listOf("utrecht"), find<Query.InArea>(p).map { it.name!!.lowercase() })
+            assertTrue("$t: $p", find<Query.Not>(p).isEmpty())
+        }
+        assertTrue(q("not chepa restaurants", "en"), find<Query.Not>(parse("not chepa restaurants").query).isEmpty())
+        assertTrue(q("cafes not xyzzy open now", "en"), find<Query.Not>(parse("cafes not xyzzy open now").query).isEmpty())
+        assertTrue(q("hotels not in amsterdam", "en"), find<Query.Not>(parse("hotels not in amsterdam").query).any { it.part is Query.InArea })
+        // "not" and "closed" do not add up to closed
+        assertEquals(q("shops open on sunday", "en"), q("shops not closed on sunday", "en"))
+        assertTrue(q("shops not closed on sunday", "en"), find<Query.ClosedOn>(parse("shops not closed on sunday").query).isEmpty())
+    }
 }
