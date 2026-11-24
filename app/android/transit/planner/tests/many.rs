@@ -1081,6 +1081,132 @@ fn two_vehicles_of_a_line_that_leave_in_the_same_second_both_wait() {
     }
 }
 
+/// The vehicles of a line that leave a stop on the file's first day, in the order they leave: the moment, the trip,
+/// the next stop and the moment it is in there.
+fn leaving(tt: &Timetable, stop: u32, line: u32) -> Vec<(u32, u32, u32, u32)> {
+    let (lo, hi) = tt.routes_at(stop);
+    let mut leaves = Vec::new();
+    for (r, pos) in (lo..hi).map(|e| tt.route_at(e)) {
+        let route = tt.route(r);
+        if route.line != line || pos + 1 >= route.stops {
+            continue;
+        }
+        for t in (route.first_trip..route.first_trip + route.trips).filter(|t| tt.runs(tt.trip(*t).service, 0)) {
+            leaves.push((tt.time(tt.trip_times(t), pos).1, t, tt.pattern_stop(route.first_stop + pos + 1).stop, tt.time(tt.trip_times(t), pos + 1).0));
+        }
+    }
+    leaves.sort();
+    leaves
+}
+
+/// Searching back, a vehicle that waits is held for what arrived since the one before it left. That one is itself
+/// an arrival it waits for, and for longer: since the one before that left, and where there is none, as far back
+/// as the search reads at all. The longer wait is that one vehicle's, on the route it runs on. It was taken for
+/// every route at the stop: each was read back to the search's limit, a step a trip, past every arrival the
+/// vehicle does not wait for.
+///
+/// The line whose day begins last, and its second bus of the day (20:52, half an hour after the first): by a rule
+/// by line it waits for what arrives at the stop most routes call at (22). A wish closes the 58 arrivals it waits
+/// for, so its wait has nothing to board, and the answer is the one of a file in which the day's first bus alone
+/// waits (a rule by trip). What its wait costs on top of that file's question is then the looking up of the bus
+/// before and the reading at the 22 routes, a step for each closed arrival and one to end: 1,297 steps where the
+/// search may read two hours back, 1,299 with eight, 1,301 with a day (it was 1,464, 2,150 and 2,910: a step for
+/// each of the 1,631 arrivals earlier in the day that the limit let it reach). Held: no further apart than a step
+/// a route, and with a day less than those earlier arrivals would take to read.
+///
+/// The hub's routes stand after that line's in the file. So the same again the other way about, at a stop whose
+/// routes all stand before the line's: the one with the most arrivals before such a line's first bus (17 routes,
+/// 291 arrivals before line 67's first of the day, 8 while its second waits): 144, 144 and 145 steps, where it
+/// was 196, 403 and 423.
+#[test]
+fn searching_back_a_vehicle_that_waits_reads_no_route_past_its_wait() {
+    let b = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/utrecht-20261117.tt")).unwrap();
+    let tt = Timetable::open(&b).unwrap();
+    let served: Vec<u32> = (0..tt.stops()).filter(|s| tt.routes_at(*s).0 != tt.routes_at(*s).1).collect();
+    // the trips of the routes at a stop: the first of them, and the one past the last
+    let trips_at = |stop: u32| {
+        let (lo, hi) = tt.routes_at(stop);
+        let routes = || (lo..hi).map(|e| tt.route(tt.route_at(e).0));
+        (routes().map(|r| r.first_trip).min().unwrap(), routes().map(|r| r.first_trip + r.trips).max().unwrap())
+    };
+    // each line's first bus of the day at each stop it leaves, where a second follows it: the moment, the trip, the
+    // stop, the line, and the moment the second leaves
+    let mut firsts: Vec<(u32, u32, u32, u32, u32)> = Vec::new();
+    for &stop in served.iter() {
+        let (lo, hi) = tt.routes_at(stop);
+        for line in (lo..hi).map(|e| tt.route(tt.route_at(e).0).line) {
+            let leaves = leaving(&tt, stop, line);
+            if leaves.len() >= 2 && leaves[0].0 < leaves[1].0 {
+                firsts.push((leaves[0].0, leaves[0].1, stop, line, leaves[1].0));
+            }
+        }
+    }
+    // what arrives at a stop on that day: the moment, the trip and the stop before
+    let arrivals_at = |stop: u32| -> Vec<(u32, u32, u32)> {
+        let (lo, hi) = tt.routes_at(stop);
+        (lo..hi)
+            .map(|e| tt.route_at(e))
+            .filter(|(_, pos)| *pos > 0)
+            .flat_map(|(r, pos)| {
+                let (route, tt) = (tt.route(r), &tt);
+                (route.first_trip..route.first_trip + route.trips).filter(move |t| tt.runs(tt.trip(*t).service, 0)).map(move |t| (tt.time(tt.trip_times(t), pos).0, t, tt.pattern_stop(route.first_stop + pos - 1).stop))
+            })
+            .collect()
+    };
+    // what the wait of the line's second bus at `second` takes, for what arrives at `far`, under three horizons;
+    // with the routes there, the arrivals waited for and the earlier ones
+    let wait = |far: u32, second: u32, line: u32| {
+        let (lo, hi) = tt.routes_at(far);
+        let leaves = leaving(&tt, second, line);
+        let (first, bus) = (leaves[0], leaves[1]);
+        let arrivals = arrivals_at(far);
+        let waited: Vec<(u32, u32, u32)> = arrivals.iter().copied().filter(|a| a.0 > first.0 && a.0 <= bus.0).collect();
+        let earlier = arrivals.iter().filter(|a| a.0 <= first.0).count() as u64;
+        let origin = waited.iter().max().unwrap().2;
+        let alone = with_rules(&b, [[far, second, NONE, NONE, NONE, first.1, 1, NONE]].into_iter());
+        let by_line = with_rules(&b, [[far, second, NONE, line, NONE, NONE, 1, NONE]].into_iter());
+        let mut planners = [Planner::new(Timetable::open(&alone).unwrap()).unwrap(), Planner::new(Timetable::open(&by_line).unwrap()).unwrap()];
+        let scan = Reference::new(&planners[1], 0, -86_400, 3 * 86_400);
+        let mut more = Vec::new();
+        for horizon in [2 * 3600, 8 * 3600, 86_400] {
+            let mut q = Query::new(Place::Stop(origin), Place::Stop(bus.2), 0, bus.3);
+            (q.arrive_by, q.max_rides, q.limits.horizon, q.limits.patient) = (true, 2, horizon, false);
+            q.wishes = waited.iter().map(|a| Wish { what: What::Trip(a.1), how: How::Never }).collect();
+            let [first_alone, line_waits] = [0, 1].map(|k| planners[k].plan(&q));
+            assert!(!first_alone.cut_short && !line_waits.cut_short && !line_waits.journeys.is_empty() && line_waits.journeys == first_alone.journeys, "{q:?}");
+            for j in line_waits.journeys.iter() {
+                assert_eq!(impossible(&planners[1], &q, j), None, "{j:?}");
+            }
+            assert_eq!(scan.moment_differs(&planners[1], &q, &line_waits.journeys), None, "a horizon of {horizon} s");
+            more.push(line_waits.steps - first_alone.steps);
+        }
+        println!("line {line}'s second bus of the day leaves stop {second} at {} ({} s after the first): it waits for {} arrivals at the {} routes of stop {far}, and {earlier} arrive earlier; its wait takes {more:?} steps where the search reads two hours back, eight, and a day", bus.0, bus.0 - first.0, waited.len(), hi - lo);
+        (more, (hi - lo) as u64, waited.len(), earlier)
+    };
+    // the stop most routes call at, and the line whose day begins last: its routes stand before the hub's
+    let hub = *served.iter().max_by_key(|s| (tt.routes_at(**s).1 - tt.routes_at(**s).0, **s)).unwrap();
+    let (_, first, second, line, _) = firsts.iter().copied().filter(|f| f.2 != hub).max().unwrap();
+    assert!(first < trips_at(hub).0, "trip {first}, the hub's from {}", trips_at(hub).0);
+    let (more, routes, waited, earlier) = wait(hub, second, line);
+    assert!(routes >= 20 && waited >= 20 && earlier >= 1000, "{routes} routes, {waited} arrivals waited for, {earlier} earlier");
+    assert!(more.iter().all(|m| *m < more[0] + routes) && more[2] < earlier, "{more:?}");
+    // and the other way about: a stop whose routes all stand before a line's in the file, with the second bus of
+    // that line where it has an arrival there to wait for; of those the one with the most arrivals before
+    let (earlier, far, second, line) = served
+        .iter()
+        .flat_map(|far| {
+            let (arrivals, last) = (arrivals_at(*far), trips_at(*far).1);
+            let before = move |f: &(u32, u32, u32, u32, u32)| arrivals.iter().filter(|a| a.0 <= f.0).count();
+            let arrivals = arrivals_at(*far);
+            firsts.iter().filter(move |f| f.2 != *far && last <= f.1 && arrivals.iter().any(|a| a.0 > f.0 && a.0 <= f.4)).map(move |f| (before(f), *far, f.2, f.3)).max()
+        })
+        .max()
+        .unwrap();
+    let (more, routes, waited, _) = wait(far, second, line);
+    assert!(waited >= 1 && earlier as u64 >= 10 * routes, "{routes} routes, {waited} arrivals waited for, {earlier} earlier");
+    assert!(more.iter().all(|m| *m < more[0] + routes) && more[2] < earlier as u64, "{more:?}");
+}
+
 /// The same on a country's file, where a stop has hundreds of routes: the one ride of the question, its arrival
 /// under 60,000 rules that say the same, in steps and in milliseconds (the least of five).
 /// `ATLAS_TRANSIT_FILE=<file> cargo test --release --test many -- --ignored --nocapture`

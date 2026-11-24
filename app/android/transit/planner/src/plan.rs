@@ -2949,7 +2949,12 @@ impl<'s> Search<'s, '_> {
         let base = lab.cost.saturating_add(cost(&self.prefs.stop_cost, lab.stop)).saturating_add(cost_here);
         let trip_costs = self.soft && self.prefs.trip_cost.is_some();
         let least = cost(&self.prefs.route_least, r);
-        let until = h.last.max(h.own_last).min(self.limit);
+        // How far this route is read. Searching back, the vehicle before this one (`own`) is itself an arrival
+        // that is waited for, and for longer than the others: to `own_last`, the search's limit where no vehicle
+        // left before that one. That longer wait is its own, so it counts on the route it runs on; on every
+        // other route the reading ends with the others' wait, at the first trip past it.
+        let own_here = h.own.0 != NONE && h.own.0 >= route.first_trip && h.own.0 < route.first_trip.saturating_add(route.trips);
+        let until = if own_here { h.last.max(h.own_last) } else { h.last }.min(self.limit);
         for off in self.off_lo..=self.off_hi {
             let last = |trip: u32| if (trip, off) == h.own { h.own_last } else { h.last }.min(until);
             if named {
