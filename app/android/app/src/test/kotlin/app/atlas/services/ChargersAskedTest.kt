@@ -84,6 +84,35 @@ class ChargersAskedTest {
         }
     }
 
+    /** A plan's path ([OsmChargers.along], the EV planner's): its queries are the chargers' too, by the same server. */
+    @Test
+    fun aPlansChargerQueriesAreCountedAsTheChargers() = runBlocking {
+        MockWebServer().use { server ->
+            server.dispatcher = object : Dispatcher() {
+                override fun dispatch(request: RecordedRequest) = MockResponse.Builder().code(200).body("""{"version":0.6,"elements":[]}""").build()
+            }
+            val loopback = InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1))
+            server.start(loopback, 0)
+            val proxy = Proxy(Proxy.Type.HTTP, InetSocketAddress(loopback, server.port))
+            val system = ProxySelector.getDefault()
+            ProxySelector.setDefault(object : ProxySelector() {
+                override fun select(uri: URI): List<Proxy> = listOf(proxy)
+                override fun connectFailed(uri: URI, sa: SocketAddress, ioe: IOException) = Unit
+            })
+            val host = app.atlas.providers.Overpass.ENDPOINTS.first().toHttpUrl().host
+            val services = testServices(overpass = listOf("http://$host/api/interpreter"))
+            try {
+                services.osmChargers().along(listOf(westerkerk, LatLon(52.3800, 4.9000)), 500.0)
+                assertTrue("asked: ${server.requestCount}", server.requestCount >= 1)
+                assertEquals(server.requestCount.toLong(), services.asked.of(OsmChargers.INFO.id).sent)
+                assertEquals(0L, services.asked.of(app.atlas.providers.Overpass.INFO.id).sent)
+            } finally {
+                ProxySelector.setDefault(system)
+                services.close()
+            }
+        }
+    }
+
     @Test
     fun withOverpassOffTheChargersAreHeldBackAsOverpasss() = runBlocking {
         // the public servers, as the app asks them: refused before any name is looked up

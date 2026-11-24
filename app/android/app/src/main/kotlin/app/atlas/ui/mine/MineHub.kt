@@ -157,7 +157,7 @@ class MineHub(private val services: Services) {
         }
     }
 
-    private fun deps() = RegionDeps(
+    internal fun deps() = RegionDeps(
         packs = { packs.all() },
         packDownloader = PackDownloader(services.http(SourcesModel.ATLAS_PACKS.id).client),
         importPlaces = { bbox, name, target, report ->

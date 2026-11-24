@@ -114,6 +114,16 @@ class PrivacyCountTest {
     }
 
     @Test
+    fun exactlyThreeHostsBeyondAreNamedWithNoMore() {
+        val s = services()
+        for (h in listOf("c.example", "a.example", "b.example")) s.asked.sent(SourcesModel.PANORAMAX.id, beyond = h)
+        show(s)
+        val line = texts("also at a.example").single()
+        assertTrue(line, line.endsWith("also at a.example, b.example, c.example"))
+        assertFalse(line, "more" in line)
+    }
+
+    @Test
     fun aSourceOnThatWasOnlyHeldBackNeverReadsNotAsked() {
         val s = services()
         s.asked.refused(Overpass.INFO.id)
