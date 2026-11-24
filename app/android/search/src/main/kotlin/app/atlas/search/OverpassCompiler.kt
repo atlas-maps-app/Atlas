@@ -455,12 +455,39 @@ object OverpassCompiler {
     internal fun nameWords(text: String): List<String> {
         val typed = text.split(NOT_WORD).filter { it.isNotEmpty() }
         if (typed.isEmpty()) return listOf(regexLiteral(text.trim()))
-        val words = typed.filter { w ->
-            w.codePoints().filter { Character.isLetter(it) }.count() >= 2 || NUMBER.containsMatchIn(w) || w.any { it.isLetter() && !alphabetic(it) }
+        // "C&A", "Q-Park", "E.ON": a piece of one letter that touches its neighbour through signs alone, no space typed,
+        // is one word with it, the signs as typed, so that it narrows (Search's S4); an apostrophe joins nothing, as
+        // names write it in several ways ("l'opéra", "'t Smalle")
+        val words = ArrayList<String>()
+        for (chunk in text.split(SPACE)) {
+            val pieces = PIECE.findAll(chunk).toList()
+            var k = 0
+            while (k < pieces.size) {
+                var e = k
+                while (e + 1 < pieces.size && chunk.substring(pieces[e].range.last + 1, pieces[e + 1].range.first).none { it in APOSTROPHES }) e++
+                val group = pieces.subList(k, e + 1)
+                if (group.size > 1 && group.any { !kept(it.value) }) {
+                    words += buildString {
+                        for ((g, p) in group.withIndex()) {
+                            if (g > 0) append(regexLiteral(chunk.substring(group[g - 1].range.last + 1, p.range.first)))
+                            append(word(p.value))
+                        }
+                    }
+                } else for (p in group) if (kept(p.value)) words += word(p.value)
+                k = e + 1
+            }
         }
         if (words.isEmpty()) return listOf(typed.joinToString(".*") { word(it) })
-        return words.map { word(it) }.distinct()
+        return words.distinct()
     }
+
+    /** A piece that narrows by itself: two letters, a number of any kind, or a letter of another script. */
+    private fun kept(w: String): Boolean =
+        w.codePoints().filter { Character.isLetter(it) }.count() >= 2 || NUMBER.containsMatchIn(w) || w.any { it.isLetter() && !alphabetic(it) }
+
+    private val SPACE = Regex("\\s+")
+    private val PIECE = Regex("[\\p{L}\\p{N}\\p{M}]+")
+    private const val APOSTROPHES = "'\u2019\u2018\u02BC`\u00B4"
 
     /** One word as the server looks for it: each letter of the three alphabets as its row, anything else as typed. */
     private fun word(w: String): String = buildString {

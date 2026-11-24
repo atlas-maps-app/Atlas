@@ -266,7 +266,8 @@ class OverpassCompilerTest {
         val q = Query.and(Query.tags("man_made=tower"), Query.Than("height", app.atlas.places.CompareOp.GT, Query.Name("Dom")))
         val ql = OverpassCompiler.compile(q, box)
         val sets = Regex("""->\.(\w+);""").findAll(ql).map { it.groupValues[1] }.toList()
-        val dom = Regex("""nwr\[~"\^\(name[^\n]*->\.(\w+);""").find(ql)?.groupValues?.get(1)
+        // asked among the places that say a height (Search's S5): a union of a statement a key, into one set
+        val dom = Regex("""\((?:\n\s*nwr\[[^\n]*~"\^\(name[^\n]*;)+\n\)->\.(\w+);""").find(ql)?.groupValues?.get(1)
         assertTrue("a set of the places called Dom:\n$ql", dom != null && dom in sets)
         assertTrue("and they are in the answer:\n$ql", ".$dom out tags bb qt;" in ql)
         // looked for beyond the area searched: a box grown around it
@@ -414,5 +415,33 @@ class OverpassCompilerTest {
         }
         // with an area it is fine
         assertTrue(OverpassCompiler.compile(Query.OpenAt(OpenTime.Now), box).contains("nwr(52.37,4.87,52.38,4.89)->.result;"))
+    }
+
+    /** The name filters of [typed] online, matched as a server folding ASCII's cases alone matches them. */
+    private fun findsOnline(typed: String, name: String): Boolean {
+        val filter = Regex("""\[~"\^\(name[^"]*"~"((?:[^"\\]|\\.)*)",i\]""")
+        val ql = OverpassCompiler.compile(Query.Name(typed), box)
+        val regexes = filter.findAll(ql).map { it.groupValues[1].replace("\\\\", "\\") }.toList()
+        assertTrue("a name filter in $ql", regexes.isNotEmpty())
+        return regexes.all { java.util.regex.Pattern.compile(it, java.util.regex.Pattern.CASE_INSENSITIVE).matcher(name).find() }
+    }
+
+    /**
+     * A sign typed between letters narrows (Search's S4): a piece of one letter that touches its neighbour through signs
+     * alone stays with it, the signs as typed, so "C&A" is not every name with a c and later an a, nor "Q-Park" every park.
+     */
+    @Test
+    fun aSignTypedBetweenLettersNarrows() {
+        for ((typed, name, not) in listOf(
+            Triple("C&A", "C&A", "Cafe Amsterdam"), Triple("H&M", "H&M", "Hotel Mercure"), Triple("P+R", "P+R Zeeburg", "Praxis"),
+            Triple("Q-Park", "Q-Park Europarking", "Vondelpark"), Triple("E.ON", "E.ON", "London"), Triple("t-mobile", "T-Mobile", "Mobile Repair"),
+            Triple("H&M Kids", "H&M Kids", "Kids Paradise"),
+        )) {
+            assertTrue("$typed finds $name", findsOnline(typed, name))
+            assertFalse("$typed finds $not", findsOnline(typed, not))
+        }
+        // typed with a space the letters go one after the other, as before; an apostrophe joins nothing
+        for ((typed, name) in listOf("c a" to "C&A", "h m" to "H&M", "Café 't Smalle" to "Café 't Smalle", "'t Zusje" to "'t Zusje",
+            "café de l'opéra" to "Café de l\u2019Opéra")) assertTrue("$typed finds $name", findsOnline(typed, name))
     }
 }
