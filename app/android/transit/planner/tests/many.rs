@@ -1043,6 +1043,44 @@ fn two_rules_for_one_arrival_hold_what_each_names_and_the_same_once() {
     assert_eq!((files, both_needed), (50, 28));
 }
 
+/// Two vehicles of a line that leave in the same second: each of them waits. `edges`' Lijn has the 08:11 of line
+/// N2 from C, which waits for line N1 at B (no walk leads from B to C), and beside it the faster 08:11 of another
+/// line, which does not wait and is not reached (`tests/edges.rs`). Here the faster one's pattern is given to
+/// line N2: a line of two routes that leave C in the same second, as two branches of a line do. A timed
+/// connection is a meeting of vehicles, and the feed does not say which of two that leave together it means. So
+/// both are held for the bus that is in at 08:10: one is at Z at 08:20 by the faster; at 08:25 by the other where
+/// a wish closes the faster; and closing the other changes nothing. Leaving at 08:00 and arriving by 08:25, and
+/// the scan says the same.
+#[test]
+fn two_vehicles_of_a_line_that_leave_in_the_same_second_both_wait() {
+    let b = bytes();
+    let tt = Timetable::open(&b).unwrap();
+    let (slow, fast) = (tt.route(tt.route_of_trip(trip(&tt, "N2a"))), tt.route(tt.route_of_trip(trip(&tt, "N3a"))));
+    assert_ne!(slow.line, fast.line);
+    let mut patterns = section(&b, b"PATN");
+    patterns[fast.pattern as usize * 5] = slow.line;
+    let branched = with_section(&b, b"PATN", &patterns, patterns.len() as u32 / 5);
+    let two = Timetable::open(&branched).unwrap();
+    two.verify().unwrap();
+    assert_eq!(two.route(two.route_of_trip(trip(&two, "N3a"))).line, slow.line);
+    let (by_the_slow, by_the_fast) = (vec![(hm(8, 0), hm(8, 25), "N1a N2a".to_string())], vec![(hm(8, 0), hm(8, 20), "N1a N3a".to_string())]);
+    for (file, closed, want) in [(tt, None, &by_the_slow), (two, None, &by_the_fast), (two, Some("N3a"), &by_the_slow), (two, Some("N2a"), &by_the_fast)] {
+        let mut planner = Planner::new(file).unwrap();
+        let scan = Reference::new(&planner, 0, -86_400, 3 * 86_400);
+        for arrive_by in [false, true] {
+            let mut q = Query::new(Place::Stop(stop(&tt, "NA")), Place::Stop(stop(&tt, "NZ")), 0, if arrive_by { hm(8, 25) } else { hm(8, 0) });
+            q.arrive_by = arrive_by;
+            if let Some(id) = closed {
+                q.wishes.push(Wish { what: What::Trip(trip(&tt, id)), how: How::Never });
+            }
+            let said = format!("two routes of the line {}, closed {closed:?}, arriving {arrive_by}", file.route(file.route_of_trip(trip(&tt, "N3a"))).line == slow.line);
+            assert_eq!(&ask(&mut planner, &q), want, "{said}");
+            let got = planner.plan(&q);
+            assert_eq!(scan.moment_differs(&planner, &q, &got.journeys), None, "{said}");
+        }
+    }
+}
+
 /// The same on a country's file, where a stop has hundreds of routes: the one ride of the question, its arrival
 /// under 60,000 rules that say the same, in steps and in milliseconds (the least of five).
 /// `ATLAS_TRANSIT_FILE=<file> cargo test --release --test many -- --ignored --nocapture`
