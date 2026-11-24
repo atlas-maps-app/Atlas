@@ -179,6 +179,45 @@ class CellHooksTest {
         }
     }
 
+    /** A region's bytes that count the reads asked of them. */
+    private class CountingBytes(val inner: CellBytes) : CellBytes {
+        var reads = 0
+        override fun read(offset: Long, buffer: ByteArray, size: Int): Boolean { reads++; return inner.read(offset, buffer, size) }
+        override fun close() = inner.close()
+    }
+
+    @Test
+    fun aCellNotListedAskedAgainReadsNoFile() {
+        // the west square is listed; lon 4.90, lat 50.35 (cell 28 of row 11) is outside the cut, so not listed
+        val notListed = 11 * 32 + 28
+        val full = 10 * 32 + 31
+        val (dir, cut) = storeOf(mapOf(CellCutTest.SQ_WEST to mapOf(full to 64)))
+        cut.close()
+        val bytes = CountingBytes(FileCellBytes(File(dir, "testland.routing")))
+        val region = CellRegion("testland", CellIndex.read(File(dir, "testland.routing.idx").readBytes()), bytes)
+        CellStore(listOf(region)).use { store ->
+            val session = store.session()
+            val asked = ArrayList<Int>()
+            val source = object : CellSource {
+                override fun square(lonDegree: Int, latDegree: Int): CellSource.Square? = session.square(lonDegree, latDegree)?.let { sq ->
+                    object : CellSource.Square by sq {
+                        override fun read(subIdx: Int, buffer: ByteArray): Int { asked += subIdx; return sq.read(subIdx, buffer) }
+                    }
+                }
+            }
+            val nc = nodesCache(tmp.newFolder("segments"), source)
+            repeat(3) { assertNull("a border each time", nc.getSegmentFor(ilon(4.90), ilat(50.35))) }
+            // BRouter keeps nothing for a border, so it asks again each time it comes to the cell ...
+            assertEquals(List(3) { notListed }, asked)
+            // ... and the store answers from the index in memory: no byte of a file is read, none is to be fetched
+            assertEquals(0, bytes.reads)
+            assertTrue(session.missing.isEmpty())
+            // a listed cell with bytes is read from the file: the count counts
+            assertEquals(64, session.square(CellCutTest.WEST, CellCutTest.LAT)!!.read(full, ByteArray(256)))
+            assertEquals(1, bytes.reads)
+        }
+    }
+
     @Test
     fun aRouteThroughAListedCellNotOnThePhoneFailsForThatCellAndNeverAsNoData() = runBlocking {
         // the start's cell (col 31, row 10) holds bytes; the .routing is not on the phone
