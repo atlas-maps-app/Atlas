@@ -380,6 +380,68 @@ class PackCountryTest {
     }
 
     /**
+     * A region's file that does not read as its store is asked keeps what was kept for it (the app maintainer,
+     * 23 November 2026, batch 7 point 4): the pack kept was let go before the read and not put back, so
+     * [PackCountries.recheck] passed the store by, and the read once the file came back had nothing to compare with:
+     * no generation, and a kilometre asked without the pack kept the box's country for the run. The file is away for a
+     * moment where [RegionFiles.save]'s rename does not replace it and it deletes the old first, and cut short where a
+     * disk fails.
+     */
+    @Test
+    fun aRegionsFileThatDoesNotReadKeepsWhatWasKept() {
+        // a phone whose country's box holds none of these towns, so that the phone's country says nothing here
+        Locale.setDefault(Locale.US)
+        val root = TempFiles.dir("atlas-away")
+        val dirs = Dirs(root, File(root, "cache"))
+        // eight places naming no country (seven in A1's test, ten in the region's): what the regions said is kept for
+        // the whole JVM by their count
+        val store = PlaceStore.open(File(dirs.places.apply { mkdirs() }, "netherlands.db"))
+        val near = listOf(maastricht, maastricht, maastricht, venlo, venlo, venlo, eindhoven, eindhoven)
+        store.importPlaces(
+            near.mapIndexed { i, at ->
+                Place(OsmId.parse("n${9_750 + i}")!!, LatLon(at.lat + 0.001 * (i % 3), at.lon - 0.001 * (i % 2)), mapOf("shop" to "bakery", "name" to "Bakker $i"))
+            },
+            regionName = "Netherlands",
+        )
+        File(dirs.regions.apply { mkdirs() }, "packs-latest.json").writeText(published)
+        val s = testServices(root = root, stores = listOf(store))
+        val files = RegionFiles(dirs.regions, dirs.places, dirs.segments)
+        val file = files.meta("netherlands")
+        // a region of no pack, its file's time long ago, so that each write after it reads as one
+        files.save(RegionMeta("netherlands", "Netherlands", box, 0L, 0L))
+        assertTrue(file.setLastModified(1_700_000_000_000L))
+        assertNull(s.packCountries.ofStore(store))
+        assertEquals("the box's, no pack named", "BE", HereContext.region(s, maastricht).country)
+        val before = s.packCountries.generation
+        // away for a moment, and asked
+        val away = File(file.path + ".away")
+        assertTrue(file.renameTo(away))
+        assertNull(s.packCountries.ofStore(store))
+        assertEquals("nothing counted while away", before, s.packCountries.generation)
+        // back, naming its pack
+        files.save(RegionMeta("netherlands", "Netherlands", box, 0L, 0L, packId = "netherlands"))
+        assertTrue(away.delete())
+        assertEquals("NL", s.packCountries.ofStore(store))
+        assertEquals("counted once", before + 1, s.packCountries.generation)
+        assertEquals("the kilometre asked before", "NL", HereContext.region(s, maastricht).country)
+        assertEquals("NL", HereContext.regionNow(s, maastricht).country)
+        // cut short: what was kept says, nothing counted, for a kilometre asked the first time too
+        val whole = file.readText()
+        file.writeText(whole.take(whole.length / 2))
+        assertNull(files.get("netherlands"))
+        assertEquals("what was kept", "NL", s.packCountries.ofStore(store))
+        assertEquals("a kilometre asked for the first time", "NL", HereContext.region(s, venlo).country)
+        assertEquals("nothing counted", before + 1, s.packCountries.generation)
+        // whole again, the same pack: nothing counted
+        file.writeText(whole)
+        assertEquals("NL", s.packCountries.ofStore(store))
+        assertEquals("NL", HereContext.region(s, eindhoven).country)
+        assertEquals(before + 1, s.packCountries.generation)
+        s.close()
+        store.close()
+    }
+
+    /**
      * Where neither a region nor an index in memory says, the phone's country says where its box holds the point,
      * before the smallest box (the app maintainer, 19 November 2026, batch 6 A2): the smallest box put Maastricht,
      * Eindhoven and Terneuzen in Belgium on a Dutch phone at each cold start, till the camera had read the Netherlands'
