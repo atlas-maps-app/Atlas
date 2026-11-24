@@ -97,6 +97,34 @@ class CellStoreTest {
     }
 
     @Test
+    fun everyCellOfASquareIsCheckedOnArrivalNotOnlyItsFirst() {
+        val (dir, store) = store()
+        val sq = store.regions.single().index.squares.first { it.lonDegree == WEST }
+        store.close()
+        // two cells of one square: the first whole, the second damaged
+        val (good, bad) = INSIDE_WEST.filter { it % 2 == 0 }.sorted().take(2)
+        RandomAccessFile(File(dir, "testland.routing"), "rw").use { f ->
+            val at = sq.offset + sq.start(bad) + 9
+            f.seek(at)
+            val b = f.read()
+            f.seek(at)
+            f.write(b xor 0x10)
+        }
+        CellStore.open(dir).use { s ->
+            val session = s.session()
+            val west = session.square(WEST, LAT)!!
+            assertEquals(40 + good % 97, west.read(good, ByteArray(256)))
+            try {
+                west.read(bad, ByteArray(256))
+                fail("a damaged cell was taken in after a whole one of its square")
+            } catch (e: CellSource.CellMissingException) {
+                assertTrue(e.message!!, e.message!!.contains("wrong checksum"))
+            }
+            assertEquals(setOf(CellKey("testland", WEST, LAT, bad)), session.missing)
+        }
+    }
+
+    @Test
     fun aRegionOfAnotherLookupVersionHasNoRoutingData() {
         val out = tmp.newFolder("cells")
         CellCutter.cut(CellCutTest.sources(tmp.newFolder("src"), lookup = 10), OUTLINE, "oldland", out, LookupVersion(10, 2))
