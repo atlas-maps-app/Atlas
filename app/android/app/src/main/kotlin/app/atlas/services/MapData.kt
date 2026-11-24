@@ -63,13 +63,13 @@ class MapData(private val services: Services) {
     private val landed = MutableSharedFlow<Unit>(replay = 1, extraBufferCapacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
 
     /** Overpass's long reads, on Overpass's view: no call timeout, as an Overpass answer can take minutes. */
-    private val client: OkHttpClient by lazy { services.http(Overpass.INFO.id).client.longReads() }
+    internal val client: OkHttpClient by lazy { services.http(Overpass.INFO.id).client.longReads() }
 
     /**
      * The packs' long reads (their list and every download, [packs]), on Atlas packs' view, so Atlas packs' switch holds
      * a pack's address in no list and the Privacy screen counts them as Atlas packs': a region pack is megabytes.
      */
-    private val packsClient: OkHttpClient by lazy { services.http(app.atlas.ui.mine.SourcesModel.ATLAS_PACKS.id).client.longReads() }
+    internal val packsClient: OkHttpClient by lazy { services.http(app.atlas.ui.mine.SourcesModel.ATLAS_PACKS.id).client.longReads() }
 
     /** A client for long reads built on a view, its gate and stamp kept: no cache, no call timeout, 330 s between bytes. */
     private fun OkHttpClient.longReads(): OkHttpClient =

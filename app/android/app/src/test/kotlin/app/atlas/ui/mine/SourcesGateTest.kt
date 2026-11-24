@@ -162,9 +162,8 @@ class SourcesGateTest {
             // Panoramax's picture from its instance's own host, which no list names: held by Panoramax's switch
             val refused = ask(services.http("panoramax").client.watched(), "nl.panoramax.xyz")
             assertTrue("$refused", refused is SwitchedOffException && refused.source == "panoramax" && refused.host == "nl.panoramax.xyz")
-            // the map's long-read Overpass client, built on the overpass view as MapData builds it, at a server in no list
-            val long = services.http("overpass").client.newBuilder().cache(null).callTimeout(0, java.util.concurrent.TimeUnit.SECONDS)
-                .readTimeout(330, java.util.concurrent.TimeUnit.SECONDS).build().watched()
+            // the map's own long-read Overpass client (MapDataClientsTest holds its settings), at a server in no list
+            val long = app.atlas.services.MapData(services).client.watched()
             assertEquals("overpass", (ask(long, "overpass.example.net") as? SwitchedOffException)?.source)
             // a pack's download from a host in no list (GitHub's storage under another name)
             assertEquals("atlas-packs", (ask(services.http("atlas-packs").client.watched(), "objects.githubusercontent.com") as? SwitchedOffException)?.source)
