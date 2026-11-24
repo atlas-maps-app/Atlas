@@ -101,6 +101,25 @@ class RegionsClosedStoreTest {
         never.close()
         assertFalse(never.covers(at))
         assertFalse(Regions(listOf(read, never)).covers(at))
+        // closed from another thread while `covers` waits for the lock, past its own check of the closing (round 1d,
+        // point 4): false, not the exception
+        val late = store("late", 21, 52.37)
+        var got: Boolean? = null
+        var thrown: Throwable? = null
+        late.lock.lock()
+        try {
+            val asker = thread { try { got = late.covers(at) } catch (e: Throwable) { thrown = e } }
+            val until = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
+            while (!late.lock.hasQueuedThread(asker) && System.nanoTime() < until) Thread.sleep(1)
+            assertTrue("covers waits for the store's lock", late.lock.hasQueuedThread(asker))
+            late.close()
+            late.lock.unlock()
+            asker.join(10_000)
+        } finally {
+            if (late.lock.isHeldByCurrentThread) late.lock.unlock()
+        }
+        assertNull("$thrown", thrown)
+        assertEquals(false, got)
     }
 
     /** One region, the usual phone, closed under its reader: nothing, as with two (S5). */

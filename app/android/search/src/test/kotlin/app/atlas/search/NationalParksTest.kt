@@ -81,12 +81,23 @@ class NationalParksTest {
                 // no finish wrote their counts, and a region with no park of its own said 0); kept again, not twice
                 assertEquals(2, store.estimate("boundary", "national_park"))
                 assertEquals(1, store.estimate("amenity", "cafe"))
+                // and as a kind the kinds' words name (the store's preset counts, which kindWords reads: round 1d, point 4)
+                assertEquals(presets(store).toString(), 2, presets(store)["boundary/national_park"])
+                assertTrue(store.kindWords().knows("national", prefix = false))
                 NationalParks(overpass).keep(amsterdam, store)
                 assertEquals(2, store.estimate("boundary", "national_park"))
+                assertEquals(presets(store).toString(), 2, presets(store)["boundary/national_park"])
                 assertEquals("the region's bounds are still its own", false, store.covers(LatLon(52.10, 5.83)))
             }
         }
     }
 
     private fun TagFilter(text: String) = app.atlas.places.TagFilter.parse(text)
+
+    /** The store's count of places per preset, which [PlaceStore.kindWords] reads, by the preset's id. */
+    private fun presets(store: PlaceStore): Map<String, Int> = store.locked {
+        store.stmt("SELECT v.v, s.n FROM stat s JOIN tagvalue v ON v.id = s.v WHERE s.k = ${StoreSchema.PRESET_KEY}") { st ->
+            buildMap { while (st.step()) put(st.getText(0), st.getLong(1).toInt()) }
+        }
+    }
 }

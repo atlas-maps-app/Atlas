@@ -346,6 +346,12 @@ class StoreBehaviourTest {
             assertEquals("the box read back: $read", 180.0, read?.east ?: Double.NaN, 1e-6)
             assertEquals("the box read back: $read", -180.0, read?.west ?: Double.NaN, 1e-6)
             assertEquals(listOf(id), s.inBox(BBox(170.0, 50.0, 175.0, 60.0)).map { it.place.id })
+            // and a pin in the east, whose west lies more than 214.7 degrees from it (round 1d, point 4)
+            val east = OsmId(OsmType.RELATION, 60189)
+            s.importPlaces(listOf(Place(east, LatLon(60.0, 100.0), mapOf("leisure" to "park", "name" to "Wide East"), BBox(-180.0, 41.0, 180.0, 82.0))))
+            val box = s.get(east)?.place?.bbox
+            assertEquals("the box read back: $box", -180.0, box?.west ?: Double.NaN, 1e-6)
+            assertEquals("the box read back: $box", 180.0, box?.east ?: Double.NaN, 1e-6)
         }
     }
 
