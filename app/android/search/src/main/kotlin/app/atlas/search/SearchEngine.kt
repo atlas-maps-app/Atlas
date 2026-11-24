@@ -382,14 +382,18 @@ class SearchEngine(
         // name areas resolve before the run: offline from the stores, else online
         var unresolved: String? = null
         val names = LinkedHashSet<String>()
+        // and the name a distance is from ("within 2km of Jordaan"): where it resolves as an area, that area grown by the
+        // distance; where it does not, the places of that name, as "near" reads them (Search's distance brief, part 1)
+        val nearNames = LinkedHashSet<String>()
         for (s in asked.steps) s.walk { q ->
             if (q is Query.InArea && q.bbox == null && q.name != null && !q.name.equals("bbox", true)) names += q.name
+            if (q is Query.Near && q.other is Query.Name) nearNames += q.other.text
         }
-        for (n in names) {
+        for (n in names + nearNames) {
             // the searcher's own town, quarter and centre are looked for around them, not by name
             if (n.startsWith("@")) continue
             if (areas.resolve(n) == null && ctx.online) areas.resolveOnline(n, geocoder)
-            if (areas.resolve(n) == null) unresolved = n
+            if (areas.resolve(n) == null && (n in names || evaluator.matches(Query.Name(n), eval.copy(viewport = null)).isEmpty())) unresolved = n
         }
         // "not in the centre": of the town the search names, else the searcher's
         if (Query.InArea.CENTRE in names) areas.centreOf(names.firstOrNull { !it.startsWith("@") })
@@ -555,9 +559,15 @@ class SearchEngine(
         return found
     }
 
-    /** [q] with the boxes of its named areas filled in where they resolve, so online search looks there too. */
+    /**
+     * [q] with the boxes of its named areas filled in where they resolve, so online search looks there too; and a
+     * distance from a name that resolves as an area is that area grown by the distance ("within 2km of Jordaan").
+     */
     private fun withBoxes(q: Query, areas: Areas): Query = when (q) {
         is Query.InArea -> if (q.bbox == null && q.name != null) areas.resolve(q.name)?.let { Query.InArea(it, q.name) } ?: q else q
+        is Query.Near -> (q.other as? Query.Name)?.let { n -> areas.resolve(n.text) }
+            ?.let { box -> Query.and(withBoxes(q.subject, areas), Query.InArea(box.buffer(q.maxDistance), (q.other as Query.Name).text)) }
+            ?: Query.Near(withBoxes(q.subject, areas), q.other, q.maxDistance)
         is Query.And -> Query.And(q.parts.map { withBoxes(it, areas) })
         is Query.Or -> Query.Or(q.parts.map { withBoxes(it, areas) })
         is Query.Sort -> Query.Sort(withBoxes(q.query, areas), q.by)
