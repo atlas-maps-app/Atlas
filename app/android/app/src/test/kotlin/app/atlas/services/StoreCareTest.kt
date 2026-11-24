@@ -80,6 +80,16 @@ class StoreCareTest {
     /** Until [s]'s job has ended (it removes itself when it completes): what it did is then all it does. */
     private fun ended(c: StoreCare, s: PlaceStore) = waitFor("the job ended") { !c.has(s) }
 
+    /** Until a job [StoreCare.stop] cancelled has ended: it is out of the map at once, so it is waited for itself (round 1d, 4). */
+    private fun ended(job: kotlinx.coroutines.Job?) {
+        assertTrue("a job was stopped", job != null)
+        runBlocking { withTimeout(5_000) { job!!.join() } }
+        assertTrue(job!!.isCompleted)
+    }
+
+    /** The warnings StoreCare wrote to the log. */
+    private fun warnings() = org.robolectric.shadows.ShadowLog.getLogsForTag("StoreCare").filter { it.type == android.util.Log.WARN }.map { it.msg }
+
     /** An Error of the test's own, as a keep may throw one (a linkage error, an assertion of a library). */
     private class TestsOwnError : Error("the test's own")
 
@@ -230,6 +240,34 @@ class StoreCareTest {
     }
 
     /** S3: a keep that throws an Error ends the job quietly: nothing reaches the scope's handler, nothing is bumped. */
+    /**
+     * A refile that throws leaves the parks their turn, and both failures are logged with the store's file (the app
+     * maintainer, 23 November, round 1d's point 2: one catch round both skipped the parks, and said so nowhere).
+     */
+    @Test
+    fun aRefileThatThrowsLeavesTheParksTheirTurnAndEachFailureIsLogged() {
+        val s = store("m", mapOf(FILED to "other rules"))
+        s.close()
+        // the dictionary loses the key "name", which every place's tags hold: the refile cannot read them
+        val c0 = BundledSQLiteDriver().open(s.file!!.absolutePath)
+        try { c0.prepare("DELETE FROM tagkey WHERE k = 'name'").use { it.step() } } finally { c0.close() }
+        val broken = PlaceStore.open(s.file!!, refile = false)
+        assertTrue(broken.needsRefile)
+        var given: PlaceStore? = null
+        val c = care(keep = { _, st -> given = st; keeps.incrementAndGet(); throw IOException("Overpass down") })
+        c.start(broken)
+        ended(c, broken)
+        assertEquals("the parks were asked", 1, keeps.get())
+        assertTrue(given === broken)
+        assertTrue(reached.toString(), reached.isEmpty())
+        val logged = warnings()
+        assertEquals(logged.toString(), 2, logged.size)
+        assertTrue(logged[0], logged[0].startsWith("filing anew of ${broken.file}: java.lang.IllegalStateException: tag key "))
+        assertTrue(logged[0], logged[0].endsWith(" is not in the dictionary"))
+        assertEquals("national parks of ${broken.file}: java.io.IOException: Overpass down", logged[1])
+        broken.close()
+    }
+
     @Test
     fun aKeepsErrorReachesNoHandler() {
         val s = store("j")
