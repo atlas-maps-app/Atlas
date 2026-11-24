@@ -77,8 +77,9 @@ object CellCutter {
     fun cut(sources: List<File>, outline: Outline, region: String, outDir: File, lookups: LookupVersion = LookupVersion.vendored): Summary {
         require(REGION.matches(region)) { "not a region id: $region" }
         require(sources.isNotEmpty()) { "no source files" }
-        val files = sources.map { Rd5File(it) }
+        val files = ArrayList<Rd5File>()
         try {
+            for (s in sources) files += Rd5File(s)
             for (f in files) lookups.refusal(f.lookupVersion, f.minorVersion)?.let { throw IOException("${f.name}: $it") }
             for (f in files) {
                 if (f.elevationType != ELEVATION_TYPE) throw IOException(
@@ -97,52 +98,60 @@ object CellCutter {
             val routing = File(outDir, "$region.routing")
             val index = File(outDir, "$region.routing.idx")
             val routingPart = File(outDir, "$region.routing.part")
+            val indexPart = File(outDir, "$region.routing.idx.part")
             val squares = ArrayList<CellSquare>()
             val absent = sortedSetOf<String>()
             var offset = 0L
             var listed = 0
             var withData = 0
             var largest: Triple<Int, Double, Double>? = null
-            BufferedOutputStream(FileOutputStream(routingPart), 1 shl 20).use { out ->
-                for (key in keys) {
-                    val lonDeg = Outline.lonDegreeOf(key)
-                    val latDeg = Outline.latDegreeOf(key)
-                    val holders = files.withIndex().filter { it.value.tileIndex(lonDeg, latDeg) >= 0 }
-                    if (holders.isEmpty()) {
-                        absent += Rd5File.nameOf(lonDeg, latDeg)
-                        continue
-                    }
-                    val (src, file) = holders.single()
-                    val sq = file.square(file.tileIndex(lonDeg, latDeg))
-                    val sizes = HashMap<Int, Int>()
-                    val bits = wanted.getValue(key)
-                    var s = bits.nextSetBit(0)
-                    while (s >= 0) {
-                        val size = sq?.size(s) ?: 0
-                        if (size > 0) {
-                            val at = sq!!.start(s)
-                            if (!CellCheck.valid(sq.bytes, at, size)) throw IOException("${file.name}: the cell at ${where(lonDeg, latDeg, s)} has a wrong checksum")
-                            out.write(sq.bytes, at, size)
-                            withData++
-                            if (largest == null || size > largest.first) largest = Triple(size, lonOf(lonDeg, s), latOf(latDeg, s))
+            val idx = try {
+                BufferedOutputStream(FileOutputStream(routingPart), 1 shl 20).use { out ->
+                    for (key in keys) {
+                        val lonDeg = Outline.lonDegreeOf(key)
+                        val latDeg = Outline.latDegreeOf(key)
+                        val holders = files.withIndex().filter { it.value.tileIndex(lonDeg, latDeg) >= 0 }
+                        if (holders.isEmpty()) {
+                            absent += Rd5File.nameOf(lonDeg, latDeg)
+                            continue
                         }
-                        sizes[s] = size
-                        listed++
-                        s = bits.nextSetBit(s + 1)
+                        val (src, file) = holders.single()
+                        val sq = file.square(file.tileIndex(lonDeg, latDeg))
+                        val sizes = HashMap<Int, Int>()
+                        val bits = wanted.getValue(key)
+                        var s = bits.nextSetBit(0)
+                        while (s >= 0) {
+                            val size = sq?.size(s) ?: 0
+                            if (size > 0) {
+                                val at = sq!!.start(s)
+                                if (!CellCheck.valid(sq.bytes, at, size)) throw IOException("${file.name}: the cell at ${where(lonDeg, latDeg, s)} has a wrong checksum")
+                                out.write(sq.bytes, at, size)
+                                withData++
+                                if (largest == null || size > largest.first) largest = Triple(size, lonOf(lonDeg, s), latOf(latDeg, s))
+                            }
+                            sizes[s] = size
+                            listed++
+                            s = bits.nextSetBit(s + 1)
+                        }
+                        val square = CellSquare.of(lonDeg, latDeg, src, offset, sizes)
+                        squares += square
+                        offset += square.bytes
                     }
-                    val square = CellSquare.of(lonDeg, latDeg, src, offset, sizes)
-                    squares += square
-                    offset += square.bytes
                 }
+                val written = CellIndex(
+                    region, first.lookupVersion, first.minorVersion, offset,
+                    files.map { CellSourceFile(it.name, it.creationTime, it.elevationType) }, squares,
+                ).write()
+                indexPart.writeBytes(written)
+                move(routingPart, routing)
+                move(indexPart, index)
+                written
+            } catch (e: Exception) {
+                // a refusal halfway (a cell's checksum) or a failed write leaves nothing in the region's names
+                routingPart.delete()
+                indexPart.delete()
+                throw e
             }
-            val idx = CellIndex(
-                region, first.lookupVersion, first.minorVersion, offset,
-                files.map { CellSourceFile(it.name, it.creationTime, it.elevationType) }, squares,
-            ).write()
-            val indexPart = File(outDir, "$region.routing.idx.part")
-            indexPart.writeBytes(idx)
-            move(routingPart, routing)
-            move(indexPart, index)
 
             var seen = 0
             var seenWithData = 0

@@ -17,14 +17,19 @@ interface CellBytes : Closeable {
     fun read(offset: Long, buffer: ByteArray, size: Int): Boolean
 }
 
-/** A whole `.routing` file in a folder: every cell is here, as far as the file reaches. */
+/**
+ * A whole `.routing` file in a folder: every cell is here, as far as the file reaches. Closed by [close], it stays closed:
+ * a later read fails and opens nothing. Closed under a read by that thread's interrupt, it is opened again for the next.
+ */
 class FileCellBytes(val file: File) : CellBytes {
     @Volatile private var channel: FileChannel? = null
+    @Volatile private var closed = false
 
     private fun channel(): FileChannel? {
-        channel?.let { return it }
+        channel?.let { if (it.isOpen) return it }
         synchronized(this) {
-            channel?.let { return it }
+            if (closed) throw IOException("$file: the cell store is closed")
+            channel?.let { if (it.isOpen) return it }
             if (!file.isFile) return null
             return FileChannel.open(file.toPath(), StandardOpenOption.READ).also { channel = it }
         }
@@ -45,6 +50,7 @@ class FileCellBytes(val file: File) : CellBytes {
 
     override fun close() {
         synchronized(this) {
+            closed = true
             channel?.close()
             channel = null
         }

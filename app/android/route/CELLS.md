@@ -70,10 +70,10 @@ The cutter runs anywhere, with no network, through a Gradle task of `:route` (no
 
 ```
 ./gradlew -q :route:routingCells --args="files --poly netherlands.poly"
-./gradlew -q :route:routingCells --args="cut --region netherlands --poly netherlands.poly --out out --summary out/netherlands.cells.json E0_N50.rd5 E5_N50.rd5"
+./gradlew -q :route:routingCells --args="cut --region netherlands --poly netherlands.poly --out out --summary netherlands.cells.json E0_N50.rd5 E5_N50.rd5"
 ```
 
-`files` prints the 5° files the cut reads (with `--poly`: those holding a cell the outline meets) or a box touches (`--bbox west,south,east,north`, its edges included), one a line, so that a workflow needs no geometry in shell. `cut` writes the two files (through `.part` files and a rename) and a summary as JSON: the cells listed, with data, and seen in the sources; the bytes; the largest cell; each source's name, size, creation time and versions; the files `absent`. Paths are taken from `app/android`. It exits 1 on a refusal, 64 on wrong arguments.
+`files` prints the 5° files the cut reads (with `--poly`: those holding a cell the outline meets) or a box touches (`--bbox west,south,east,north`, its edges included), one a line, so that a workflow needs no geometry in shell. `cut` writes the two files (through `.part` files and a rename; a refusal halfway leaves neither, nor its `.part`) and a summary as JSON (best outside the folder, which holds the region's files alone): the cells listed, with data, and seen in the sources; the bytes; the largest cell; each source's name, size, creation time and versions; the files `absent`. Paths are taken from `app/android`. It exits 1 on a refusal, 64 on wrong arguments.
 
 ## In the reader
 

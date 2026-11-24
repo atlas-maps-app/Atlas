@@ -155,6 +155,35 @@ class CellStoreTest {
     }
 
     @Test
+    fun aClosedStoreStaysClosedAndAnInterruptedReadDoesNotBreakTheRegion() {
+        val (_, store) = store()
+        assertEquals(fullSize, store.session().square(WEST, LAT)!!.read(full, ByteArray(256)))
+        // an interrupt closes the channel under a read: that read fails for its cell, the next opens the file again
+        val interrupted = store.session()
+        Thread.currentThread().interrupt()
+        try {
+            interrupted.square(WEST, LAT)!!.read(full, ByteArray(256))
+            fail("an interrupted read gave bytes")
+        } catch (e: CellSource.CellMissingException) {
+            assertTrue(e.message!!, e.message!!.contains("could not be read"))
+        } finally {
+            Thread.interrupted()
+        }
+        assertEquals(setOf(CellKey("testland", WEST, LAT, full)), interrupted.missing)
+        assertEquals(fullSize, store.session().square(WEST, LAT)!!.read(full, ByteArray(256)))
+        // closed: a read after it fails for its cell, and does not open the file again
+        store.close()
+        val after = store.session()
+        try {
+            after.square(WEST, LAT)!!.read(full, ByteArray(256))
+            fail("a closed store read a cell")
+        } catch (e: CellSource.CellMissingException) {
+            assertTrue(e.message!!, e.message!!.contains("the cell store is closed"))
+        }
+        assertEquals(setOf(CellKey("testland", WEST, LAT, full)), after.missing)
+    }
+
+    @Test
     fun aSmallBufferGetsTheSizeAndABiggerOneTheBytes() {
         val (_, store) = store()
         store.use { s ->

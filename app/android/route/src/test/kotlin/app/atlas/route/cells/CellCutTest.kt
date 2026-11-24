@@ -203,7 +203,10 @@ class CellCutTest {
         val files = listOf(
             TestRd5.write(src, "E0_N50.rd5", WEST_CELLS, damage = { t, s, b -> if (t == SQ_WEST && s == bad) b[5] = (b[5] + 1).toByte() }),
         )
-        refused("wrong checksum") { CellCutter.cut(files, OUTLINE, "testland", tmp.newFolder("out")) }
+        val out = tmp.newFolder("out")
+        refused("wrong checksum") { CellCutter.cut(files, OUTLINE, "testland", out) }
+        // refused halfway through the .routing: nothing left in the region's names, not its .part either
+        assertEquals("nothing written", emptyList<String>(), out.list()!!.toList())
     }
 
     @Test
