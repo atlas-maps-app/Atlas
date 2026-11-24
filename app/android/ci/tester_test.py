@@ -571,11 +571,15 @@ class Runs(unittest.TestCase):
     def test_a_hang_at_the_last_step_is_found_at_the_end(self):
         # The app maintainer, 19 November (T2): an ANR's line comes five seconds or more after the input, so the last
         # step's counts can be read in time and miss it; the end reads them always, after a settle long enough.
-        self.config({"counts": ["0\n0", "0\n0", "0\n1"]})
+        # the hang shows in the counts only once the end's settle has passed (round 1d's point 7: an answer given
+        # whenever asked held no order, and the settle moved after the read passed)
+        self.config({"counts": "0\n0"})
         pauses, real = [], tester.Runner.pause
         def pause(runner, seconds):
             pauses.append(seconds)
             real(runner, seconds)
+            if seconds >= tester.END_SETTLE:
+                self.config({"counts": "0\n1"})
         with mock.patch.object(tester.Runner, "pause", pause):
             code, calls, rows, out = self.run_flow("launch\ntap center\n")
         self.assertEqual(["end", "anr"], [rows[-1][0], rows[-1][4]], rows)
