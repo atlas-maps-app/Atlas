@@ -231,6 +231,12 @@ internal object MapLookModel {
 
     const val LINK = "app.atlas:"
 
+    /**
+     * The longest text a code comes in, typed, pasted or handed to Atlas by a link or a share: a palette of every colour
+     * its own is some 1,300 letters (the app maintainer, 23 November, round 1d's point 11: a link cut at 400).
+     */
+    const val TEXT_MAX = 2000
+
     private val CODE = Regex("""(?i)\bAT1-[0-9A-Z]+(?:-[0-9A-Z]+)+""")
 
     /** A code of any AT number, its groups apart by dashes or spaces (as a person types them), the number its first group. */

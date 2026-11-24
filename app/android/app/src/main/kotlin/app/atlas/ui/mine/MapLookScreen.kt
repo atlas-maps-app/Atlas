@@ -230,7 +230,7 @@ fun MapLookScreen(args: Dest.MapLook, nav: Navigator) {
 }
 
 /** The most of a code's text the field keeps: a long palette's code and its message's name, with room to spare. */
-private const val MAX_TYPED = 2000
+private const val MAX_TYPED = MapLookModel.TEXT_MAX
 
 /**
  * The board's "auto day / night", made the control it names: Auto, day (the sun) and night (the moon) in a white pill

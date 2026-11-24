@@ -126,6 +126,18 @@ class MapLookModelTest {
         assertEquals(known, codeOf(Preset.TODAY, listOf(PaletteFlags.KNOWN, 255, 0)))
         val water = Palette(Preset.TODAY, mapOf(Slot.WATER to 0x123456), flags = 0)
         assertEquals(PaletteCode.write(water), codeOf(Preset.TODAY, listOf(0, 255, 1, Slot.WATER.code, 0x12, 0x34, 0x56)))
+        // a typo in the switches' letters is a letter wrong, not a newer Atlas: the check is read before the switches
+        // (the app maintainer, 23 November, round 1d's point 11)
+        val good = PaletteCode.write(water)
+        val at = good.indexOf('-', good.indexOf('-') + 1) + 1
+        var unknown = 0
+        for (letter in "123456789ABCDEFGHJKMNPQRSTVWXYZ") {
+            val typo = good.substring(0, at) + letter + good.substring(at + 1)
+            assertEquals(typo, MapLookModel.Found.Mistyped, MapLookModel.find(typo))
+            // the switches as the typo has them: the first letter is their top five bits
+            if (("0123456789ABCDEFGHJKMNPQRSTVWXYZ".indexOf(letter) shl 3) and PaletteFlags.KNOWN.inv() != 0) unknown++
+        }
+        assertTrue("typos that give a switch this Atlas does not know: $unknown", unknown > 0)
     }
 
     /** A code of [bytes] (switches, Tone, count, count × (slot, r, g, b)) on [preset], its check added: AT1's rule. */
