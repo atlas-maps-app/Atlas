@@ -290,7 +290,7 @@ class MapLookWritesTest {
     fun savingKeepsTheNameGivenReplacingThePaletteItCameFromOnlyUnderItsName() {
         val m = mutablePreferencesOf()
         MapLookWrites.add(m, red, "Mine", "Sunlit")
-        val from = MapLookModel.savedOf(m[SettingsKeys.MAP_PALETTES]).single().code
+        val from = MapLookModel.savedOf(m[SettingsKeys.MAP_PALETTES]).single()
         MapLookWrites.toneTo(m, 1.5f)
         val bluer = red.copy(colours = red.colours + (Slot.WATER to 0x2244AA))
         assertEquals("Mine", MapLookWrites.save(m, bluer, " Mine ", from))
@@ -300,7 +300,7 @@ class MapLookWritesTest {
         assertEquals(bluer, MapLookModel.current(m[SettingsKeys.MAP_PALETTE]))
         assertEquals(MapLookModel.Line.Saved("Mine"), MapLookModel.line(MapLookModel.drawn(m), saved, m[SettingsKeys.MAP_LOOK_FROM]))
         // under another name: a new one, the first kept
-        assertEquals("Bluer", MapLookWrites.save(m, bluer, "Bluer", saved.single().code.takeIf { false }))
+        assertEquals("Bluer", MapLookWrites.save(m, bluer, "Bluer", saved.single().takeIf { false }))
         assertEquals(listOf("Mine", "Bluer"), MapLookModel.savedOf(m[SettingsKeys.MAP_PALETTES]).map { it.name })
         // a palette's guesses are none of what it saves
         MapLookWrites.guesses(m, false)
@@ -331,6 +331,33 @@ class MapLookWritesTest {
         assertNull(m[SettingsKeys.MAP_LOOK_FROM])
         // the map draws what it drew
         assertEquals(Palette(Preset.INK), MapLookModel.current(m[SettingsKeys.MAP_PALETTE]))
+    }
+
+    /**
+     * A saved palette is its name and its code together: two of one code are each their own, and the map's palette
+     * still comes from that code while one of them is kept (the app maintainer, 23 November, round 1d's point 9).
+     */
+    @Test
+    fun twoPalettesOfOneCodeAreEachTheirOwn() {
+        val m = mutablePreferencesOf()
+        MapLookWrites.add(m, red, "Mine", "Sunlit")
+        val mine = MapLookModel.savedOf(m[SettingsKeys.MAP_PALETTES]).single()
+        m[SettingsKeys.MAP_PALETTES] = MapLookModel.textOf(listOf(mine, SavedPalette("Mine copy", mine.code)))!!
+        MapLookWrites.take(m, red, mine.code)
+        val copy = SavedPalette("Mine copy", mine.code)
+        MapLookWrites.rename(m, copy, "Ours")
+        assertEquals(listOf("Mine", "Ours"), MapLookModel.savedOf(m[SettingsKeys.MAP_PALETTES]).map { it.name })
+        // a save in place of the second replaces the second
+        val bluer = red.copy(colours = red.colours + (Slot.WATER to 0x2244AA))
+        assertEquals("Ours", MapLookWrites.save(m, bluer, "Ours", copy.copy(name = "Ours")))
+        assertEquals(listOf(mine.code, PaletteCode.write(MapLookModel.withTone(bluer, MapLookModel.tone(m).drawn))), MapLookModel.savedOf(m[SettingsKeys.MAP_PALETTES]).map { it.code })
+        m[SettingsKeys.MAP_PALETTES] = MapLookModel.textOf(listOf(mine, copy))!!
+        MapLookWrites.take(m, red, mine.code)
+        MapLookWrites.remove(m, copy)
+        assertEquals(listOf(mine), MapLookModel.savedOf(m[SettingsKeys.MAP_PALETTES]))
+        assertEquals(mine.code, m[SettingsKeys.MAP_LOOK_FROM])
+        MapLookWrites.remove(m, mine)
+        assertNull(m[SettingsKeys.MAP_LOOK_FROM])
     }
 }
 

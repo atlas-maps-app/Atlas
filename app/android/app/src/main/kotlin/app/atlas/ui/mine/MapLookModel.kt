@@ -319,11 +319,12 @@ internal object MapLookWrites {
 
     /**
      * Colour the map's Save: the map draws [palette] (the editor's, its Tone the map's), kept as [name]: in place of the
-     * saved palette [replace] (its code) where that is still saved, else as a new one. The name as saved.
+     * saved palette [replace] (its name and code, as the screen had it) where that is still saved, else as a new one.
+     * The name as saved.
      */
-    fun save(m: MutablePreferences, palette: Palette, name: String, replace: String?): String {
+    fun save(m: MutablePreferences, palette: Palette, name: String, replace: SavedPalette?): String {
         val saved = MapLookModel.savedOf(m[SettingsKeys.MAP_PALETTES])
-        val at = replace?.let { c -> saved.indexOfFirst { it.code == c } } ?: -1
+        val at = replace?.let { saved.indexOf(it) } ?: -1
         val others = saved.filterIndexed { i, _ -> i != at }.map { it.name }
         val kept = MapLookModel.clean(name).ifEmpty { MapLookModel.newName(palette.base.code, others) }.let { MapLookModel.unique(it, others) }
         val code = PaletteCode.write(MapLookModel.withTone(MapLookModel.lookPalette(palette), MapLookModel.tone(m).drawn))
@@ -343,8 +344,10 @@ internal object MapLookWrites {
         val saved = MapLookModel.savedOf(m[SettingsKeys.MAP_PALETTES])
         val index = saved.indexOf(which)
         if (index < 0) return
-        m.put(SettingsKeys.MAP_PALETTES, MapLookModel.textOf(saved.filterIndexed { i, _ -> i != index }))
-        if (m[SettingsKeys.MAP_LOOK_FROM] == which.code) m.remove(SettingsKeys.MAP_LOOK_FROM)
+        val left = saved.filterIndexed { i, _ -> i != index }
+        m.put(SettingsKeys.MAP_PALETTES, MapLookModel.textOf(left))
+        // the map's palette came from that code: another saved palette still keeps it (round 1d, point 9)
+        if (m[SettingsKeys.MAP_LOOK_FROM] == which.code && left.none { it.code == which.code }) m.remove(SettingsKeys.MAP_LOOK_FROM)
     }
 
     /** The saved palette [which] is called [name]; left as it was for a blank one, one another palette has, or none saved. */

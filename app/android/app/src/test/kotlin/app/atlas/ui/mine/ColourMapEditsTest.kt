@@ -60,7 +60,7 @@ class ColourMapEditsTest {
     fun aPaletteSavedUnderAnotherPalettesNameIsNumberedButKeepingItsOwnReplacesIt() {
         val m = mutablePreferencesOf()
         MapLookWrites.save(m, Palette(colours = mapOf(Slot.WATER to 0x123456)), "Mine", null)
-        val mine = MapLookModel.savedOf(m[SettingsKeys.MAP_PALETTES]).single().code
+        val mine = MapLookModel.savedOf(m[SettingsKeys.MAP_PALETTES]).single()
         MapLookWrites.save(m, Palette(colours = mapOf(Slot.WATER to 0x222222)), "Mine", null)
         assertEquals(listOf("Mine", "Mine 2"), MapLookModel.savedOf(m[SettingsKeys.MAP_PALETTES]).map { it.name })
         MapLookWrites.save(m, Palette(colours = mapOf(Slot.WATER to 0x333333)), "Mine", mine)

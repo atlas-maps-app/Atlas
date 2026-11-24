@@ -14,8 +14,10 @@ import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextReplacement
@@ -410,5 +412,56 @@ class MapLookScreenTest {
         other.join(10_000)
         compose.settle()
         soon { assertEquals(listOf("Canal evening", "Also from it"), s.saved().map { it.name }) }
+    }
+
+    /**
+     * A saved palette is its name and its code together, in the sheet as in the rows (the app maintainer, 23 November,
+     * round 1d's point 9): two of one code, the sheet opened from the second shows the second, renames it and follows
+     * it under its new name, and its Delete deletes it and no other.
+     */
+    @Test
+    fun theSheetOfTheSecondOfTwoPalettesOfOneCodeIsTheSeconds() {
+        val s = phone()
+        val canal = s.saved().single()
+        s.edit { it[SettingsKeys.MAP_PALETTES] = MapLookModel.textOf(listOf(canal, SavedPalette("Canal copy", canal.code)))!! }
+        show(Dest.MapLook(), s)
+        compose.onNode(hasContentDescription("Share Canal copy")).performScrollTo().performClick()
+        compose.settle()
+        val field = compose.onNode(hasContentDescription("Name of the palette"))
+        fun named() = field.fetchSemanticsNode().config[SemanticsProperties.EditableText].text
+        assertEquals("Canal copy", named())
+        field.performTextReplacement("Canal again")
+        field.performImeAction()
+        compose.settle()
+        soon { assertEquals(listOf("Canal evening", "Canal again"), s.saved().map { it.name }) }
+        // the sheet is still the second's, under its new name
+        soon { assertEquals("Canal again", named()) }
+        compose.onAllNodes(hasContentDescription("Delete Canal again")).onLast().performClick()
+        compose.settle()
+        compose.onAllNodesWithText("Delete").onLast().performClick()
+        compose.settle()
+        soon { assertEquals(listOf(canal), s.saved()) }
+    }
+
+    /** The sheet's Delete tapped twice in one frame deletes its palette and no other (round 1d's point 9). */
+    @Test
+    fun theSheetsDeleteTappedTwiceDeletesOne() {
+        val s = phone()
+        val canal = s.saved().single()
+        val ink = SavedPalette("Ink", PaletteCode.write(Palette(Preset.INK)))
+        val sepia = SavedPalette("Sepia", PaletteCode.write(Palette(Preset.SEPIA)))
+        s.edit { it[SettingsKeys.MAP_PALETTES] = MapLookModel.textOf(listOf(canal, ink, sepia))!! }
+        show(Dest.MapLook(), s)
+        compose.onNode(hasContentDescription("Share Ink")).performScrollTo().performClick()
+        compose.settle()
+        compose.onAllNodes(hasContentDescription("Delete Ink")).onLast().performClick()
+        compose.settle()
+        val tap = compose.onAllNodesWithText("Delete").onLast().fetchSemanticsNode().config[SemanticsActions.OnClick].action!!
+        compose.runOnUiThread {
+            tap()
+            tap()
+        }
+        compose.settle()
+        soon { assertEquals(listOf(canal, sepia), s.saved()) }
     }
 }

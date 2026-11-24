@@ -198,7 +198,7 @@ fun ColourMapScreen(args: Dest.ColourMap, nav: Navigator) {
         if (saving || !ready || MapLookModel.nameSays(clean, others()) != MapLookModel.NameSays.Fine) return
         saving = true
         val kept = working
-        val replace = fromCode?.takeIf { clean == fromName }
+        val replace = fromCode?.takeIf { clean == fromName }?.let { SavedPalette(fromName!!, it) }
         scope.launch {
             var as_ = clean
             settings.edit { as_ = MapLookWrites.save(it, kept, clean, replace) }
