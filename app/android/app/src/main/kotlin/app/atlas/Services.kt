@@ -104,6 +104,8 @@ data class ServicesConfig(
     val placeFinder: PlaceFinder? = null,
     /** Overpass's servers in place of the public ones ([Services.overpass]; tests: a mock). */
     val overpassEndpoints: List<String>? = null,
+    /** The network's state in place of the phone's ([Services.connectivity]; tests: online or on mobile data at will). */
+    val connectivity: Connectivity? = null,
 )
 
 /**
@@ -166,7 +168,9 @@ class Services(context: Context, val config: ServicesConfig = ServicesConfig()) 
         KeyStore(PreferenceDataStoreFactory.create(scope = CoroutineScope(scope.coroutineContext + Dispatchers.IO)) { dirs.keys }, scope)
     }
 
-    val connectivity: Connectivity by lazy { if (config.offline) FixedConnectivity(online = false) else SystemConnectivity(this.context) }
+    val connectivity: Connectivity by lazy {
+        config.connectivity ?: if (config.offline) FixedConnectivity(online = false) else SystemConnectivity(this.context)
+    }
 
     /**
      * The one HTTP client of the providers, and of the map's clients built on it: shared pool, disk cache, polite per-host
@@ -205,8 +209,11 @@ class Services(context: Context, val config: ServicesConfig = ServicesConfig()) 
      * Whether [source] is switched off, for a caller that then makes no request rather than build one the gate would
      * refuse: where it is, the request not made is counted as held back ([asked]), once, as the gate counts one it refuses.
      * Ask it only where the request would otherwise be made now; a switch read to draw something is [sourcesOff].
+     * [wouldSend] says, where the caller cannot know it beforehand, whether asking now would send a request at all (a
+     * register whose copy on the phone answers sends none): counted only where it would.
      */
-    fun heldBack(source: String): Boolean = (source in sourcesOff()).also { off -> if (off) asked.refused(source) }
+    fun heldBack(source: String, wouldSend: () -> Boolean = { true }): Boolean =
+        (source in sourcesOff()).also { off -> if (off && wouldSend()) asked.refused(source) }
 
     private val regionVersion = MutableStateFlow(0)
 
@@ -463,8 +470,12 @@ class Services(context: Context, val config: ServicesConfig = ServicesConfig()) 
     /** Charging stops for the EV planner, from every charger source that is ready and not switched off, merged. */
     val chargerSource: ChargerSource by lazy {
         ChargerSource { corridor, minKw, connectors ->
-            // one switched off is held back, and counted so, where it would have been asked
-            val ready = chargers.filter { it.state() == ProviderState.READY && !heldBack(it.id) }
+            // one switched off is held back, and counted so where asking it now would have sent a request: online, and for
+            // a register only where the corridor reaches its country and a download is due (ChargerProvider.wouldSendAlong)
+            val online = !config.offline && connectivity.online.value
+            val ready = chargers.filter { p ->
+                p.state() == ProviderState.READY && !heldBack(p.id) { online && p.wouldSendAlong(corridor.line, corridor.bufferMetres) }
+            }
             // each source by its deadline, and none failing the plan: one source's bad answer (a parse error) failed it
             val found = ChargerMerge.gather(ready, CHARGERS_ALONG_DEADLINE) { p ->
                 p.along(corridor.line, corridor.bufferMetres, ChargerFilters(minKw = minKw, connectors = connectors))

@@ -9,6 +9,9 @@ import app.atlas.providers.Overpass
 import app.atlas.providers.ProviderState
 import app.atlas.providers.SwitchedOffException
 import app.atlas.route.Corridor
+import app.atlas.providers.BnetzaChargers
+import app.atlas.providers.NdwChargers
+import app.atlas.testing.TestNetwork
 import app.atlas.testing.testServices
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
@@ -64,14 +67,17 @@ class HeldBackTest {
 
     @Test
     fun theChargersOwnSwitchHoldsThemBackInAPlanAsTheChargers() = runBlocking {
-        val services = testServices()
+        val services = testServices(network = TestNetwork())
         try {
             val ready = services.chargers.filter { it.state() == ProviderState.READY }.map { it.id }
             assertTrue(ready.toString(), OsmChargers.INFO.id in ready)
             services.switch(ready.toSet())
             val found = services.chargerSource.chargersNear(Corridor(listOf(LatLon(52.37, 4.88), LatLon(52.38, 4.90)), 2_000.0), 50.0, emptySet())
             assertEquals(emptyList<Place>(), found)
-            for (id in ready) assertEquals(id, 1L, services.asked.of(id).refused)
+            // where each would have sent a request (ChargersHeldBackTest has the cases): OpenStreetMap's chargers online;
+            // the Dutch register, with no copy yet, on Wi-Fi; not the German one, whose country this corridor never reaches
+            val would = mapOf(OsmChargers.INFO.id to 1L, NdwChargers.ID to 1L, BnetzaChargers.ID to 0L)
+            for (id in ready) assertEquals(id, would[id] ?: 1L, services.asked.of(id).refused)
             assertEquals("Overpass was not what held them", 0L, services.asked.of(Overpass.INFO.id).refused)
             assertTrue("nothing was asked: ${services.asked.all()}", services.asked.all().values.all { it.sent == 0L })
         } finally {
