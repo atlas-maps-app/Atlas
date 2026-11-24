@@ -56,4 +56,36 @@ class NearbyListTest {
         for (n in names) compose.onNodeWithText(n).assertExists()
         s.close()
     }
+
+    /**
+     * A whole answer after the packs' part shows as it is (the app maintainer, 23 November 2026, batch 7 point 7: the
+     * list made to keep its first answer passed the test above, its three names being still there): the part's three
+     * cafés, then Overpass's four.
+     */
+    @Test
+    fun aWholeAnswerAfterThePartShowsAsItIs() {
+        val names = listOf("Café Anna", "Café Bram", "Café Cor", "Café Dirk")
+        val all = names.mapIndexed { i, n -> cafe(8_711L + i, 100.0 * (i + 1), n) }
+        val s = services { _, _, _, _ -> flowOf(NearbyPlaces(all.take(3), PlaceOrigin.PACK), NearbyPlaces(all, PlaceOrigin.ONLINE)) }
+        compose.setContent { ProvideServices(s) { NearbyList("eat", centre, onPlace = {}) } }
+        compose.waitForIdle()
+        for (n in names) compose.onNodeWithText(n).assertExists()
+        s.close()
+    }
+
+    /** And a failure's error shows where nothing is known: the packs' part held nothing, then Overpass failed. */
+    @Test
+    fun aFailuresErrorShowsWhereNothingIsKnown() {
+        val s = services { _, _, _, _ -> flowOf(NearbyPlaces(emptyList(), PlaceOrigin.PACK), NearbyPlaces(emptyList(), PlaceOrigin.ONLINE, "HTTP 504")) }
+        compose.setContent { ProvideServices(s) { NearbyList("eat", centre, onPlace = {}) } }
+        compose.waitForIdle()
+        compose.onNodeWithText("HTTP 504").assertExists()
+        s.close()
+    }
+
+    /** The services whose places nearby are [answers]'. */
+    private fun services(answers: PlaceFinder) = Services(
+        RuntimeEnvironment.getApplication(),
+        ServicesConfig(root = TempFiles.dir("atlas-nearby"), offline = true, mapEngine = false, clock = Fixtures.evening, placeFinder = answers),
+    )
 }

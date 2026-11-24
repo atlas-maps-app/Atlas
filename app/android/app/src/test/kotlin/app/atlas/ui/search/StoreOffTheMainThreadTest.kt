@@ -57,6 +57,9 @@ class StoreOffTheMainThreadTest {
     /** A fourth, for a region deleted: only Germany's box holds it, as the map reads a country no region holds. */
     private val bayreuth = LatLon(49.9456, 11.5713)
 
+    /** Amsterdam's Westermarkt, where the Netherlands' store holds places as Bavaria's is deleted. */
+    private val amsterdam = LatLon(52.3746, 4.8840)
+
     /** Epiphany 2026, a Tuesday, at 10:00 in Bavaria: a holiday there, not in Germany as a whole. */
     private val epiphany: Clock = Clock.fixed(Instant.parse("2026-01-06T09:00:00Z"), ZoneId.of("Europe/Berlin"))
 
@@ -179,6 +182,40 @@ class StoreOffTheMainThreadTest {
         assertEquals(null, now.subdivision)
         assertTrue("no Epiphany in Germany as a whole", now.hours(bayreuth, epiphany.zone).publicHolidays?.isHoliday(LocalDate.of(2026, 1, 6)) != true)
         s.close()
+    }
+
+    /**
+     * Its neighbour with a region left (the app maintainer, 23 November 2026, batch 7 point 7: the count let go only
+     * where no store was left passed the test above, which deletes the phone's only region): Bavaria and the
+     * Netherlands on the phone, Bavaria deleted, a frame at Bayreuth reads no DE-BY.
+     */
+    @Test
+    fun aFrameReadsNothingADeletedRegionSaidThoughAnotherIsLeft() {
+        val (s, bavaria) = bavariaAndTheNetherlands("atlas-deleted-one")
+        assertEquals("DE-BY", runBlocking(Dispatchers.IO) { HereContext.region(s, bayreuth) }.subdivision)
+        assertEquals("DE-BY", HereContext.regionNow(s, bayreuth).subdivision)
+        assertTrue(bavaria.delete())
+        s.reloadRegions()
+        until { s.placeStores.stores.size == 1 && HereContext.regionNow(s, bayreuth).subdivision == null }
+        assertEquals("the Netherlands left", 1, s.placeStores.stores.size)
+        assertEquals(null, HereContext.regionNow(s, bayreuth).subdivision)
+        s.close()
+    }
+
+    /**
+     * Bavaria (a [quarter] at Bayreuth) and the Netherlands (five places at [amsterdam]) downloaded, as their stores'
+     * files: the services that open them, and Bavaria's file.
+     */
+    private fun bavariaAndTheNetherlands(name: String): Pair<Services, File> {
+        val root = TempFiles.dir(name)
+        val places = File(root, "places").apply { mkdirs() }
+        val bavaria = File(places, "bavaria.db")
+        PlaceStore.open(bavaria).apply { importPlaces(quarter(bayreuth), regionName = "Bavaria") }.close()
+        val dutch = (1..5).map { i ->
+            place(7_700L + i, LatLon(amsterdam.lat + 0.001 * i, amsterdam.lon), "shop" to "bakery", "name" to "Bakker $i", "addr:country" to "NL")
+        }
+        PlaceStore.open(File(places, "netherlands.db")).apply { importPlaces(dutch, regionName = "Netherlands") }.close()
+        return Services(RuntimeEnvironment.getApplication(), ServicesConfig(root = root, offline = true, mapEngine = false, clock = epiphany)) to bavaria
     }
 
     /**
