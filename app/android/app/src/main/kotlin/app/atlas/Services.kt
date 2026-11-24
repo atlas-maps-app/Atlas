@@ -184,8 +184,8 @@ class Services(context: Context, val config: ServicesConfig = ServicesConfig()) 
     }
 
     /**
-     * What the app asked since it was opened, per source: requests sent and refused, when last, and hosts beyond a source's
-     * list (the Privacy screen). In memory only; hosts and counts, never a path nor a query.
+     * What the app asked since Atlas started (since this was made), per source: requests sent and refused, when last, and
+     * hosts beyond a source's list (the Privacy screen). In memory only; hosts and counts, never a path nor a query.
      */
     val asked: app.atlas.providers.Asked = app.atlas.providers.Asked { clock.millis() }
 
@@ -193,7 +193,8 @@ class Services(context: Context, val config: ServicesConfig = ServicesConfig()) 
 
     /**
      * The one HTTP client's view for [source], a provider's id ([SourcesModel.ALL]): every request it sends names that
-     * source, so where no source lists the host (Panoramax's instances, a mirror) the source's own switch holds it back.
+     * source. A first request to a host no source lists (Panoramax's instances, a mirror) is held back by the source's own
+     * switch, where it has one; a redirect's hop to such a host goes, and a listed host is held by its own source.
      * The client without a name is not handed out.
      */
     fun http(source: String): Http = views.getOrPut(source) { rootHttp.of(source) }
@@ -207,8 +208,9 @@ class Services(context: Context, val config: ServicesConfig = ServicesConfig()) 
 
     /**
      * Whether [source] is switched off, for a caller that then makes no request rather than build one the gate would
-     * refuse: where it is, the request not made is counted as held back ([asked]), once, as the gate counts one it refuses.
-     * Ask it only where the request would otherwise be made now; a switch read to draw something is [sourcesOff].
+     * refuse: where it is, the request not made is counted as held back ([asked]), each time the caller goes to make it,
+     * as the gate counts each request it refuses (a retry or a fallback counts again). Ask it only where the request
+     * would otherwise be made now; a switch read to draw something is [sourcesOff].
      * [wouldSend] says, where the caller cannot know it beforehand, whether asking now would send a request at all (a
      * register whose copy on the phone answers sends none): counted only where it would.
      */

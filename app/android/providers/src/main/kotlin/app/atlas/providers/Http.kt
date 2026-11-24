@@ -45,8 +45,9 @@ const val USER_AGENT = "Atlas/0.1 (+https://github.com/atlas-maps-app/Atlas)"
  * The one HTTP client all providers share: a single OkHttp connection pool and disk cache, polite per-host rate limits,
  * and `suspend` calls that cancel the network request when the coroutine is cancelled.
  *
- * Every request passes [gate] first, by its host and the source it is asked for: a request a switched-off source would
- * answer is never sent (a [SwitchedOffException] instead). The app hands out named views of it only ([of]): each stamps
+ * Every request passes [gate] first, by its host and the source it is asked for: a request to a host a switched-off
+ * source lists, by name, is never sent (a [SwitchedOffException] instead), nor a first request through a switched-off
+ * source's view to a host no list names; a host written as numbers, and a redirect's hop to a host no list names, go. The app hands out named views of it only ([of]): each stamps
  * its source on every request ([SourceTag]), and shares the root's pool, cache and limiter. The map's clients build on a
  * view's [client], so the stamp and the gate hold for every request the app sends. What is sent and refused is counted
  * in [asked], by source and host alone.
@@ -245,12 +246,15 @@ class SourceTag(val id: String) {
 }
 
 /**
- * The root's proxy selector, asked by OkHttp with each hop's address before a proxy is told its name or any name is looked
- * up (with an HTTP proxy the lookup is the proxy's, with a SOCKS proxy there is none, so the gated lookup alone would not
- * hold the hop). A host a switched-off source holds ([refused], by name) gets no proxy: it meets the gated name lookup
+ * The root's proxy selector, asked by OkHttp whenever it plans new routes to a host, for a first request as for a hop,
+ * before a proxy is told its name or any name is looked up (with an HTTP proxy the lookup is the proxy's, with a SOCKS
+ * proxy there is none, so the gated lookup alone would not hold the hop). A connection taken from the pool asks nothing:
+ * a request on it to a refused host meets the gate's network interceptor. A host a switched-off source holds ([refused], by name) gets no proxy: it meets the gated name lookup
  * next and is refused there, before any connection, and counted where the others are. Any other host is handed to the
  * system's selector, read at each ask (none: no proxy), and so is a failed connection, so a proxy's failover is the
- * system's as before. It never throws: OkHttp reads an exception here as a route still to try.
+ * system's as before. It throws nothing of its own: OkHttp 5.5's `RouteSelector` takes an `IllegalArgumentException`
+ * from `select` as no proxy, and any other leaves its planner a route still to try, asked again. The system's selector
+ * it hands on to may throw, as it might before this one.
  */
 private class GatedProxies(private val refused: (host: String) -> Boolean) : ProxySelector() {
     private fun system(): ProxySelector? = getDefault()?.takeIf { it !== this }

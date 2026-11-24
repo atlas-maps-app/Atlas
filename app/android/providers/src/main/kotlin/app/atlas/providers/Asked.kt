@@ -13,7 +13,10 @@ import java.util.concurrent.atomic.AtomicLong
  * request's own first, so the chargers asked of Overpass's servers are the chargers'), else under the source stamped on
  * it ([SourceTag]), whose host is then one beyond its list. An answer from the cache sends nothing and counts nothing;
  * a request OkHttp sends again after a broken connection was sent twice and counts twice.
- * A refused request is counted once, under the switched-off source that held it back.
+ * A request refused, or held back by a caller that read the switch, is counted under the switched-off source that held
+ * it, each time Atlas goes to make it: once however many layers of the gate meet it, but again for a retry or a fallback
+ * (with Overpass off, an aged window counts its diff and then its whole fetch). One Atlas would not have made with the
+ * switch on, such as a register's download where its copy answers, is not counted.
  */
 class Asked(private val clock: () -> Long = System::currentTimeMillis) {
     /** One source's count; [lastSent] and [lastRefused] in Unix ms, null if never. */

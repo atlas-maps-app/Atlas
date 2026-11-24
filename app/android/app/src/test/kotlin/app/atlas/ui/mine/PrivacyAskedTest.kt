@@ -80,7 +80,8 @@ class PrivacyAskedTest {
 
     /**
      * The lower section, pictured: Wikipedia asked three times and then switched off, held back once; Commons switched
-     * off and never asked (not listed); Panoramax asked at five instances beyond its list (three named, "and 2 more").
+     * off and never asked (not listed); Panoramax asked at five instances no list names (three named, "and 2 more"), as the
+ * app can count them: its own listed host is never one beyond.
      */
     @Test
     fun theLowerSectionAsItReads() {
@@ -89,7 +90,8 @@ class PrivacyAskedTest {
             repeat(2) { asked.sent(Overpass.INFO.id) }
             repeat(3) { asked.sent(Wikipedia.ID) }
             asked.refused(Wikipedia.ID)
-            for (h in listOf("nl.panoramax.xyz", "panoramax.ign.fr", "panoramax.openstreetmap.fr", "api.panoramax.xyz", "panoramax.mapcomplete.org")) {
+            for (h in listOf("nl.panoramax.xyz", "panoramax.ign.fr", "panoramax.openstreetmap.fr", "panoramax.geovelo.fr", "panoramax.mapcomplete.org")) {
+                assertEquals("$h is in no list", null, SourcesModel.listedFor(h, null))
                 asked.sent(SourcesModel.PANORAMAX.id, beyond = h)
             }
         }
@@ -97,7 +99,7 @@ class PrivacyAskedTest {
         val t = at(s)
         shown("Counted since Atlas started, at $t. Nothing of it is kept.")
         shown("asked 3 times, last at $t · held back 1 time, last at $t")
-        shown("also at api.panoramax.xyz, nl.panoramax.xyz, panoramax.ign.fr and 2 more")
+        shown("also at nl.panoramax.xyz, panoramax.geovelo.fr, panoramax.ign.fr and 2 more")
         // the lower section's last line brought into view, so its heading and rows stand above it
         compose.onNodeWithText("asked 3 times, last at $t · held back 1 time, last at $t").performScrollTo()
         repeat(4) { compose.waitForIdle(); Thread.sleep(120) }

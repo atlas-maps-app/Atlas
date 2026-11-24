@@ -255,8 +255,9 @@ class SourcesGateTest {
                     else MockResponse.Builder().code(200).body("picture").build()
             }
             server.start(InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1)), 0)
-            // Services' own client, its name lookup gate and all: only the JVM's proxies are left out, and the first hop is
-            // asked by the mock's address, which needs no name
+            // Services' own client, its name lookup gate and all; direct() leaves out the JVM's proxies and with them the
+            // gate's proxy selector, which HttpTest proves (aRefusedHopIsToldToNoProxyAndNeverConnected), not this test.
+            // The first hop is asked by the mock's address, which needs no name
             val watch = Watch { true }
             val own = services.http("wikidata").client.newBuilder().direct().eventListener(watch).build()
             fun get(client: OkHttpClient) = client.newCall(okhttp3.Request.Builder().url("http://127.0.0.1:${server.port}/w").build()).execute().use { it.body.string() }

@@ -48,9 +48,10 @@ class SourcesTruthTest {
      * (`https://$lang.wikipedia.org`) is no exception: it reads as `*.wikipedia.org`, and a listed pattern must hold it.
      *
      * What the scans read: an address written on one line with `http://` or `https://` in lower case and a host of two
-     * labels or more. What they do not: a host joined at run time (`"https://" + x`, `buildString`), built by
-     * `HttpUrl.Builder().host(x)`, `URI(scheme, host, …)`, `URL(proto, host, …)` or `String.format`, held in a resource,
-     * written across lines, with its scheme in capitals or from a template (`"$scheme://host"`), or a host of one label.
+     * labels or more, or, for this table, a host with a template in it of any length (`https://$t`). What they do not: a
+     * host joined at run time (`"https://" + x`, `buildString`), built by `HttpUrl.Builder().host(x)`, `URI(scheme, host,
+     * …)`, `URL(proto, host, …)` or `String.format`, held in a resource, written across lines, with its scheme in capitals
+     * or from a template (`"$scheme://host"`), or a written host of one label.
      * Nor, the largest class, the addresses that come from answers and files: Panoramax's `imageUrl`, Commons'
      * `thumbUrl`, the `url` fields of world.json and terrain.json, the packs' addresses in their lists, a redirect's
      * `Location`. The gate holds one of those by its view's source only where it is a first request, to a host no list
