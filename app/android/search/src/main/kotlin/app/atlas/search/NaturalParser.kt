@@ -1351,7 +1351,15 @@ internal class NaturalParser(
                             }
                         }
                         Meaning.Built -> { recognised++; built = item.said; builtWord = true }
-                        is Meaning.Change -> {
+                        // "cafés die open gaan", "Läden die aufmachen": a verb of opening that ends its clause with no time is
+                        // open now, as "die open zijn" is (Search's S6); with a time it waits for it or takes it
+                        is Meaning.Change -> if (m.kind == ChangeKind.OPENS && waitsForVerb == null && goes == null && cmp == null &&
+                            until == null && change == null && lastInClause(i)) {
+                            recognised++
+                            endWith()
+                            openNow(i, item.said)
+                            lastWasRowNoun = false
+                        } else {
                             recognised++
                             change = m.kind to item.said
                             waitsForVerb?.let { (t, said, amb) -> waitsForVerb = null; recognised--; clockTime(t, said, i, amb) }

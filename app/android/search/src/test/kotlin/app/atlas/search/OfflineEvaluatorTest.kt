@@ -460,4 +460,16 @@ class OfflineEvaluatorTest {
         assertTrue(Twins.read("shops open at 9 and closing at 17", "en"), "P1" in Twins.read("shops open at 9 and closing at 17", "en").substringAfterLast("|"))
         Twins.assertAsTwin("shops open at 8 and closing at 20", "fr" to "magasins ouvert à 8h fermeture à 20h")
     }
+
+    /** Search's S6: a verb of opening with no time is open now, as "die open zijn" is. */
+    @Test
+    fun aVerbOfOpeningLeftWithNoTimeIsOpenNow() {
+        for ((lang, twin, line) in listOf(
+            Triple("nl", "cafés die open zijn", "cafés die open gaan"), Triple("nl", "winkels die open zijn", "winkels die opengaan"),
+            Triple("de", "Läden die offen haben", "Läden die aufmachen"),
+        )) {
+            assertEquals("$lang: $line", Twins.read(twin, lang), Twins.read(line, lang))
+            assertTrue("$lang: $twin is open now: ${Twins.read(twin, lang)}", "OpenAt(time=Now" in Twins.read(twin, lang))
+        }
+    }
 }
