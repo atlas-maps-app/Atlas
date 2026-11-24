@@ -132,4 +132,78 @@ class DistanceFromANameTest {
     }
 
     // ---------------------------------------------------------------------------------- part 3: the power parser
+
+    @Test
+    fun aPlaceByItsName() {
+        assertEquals(setOf("B1"), names("shop=bakery within 2km of Rijksmuseum"))
+        assertEquals(setOf("B1"), names("shop=bakery within 2km of the Rijksmuseum"))
+        assertEquals(setOf("B1"), names("shop=bakery around Rijksmuseum 2km"))
+    }
+
+    @Test
+    fun aTag() {
+        assertEquals(setOf("T1"), names("shop=bakery within 500m of amenity=townhall"))
+    }
+
+    @Test
+    fun aNameWithANumber() {
+        // no distance of 2 m: the line reads as on today's app, the name an area
+        val bare = QueryParser.parse("amenity=cafe around Schiphol Terminal 2", now = Fixtures.saturday).query
+        val parts = ArrayList<Query>()
+        bare.walk { parts += it }
+        assertTrue("$bare", parts.any { it is Query.InArea && it.name == "Schiphol Terminal 2" })
+        assertTrue("$bare", parts.none { it is Query.Near || it is Query.Within })
+        assertEquals(setOf("C1"), names("amenity=cafe around Schiphol Terminal 2 500m"))
+    }
+
+    @Test
+    fun aQuarterThatIsAnAreaOnly() {
+        // the bakery inside it and those within the distance of its edge, not one beyond; as its natural twin
+        assertEquals(setOf("J1", "J2", "J4"), names("shop=bakery within 2km of Jordaan"))
+        assertEquals(setOf("J1", "J2"), names("shop=bakery around Jordaan 500m"))
+        assertNull(search("shop=bakery within 2km of Jordaan").unresolvedArea)
+    }
+
+    @Test
+    fun aTownTheResolverKnows() {
+        assertEquals(names("bakeries within 2 km of Amsterdam"), names("shop=bakery within 2km of Amsterdam"))
+        assertEquals(setOf("J1", "J2", "J3", "J4", "A1"), names("shop=bakery within 2km of Amsterdam"))
+    }
+
+    @Test
+    fun aTownTheStoresHoldOnlyAsAPlace() {
+        assertEquals(setOf("H1"), names("shop=bakery within 2km of Haarlem"))
+    }
+
+    @Test
+    fun aNameNobodyKnows() {
+        // none as asked: the sheet shows the bakeries that come closest, saying what was let go of (the owner's rule),
+        // with the engine's line that the name is unresolved
+        val r = search("shop=bakery within 2km of Nobody Knows This")
+        val asked = r.items.filterIsInstance<SearchItem.Structured>().single()
+        assertTrue("${asked.loosened}", asked.loosened.isNotEmpty())
+        assertEquals("Nobody Knows This", r.unresolvedArea)
+        // a place by its name is no unresolved area
+        assertNull(search("shop=bakery within 2km of Rijksmuseum").unresolvedArea)
+    }
+
+    @Test
+    fun withNoDistanceTheLineReadsAsToday() {
+        val q = QueryParser.parse("shop=bakery around Jordaan", now = Fixtures.saturday).query
+        val parts = ArrayList<Query>()
+        q.walk { parts += it }
+        assertTrue("$q", parts.any { it is Query.InArea && it.name == "Jordaan" } && parts.none { it is Query.Near })
+    }
+
+    /** Online the power line's area sends its grown box, and a name what the compiler's near set builds for a name. */
+    @Test
+    fun onlineThePowerLinesAsTheirTwins() {
+        val box = BBox(4.870, 52.370, 4.890, 52.385).buffer(2000.0)
+        val jordaan = onlineQueries("shop=butcher within 2km of Jordaan").first()
+        assertTrue(jordaan, OverpassArea.Box(box).clause() in jordaan)
+        assertFalse(jordaan, "Jordaan" in jordaan)
+        // the name's letter rows, and the places within 2 km of what they find
+        val museum = onlineQueries("shop=butcher within 2km of Rijksmuseum").first()
+        assertTrue(museum, "name" in museum && "around." in museum && ":2000" in museum)
+    }
 }
