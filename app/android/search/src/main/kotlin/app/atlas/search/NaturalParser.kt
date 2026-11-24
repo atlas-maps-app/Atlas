@@ -182,7 +182,7 @@ internal class NaturalParser(
 
     fun parse(text: String): ParsedQuery {
         val words = Words.split(text)
-        val items = outside(scan(words))
+        val items = outside(nightHours(scan(words)))
         return assemble(text, items, words.map { it.text })
     }
 
@@ -191,6 +191,33 @@ internal class NaturalParser(
         val next = items.subList(i + 1, items.size).firstOrNull { n -> n.role() != Meaning.Role.FILLER }
         val area = next is Item.Unknown || next is Item.M && (next.meaning is Meaning.Area || next.meaning == Meaning.Town)
         if (it is Item.M && it.meaning is Meaning.Attribute && Words.fold(it.raw) in OUTSIDE_WORDS && area) Item.M(Meaning.Word(Meaning.Role.OUTSIDE), it.said, it.lang) else it
+    }
+
+    /**
+     * A word of the night right after an hour belongs to the hour (Search's H2): 6 to 11 are the evening's, 12 is
+     * midnight, 1 to 5 stay the night's. "voor 11 uur 's nachts" is 23:00, "vor 12 Uhr nachts" 00:00, "before 2 at
+     * night" 02:00, and the night's word is no second ask. An hour that says its half of the day keeps it ("23 uur").
+     */
+    private fun nightHours(items: List<Item>): List<Item> {
+        val out = ArrayList<Item>(items.size)
+        var k = 0
+        while (k < items.size) {
+            val it = items[k]
+            val next = items.getOrNull(k + 1)
+            if (it is Item.Time && next != null && night(next) && (it.ambiguous || it.time.hour == 12)) {
+                val t = when {
+                    it.time.hour == 12 -> it.time.withHour(0)
+                    it.time.hour in 6..11 -> it.time.plusHours(12)
+                    else -> it.time
+                }
+                out += Item.Time(t, Said.of(listOf(it.said, next.said)), ambiguous = false)
+                k += 2
+                continue
+            }
+            out += it
+            k++
+        }
+        return out
     }
 
     // ------------------------------------------------------------------------------------------------- words

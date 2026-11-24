@@ -408,6 +408,34 @@ class OfflineEvaluatorTest {
         assertEquals(emptySet<String>(), names("bakeries that close before 10am"))
     }
 
+    /**
+     * A word of the night after an hour belongs to the hour (Search's H2): 6 to 11 the evening's, 12 midnight, 1 to 5
+     * the night's; it is no second ask.
+     */
+    @Test
+    fun aWordOfTheNightAfterAnHourBelongsToTheHour() {
+        val bar = "amenity" to "bar"
+        val mem = MemoryPlaces(listOf(
+            hoursPlace(1, bar, "Mo-Su 10:00-11:00"), hoursPlace(2, bar, "Mo-Su 16:00-22:30"), hoursPlace(3, bar, "Mo-Su 16:00-23:30"),
+            hoursPlace(4, bar, "Mo-Su 18:00-01:00"), hoursPlace(5, bar, "Mo-Su 18:00-02:00"), hoursPlace(6, bar, "Mo-Su 18:00-03:00"),
+        ), country = null)
+        val names = namesAt(mem, Fixtures.saturday.withHour(10))
+        val by23 = setOf("P1", "P2")
+        val byMidnight = setOf("P1", "P2", "P3")
+        val by2 = setOf("P1", "P2", "P3", "P4", "P5")
+        assertEquals(by23, names("bars that close before 11pm"))
+        assertEquals(byMidnight, names("bars that close before midnight"))
+        assertEquals(by2, names("bars that close before 2am"))
+        for ((line, twin) in listOf(
+            "bars die voor 11 uur 's nachts sluiten" to by23, "bars die voor 12 uur 's nachts sluiten" to byMidnight,
+            "Bars die vor 12 Uhr nachts schließen" to byMidnight, "bars that close before 2 at night" to by2,
+            "bars that close before 11 at night" to by23,
+        )) assertEquals(line, twin, names(line))
+        // the night's word is the hour's, not a second ask
+        assertEquals(listOf("closes before 23:00"), openChips("bars that close before 11 at night"))
+        assertEquals(listOf("closes before 02:00"), openChips("bars that close before 2 at night"))
+    }
+
     @Test
     fun aBranchWithoutHoursKeepsItsBrandsUnconfirmed() {
         fun branch(id: Long, lon: Double, hours: String?) = app.atlas.model.Place(
