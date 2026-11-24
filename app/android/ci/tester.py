@@ -472,10 +472,11 @@ class Node:
 
     @property
     def answers(self):
-        """Whether a wait or an expect may see this node: not a text field, not the focused node. Their text is what the
-        flow itself typed (a search field reads "cafe" the moment it is typed), so a wait for it would pass whatever
-        the app did."""
-        return not (self.editable or self.focused)
+        """Whether a wait or an expect may see this node: not a text field, whose text is what the flow itself typed (a
+        search field reads "cafe" the moment it is typed), so a wait for it would pass whatever the app did. A focused
+        node that is no field answers: a button with the focus (after a key tab, on an emulator with a keyboard) shows
+        what the app put there (the app maintainer, 23 November, round 1d's point 5)."""
+        return not self.editable
 
     @property
     def centre(self):
@@ -713,9 +714,8 @@ class Runner:
             return None
 
     def seen(self, nodes, every=False):
-        """The screen's texts for a failed step's detail; those only a field or the focused node shows are marked, since
-        a wait or an expect does not look at them (Node.answers); every: the step looked at every node (a tap), so
-        none is marked."""
+        """The screen's texts for a failed step's detail; those only a field shows are marked, since a wait or an expect
+        does not look at them (Node.answers); every: the step looked at every node (a tap), so none is marked."""
         labels, answering = [], set()
         for n in nodes:
             if n.label and n.label not in labels:

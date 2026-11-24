@@ -289,11 +289,12 @@ class Runs(unittest.TestCase):
         # The search field shows what was typed, and has the focus: a wait or an expect for those words must not pass
         # on the field itself (the reviewer, 18 November, finding 10), though a tap still finds the field.
         field = ("cafe", "Search", "[40,2100][1040,2220]", {"class": "android.widget.EditText", "focused": "true"})
-        focused = ("Cafés near", "", "[40,200][1040,300]", {"focused": "true"})
+        focused = ("Bars near", "", "[40,200][1040,300]", {"focused": "true"})
         self.config({"ui": [ui(field, focused, ("Search or ask", "", "[40,400][1040,520]"))]})
-        code, calls, rows, out = self.run_flow('wait "cafe" 0.3s\nexpect "cafe"\nwait "Cafés near" 0.3s\n'
+        code, calls, rows, out = self.run_flow('wait "cafe" 0.3s\nexpect "cafe"\nwait "Bars near" 0.3s\n'
                                                'expect "Search or ask"\ntap "cafe"\n')
-        self.assertEqual([r[4] for r in rows[2:]], ["failed", "failed", "failed", "ok", "ok"], rows)
+        # a focused node that is no field answers (round 1d's point 5): "Bars near" is the app's
+        self.assertEqual([r[4] for r in rows[2:]], ["failed", "failed", "ok", "ok", "ok"], rows)
         self.assertIn("input tap 540 2160", self.shells(calls))
         # and the result's own row, once it comes, is what the wait sees
         self.config({"ui": [ui(field), ui(field, ("Café de Jaren", "", "[40,400][1040,520]"))]})
@@ -626,6 +627,18 @@ class Runs(unittest.TestCase):
         self.assertEqual(tester.main(["run", str(bad), "--apk", str(self.apk), "--out", str(self.dir / "o")]), 2)
         self.assertFalse((self.dir / "calls.jsonl").exists())        # a flow that does not parse asks the device nothing
         self.assertEqual(tester.main(["check", str(HERE / "tester-example.flow")]), 0)
+
+
+
+class Looks(unittest.TestCase):
+    """A step that could not look says so and fails (round 1d's points 5, 6 and 8), against the stand-in adb as Runs."""
+    setUp, tearDown, config, run_flow, shells = Runs.setUp, Runs.tearDown, Runs.config, Runs.run_flow, Runs.shells
+
+    def test_a_focused_button_answers(self):
+        retry = ("Retry", "", "[40,400][1040,520]", {"class": "android.widget.Button", "focused": "true"})
+        self.config({"ui": [ui(retry, ("Search or ask", "", "[40,2100][1040,2220]"))]})
+        code, calls, rows, out = self.run_flow('expect no "Retry"\nwait gone "Retry" 0.3s\nexpect "Retry"\n')
+        self.assertEqual(["failed", "failed", "ok"], [r[4] for r in rows[-3:]], rows)
 
 
 if __name__ == "__main__":
