@@ -259,6 +259,14 @@ object OverpassCompiler {
             }
         }
 
+        /**
+         * A comparison's other place among the places that say its measure, which alone can be compared: a statement for
+         * each key the client reads (OfflineEvaluator's measure), each with the name's filters, so that the server is not
+         * asked for every name in a box 100 km across (Search's S5).
+         */
+        private fun measured(q: Query.Than): Query =
+            Query.and(Query.or((THAN_MEASURE_KEYS[q.key] ?: listOf(q.key)).map { Query.Tags(TagFilter.Has(it)) }), q.other)
+
         private fun grow(area: OverpassArea?, metres: Double): OverpassArea? = when (area) {
             is OverpassArea.Box -> OverpassArea.Box(area.box.buffer(metres))
             is OverpassArea.Around -> OverpassArea.Around(area.center, area.metres + metres)
@@ -314,7 +322,7 @@ object OverpassCompiler {
             is Query.Want, is Query.Rated -> listOf(Alt.ANY)
             // the measure is checked by the client against the other place's, which must be in the answer: fetched
             // in the area grown by a town's reach, as it often lies outside the area searched ("taller than the Dom")
-            is Query.Than -> { nearSet(q.other, area, THAN_REACH_M); listOf(Alt.ANY) }
+            is Query.Than -> { nearSet(measured(q), area, THAN_REACH_M); listOf(Alt.ANY) }
             is Query.ChangesAt -> listOf(Alt("nwr", listOf("[${OverpassQl.quote("opening_hours")}]"), false))
             is Query.Coloured -> listOf(Alt("nwr", listOf("[~${OverpassQl.quote("^(colour|building:colour|roof:colour)$")}~${OverpassQl.quote(".")}]"), false))
             // containment needs set algebra (see set)
@@ -333,7 +341,7 @@ object OverpassCompiler {
                 is Query.Tags -> filterAlts(TagFilter.Not(p.filter))
                 is Query.Category -> categoryFilter(p.id)?.let { filterAlts(TagFilter.Not(it)) }
                 is Query.OpenAt, is Query.Prefer, is Query.Want, is Query.Rated, is Query.ChangesAt, is Query.Coloured, is Query.ClosedOn -> listOf(Alt.ANY)
-                is Query.Than -> { nearSet(p.other, area, THAN_REACH_M); listOf(Alt.ANY) }
+                is Query.Than -> { nearSet(measured(p), area, THAN_REACH_M); listOf(Alt.ANY) }
                 // "not in the centre" nobody could find narrows nothing
                 is Query.InArea -> if (p.bbox == null && p.name?.startsWith("@") == true) listOf(Alt.ANY) else null
                 else -> null
@@ -410,6 +418,12 @@ object OverpassCompiler {
      * Amsterdam): offline it is looked for anywhere; online a name over the planet is too dear, 50 km takes a region.
      */
     private const val THAN_REACH_M = 50_000.0
+
+    /** The keys a comparison's measure is read from (OfflineEvaluator's `measure`); any other key is its own. */
+    private val THAN_MEASURE_KEYS = mapOf(
+        "height" to listOf("height", "building:height", "building:levels"),
+        "start_date" to listOf("start_date", "building:start_date"),
+    )
 
     /** How far from a container's outline a place counts as at it, online (a point container, a mall without an area). */
     private const val INSIDE_AROUND_M = 25.0

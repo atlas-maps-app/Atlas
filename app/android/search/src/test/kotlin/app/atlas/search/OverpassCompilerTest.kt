@@ -444,4 +444,23 @@ class OverpassCompilerTest {
         for ((typed, name) in listOf("c a" to "C&A", "h m" to "H&M", "Café 't Smalle" to "Café 't Smalle", "'t Zusje" to "'t Zusje",
             "café de l'opéra" to "Café de l\u2019Opéra")) assertTrue("$typed finds $name", findsOnline(typed, name))
     }
+
+    /**
+     * A comparison's other place is asked among the places that say the measure (Search's S5): no name statement over
+     * the box grown by 50 km without one of the measure's keys, and the box is that one.
+     */
+    @Test
+    fun aComparisonsOtherPlaceIsAskedAmongPlacesThatSayTheMeasure() {
+        val keys = mapOf("height" to listOf("height", "building:height", "building:levels"), "start_date" to listOf("start_date", "building:start_date"))
+        for ((key, want) in keys) for (not in listOf(false, true)) {
+            val than = Query.Than(key, app.atlas.places.CompareOp.GT, Query.Name("Westerkerk"))
+            val ql = OverpassCompiler.compile(Query.and(Query.tags("building"), if (not) Query.Not(than) else than), box)
+            val named = ql.lines().filter { "~\"^(name" in it }
+            assertTrue("$key, not $not: a name statement\n$ql", named.isNotEmpty())
+            for (l in named) assertTrue("$key, not $not: $l asks none of $want\n$ql", want.any { "[\"$it\"]" in l })
+            assertEquals("$key, not $not: each key a statement\n$ql", want.toSet(), named.mapNotNull { l -> want.firstOrNull { "[\"$it\"]" in l } }.toSet())
+            // the area grown by 50 km, its four numbers
+            for (l in named) assertTrue("$key, not $not: $l\n$ql", l.contains("](51.9203398,4.1257595,52.8296602,5.6342405);"))
+        }
+    }
 }
