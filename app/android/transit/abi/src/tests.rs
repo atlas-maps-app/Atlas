@@ -487,8 +487,7 @@ fn an_answer_crosses_whole() {
             assert!(v.len() >= A_HEAD, "{name}, query {i}: refused: {q:?}");
             let (journeys, head) = received(&v);
             assert_eq!(journeys, own.journeys, "{name}, query {i}: {q:?}");
-            let steps_k = own.steps.div_ceil(1000) as i32;
-            assert_eq!(head, [own.journeys.len() as i32, own.cut_by as i32, own.horizon as i32, own.searches as i32, own.labels as i32, steps_k, own.later as i32, 0], "{name}, query {i}: {q:?}");
+            assert_eq!(head, head_of(&own), "{name}, query {i}: {q:?}");
             // (what the queries were: enough of each kind for the check to mean something)
             seen[0] += !own.journeys.is_empty() as usize;
             seen[1] += own.cut_short as usize;
@@ -507,6 +506,81 @@ fn an_answer_crosses_whole() {
     // which cap an answer met crosses too, a bit each: the caps these queries meet, by how many answers
     println!("{:?}", Answer::CAPS.iter().zip(caps.iter()).map(|(cap, n)| (cap.1, *n)).collect::<Vec<_>>());
     assert!(caps.iter().filter(|n| **n > 0).count() >= 4, "{caps:?}");
+}
+
+/// An answer's first numbers, as the header says them, from the planner's own answer.
+fn head_of(own: &Answer) -> [i32; A_HEAD] {
+    [own.journeys.len() as i32, own.cut_by as i32, own.horizon as i32, own.searches as i32, own.labels as i32, own.steps.div_ceil(1000) as i32, own.later as i32, 0]
+}
+
+/// The labels a plan may hold and the steps it may take cross over their whole range, every number a caller can
+/// send: the fuzzed queries above all carry the same two (the generator fixes them, so that it stays fast). One
+/// question on Utrecht's day that needs some thousands of each, so that a cap below its need cuts it short and
+/// says how far it came, and each number sent is held to the planner's own answer under that cap: the labels as
+/// they are, the steps as a thousand times the number, worked out here in 64 bits. The numbers: all the small
+/// ones, every power of two and the numbers beside it, those just past which a thousand times the number passes
+/// 32 bits once, twice and on (4,294,968 first), the question's own need and the numbers beside it, the largest,
+/// some below zero (the planner's own), and some hundreds drawn over all lengths.
+#[test]
+fn the_labels_and_the_steps_cross_over_their_whole_range() {
+    let b = bytes("utrecht-20261117.tt");
+    let tt = Timetable::open(&b).unwrap();
+    let mut planner = Planner::new(tt).unwrap();
+    let t = Open::of(&b);
+    let mut q = a_long_question(&tt);
+    // (an hour's window: 182 thousand steps and 7,422 labels when this was written)
+    q.window = 3600;
+    let need = planner.plan(&q);
+    let (steps_k, labels) = (need.steps.div_ceil(1000) as i64, need.labels as i64);
+    assert!(!need.cut_short && !need.journeys.is_empty(), "{:?}", head_of(&need));
+    // (more than the least a caller may set, several times over, so that there are caps below its need to try;
+    // and little enough that the test is quick)
+    assert!((4 * MIN_STEPS_K as i64..400).contains(&steps_k) && (4 * MIN_LABELS as i64..100_000).contains(&labels), "{steps_k} thousand steps, {labels} labels");
+    let mut rng = Rng(0x1ABE15);
+    let mut numbers: Vec<i64> = (-2..=48).collect();
+    numbers.extend([i32::MIN as i64, i32::MAX as i64 - 1, i32::MAX as i64]);
+    for bit in 6..31 {
+        numbers.extend([(1i64 << bit) - 1, 1 << bit, (1 << bit) + 1]);
+    }
+    let mut past_32_bits = 0;
+    for k in (1..=16).chain((0..24).map(|_| 17 + rng.below(483))) {
+        // the first number whose thousandfold is k times 2^32 or more: it wraps to less than a thousand
+        let first = ((k as u64) << 32).div_ceil(1000) as i64;
+        numbers.extend([first - 1, first, first + 1]);
+        past_32_bits += 3;
+    }
+    for _ in 0..300 {
+        numbers.push((rng.next() >> (33 + rng.below(31))) as i64);
+    }
+    for (at, name, need, cap) in [(Q_STEPS_K, "steps, in thousands", steps_k, Answer::STEPS), (Q_LABELS, "labels", labels, Answer::LABELS)] {
+        let (mut cut, mut whole) = (0, 0);
+        for v in numbers.iter().copied().chain(need - 3..=need + 3).chain([need / 2, need * 2, need * 1000, need * 1024]) {
+            let v = v as i32;
+            let mut sent = send(&q);
+            sent.query[at] = v;
+            let mut own = q.clone();
+            // (below zero is "the planner's own", as for every number of a query)
+            if v >= 0 && at == Q_STEPS_K {
+                own.limits.steps = v as u64 * 1000;
+            } else if v >= 0 {
+                own.limits.labels = v as u32;
+            }
+            let own = planner.plan(&own);
+            let got = t.plan(&sent);
+            assert!(got.len() >= A_HEAD, "{name}: {v} was refused");
+            let (journeys, head) = received(&got);
+            assert_eq!(head, head_of(&own), "{name}: {v}");
+            assert_eq!(journeys, own.journeys, "{name}: {v}");
+            // the planner itself, so that the comparison means something: cut short by this cap below the
+            // question's need (and saying that it came as far as the cap), whole from its need on
+            let short = own.cut_by & cap != 0;
+            assert_eq!(short, (0..need).contains(&(v as i64)), "{name}: {v}, where the question needs {need}: {:?}", head_of(&own));
+            cut += short as usize;
+            whole += !short as usize;
+        }
+        println!("{name}: {cut} numbers cut the question short and {whole} left it whole; it needs {need}");
+        assert!(cut >= 40 && whole >= 300 && past_32_bits >= 100, "{name}: {cut}, {whole}, {past_32_bits}");
+    }
 }
 
 /// A query that cannot be read is refused whole: 0, and no answer. Each case here is a query that is planned as it
@@ -797,6 +871,11 @@ fn a_file_that_is_no_timetable_says_why() {
     unsafe {
         let mut said = -7;
         assert!(atlas_transit_open(null(), 100, 0, &mut said).is_null() && said == NOT_A_TIMETABLE);
+        // more bytes than memory can hold: not a byte of them is read
+        for too_long in [isize::MAX as usize + 1, usize::MAX] {
+            said = -7;
+            assert!(atlas_transit_open(b.as_ptr(), too_long, 0, &mut said).is_null() && said == NOT_A_TIMETABLE);
+        }
         assert!(atlas_transit_open(b"abc".as_ptr(), 3, 0, null_mut()).is_null());
         let t = atlas_transit_open(b.as_ptr(), b.len(), 0, null_mut());
         assert!(!t.is_null());
@@ -853,8 +932,13 @@ fn files_a_little_wrong_through_the_interface() {
     assert!(opened > 1000 && journeys > 50 && shown > 100_000, "{opened} {journeys} {shown}");
 }
 
-/// A timetable's names and numbers are read from other threads while a plan is made on it: the file is never
-/// written, and no reader touches what the plan writes.
+/// A timetable's names and numbers are read from three other threads while plans are made on it, and each comes
+/// back as the file has it. That is all this test holds: what the readers are given. It does not hold what makes
+/// the reading sound, that a reader and the plan never borrow the same memory at once. A reader that went to the
+/// file through the planner the plan is writing (`*(*t).planner.timetable()` for `(*t).tt` in src/lib.rs) would
+/// be given the same numbers here, and be undefined. Only Miri would see that, and it runs neither on this machine
+/// nor on CI. The reason it is sound is at the handle in src/lib.rs: the timetable stands beside the planner, a
+/// copy of its own, no function makes a reference to the whole handle, and the readers take that part alone.
 #[test]
 fn a_timetable_is_read_while_it_plans() {
     struct Shared(*mut AtlasTransit);
@@ -1304,5 +1388,55 @@ fn a_panic_says_where_in_one_line() {
         let line = said(Some((&odd, 4_000_000_000)));
         assert!(line.ends_with(&format!("éé{}/plan.rs:4000000000", "x".repeat(pad))), "{line}");
         assert_eq!(line.len(), PANIC_LINE - 1 - pad % 2, "{line}");
+    }
+}
+
+/// The library's own allocator (src/lib.rs, `memory`), asked directly: the tests' memory is the standard
+/// library's, and nothing an app or the C program calls asks for memory aligned past 16 bytes (no type of the
+/// planner or of this library is), so the branch for that would never run before a type one day needed it. Every
+/// piece is aligned as asked, keeps what was written to it when it grows and when it shrinks, and can be written
+/// whole. Forty pieces of each size and alignment are held at once: memory aligned by chance is not forty times.
+#[test]
+fn the_librarys_own_allocator_gives_what_is_asked() {
+    use core::alloc::{GlobalAlloc, Layout};
+    let a = memory::Malloc;
+    let fill = |p: *mut u8, from: usize, to: usize, salt: usize| {
+        for i in from..to {
+            // SAFETY: within a piece of at least `to` bytes
+            unsafe { p.add(i).write((i * 31 + salt) as u8) };
+        }
+    };
+    let holds = |p: *mut u8, to: usize, salt: usize| (0..to).all(|i| unsafe { p.add(i).read() } == (i * 31 + salt) as u8);
+    for align in [1usize, 2, 4, 8, 16, 32, 64, 4096] {
+        for size in [1usize, 24, 1000, 70_000] {
+            let l = Layout::from_size_align(size, align).unwrap();
+            let mut held: Vec<*mut u8> = Vec::new();
+            for salt in 0..40 {
+                // SAFETY: a layout with a size above 0
+                let p = unsafe { a.alloc(l) };
+                assert!(!p.is_null() && p as usize % align == 0, "{size} bytes aligned to {align}: {p:?}");
+                fill(p, 0, size, salt);
+                held.push(p);
+            }
+            for (salt, p) in held.iter_mut().enumerate() {
+                assert!(holds(*p, size, salt), "{size} bytes aligned to {align}: written over by a later piece");
+                // larger, then smaller than it began
+                let mut now = size;
+                for to in [size * 3 + 5, size.div_ceil(2)] {
+                    // SAFETY: a piece of this allocator's with the layout it has now, and a new size above 0
+                    let q = unsafe { a.realloc(*p, Layout::from_size_align(now, align).unwrap(), to) };
+                    assert!(!q.is_null() && q as usize % align == 0, "{now} bytes aligned to {align}, then {to}: {q:?}");
+                    let kept = now.min(to);
+                    assert!(holds(q, kept, salt), "{now} bytes aligned to {align}, then {to}: not what was written");
+                    fill(q, kept, to, salt);
+                    assert!(holds(q, to, salt));
+                    (*p, now) = (q, to);
+                }
+            }
+            for p in held {
+                // SAFETY: a piece of this allocator's, with the layout it has now
+                unsafe { a.dealloc(p, Layout::from_size_align(size.div_ceil(2), align).unwrap()) };
+            }
+        }
     }
 }

@@ -40,8 +40,10 @@ use atlas_transit::{Answer, Area, How, Leg, Limits, Mode, OpenError, Place, Plan
 #[cfg(test)]
 mod tests;
 
-#[cfg(not(test))]
-mod runtime {
+/// The library's memory: the C library's. (Apart from `runtime`, which the tests cannot have, so that they can
+/// ask it for memory themselves: no type of the planner or of this library is aligned past 16 bytes, so nothing
+/// an app or the C program calls ever takes the other branch.)
+mod memory {
     use core::alloc::{GlobalAlloc, Layout};
     use core::ffi::c_void;
 
@@ -50,16 +52,10 @@ mod runtime {
         fn free(p: *mut c_void);
         fn realloc(p: *mut c_void, size: usize) -> *mut c_void;
         fn posix_memalign(out: *mut *mut c_void, align: usize, size: usize) -> i32;
-        fn write(fd: i32, buf: *const u8, n: usize) -> isize;
-        fn abort() -> !;
-        /// Bionic's own (the NDK's `<android/set_abort_message.h>`, in its C library, so "the C library alone"
-        /// holds): it copies the text for the crash's record, where `abort()` alone leaves none.
-        #[cfg(target_os = "android")]
-        fn android_set_abort_message(text: *const core::ffi::c_char);
     }
 
     /// The C library's allocator; posix_memalign where an alignment is past malloc's 16 bytes.
-    struct Malloc;
+    pub(crate) struct Malloc;
 
     // SAFETY: the C library's allocator gives memory of the size and alignment asked for, or null
     unsafe impl GlobalAlloc for Malloc {
@@ -92,9 +88,21 @@ mod runtime {
             q
         }
     }
+}
+
+#[cfg(not(test))]
+mod runtime {
+    unsafe extern "C" {
+        fn write(fd: i32, buf: *const u8, n: usize) -> isize;
+        fn abort() -> !;
+        /// Bionic's own (the NDK's `<android/set_abort_message.h>`, in its C library, so "the C library alone"
+        /// holds): it copies the text for the crash's record, where `abort()` alone leaves none.
+        #[cfg(target_os = "android")]
+        fn android_set_abort_message(text: *const core::ffi::c_char);
+    }
 
     #[global_allocator]
-    static ALLOCATOR: Malloc = Malloc;
+    static ALLOCATOR: super::memory::Malloc = super::memory::Malloc;
 
     /// The unwinder's personality the prebuilt core and alloc name (they were built to unwind); never called, as a
     /// panic aborts.
