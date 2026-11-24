@@ -680,7 +680,9 @@ class OfflineEvaluator(val source: PlaceSource) {
                     val at = first ?: return false
                     return if (side == ChangeSide.AT_OR_AFTER) at >= target else at <= target
                 }
-                val at = lastClosing(oh, date, spans) ?: return false
+                // hours that never close are open after any time ("bars open after midnight", Search's H5), never closed before
+                val at = lastClosing(oh, date, spans)
+                    ?: return side == ChangeSide.AT_OR_AFTER && spans.maxByOrNull { it.end }?.let { !it.openEnd } == true
                 val night = if (target < NIGHT_ENDS || target < NOON && first != null && target <= first) target + DAY_MINUTES else target
                 return if (side == ChangeSide.AT_OR_AFTER) at >= night else at <= night
             }

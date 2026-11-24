@@ -470,6 +470,21 @@ class OfflineEvaluatorTest {
         assertEquals(setOf("P2"), namesAt(mem, Fixtures.saturday.withHour(10))("bars that close before 2"))
     }
 
+    /** "Open after midnight" is closing at or after it, not open at 01:00 (Search's H5). */
+    @Test
+    fun openAfterMidnightIsClosingAtOrAfterIt() {
+        val bar = "amenity" to "bar"
+        val mem = MemoryPlaces(listOf(
+            hoursPlace(1, bar, "Mo-Su 16:00-23:00"), hoursPlace(2, bar, "Mo-Su 18:00-01:00"), hoursPlace(3, bar, "Mo-Su 18:00-03:00"),
+            hoursPlace(4, bar, "24/7"), hoursPlace(5, bar, "Mo-Su 18:00+"),
+        ), country = null)
+        val names = namesAt(mem, Fixtures.saturday.withHour(10))
+        val late = setOf("P2", "P3", "P4")
+        for (line in listOf("bars open after midnight", "bars open na middernacht", "bars after midnight"))
+            assertEquals(line, late, names(line))
+        assertEquals(listOf("closes after 00:00"), openChips("bars open after midnight"))
+    }
+
     @Test
     fun aBranchWithoutHoursKeepsItsBrandsUnconfirmed() {
         fun branch(id: Long, lon: Double, hours: String?) = app.atlas.model.Place(

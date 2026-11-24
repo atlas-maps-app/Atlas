@@ -1301,7 +1301,20 @@ internal class NaturalParser(
                         is Meaning.Attribute -> { recognised++; attribute(m, item.said); lastWasRowNoun = false }
                         // "bars die voor 2 uur 's nachts sluiten": the night's word between a time and its verb says which
                         // two it is and waits with it; it is no time to be open at
-                        is Meaning.Open -> if (waitsForVerb != null && night(item) && verbNext(i)) {
+                        // "bars open after midnight": closing at or after midnight, not open at the lexicon's 01:00, and the
+                        // open word before it with no time of its own is this one's (Search's H5)
+                        is Meaning.Open -> if (Words.fold(item.raw) in AFTER_MIDNIGHT && cmp == null && change == null && until == null) {
+                            recognised++
+                            endWith()
+                            val before = (i - 1 downTo 0).map { items[it] }.firstOrNull { it.role() != Meaning.Role.FILLER }
+                            val openWord = before?.takeIf { ((it as? Item.M)?.meaning as? Meaning.Open)?.time == OpenTime.Now }
+                            if (openWord != null) for (o in listOf(current.open, withTarget().open, pendingOpen)) {
+                                if (o.word == OpenTime.Now && o.raw.remove(openWord.said)) o.word = null
+                            }
+                            val said = Said.of(listOfNotNull(openWord?.said, item.said))
+                            cond(Cond.Change(ChangeKind.CLOSES, LocalTime.MIDNIGHT, AT_MINUTES, said, takeSoft(), ChangeSide.AT_OR_AFTER), i)
+                            lastWasRowNoun = false
+                        } else if (waitsForVerb != null && night(item) && verbNext(i)) {
                             recognised++
                             waitsForVerb = waitsForVerb?.let { (t, said, _) -> Triple(t, Said.of(listOf(said, item.said)), false) }
                         } else {
@@ -2278,6 +2291,9 @@ internal class NaturalParser(
         val RECENT = setOf("last", "past", "afgelopen", "laatste", "letzten", "letzte", "vergangenen", "vergangene", "derniers", "dernieres", "dernier", "derniere")
         val EVENING = setOf("restaurant", "bar", "pub", "biergarten", "nightclub", "cinema", "theatre", "music_venue", "casino", "events_venue", "concert_hall")
         val NIGHT_KINDS = setOf("bar", "pub", "biergarten", "nightclub", "casino")
+
+        /** "After midnight" said: closing at or after it, not open at the lexicon's 01:00 (Search's H5). */
+        val AFTER_MIDNIGHT = setOf("after midnight", "na middernacht", "nach mitternacht", "apres minuit")
         val OUTDOOR_KEYS = setOf("leisure", "landuse", "natural", "boundary")
         val BANK_WORDS = setOf("bank", "banken", "banke")
 
