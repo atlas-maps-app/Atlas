@@ -283,11 +283,65 @@ class CellCutTest {
         assertFalse(5930 to 4485 in cells)
         assertFalse(5919 to 4485 in cells)
         // a hole: the cells whose centres lie in it and that no edge meets are not kept
-        val withHole = Outline(o.rings + cellOutline(i + 3.2, j + 3.2, i + 6.8, j + 3.2, i + 6.8, j + 6.8, i + 3.2, j + 6.8).rings)
+        val withHole = Outline(o.rings, holes = cellOutline(i + 3.2, j + 3.2, i + 6.8, j + 3.2, i + 6.8, j + 6.8, i + 3.2, j + 6.8).rings)
         val holed = cellsOf(withHole)
         assertFalse(5925 to 4485 in holed)
         assertTrue(5923 to 4483 in holed) // the hole's edge crosses it
         assertEquals(100 - 4, holed.size) // 5924 and 5925 by 4484 and 4485
+    }
+
+    /** A `.poly` section of a box in cell units, named [name] (`!` first for a hole). */
+    private fun polyBox(name: String, u1: Double, v1: Double, u2: Double, v2: Double): String {
+        fun lon(u: Double) = u / 32.0 - 180.0
+        fun lat(v: Double) = v / 32.0 - 90.0
+        return "$name\n" + listOf(u1 to v1, u2 to v1, u2 to v2, u1 to v2, u1 to v1).joinToString("") { (u, v) -> "   ${lon(u)} ${lat(v)}\n" } + "END\n"
+    }
+
+    @Test
+    fun anOutlineIsTheUnionOfItsRingsLessTheHolesMarkedWithABang() {
+        val i = 5920.0
+        val j = 4480.0
+        // two rings that overlap (cells 5920 to 5929, and 5925 to 5934, by rows 4480 to 4489), and a hole in the first
+        // (5921.2 to 5923.8 by 4482.2 to 4487.8), as Geofabrik writes one: its section's name begins with "!"
+        val o = Outline.parsePoly(
+            "twoland\n" + polyBox("1", i + 0.2, j + 0.2, i + 9.8, j + 9.8) + polyBox("2", i + 5.2, j + 0.2, i + 14.8, j + 9.8) +
+                polyBox("!3", i + 1.2, j + 2.2, i + 3.8, j + 7.8) + "END\n"
+        )
+        assertEquals(2, o.rings.size)
+        assertEquals(1, o.holes.size)
+        val cells = cellsOf(o)
+        // where the rings overlap and no edge is near: inside (even-odd over both rings would have it outside)
+        assertTrue(5927 to 4485 in cells)
+        // inside the hole, no edge near: outside; the hole's edge keeps the cells it crosses
+        assertFalse(5922 to 4485 in cells)
+        assertTrue(5921 to 4485 in cells)
+        assertTrue(5923 to 4485 in cells)
+        // 15 by 10, less the hole's 1 by 4 whose centres lie in it and that no edge meets
+        assertEquals(150 - 4, cells.size)
+    }
+
+    @Test
+    fun anOutlineAcross180IsRefusedWithAMessage() {
+        fun refusedOutline(text: String) = try {
+            Outline.parsePoly(text)
+            fail("an outline across 180° was read")
+            ""
+        } catch (e: IOException) {
+            e.message!!
+        }
+        // Fiji, as a .poly may write it: the longitude jumps from +179 to -179
+        val jump = refusedOutline("fiji\n1\n 179.5 -17.0\n -179.5 -17.0\n -179.5 -16.0\n 179.5 -16.0\nEND\nEND\n")
+        assertTrue(jump, jump.contains("crosses 180°"))
+        // or past 180, which the grid has no cells for
+        val past = refusedOutline("fiji\n1\n 179.5 -17.0\n 180.5 -17.0\n 180.5 -16.0\n 179.5 -16.0\nEND\nEND\n")
+        assertTrue(past, past.contains("180.5 -17.0 is off the globe"))
+        // and a box across it, in the files' command
+        try {
+            CellCutter.filesFor(179.0, -17.0, -179.0, -16.0)
+            fail("a box across 180° was read")
+        } catch (e: IllegalArgumentException) {
+            assertTrue(e.message!!, e.message!!.contains("not a box"))
+        }
     }
 
     @Test
