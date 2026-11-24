@@ -8,6 +8,7 @@ import app.atlas.places.Brands
 import app.atlas.places.Categories
 import app.atlas.places.CompareOp
 import app.atlas.places.TagFilter
+import app.atlas.places.Text
 import app.atlas.places.Units
 import app.atlas.providers.OverpassArea
 import app.atlas.providers.OverpassQl
@@ -537,24 +538,28 @@ object OverpassCompiler {
     private fun alphabetic(c: Char): Boolean = ALPHABETS.any { c.code in it }
 
     /**
-     * Each letter [Words.fold] writes, with every letter it folds from, both cases: the Latin, Greek and Cyrillic
-     * letters with marks ("ő", "ț", "ή", "й"), so a name typed as it is spelled is found as before, and one typed
-     * without its marks too. Dotless "ı" folds to itself and is taken with "i" ("kadikoy" finds "Kadıköy").
+     * Each letter the offline match folds to ([Text.fold], which the stores' names are folded by), with every letter
+     * it folds from, both cases: the Latin, Greek and Cyrillic letters with marks ("ő", "ț", "ή", "й"), so a name
+     * typed as it is spelled is found as before, and one typed without its marks too; and the letters folded by name,
+     * not by their marks ("đ" with "d": "dakovo" finds "Đakovo", Search's N1; "ı" with "i": "kadikoy" finds
+     * "Kadıköy"; "ſ" with "s"). A letter that folds to two ("ǆ" to "dz") keeps the row of its own cases.
      */
     private val ACCENTED: Map<Char, String> = run {
         val forms = HashMap<Char, MutableSet<Char>>()
         for (range in ALPHABETS) for (cp in range) {
             val ch = cp.toChar()
             if (!ch.isLetter()) continue
-            val f = Words.fold(ch.toString())
-            if (f.length == 1) forms.getOrPut(f[0]) { sortedSetOf() } += ch
+            keyOf(ch)?.let { forms.getOrPut(it) { sortedSetOf() } += ch }
         }
         forms.getValue('i') += listOf('ı', 'İ')
         forms.filterValues { it.size > 1 }.mapValues { (_, all) -> all.joinToString("|", "(", ")") }
     }
 
+    /** The letter [c] folds to offline, or for one that folds to two, the one [Words.fold] keeps it as. */
+    private fun keyOf(c: Char): Char? = Text.fold(c.toString()).singleOrNull() ?: Words.fold(c.toString()).singleOrNull()
+
     /** The row of a letter of the three alphabets as typed ("é" and "e" alike), or null for any other character. */
-    private fun rowOf(c: Char): String? = if (!alphabetic(c)) null else Words.fold(c.toString()).singleOrNull()?.let { ACCENTED[it] }
+    private fun rowOf(c: Char): String? = if (!alphabetic(c)) null else keyOf(c)?.let { ACCENTED[it] }
 
     /**
      * Two letters that are also one ("ss" and "ß", "ae" and "æ", "oe" and "œ"): either the two, each with its own

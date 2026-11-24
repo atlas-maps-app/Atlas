@@ -194,6 +194,39 @@ class OverpassCompilerTest {
     }
 
     /**
+     * Online folds what offline folds (Search's N1): every letter of the three alphabets that [Text.fold] folds to one
+     * ASCII letter stands in that letter's row, both cases, on a matcher that folds ASCII's two cases alone, and the
+     * letter typed as itself finds the plain one. "dakovo" finds "Đakovo"; "Đakovo" typed finds "Dakovo".
+     */
+    @Test
+    fun onlineFoldsEveryLetterThatOfflineFolds() {
+        val filter = Regex("""\[~"\^\(name[^"]*"~"((?:[^"\\]|\\.)*)",i\]""")
+        fun finds(typed: String, name: String): Boolean {
+            val ql = OverpassCompiler.compile(Query.Name(typed), box)
+            val regexes = filter.findAll(ql).map { it.groupValues[1].replace("\\\\", "\\") }.toList()
+            assertTrue("a name filter in $ql", regexes.isNotEmpty())
+            return regexes.all { java.util.regex.Pattern.compile(it, java.util.regex.Pattern.CASE_INSENSITIVE).matcher(name).find() }
+        }
+        val missed = ArrayList<String>()
+        var letters = 0
+        for (range in listOf(0x00C0..0x024F, 0x0370..0x03FF, 0x0400..0x04FF, 0x1E00..0x1EFF)) for (cp in range) {
+            val c = cp.toChar()
+            if (!c.isLetter()) continue
+            val plain = app.atlas.places.Text.fold(c.toString()).singleOrNull()?.takeIf { it in 'a'..'z' } ?: continue
+            letters++
+            // a word of two letters narrows; one of one is left out
+            if (!finds("$plain$plain", "x$c$c")) missed += "$c (U+%04X) in $plain's row".format(cp)
+            if (!finds("$c$c", "x$plain$plain")) missed += "$c (U+%04X) typed, $plain".format(cp)
+        }
+        assertTrue("the ranges hold the letters ($letters)", letters > 500)
+        assertTrue("missed: $missed", missed.isEmpty())
+        assertTrue("dakovo", finds("dakovo", "Đakovo"))
+        assertTrue("Đakovo typed", finds("Đakovo", "Dakovo"))
+        // a letter that folds to two keeps the row of its own cases
+        assertTrue("ǆ", finds("ǆungla", "Ǆungla"))
+    }
+
+    /**
      * A name online folds accents and takes its words in any order, as the offline match does (the reviewer, 18
      * November, finding 3): every name filter in the QL finds the place's name, on a matcher that folds ASCII's two cases
      * alone, as the server the rows are written for does (the search maintainer, 19 November, round 1c's point 3).
