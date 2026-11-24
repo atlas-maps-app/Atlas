@@ -84,7 +84,8 @@ SCALE = env_float("ATLAS_TESTER_SCALE", 1.0)
 POLL = env_float("ATLAS_TESTER_POLL", 0.5)
 LOOK = env_float("ATLAS_TESTER_LOOK", 5.0)
 # The settle before the run's last read of the crash and ANR counts: an ANR's line comes five seconds or more after
-# the input that hung (scaled as the runner's other pauses are).
+# the input that hung (scaled as the runner's other pauses are). 10 s stays until CI's emulator shows how long an ANR
+# takes to reach its log (the app maintainer, 23 November, round 1d's point 8).
 END_SETTLE = 10
 
 
@@ -850,11 +851,13 @@ class Runner:
                 return False, f"no field has the focus: tap a field first; {self.seen(nodes)}"
             time.sleep(POLL)
         r = self.adb.shell("input text " + sh_quote(a["text"].replace(" ", "%s")))
-        return r.rc == 0 and "Exception" not in r.out, f'typed "{a["text"]}"' if r.rc == 0 else said(r)[:200]
+        ok = r.rc == 0 and "Exception" not in r.out
+        return ok, f'typed "{a["text"]}"' if ok else f'could not type "{a["text"]}": {said(r)[:200]}'
 
     def do_key(self, a):
         r = self.adb.shell(f"input keyevent {a['code']}")
-        return r.rc == 0 and "Exception" not in r.out, f"pressed {a['code']}"
+        ok = r.rc == 0 and "Exception" not in r.out
+        return ok, f"pressed {a['code']}" if ok else f"could not press {a['code']}: {said(r)[:200]}"
 
     def do_swipe(self, a):
         W, H = self.screen()

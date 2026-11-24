@@ -669,6 +669,13 @@ class Looks(unittest.TestCase):
         self.assertEqual("failed", rows[-1][4], rows)
         self.assertIn("no picture: exec-out screencap -p failed: screencap failed", rows[-1][5])
 
+    def test_a_type_or_a_key_that_failed_says_so(self):
+        self.config({"ui": [TYPING], "input": {"out": "java.lang.SecurityException: Injecting to another application", "rc": 0}})
+        code, calls, rows, out = self.run_flow('type "cafe"\nkey enter\n')
+        self.assertEqual(["failed", "failed"], [r[4] for r in rows[-2:]], rows)
+        self.assertTrue(rows[-2][5].startswith('could not type "cafe": '), rows[-2])
+        self.assertTrue(rows[-1][5].startswith("could not press KEYCODE_ENTER: "), rows[-1])
+
     def test_the_counts_line_says_where_a_logcat_failed(self):
         # the line the runner sends, run by a shell, with a logcat that fails and one that answers
         bin_ = self.dir / "bin"
