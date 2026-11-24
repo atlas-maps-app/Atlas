@@ -937,6 +937,38 @@ internal class NaturalParser(
         fun verbNext(i: Int): Boolean =
             ((items.subList(i + 1, items.size).firstOrNull { it.role() != Meaning.Role.FILLER && !night(it) } as? Item.M)?.meaning is Meaning.Change)
 
+        /**
+         * The open word with no time of its own ("open", "ouvert") is the last before the time at [i], past "at" (the
+         * French "à" too, which the lexicon holds as "in") and a comparison.
+         */
+        fun openWordTook(i: Int): Boolean {
+            val before = (i - 1 downTo 0).firstOrNull { k ->
+                val it = items[k]
+                it.role() != Meaning.Role.FILLER && it.role() != Meaning.Role.AT && it.role() != Meaning.Role.IN &&
+                    (it as? Item.M)?.meaning !is Meaning.Compare
+            } ?: return false
+            return ((items[before] as? Item.M)?.meaning as? Meaning.Open)?.time == OpenTime.Now
+        }
+
+        /** "open" with no time of its own, as the open word reads it: open now, or on the day said after it. */
+        fun openNow(i: Int, said: Said) {
+            if (current.hasNoun) withTarget().open.let { o ->
+                if (o.word == null) o.word = OpenTime.Now
+                o.raw += said
+                if (closedNext) { o.closed = true; closedNext = false }
+            } else openPart(i, { if (it.word == null) it.word = OpenTime.Now }, said)
+        }
+
+        /** Nothing but filler words after [i] in its clause (up to a comma or the end). */
+        fun lastInClause(i: Int): Boolean {
+            for (k in i + 1 until items.size) {
+                val it = items[k]
+                if (it is Item.Comma) return true
+                if (it.role() != Meaning.Role.FILLER) return false
+            }
+            return true
+        }
+
         /** A clock time: when places close or open, an "until", "before" or "after", or plainly when to be open. */
         fun clockTime(at: LocalTime, said: Said, i: Int, ambiguous: Boolean = false) {
             recognised++
@@ -950,7 +982,9 @@ internal class NaturalParser(
             // verb at the end waits for it, as "gaat om 8 uur open" waits for "open": closing before 18:00, not open then;
             // and so does one at a time ("winkels die om 18 uur sluiten": closing at 18:00, the search maintainer's
             // batch 2 contract, 19 November)
-            if (change == null && until == null && verbNext(i)) {
+            // but a time the open word before it took is that opening's and waits for nothing: "shops open at 9 closing
+            // at 17" is open at 9 and closing at 17 (Search's S2)
+            if (change == null && until == null && !openWordTook(i) && verbNext(i)) {
                 waitsForVerb = Triple(at, said, ambiguous)
                 return
             }

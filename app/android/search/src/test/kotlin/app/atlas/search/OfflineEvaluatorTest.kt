@@ -451,4 +451,13 @@ class OfflineEvaluatorTest {
     fun aWordOfTheNightBetweenTheTimeAndItsVerbReadsAsItsTwin() {
         Twins.assertAsTwin("bars that close before 2am", "nl" to "bars die voor 2 uur 's nachts sluiten", "de" to "Bars die vor 2 Uhr nachts schließen")
     }
+
+    /** Search's S2: a time the open word before it took is that opening's, and waits for no verb after it. */
+    @Test
+    fun aTimeThatAlreadyHasItsWordWaitsForNoVerb() {
+        Twins.assertAsTwin("shops open at 9 and closing at 17", "en" to "shops open at 9 closing at 17", "en" to "shop open at 9 closing at 17",
+            "en" to "shops open at 9 closing at 5")
+        assertTrue(Twins.read("shops open at 9 and closing at 17", "en"), "P1" in Twins.read("shops open at 9 and closing at 17", "en").substringAfterLast("|"))
+        Twins.assertAsTwin("shops open at 8 and closing at 20", "fr" to "magasins ouvert à 8h fermeture à 20h")
+    }
 }
