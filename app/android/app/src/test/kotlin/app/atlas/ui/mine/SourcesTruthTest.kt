@@ -75,21 +75,25 @@ class SourcesTruthTest {
     )
 
     /**
-     * Making a client or opening a connection, by the spellings this test knows: OkHttp's client and builder, the JDK's
-     * connections, streams, sockets and socket factories (TLS's too, and anything under `javax.net`), Java's own
-     * `HttpClient`, Kotlin's `URL(…).readText()` and `.readBytes()`; Android's fetchers (`DownloadManager`, `WebView`,
-     * `MediaPlayer`); and what sheds a view's gate from a client built on it: a [app.atlas.providers.SourceTag] set by
-     * hand, a lookup, a proxy, a proxy selector or a socket factory of its own, and interceptors cleared or added. It
-     * knows spellings, not every way to open a connection: a reference held in a variable (`val u = URL(x); u.readText()`),
-     * a reflective call, a library that fetches by itself, or native code is not read.
+     * Making a client or opening a connection, by the spellings this test knows ([theScanKnowsTheSpellingsItSaysItKnows]
+     * holds each): OkHttp's client and builder (`OkHttpClient .Builder(` too); the one client's own class, `Http(`, whose
+     * gate lets everything go unless it is handed one; the JDK's connections, streams, sockets and socket factories (TLS's
+     * too, and anything under `javax.net`), Java's own `HttpClient`, `URI(…).toURL()`, Kotlin's `URL(…).readText()`,
+     * `.readBytes()` and `.content`, brackets inside the brackets or not; Android's fetchers (`DownloadManager`,
+     * `WebView`, `MediaPlayer`, `HttpEngine`); and what sheds a view's gate from a client built on it: a
+     * [app.atlas.providers.SourceTag] set by hand, a lookup, a proxy, a proxy selector or a socket factory of its own, and
+     * interceptors cleared or added, with a dot before them or inside a builder's `apply { … }`, where there is none.
+     * It knows spellings, not every way to open a connection: a reference held in a variable (`val u = URL(x);
+     * u.readText()`, `val b = OkHttpClient.Builder; b()`), a call written across lines (but OkHttp's builder,
+     * [opensAcross]), a reflective call, a library that fetches by itself, or native code is not read.
      */
     private val opens = Regex(
-        """\bOkHttpClient\s*\(|\bOkHttpClient\.Builder\s*\(|\.openConnection\s*\(|\.openStream\s*\(|URL::openConnection|""" +
+        """\bOkHttpClient\s*\(|\bOkHttpClient\s*\.\s*Builder\s*\(|(?<![\w])Http\s*\(|\.openConnection\s*\(|\.openStream\s*\(|URL::openConnection|""" +
             """\bjava\.net\.(Socket|ServerSocket|DatagramSocket|http)\b|\bSocketChannel\b|\b(SSL)?SocketFactory\b|\bjavax\.net\.|""" +
-            """\bHttpClient\.new|\bURL\s*\([^)]*\)\s*\.read(Text|Bytes)\s*\(|""" +
-            """\bSourceTag\s*\(|\.(dns|proxy|proxySelector|socketFactory|sslSocketFactory)\s*\(|""" +
-            """\b(networkI|i)nterceptors\s*\(\s*\)|\.add(Network)?Interceptor\s*\(|""" +
-            """\bDownloadManager\b|\bWebView\b|\bMediaPlayer\b""",
+            """\bHttpClient\.new|\.toURL\s*\(|\bURL\s*\(.*\)\s*\.(read(Text|Bytes)\s*\(|content\b)|""" +
+            """\bSourceTag\s*\(|(?<![\w])(dns|proxy|proxySelector|socketFactory|sslSocketFactory)\s*\(|""" +
+            """\b(networkI|i)nterceptors\s*\(\s*\)|(?<![\w])add(Network)?Interceptor\s*\(|""" +
+            """\bDownloadManager\b|\bWebView\b|\bMediaPlayer\b|\bHttpEngine\b""",
     )
 
     /**
@@ -99,6 +103,8 @@ class SourcesTruthTest {
     private val pinnedOpens = mapOf(
         ("providers/src/main/kotlin/app/atlas/providers/Overpass.kt" to ".apply { if (source != null) tag(SourceTag::class.java, SourceTag(source)) }") to
             "a query asked through Overpass's view for another source that Overpass's servers answer: the chargers' (OsmChargers)",
+        ("app/src/main/kotlin/app/atlas/Services.kt" to "Http(") to
+            "the one client itself (`rootHttp`), handed the gate, the lists and the count: every view is made of it",
     )
 
     /** OkHttp's builder written across two lines (`OkHttpClient` on one, `.Builder(` on the next), read in the whole text. */
@@ -475,32 +481,73 @@ class SourcesTruthTest {
         }
     }
 
+    /**
+     * The views [line] asks for, each as the source's id where [viewIds] reads its argument, else as written: `http(` with
+     * any receiver, a space before its bracket or not, its argument up to the matching bracket. A reference
+     * (`services::http`) and a view's view (`http(A).of(B)`, which is B's though written as A's) are never read as an id,
+     * so they fail. A view held in a variable and then `.of(…)` is not seen.
+     */
+    internal fun viewsIn(line: String): List<String> {
+        val t = line.trim()
+        if (t.startsWith("//") || t.startsWith("*") || t.startsWith("/*")) return emptyList()
+        val out = ArrayList<String>()
+        for (m in Regex("""::http\b""").findAll(line)) out += "::http"
+        for (m in Regex("""(?<![\w:])http\s*\(""").findAll(line)) {
+            if (line.substring(0, m.range.first).trimEnd().endsWith("fun")) continue
+            var depth = 1
+            var j = m.range.last + 1
+            while (j < line.length && depth > 0) { if (line[j] == '(') depth++ else if (line[j] == ')') depth--; j++ }
+            val arg = line.substring(m.range.last + 1, j - 1).trim().removePrefix("app.atlas.providers.").removePrefix("app.atlas.ui.mine.")
+            out += if (Regex("""^\s*\.\s*of\s*\(""").containsMatchIn(line.substring(j))) "http($arg).of(" else viewIds[arg] ?: "http($arg)"
+        }
+        return out
+    }
+
     @Test
     fun everyViewTheShippedCodeAsksForIsNamedByItsSourcesIdAndPinned() {
-        // `http(` with any receiver, its argument up to the matching parenthesis; comment lines left out
-        val call = Regex("""(?<![\w])http\(""")
         val found = HashMap<String, MutableList<String>>()
         val unread = ArrayList<String>()
+        val ids = SourcesModel.ALL.map { it.id }.toSet()
         for (f in sources(listOf("app"))) {
             val path = f.relativeTo(android).path
-            for ((i, line) in f.readLines().withIndex()) {
-                val t = line.trim()
-                if (t.startsWith("//") || t.startsWith("*") || t.startsWith("/*")) continue
-                for (m in call.findAll(line)) {
-                    if (line.substring(0, m.range.first).trimEnd().endsWith("fun")) continue
-                    var depth = 1
-                    var j = m.range.last + 1
-                    while (j < line.length && depth > 0) { if (line[j] == '(') depth++ else if (line[j] == ')') depth--; j++ }
-                    val arg = line.substring(m.range.last + 1, j - 1).trim().removePrefix("app.atlas.providers.").removePrefix("app.atlas.ui.mine.")
-                    val id = viewIds[arg]
-                    if (id == null) unread += "$path:${i + 1} http($arg)" else found.getOrPut(path) { ArrayList() } += id
-                }
+            for ((i, line) in f.readLines().withIndex()) for (v in viewsIn(line)) {
+                if (v in viewIds.values) found.getOrPut(path) { ArrayList() } += v else unread += "$path:${i + 1} $v"
             }
         }
         assertTrue("views asked for by a name this test does not read, or by none: $unread", unread.isEmpty())
-        val ids = SourcesModel.ALL.map { it.id }.toSet()
         assertEquals("ids in no list", emptyList<String>(), found.values.flatten().filter { it !in ids })
         assertEquals("the views each file asks for", views.mapValues { it.value.sorted() }.toSortedMap(), found.mapValues { it.value.sorted() }.toSortedMap())
+    }
+
+    /**
+     * The scans' own spellings, each written here as a line the shipped code might hold: every one must be read, so a
+     * slip in a pattern fails; the honest lines after them must not be.
+     */
+    @Test
+    fun theScanKnowsTheSpellingsItSaysItKnows() {
+        val q = '"'
+        val opening = listOf(
+            "val c = OkHttpClient()", "OkHttpClient.Builder().build()", "OkHttpClient .Builder()", "app.atlas.providers.Http().text(TleStore.URL)",
+            "Http(cacheDir = dir)", "url.openConnection()", "URL(u).openStream()", "val f = URL::openConnection", "java.net.Socket(host, 80)",
+            "java.net.http.HttpClient.newHttpClient()", "SocketChannel.open()", "SSLSocketFactory.getDefault()", "SocketFactory.getDefault()",
+            "javax.net.ssl.HttpsURLConnection", "HttpClient.newBuilder()", "URI(x).toURL().readText()", "URL(${q}https://a.example/${q}).readText()",
+            "URL(${q}https://a.example/\${f(x)}${q}).readBytes()", "URL(u).content", "SourceTag(${q}x$q)",
+            "newBuilder().dns(Dns.SYSTEM)", "newBuilder().apply { dns(Dns.SYSTEM) }", ".apply { proxy(Proxy.NO_PROXY) }", ".apply { proxySelector(s) }",
+            ".apply { socketFactory(f) }", ".apply { sslSocketFactory(f, tm) }", ".apply { addInterceptor(i) }", ".apply { addNetworkInterceptor(i) }",
+            ".addInterceptor(i)", "interceptors().clear()", "networkInterceptors().clear()", "DownloadManager.Request(uri)", "WebView(context)",
+            "MediaPlayer.create(context, uri)", "android.net.http.HttpEngine.Builder(context)",
+        )
+        assertEquals("spellings the scan does not read", emptyList<String>(), opening.filterNot { opens.containsMatchIn(it) })
+        assertTrue(opensAcross.containsMatchIn("OkHttpClient\n    .Builder()") && opensAcross.containsMatchIn("OkHttpClient.\n    Builder()"))
+        val honest = listOf("services.http(Overpass.INFO.id).text(url)", "val dnsName = host", "rootHttp.of(source)", "OkHttp handles it", "fun http(source: String): Http")
+        assertEquals("honest lines read as opening", emptyList<String>(), honest.filter { opens.containsMatchIn(it) })
+        // the views' pin: a view by a name it reads, else as written, so a reference or a view's view fails
+        assertEquals(listOf("overpass"), viewsIn("val o = services.http(Overpass.INFO.id)"))
+        assertEquals(listOf("overpass"), viewsIn("val o = services.http (Overpass.INFO.id)"))
+        assertEquals(listOf("::http"), viewsIn("val views = listOf(a).map(services::http)"))
+        assertEquals(listOf("http(SourcesModel.ISS_ORBIT.id).of("), viewsIn("services.http(SourcesModel.ISS_ORBIT.id).of(Wikidata.ID)"))
+        assertEquals(listOf("http(id)"), viewsIn("services.http(id)"))
+        assertEquals(emptyList<String>(), viewsIn("    fun http(source: String): Http = views.getOrPut(source) { rootHttp.of(source) }"))
     }
 
     @Test
