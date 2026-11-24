@@ -54,7 +54,7 @@ The Netherlands' index is 34,667 bytes: 17 squares, 8,042 listed cells.
 
 ### What a reader checks
 
-`CellIndex.read` refuses, as a `CellFormatException`: another magic or format, a wrong checksum, bytes too few or too many, a square outside the grid or of a source not listed, squares whose cells are not one after another from 0, cells that end elsewhere than the `.routing`'s size. `CellStore` then counts a region only where its lookup version is the vendored BRouter's (`LookupVersion.vendored`, read from `lookups.dat`); a region it refuses is named in `refused` with the reason, and has no routing data on the phone.
+`CellIndex.read` refuses, as a `CellFormatException`: another magic or format, a wrong checksum, bytes too few or too many, a square outside the grid or of a source not listed, squares whose cells are not one after another from 0, cells that end elsewhere than the `.routing`'s size. `CellStore` then counts a region only where its lookup version is the vendored BRouter's and its minor version no newer (`LookupVersion.refusal`, against `LookupVersion.vendored`, read from `lookups.dat`): the version as BRouter's `PhysicalFile` checks it for a 5° file; the minor because a newer one may carry tag values these lookups do not know (the vendored `PhysicalFile` does not compare it). A square of cells does not pass through `PhysicalFile`, so this is the only guard; the cutter asks the same. A region the store refuses is named in `refused` with the reason, and has no routing data on the phone.
 
 A cell's checksum is checked once, when the cell is first taken in, before BRouter reads it: BRouter itself checks a cell only when its decoding goes wrong.
 
@@ -62,7 +62,7 @@ A cell's checksum is checked once, when the cell is first taken in, before BRout
 
 A cell is listed when its rectangle meets the country's outline (Geofabrik's `.poly`: rings of `lon lat`, holes among them, inside by even-odd over all rings): a segment of a ring crosses or touches the closed rectangle (Liang–Barsky, with a tolerance of 10⁻⁹ of a cell), or the cell's centre lies inside. No margin. This is the Architect's `rd5cut.py` (17 Nov 2026) made exact: his sampled four points a cell's width along a segment and could miss a cell the outline clips at a corner.
 
-The cutter refuses (and writes nothing in the region's names): a source of the old 1/80° format, one whose checksums are wrong (the header's, a square's index, a kept cell's), one whose lookup version is not the vendored `lookups.dat`'s, sources of differing minor versions, a file given twice. A phone could not read what it would publish. And a source whose elevation type (the trailer's last byte) is not 1: type 1 is BRouter's 1-arc-second terrain, made from Sonny's LiDAR models (CC BY 4.0); type 3 is CGIAR's SRTM, which may not be passed on without CIAT's written permission. The refusal names the file.
+The cutter refuses (and writes nothing in the region's names): a source of the old 1/80° format, one whose checksums are wrong (the header's, a square's index, a kept cell's), one whose lookup version is not the vendored `lookups.dat`'s or whose minor version is newer than its, sources of differing minor versions, a file given twice. A phone could not read what it would publish. And a source whose elevation type (the trailer's last byte) is not 1: type 1 is BRouter's 1-arc-second terrain, made from Sonny's LiDAR models (CC BY 4.0); type 3 is CGIAR's SRTM, which may not be passed on without CIAT's written permission. The refusal names the file.
 
 ## The commands
 

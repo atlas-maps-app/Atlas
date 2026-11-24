@@ -145,6 +145,18 @@ object CellCheck {
 
 /** The lookup version the vendored BRouter reads, from its own `lookups.dat` (`---lookupversion:11`, `---minorversion:2`). */
 data class LookupVersion(val version: Int, val minor: Int) {
+    /**
+     * Why data of [version] and [minor] is not to be decoded with these lookups, or null when it is. The version must be
+     * this one, as BRouter's `PhysicalFile` checks it for a 5° file; the minor no newer, as a newer one may carry tag
+     * values these lookups do not know (the vendored `PhysicalFile` does not compare the minor). A square of cells does
+     * not pass through `PhysicalFile`, so for cells this is the only guard: the cutter and the store both ask it.
+     */
+    fun refusal(version: Int, minor: Int): String? = when {
+        version != this.version -> "lookup version $version, the vendored BRouter's lookups.dat has ${this.version}"
+        minor > this.minor -> "minor version $minor, newer than the vendored BRouter's lookups.dat's ${this.minor}"
+        else -> null
+    }
+
     companion object {
         val vendored: LookupVersion by lazy {
             val text = LookupVersion::class.java.getResourceAsStream("/brouter/profiles2/lookups.dat")

@@ -125,14 +125,32 @@ class CellStoreTest {
     }
 
     @Test
-    fun aRegionOfAnotherLookupVersionHasNoRoutingData() {
-        val out = tmp.newFolder("cells")
-        CellCutter.cut(CellCutTest.sources(tmp.newFolder("src"), lookup = 10), OUTLINE, "oldland", out, LookupVersion(10, 2))
-        CellStore.open(out).use { s ->
-            assertTrue(s.regions.isEmpty())
-            assertTrue(s.refused.getValue("oldland"), s.refused.getValue("oldland").contains("lookup version 10"))
-            assertNull(s.session().square(WEST, LAT))
-            assertFalse(s.lists(LatLon(50.35, 4.97)))
+    fun aRegionIsReadOnlyOfTheVendoredLookupVersionAndAMinorNoNewer() {
+        // regions cut as another BRouter would have cut them: each side of each of the two checks
+        fun region(id: String, lookup: Int, minor: Int): File {
+            val out = tmp.newFolder()
+            CellCutter.cut(CellCutTest.sources(tmp.newFolder(), lookup, minor), OUTLINE, id, out, LookupVersion(lookup, minor))
+            return out
+        }
+        for ((dir, why) in listOf(
+            region("oldland", 10, 2) to "lookup version 10",
+            region("newland", 12, 2) to "lookup version 12",
+            region("minorland", 11, 3) to "minor version 3, newer",
+        )) {
+            CellStore.open(dir).use { s ->
+                assertTrue(s.regions.isEmpty())
+                val id = s.refused.keys.single()
+                assertTrue(s.refused.getValue(id), s.refused.getValue(id).contains(why))
+                assertNull(s.session().square(WEST, LAT))
+                assertFalse(s.lists(LatLon(50.35, 4.97)))
+            }
+        }
+        for ((dir, minor) in listOf(region("olderminor", 11, 1) to 1, region("sameland", 11, 2) to 2)) {
+            CellStore.open(dir).use { s ->
+                assertEquals(emptyMap<String, String>(), s.refused)
+                assertEquals(minor, s.regions.single().index.minorVersion)
+                assertTrue(s.lists(LatLon(50.35, 4.97)))
+            }
         }
     }
 

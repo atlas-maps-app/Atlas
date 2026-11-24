@@ -56,9 +56,9 @@ class CellCutTest {
             mapOf(9 * 32 + 2 to 64, 13 * 32 + 0 to 72)))
 
         /** The hand-written pair of 5° files in [dir]. */
-        fun sources(dir: File, lookup: Int = 11): List<File> = listOf(
-            TestRd5.write(dir, "E0_N50.rd5", WEST_CELLS, lookup = lookup),
-            TestRd5.write(dir, "E5_N50.rd5", EAST_CELLS, lookup = lookup),
+        fun sources(dir: File, lookup: Int = 11, minor: Int = 2): List<File> = listOf(
+            TestRd5.write(dir, "E0_N50.rd5", WEST_CELLS, lookup = lookup, minor = minor),
+            TestRd5.write(dir, "E5_N50.rd5", EAST_CELLS, lookup = lookup, minor = minor),
         )
 
         /** Cuts the pair into [out]: the region "testland". */
@@ -171,8 +171,14 @@ class CellCutTest {
     }
 
     @Test
-    fun theCutterRefusesAnotherLookupVersionThanTheVendoredOne() {
-        refused("lookup version 10") { CellCutter.cut(sources(tmp.newFolder("src"), lookup = 10), OUTLINE, "testland", tmp.newFolder("out")) }
+    fun theCutterRefusesAnotherLookupVersionThanTheVendoredOneAndANewerMinor() {
+        fun cut(lookup: Int, minor: Int) = CellCutter.cut(sources(tmp.newFolder(), lookup, minor), OUTLINE, "testland", tmp.newFolder())
+        // the vendored lookups.dat is 11, minor 2: each side of each
+        refused("E0_N50.rd5: lookup version 10") { cut(10, 2) }
+        refused("E0_N50.rd5: lookup version 12") { cut(12, 2) }
+        refused("E0_N50.rd5: minor version 3, newer") { cut(11, 3) }
+        assertEquals(1, CellIndex.read(cut(11, 1).index.readBytes()).minorVersion)
+        assertEquals(2, CellIndex.read(cut(11, 2).index.readBytes()).minorVersion)
     }
 
     @Test

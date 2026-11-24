@@ -70,7 +70,7 @@ object CellCutter {
 
     /**
      * Cuts [sources] to [outline] into [outDir]. Refuses (an [IOException]) a source of the old format, a damaged one, one
-     * whose lookup version is not [lookups]', two sources of one square, or a cell whose checksum is wrong: a phone could
+     * whose versions [lookups] refuse ([LookupVersion.refusal]), two sources of one square, or a cell whose checksum is wrong: a phone could
      * not read what it would publish. And a source whose elevation type is not [ELEVATION_TYPE]: its terrain may not be
      * passed on. A square the outline meets in no given source is not listed, and named in `absent`.
      */
@@ -79,11 +79,7 @@ object CellCutter {
         require(sources.isNotEmpty()) { "no source files" }
         val files = sources.map { Rd5File(it) }
         try {
-            for (f in files) {
-                if (f.lookupVersion != lookups.version) throw IOException(
-                    "${f.name}: lookup version ${f.lookupVersion}, the vendored BRouter's lookups.dat has ${lookups.version}"
-                )
-            }
+            for (f in files) lookups.refusal(f.lookupVersion, f.minorVersion)?.let { throw IOException("${f.name}: $it") }
             for (f in files) {
                 if (f.elevationType != ELEVATION_TYPE) throw IOException(
                     "${f.name}: elevation type ${f.elevationType}, not 1: only type 1 (BRouter's 1-arc-second terrain, made from " +

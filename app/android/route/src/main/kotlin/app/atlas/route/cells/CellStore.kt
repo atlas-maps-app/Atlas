@@ -105,7 +105,8 @@ class CellStore(regions: List<CellRegion>, val refused: Map<String, String> = em
 
         /**
          * The regions in [dir]: each `<id>.routing.idx` with its `<id>.routing` beside it. An index this phone cannot use
-         * (another format, damaged, or a lookup version not [lookups]') is no routing data for that region, named in [refused].
+         * (another format, damaged, or versions [lookups] refuse: [LookupVersion.refusal]) is no routing data for that region,
+         * named in [refused].
          */
         fun open(dir: File, lookups: LookupVersion = LookupVersion.vendored): CellStore {
             val regions = ArrayList<CellRegion>()
@@ -115,7 +116,7 @@ class CellStore(regions: List<CellRegion>, val refused: Map<String, String> = em
                 val id = f.name.removeSuffix(INDEX)
                 try {
                     val index = CellIndex.read(f.readBytes())
-                    if (index.lookupVersion != lookups.version) throw CellFormatException("lookup version ${index.lookupVersion}, this BRouter reads ${lookups.version}")
+                    lookups.refusal(index.lookupVersion, index.minorVersion)?.let { throw CellFormatException(it) }
                     regions += CellRegion(id, index, FileCellBytes(File(dir, "$id.routing")))
                 } catch (e: IOException) {
                     refused[id] = e.message ?: e.toString()
