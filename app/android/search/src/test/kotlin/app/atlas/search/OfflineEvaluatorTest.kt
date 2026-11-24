@@ -436,6 +436,26 @@ class OfflineEvaluatorTest {
         assertEquals(listOf("closes before 02:00"), openChips("bars that close before 2 at night"))
     }
 
+    /**
+     * A bare 1 to 4 with a verb of closing (Search's H3): the afternoon's, but a bar's is the night's; the chip says the
+     * hour taken.
+     */
+    @Test
+    fun aBareHourOfClosingIsTheAfternoonsButABarsIsTheNights() {
+        val mem = MemoryPlaces(listOf(
+            hoursPlace(1, "shop" to "clothes", "Mo-Su 09:00-15:00"), hoursPlace(2, "shop" to "clothes", "Mo-Su 09:00-18:00"),
+            hoursPlace(3, "amenity" to "bar", "Mo-Su 18:00-03:00"), hoursPlace(4, "amenity" to "bar", "Mo-Su 18:00-05:00"),
+        ), country = null)
+        val names = namesAt(mem, Fixtures.saturday.withHour(10))
+        assertEquals(setOf("P1"), names("shops that close before 4pm"))
+        assertEquals(setOf("P1"), names("shops that close before 4"))
+        assertEquals(setOf("P3"), names("bars that close before 4am"))
+        assertEquals(setOf("P3"), names("bars that close before 4"))
+        assertEquals(listOf("closes before 16:00"), openChips("what closes before 4"))
+        assertEquals(listOf("closes before 16:00"), openChips("shops that close before 4"))
+        assertEquals(listOf("closes before 04:00"), openChips("bars that close before 4"))
+    }
+
     @Test
     fun aBranchWithoutHoursKeepsItsBrandsUnconfirmed() {
         fun branch(id: Long, lon: Double, hours: String?) = app.atlas.model.Place(

@@ -1022,6 +1022,11 @@ internal class NaturalParser(
                 t = t.plusHours(12)
                 amb = false
             }
+            // "shops that close before 4", "what closes before 4": the afternoon's; a bar's is the night's 4 (Search's H3)
+            if (amb && change?.first == ChangeKind.CLOSES && t.hour in 1..4 && current.noun?.query?.let { nightKind(it) } != true) {
+                t = t.plusHours(12)
+                amb = false
+            }
             // "opens after 2": no place opens at or after two in the night as an answer, so the afternoon's
             if (amb && change?.first == ChangeKind.OPENS && (op == CompareOp.GT || op == CompareOp.GE) && t.hour in 1..4) {
                 t = t.plusHours(12)
@@ -2078,6 +2083,9 @@ internal class NaturalParser(
 
     private fun nightlife(q: Query): Boolean = sample(q)["amenity"] == "nightclub"
 
+    /** Bars, pubs, clubs, casinos: a bare 1 to 4 they close by is the night's. */
+    private fun nightKind(q: Query): Boolean = sample(q)["amenity"] in NIGHT_KINDS
+
     /** Parks, woods, gardens, beaches: where a bank is a bench. */
     private fun outdoors(q: Query): Boolean = sample(q).keys.any { it in OUTDOOR_KEYS }
 
@@ -2269,6 +2277,7 @@ internal class NaturalParser(
         /** "the last 10 years", "afgelopen 10 jaar", "ces 10 dernières années". */
         val RECENT = setOf("last", "past", "afgelopen", "laatste", "letzten", "letzte", "vergangenen", "vergangene", "derniers", "dernieres", "dernier", "derniere")
         val EVENING = setOf("restaurant", "bar", "pub", "biergarten", "nightclub", "cinema", "theatre", "music_venue", "casino", "events_venue", "concert_hall")
+        val NIGHT_KINDS = setOf("bar", "pub", "biergarten", "nightclub", "casino")
         val OUTDOOR_KEYS = setOf("leisure", "landuse", "natural", "boundary")
         val BANK_WORDS = setOf("bank", "banken", "banke")
 
