@@ -84,11 +84,13 @@ import app.atlas.ui.search.bandBetween
 import app.atlas.ui.search.centre
 import app.atlas.ui.search.near
 import app.atlas.ui.search.rememberOverMap
+import app.atlas.ui.search.signPin
 import java.text.NumberFormat
 import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.time.LocalDateTime
 
 private val INK = Color(0xFF16151A)
 private val FLAME = Color(0xFFE8622C)
@@ -145,27 +147,7 @@ fun EatMapScreen(nav: Navigator) {
     }
     val mic = rememberSpeechInput(onText = { question = it; ask(it) })
 
-    val markers = remember(places, selected, view, ctx.at, ctx.area.country) {
-        places.mapIndexed { i, p ->
-            val rising = EatMapModel.trendOf(p, ctx.ratings)?.rising == true
-            Marker(
-                id = p.key,
-                at = p.location,
-                symbol = markOf(p.place, ctx.area.country).first,
-                colour = 0xFF14161B,
-                style = MarkerStyle.PIN,
-                badge = when {
-                    rising -> "ui-flame"
-                    view?.fresh?.containsKey(p.key) == true -> "ui-sparkles"
-                    else -> null
-                },
-                ring = EatMapModel.ring(p, ctx.at, ctx.area),
-                selected = p.key == selected,
-                priority = places.size - i + if (p.key == selected) 1_000 else 0,
-                place = p.place,
-            )
-        }
-    }
+    val markers = remember(places, selected, view, ctx.at, ctx.area.country) { eatPins(places, selected, view, ctx.at, ctx.area, ctx.ratings) }
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val band = bandBetween(150.dp, 408.dp)
@@ -527,3 +509,31 @@ private fun eatFilterName(f: EatFilter): Int = when (f) {
     EatFilter.RESERVE -> R.string.eat_wish_reservable
     EatFilter.PRICE -> R.string.eat_filter_price
 }
+
+/**
+ * Eat's pins: a chain with a colour of its own on its sign, its logo or letter on its colour ([signPin]), any other
+ * place on the board's dark pin with its kind's symbol; each with a flame when its reviews are rising, a sparkle when
+ * it is new, its ring of hours; [selected] chosen and over the others, the rest in [places]' order.
+ */
+internal fun eatPins(places: List<EatPlace>, selected: String?, view: EatMapView?, at: LocalDateTime, area: EatArea, ratings: AreaRatings): List<Marker> =
+    places.mapIndexed { i, p ->
+        val rising = EatMapModel.trendOf(p, ratings)?.rising == true
+        val sign = signPin(p.place, area.country).takeIf { it.style == MarkerStyle.BRAND }
+        Marker(
+            id = p.key,
+            at = p.location,
+            symbol = sign?.symbol ?: markOf(p.place, area.country).first,
+            colour = sign?.colour ?: 0xFF14161B,
+            style = sign?.style ?: MarkerStyle.PIN,
+            logo = sign?.logo,
+            badge = when {
+                rising -> "ui-flame"
+                view?.fresh?.containsKey(p.key) == true -> "ui-sparkles"
+                else -> null
+            },
+            ring = EatMapModel.ring(p, at, area),
+            selected = p.key == selected,
+            priority = places.size - i + if (p.key == selected) 1_000 else 0,
+            place = p.place,
+        )
+    }
