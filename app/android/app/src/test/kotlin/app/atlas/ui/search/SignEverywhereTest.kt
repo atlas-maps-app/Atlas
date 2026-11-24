@@ -2,9 +2,11 @@ package app.atlas.ui.search
 
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
 import app.atlas.Services
 import app.atlas.geo.LatLon
 import app.atlas.mapview.Marker
@@ -20,6 +22,7 @@ import app.atlas.search.MemoryPlaces
 import app.atlas.testing.settle
 import app.atlas.testing.shotsDir
 import app.atlas.testing.testServices
+import app.atlas.ui.home.openedPin
 import app.atlas.ui.kit.BrandSigns
 import app.atlas.ui.kit.markOf
 import app.atlas.ui.kit.signOf
@@ -97,6 +100,15 @@ class SignEverywhereTest {
         assertMark("Buurtsuper", placePin(buurt, nl), buurt)
     }
 
+    @Test
+    fun theMapHomesOpenedPlaceWearsTheRule() {
+        for (p in shops) assertKept(p.tags["name"]!!, openedPin(p, nl), p, selected = true, priority = 1_000)
+        assertSign("Albert Heijn", openedPin(ah, nl), ah, "albertheijn-1cf55d")
+        assertSign("Jumbo", openedPin(jumbo, nl), jumbo, "jumbo-1cf55d")
+        assertMark("Ekoplaza", openedPin(eko, nl), eko)
+        assertMark("Buurtsuper", openedPin(buurt, nl), buurt)
+    }
+
     // the pictures
 
     private fun show(vararg dest: Dest, places: List<Place>, dark: Boolean = false) {
@@ -132,5 +144,19 @@ class SignEverywhereTest {
     @Test fun aColourOnlyChainsPage() = page(jumbo, "colour_only")
     @Test fun aColourOnlyChainsPageAtNight() = page(jumbo, "colour_only_dark", dark = true)
     @Test fun aPageOfNoChain() = page(buurt, "no_chain")
+
+    private fun opened(p: Place, name: String, dark: Boolean = false) {
+        show(Dest.Category("preset:shop/supermarket"), places = shops, dark = dark)
+        val row = hasTestTag(PLACE_TAG) and hasText(p.tags["name"]!!)
+        compose.waitUntil(20_000) { compose.onAllNodes(row).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNode(row).performClick()
+        compose.settle(15_000)
+        capture("sign_opened_$name")
+    }
+
+    @Test fun aLogoChainOpenedOnTheMap() = opened(ah, "logo")
+    @Test fun aColourOnlyChainOpenedOnTheMap() = opened(jumbo, "colour_only")
+    @Test fun aColourOnlyChainOpenedOnTheMapAtNight() = opened(jumbo, "colour_only_dark", dark = true)
+    @Test fun aPlaceOfNoChainOpenedOnTheMap() = opened(buurt, "no_chain")
 
 }
