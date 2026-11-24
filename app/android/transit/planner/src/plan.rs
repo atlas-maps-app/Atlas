@@ -373,6 +373,17 @@ fn adds(r: &Rule, stops: u32) -> Adds {
     Adds { general: false, own: NONE, waits: waiting && r.from_stop != r.to_stop, waiting, binds: (1..=4).contains(&r.kind) }
 }
 
+/// The fewest steps a plan is given, whatever its query asks for: [`MIN_STEPS`]. This crate's own tests give a
+/// plan as few as they ask (plan/tests.rs): a question on a feed written by hand takes a few hundred steps, and is
+/// cut short there at every one of them.
+#[cfg(not(test))]
+const LEAST_STEPS: u64 = MIN_STEPS;
+#[cfg(test)]
+const LEAST_STEPS: u64 = 0;
+
+#[cfg(test)]
+mod tests;
+
 /// A plan looks whether to go on every so many steps ([`Planner::plan_while`]).
 pub const LOOK_EVERY: u64 = 1024;
 
@@ -674,7 +685,10 @@ impl Answer {
     pub const PLACE: u32 = 32;
     /// More service days could matter than a search reads.
     pub const DAYS: u32 = 64;
-    /// The steps met their cap while a boarding read on for a cheaper trip of its route (with `STEPS`).
+    /// The steps met their cap while a boarding read on for a cheaper trip of its route (with `STEPS`): a trip was
+    /// boarded there that costs more than the route's least, and the steps ended the reading of the trips after
+    /// it. Not where they ran out before any trip was boarded, nor where the reading ended by itself in that very
+    /// step: at a trip of the least cost, at the search's limit, or where a vehicle no longer waits.
     pub const CHEAPER: u32 = 128;
     /// No cap: the plan was told to stop ([`Planner::plan_while`]) and gave what it had. Never with `STEPS` or
     /// `CHEAPER`, whose steps it did not take.
@@ -1070,7 +1084,7 @@ impl<'a> Planner<'a> {
             max_rides,
             bag: if prefs.soft() { q.limits.bag.clamp(1, MAX_BAG) as usize } else { 1 },
             max_labels: q.limits.labels.clamp(MIN_LABELS, MAX_LABELS) as usize,
-            steps: Steps::new(q.limits.steps.clamp(MIN_STEPS, MAX_STEPS), go_on),
+            steps: Steps::new(q.limits.steps.clamp(LEAST_STEPS, MAX_STEPS), go_on),
             aimed: false,
             lazy: false,
             cut: false,
@@ -2923,7 +2937,16 @@ impl<'s> Search<'s, '_> {
             }
             let mut rank = self.first_rank(&run, pos, off, lab.time);
             let mut cheapest = u32::MAX;
-            while (rank as usize) < run.trips.len() && !self.steps.over() {
+            while (rank as usize) < run.trips.len() {
+                // (the steps ran out with a trip of this day boarded and the reading on for a cheaper one
+                // unfinished: what was boarded costs more than the route's least, or the reading had ended with
+                // it. Each day's reading is its own here: forward, one that ends at the wait's end ends them all)
+                if self.steps.over() {
+                    if cheapest != u32::MAX {
+                        self.why |= Answer::CHEAPER;
+                    }
+                    break;
+                }
                 self.steps.add(1);
                 let (trip, times) = self.trip_at(&run, rank);
                 rank += 1;
@@ -2951,9 +2974,6 @@ impl<'s> Search<'s, '_> {
                 if !trip_costs || c <= least {
                     break;
                 }
-            }
-            if trip_costs && self.steps.over() && (rank as usize) < run.trips.len() {
-                self.why |= Answer::CHEAPER;
             }
         }
     }
@@ -2983,6 +3003,10 @@ impl<'s> Search<'s, '_> {
         // costs. Whoever has that has nothing to gain from a later service day, none of whose trips leaves before
         // the day begins. Until then the days are read on: the bus that costs nothing may be tomorrow's.
         let mut best = NEVER;
+        // Whether the boarding is reading on for a cheaper trip: one was read that can be boarded and costs more
+        // than the route's least, and none at the least has ended the reading since. That holds over a day's end
+        // (the cheaper trip may be the next day's), and steps that run out meanwhile are said apart.
+        let mut on = false;
         let step = if self.back { -1 } else { 1 };
         let mut off = if self.back { self.off_hi } else { self.off_lo };
         while off >= self.off_lo && off <= self.off_hi {
@@ -3001,7 +3025,13 @@ impl<'s> Search<'s, '_> {
             // (a trip the rules bar is passed over for the next, and reading the rules for it is counted: a file
             // may bar every trip of a day, with any number of rules; and so is each costlier trip passed over for
             // a cheaper one after it)
-            while (rank as usize) < run.trips.len() && !self.steps.over() {
+            while (rank as usize) < run.trips.len() {
+                if self.steps.over() {
+                    if on {
+                        self.why |= Answer::CHEAPER;
+                    }
+                    break;
+                }
                 self.steps.add(1);
                 let (trip, times) = self.trip_at(&run, rank);
                 rank += 1;
@@ -3028,11 +3058,10 @@ impl<'s> Search<'s, '_> {
                 }
                 // (no trip of this route costs less than that: nothing later is cheaper)
                 if !trip_costs || c <= least {
+                    on = false;
                     break;
                 }
-            }
-            if trip_costs && self.steps.over() && (rank as usize) < run.trips.len() {
-                self.why |= Answer::CHEAPER;
+                on = true;
             }
             off += step;
         }
