@@ -464,4 +464,41 @@ class MapLookScreenTest {
         compose.settle()
         soon { assertEquals(listOf(canal, sepia), s.saved()) }
     }
+
+    /**
+     * A save that landed though the screen was made again before it went back is not saved again (the app maintainer,
+     * 23 November, round 1d's point 10): Save under the same name makes no "Brighter 2". The settings' write cannot be
+     * cut here mid-write (the store has no seam for it), so the test makes what such a cut leaves: the palette saved,
+     * then the editor made again with its name sheet open.
+     */
+    @Test
+    fun aSaveThatLandedBeforeTheScreenWasMadeAgainIsNotSavedTwice() {
+        val s = phone(palettes = false)
+        val nav = BackStackNavigator(listOf(Dest.Home(), Dest.MapLook(), Dest.ColourMap))
+        val restore = StateRestorationTester(compose)
+        restore.setContent { AtlasRoot(s, nav) }
+        compose.settle(30_000)
+        change()
+        compose.onNodeWithText("Save").performClick()
+        compose.settle()
+        compose.onNode(hasContentDescription("Name of the palette")).performTextReplacement("Brighter")
+        compose.settle()
+        // the save's write, landed
+        val working = MapEngine.palette
+        s.edit { MapLookWrites.save(it, working, "Brighter", null) }
+        assertEquals(listOf("Brighter"), s.saved().map { it.name })
+        restore.emulateSavedInstanceStateRestore()
+        compose.settle(30_000)
+        if (compose.onAllNodes(hasTestTag("save-sheet")).fetchSemanticsNodes().isEmpty()) {
+            compose.onNodeWithText("Save").performClick()
+            compose.settle()
+            compose.onNode(hasContentDescription("Name of the palette")).performTextReplacement("Brighter")
+            compose.settle()
+        }
+        compose.onNode(hasTestTag("save-sheet")).performClick()
+        compose.settle()
+        soon { assertEquals(Dest.MapLook(), nav.stack.last()) }
+        assertEquals(listOf("Brighter"), s.saved().map { it.name })
+        soon { assertEquals("Saved as Brighter", ShadowToast.getTextOfLatestToast()) }
+    }
 }

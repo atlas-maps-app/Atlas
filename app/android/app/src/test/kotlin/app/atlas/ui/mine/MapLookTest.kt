@@ -359,6 +359,31 @@ class MapLookWritesTest {
         MapLookWrites.remove(m, mine)
         assertNull(m[SettingsKeys.MAP_LOOK_FROM])
     }
+
+    /**
+     * A save that already landed is not saved again: under a name whose saved palette has this very code, the list
+     * stays as it is, and so where the palette to replace is gone (the app maintainer, 23 November, round 1d's point 10).
+     */
+    @Test
+    fun aSaveThatLandedAlreadyIsNotSavedAgain() {
+        val m = mutablePreferencesOf()
+        val bluer = red.copy(colours = red.colours + (Slot.WATER to 0x2244AA))
+        assertEquals("Brighter", MapLookWrites.save(m, bluer, "Brighter", null))
+        val once = m[SettingsKeys.MAP_PALETTES]
+        assertEquals("Brighter", MapLookWrites.save(m, bluer, "Brighter", null))
+        assertEquals("Brighter", MapLookWrites.save(m, bluer, " brighter ", SavedPalette("Gone", "AT1-TODAY-00000")))
+        assertEquals(once, m[SettingsKeys.MAP_PALETTES])
+        // the map draws it, from it, though it drew another meanwhile (the palette alone: a take sets the Tone too, which
+        // is another code)
+        m[SettingsKeys.MAP_PALETTE] = MapLookModel.keep(red)!!
+        m.remove(SettingsKeys.MAP_LOOK_FROM)
+        assertEquals("Brighter", MapLookWrites.save(m, bluer, "Brighter", null))
+        assertEquals(once, m[SettingsKeys.MAP_PALETTES])
+        assertEquals(bluer, MapLookModel.current(m[SettingsKeys.MAP_PALETTE]))
+        assertEquals(MapLookModel.savedOf(once).single().code, m[SettingsKeys.MAP_LOOK_FROM])
+        // another palette under that name is still numbered
+        assertEquals("Brighter 2", MapLookWrites.save(m, red, "Brighter", null))
+    }
 }
 
 /**

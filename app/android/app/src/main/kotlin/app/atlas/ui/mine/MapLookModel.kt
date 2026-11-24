@@ -328,6 +328,15 @@ internal object MapLookWrites {
         val others = saved.filterIndexed { i, _ -> i != at }.map { it.name }
         val kept = MapLookModel.clean(name).ifEmpty { MapLookModel.newName(palette.base.code, others) }.let { MapLookModel.unique(it, others) }
         val code = PaletteCode.write(MapLookModel.withTone(MapLookModel.lookPalette(palette), MapLookModel.tone(m).drawn))
+        // a palette of this very name and code saved already is this save, landed (one cut after its write began, the
+        // screen made again): the list stays as it is, the map draws it, and its name is the answer (the app
+        // maintainer, 23 November, round 1d's point 10: Save then made "Brighter 2" on the same code)
+        val landed = saved.firstOrNull { it.code == code && it.name.equals(MapLookModel.clean(name), ignoreCase = true) }
+        if (landed != null) {
+            m.put(SettingsKeys.MAP_PALETTE, MapLookModel.keep(palette))
+            m.put(SettingsKeys.MAP_LOOK_FROM, code)
+            return landed.name
+        }
         val next = if (at >= 0) saved.mapIndexed { i, s -> if (i == at) SavedPalette(kept, code) else s } else saved + SavedPalette(kept, code)
         m.put(SettingsKeys.MAP_PALETTES, MapLookModel.textOf(next))
         m.put(SettingsKeys.MAP_PALETTE, MapLookModel.keep(palette))
