@@ -697,7 +697,8 @@ impl Answer {
     /// The steps met their cap while a boarding read on for a cheaper trip of its route (with `STEPS`): a trip was
     /// boarded there that costs more than the route's least, and the steps ended the reading of the trips after
     /// it. Not where they ran out before any trip was boarded, nor where the reading ended by itself in that very
-    /// step: at a trip of the least cost, at the search's limit, or where a vehicle no longer waits.
+    /// step: at a trip of the least cost, at the search's limit, or where a vehicle no longer waits. (The least
+    /// is that of the trips a wish leaves open: nobody reads on for a trip that may not be ridden.)
     pub const CHEAPER: u32 = 128;
     /// No cap: the plan was told to stop ([`Planner::plan_while`]) and gave what it had. Never with `STEPS` or
     /// `CHEAPER`, whose steps it did not take.
@@ -3043,8 +3044,8 @@ impl<'s> Search<'s, '_> {
         let mut how: Option<Boarded> = None;
         let least = cost(&self.prefs.route_least, r);
         // The earliest boarding so far; where trips differ in cost, the earliest at the least any trip of the route
-        // costs. Whoever has that has nothing to gain from a later service day, none of whose trips leaves before
-        // the day begins. Until then the days are read on: the bus that costs nothing may be tomorrow's.
+        // costs that a wish leaves open. Whoever has that has nothing to gain from a later service day, none of
+        // whose trips leaves before the day begins. Until then the days are read on: the bus that costs nothing may be tomorrow's.
         let mut best = NEVER;
         // Whether the boarding is reading on for a cheaper trip: one was read that can be boarded and costs more
         // than the route's least, and none at the least has ended the reading since. That holds over a day's end

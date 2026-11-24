@@ -334,8 +334,8 @@ pub(crate) struct Prefs {
     /// A bit a trip: never ridden. Seconds a trip: what a ride costs on top of its line's.
     pub trip_closed: Option<Vec<u64>>,
     pub trip_cost: Option<Vec<u32>>,
-    /// Seconds a route, where trips cost: the least any of its trips costs. A boarding that has a trip at that
-    /// cost need look at no later one.
+    /// Seconds a route, where trips cost: the least any of its trips costs that a wish leaves open (a trip never
+    /// ridden is no trip to read on for). A boarding that has a trip at that cost need look at no later one.
     pub route_least: Option<Vec<u32>>,
 }
 
@@ -424,7 +424,7 @@ impl Prefs {
         if let Some(costs) = &p.trip_cost {
             let least = |r: u32| {
                 let route = tt.route(r);
-                (route.first_trip..route.first_trip.saturating_add(route.trips)).map(|t| costs.get(t as usize).copied().unwrap_or(0)).min().unwrap_or(0)
+                (route.first_trip..route.first_trip.saturating_add(route.trips)).filter(|t| !bit(&p.trip_closed, *t)).map(|t| costs.get(t as usize).copied().unwrap_or(0)).min().unwrap_or(0)
             };
             p.route_least = Some((0..tt.routes()).map(least).collect());
         }

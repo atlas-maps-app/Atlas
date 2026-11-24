@@ -170,3 +170,39 @@ fn a_trip_the_rules_bar_is_not_read_on_from() {
     std::println!("a costly trip that the rules bar, then one that costs nothing: {need} steps, rows of caps that say reading on: {runs:?}");
     assert_eq!(runs, []);
 }
+
+/// What a route's trips cost at the least is taken over the trips a wish leaves open: a trip that may not be
+/// ridden ends no reading, and none is read on for. The first five buses of K1 are closed and the forty after
+/// them avoided, so every bus that can be boarded costs the same and the first caught is as good as any: the
+/// boarding ends with it, no cap says that it was reading on for a cheaper trip, and the question takes the steps
+/// it takes with the closed five avoided as well, where no trip of the route costs less than those forty. (With
+/// the least taken over every trip, the closed five's nothing was never met and each boarding read on to the
+/// search's limit, or to the end of the wait: a step a trip for nothing, and "reading on" said of a trip nobody
+/// may board.)
+#[test]
+fn the_least_a_route_costs_is_an_open_trips() {
+    let b = waits();
+    let tt = Timetable::open(&b).unwrap();
+    let mut p = Planner::new(tt).unwrap();
+    let closed = |tt: &Timetable| -> std::vec::Vec<Wish> { avoid(tt, 0..5).into_iter().map(|w| Wish { what: w.what, how: How::Never }).collect() };
+    let ask = |from: &str, to: &str, time: u32, by: bool, horizon: u32, all: bool| {
+        let mut q = Query::new(Place::Stop(stop(&tt, from)), Place::Stop(stop(&tt, to)), 0, time);
+        (q.weigh, q.max_rides, q.limits.options, q.limits.bag, q.arrive_by, q.limits.horizon) = (false, 16, 1024, 16, by, horizon);
+        q.wishes = closed(&tt);
+        q.wishes.extend(avoid(&tt, if all { 0..45 } else { 5..45 }));
+        q
+    };
+    // leaving at 08:09 with an hour's horizon (K1_05 at 08:10 is boarded; the limit is 09:09), with a day's (the
+    // next day's buses are within it), and searching back from the 09:40 of K2, which waits for K1_44 and those
+    // before it
+    for (what, from, to, time, by, horizon) in [("an hour's horizon", "KA", "KB", hm(8, 9), false, 3600), ("a day's", "KA", "KB", hm(8, 9), false, 86_400), ("back from the bus that waits", "KA", "KZ", hm(10, 0), true, 86_400)] {
+        let (open, every) = (ask(from, to, time, by, horizon, false), ask(from, to, time, by, horizon, true));
+        let (a, e) = (p.plan(&open), p.plan(&every));
+        assert!(!a.cut_short && !a.journeys.is_empty(), "{what}");
+        assert_eq!(a.journeys, e.journeys, "{what}");
+        std::println!("{what}: {} steps with the closed five costing nothing, {} with them avoided too", a.steps, e.steps);
+        assert_eq!(a.steps, e.steps, "{what}");
+        let (said, _) = at_every_cap(&mut p, &open);
+        assert_eq!(reading_on(&said), [], "{what}");
+    }
+}
