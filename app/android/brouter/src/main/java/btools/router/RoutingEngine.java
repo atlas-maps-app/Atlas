@@ -1858,6 +1858,9 @@ public class RoutingEngine extends Thread {
     long maxmem = routingContext.memoryclass * 1024L * 1024L; // in MB
 
     nodesCache = new NodesCache(segmentDir, routingContext.expctxWay, routingContext.forceSecondaryData, maxmem, nodesCache, detailed);
+    // ATLAS begin
+    nodesCache.cellSource = routingContext.cellSource;
+    // ATLAS end
     islandNodePairs.clearTempPairs();
   }
 
