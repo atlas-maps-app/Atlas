@@ -336,12 +336,14 @@ class PackCountryTest {
         // the rest come: its pack written as resume writes it at its end, every layer it wants being in
         runBlocking { s.mine.engine.resume("netherlands") }
         assertEquals("netherlands", s.mine.files.get("netherlands")?.packId)
-        // the next asks, in the same run
+        // the next asks, in the same run: the kilometre asked before first, with no other ask between, so that its
+        // region's file is read again by the regions' own ask (the app maintainer, 23 November 2026, batch 7 point 7:
+        // asked after the store and the hit, which read it, the regions' recheck taken out passed)
+        assertEquals("the kilometre asked before", "NL", HereContext.region(s, maastricht).country)
+        assertEquals("NL", HereContext.regionNow(s, maastricht).country)
         assertEquals("NL", s.packCountries.ofStore(store))
         val hit = store.inBox(BBox.around(maastricht, 500.0), 5).first()
         assertEquals("a typed search's hit", "NL", HereContext.regionOf(s, hit))
-        assertEquals("the kilometre asked before", "NL", HereContext.region(s, maastricht).country)
-        assertEquals("NL", HereContext.regionNow(s, maastricht).country)
         dutchHolidays(maastricht, HereContext.hours(s, maastricht, ZoneId.of("Europe/Amsterdam")))
         assertEquals("a kilometre asked for the first time", "NL", HereContext.region(s, venlo).country)
         s.close()
@@ -376,6 +378,68 @@ class PackCountryTest {
             assertTrue(setLastModified(at))
         }
         assertNull("its file was read again", countries.ofStore(store))
+        store.close()
+    }
+
+    /**
+     * A region's file that does not read as its store is asked keeps what was kept for it (the app maintainer,
+     * 23 November 2026, batch 7 point 4): the pack kept was let go before the read and not put back, so
+     * [PackCountries.recheck] passed the store by, and the read once the file came back had nothing to compare with:
+     * no generation, and a kilometre asked without the pack kept the box's country for the run. The file is away for a
+     * moment where [RegionFiles.save]'s rename does not replace it and it deletes the old first, and cut short where a
+     * disk fails.
+     */
+    @Test
+    fun aRegionsFileThatDoesNotReadKeepsWhatWasKept() {
+        // a phone whose country's box holds none of these towns, so that the phone's country says nothing here
+        Locale.setDefault(Locale.US)
+        val root = TempFiles.dir("atlas-away")
+        val dirs = Dirs(root, File(root, "cache"))
+        // eight places naming no country (seven in A1's test, ten in the region's): what the regions said is kept for
+        // the whole JVM by their count
+        val store = PlaceStore.open(File(dirs.places.apply { mkdirs() }, "netherlands.db"))
+        val near = listOf(maastricht, maastricht, maastricht, venlo, venlo, venlo, eindhoven, eindhoven)
+        store.importPlaces(
+            near.mapIndexed { i, at ->
+                Place(OsmId.parse("n${9_750 + i}")!!, LatLon(at.lat + 0.001 * (i % 3), at.lon - 0.001 * (i % 2)), mapOf("shop" to "bakery", "name" to "Bakker $i"))
+            },
+            regionName = "Netherlands",
+        )
+        File(dirs.regions.apply { mkdirs() }, "packs-latest.json").writeText(published)
+        val s = testServices(root = root, stores = listOf(store))
+        val files = RegionFiles(dirs.regions, dirs.places, dirs.segments)
+        val file = files.meta("netherlands")
+        // a region of no pack, its file's time long ago, so that each write after it reads as one
+        files.save(RegionMeta("netherlands", "Netherlands", box, 0L, 0L))
+        assertTrue(file.setLastModified(1_700_000_000_000L))
+        assertNull(s.packCountries.ofStore(store))
+        assertEquals("the box's, no pack named", "BE", HereContext.region(s, maastricht).country)
+        val before = s.packCountries.generation
+        // away for a moment, and asked
+        val away = File(file.path + ".away")
+        assertTrue(file.renameTo(away))
+        assertNull(s.packCountries.ofStore(store))
+        assertEquals("nothing counted while away", before, s.packCountries.generation)
+        // back, naming its pack
+        files.save(RegionMeta("netherlands", "Netherlands", box, 0L, 0L, packId = "netherlands"))
+        assertTrue(away.delete())
+        assertEquals("NL", s.packCountries.ofStore(store))
+        assertEquals("counted once", before + 1, s.packCountries.generation)
+        assertEquals("the kilometre asked before", "NL", HereContext.region(s, maastricht).country)
+        assertEquals("NL", HereContext.regionNow(s, maastricht).country)
+        // cut short: what was kept says, nothing counted, for a kilometre asked the first time too
+        val whole = file.readText()
+        file.writeText(whole.take(whole.length / 2))
+        assertNull(files.get("netherlands"))
+        assertEquals("what was kept", "NL", s.packCountries.ofStore(store))
+        assertEquals("a kilometre asked for the first time", "NL", HereContext.region(s, venlo).country)
+        assertEquals("nothing counted", before + 1, s.packCountries.generation)
+        // whole again, the same pack: nothing counted
+        file.writeText(whole)
+        assertEquals("NL", s.packCountries.ofStore(store))
+        assertEquals("NL", HereContext.region(s, eindhoven).country)
+        assertEquals(before + 1, s.packCountries.generation)
+        s.close()
         store.close()
     }
 
@@ -501,10 +565,34 @@ class PackCountryTest {
     }
 
     /**
+     * Another country's index in memory says nothing of the phone's (the app maintainer, 23 November 2026, batch 7
+     * point 7: the phone's country given way wherever any index listed nothing passed every test, none having another
+     * country's index in memory where the phone's should stand): a German phone at Munich, the Netherlands' index read
+     * and listing nothing there, reads Germany, not the smallest box's Austria.
+     */
+    @Test
+    fun anotherCountrysIndexSaysNothingOfThePhones() {
+        val root = TempFiles.dir("atlas-phone-other")
+        File(root, "engine/windows/index/packs-latest.json").apply { parentFile?.mkdirs() }.writeText(published)
+        val s = testServices(root = root)
+        s.packCountries.learn(PackCatalog.parse(published).packs)
+        MapEngine.countries = listOf(CountryTiles("netherlands", "Netherlands", box, levels = true))
+        // the Netherlands' index in memory, nothing of it at Munich
+        s.packCountries.tiles = PackCountries.Tiles { id, _, _ -> if (id == "netherlands") 0 else null }
+        onPhone("de-DE")
+        assertEquals("the smallest box's", "AT", Countries.of(munich))
+        assertEquals("DE", HereContext.region(s, munich).country)
+        assertEquals("DE", HereContext.regionNow(s, munich).country)
+        s.close()
+    }
+
+    /**
      * The sheet reads the country again once a published country's tiles' index came into memory (the app maintainer,
      * 19 November 2026, batch 6 B15, the rest of A2): at Antwerp on a Dutch phone, the Netherlands published and its
      * index not read yet, the moment reads the phone's country, as nothing says Antwerp is not its; once the camera or
-     * a window has read the index, which lists nothing there, Belgium, where it kept the Netherlands till it moved.
+     * a window has read the index, which lists nothing there, Belgium, where it kept the Netherlands till it moved. And
+     * again at each index (23 November 2026, batch 7 point 7: the count kept at one passed with one index read): a
+     * newer index of the pack, its extract reaching Antwerp, lists its window, and the moment reads the Netherlands.
      */
     @Test
     fun theSheetReadsTheCountryAgainOnceAnIndexCame() {
@@ -514,15 +602,17 @@ class PackCountryTest {
         val s = testServices(root = root)
         s.packCountries.learn(PackCatalog.parse(published).packs)
         MapEngine.countries = listOf(CountryTiles("netherlands", "Netherlands", box, levels = true))
-        val came = java.util.concurrent.atomic.AtomicBoolean(false)
+        val read = java.util.concurrent.atomic.AtomicInteger(0)
         val done = java.util.concurrent.CountDownLatch(1)
-        // the index not in memory, then in memory and listing nothing at Antwerp; once it is, the sheet's own ask of
-        // the regions off the main thread waits till the test is done, so only the index's coming changes the moment
+        // the index not in memory, then in memory and listing nothing at Antwerp, then a newer one listing its window;
+        // once one is, the sheet's own ask of the regions off the main thread waits till the test is done, so only the
+        // indexes' coming changes the moment
         s.packCountries.tiles = PackCountries.Tiles { _, _, _ ->
-            if (!came.get()) null
+            val n = read.get()
+            if (n == 0) null
             else {
                 if (android.os.Looper.myLooper() != android.os.Looper.getMainLooper()) done.await(20, java.util.concurrent.TimeUnit.SECONDS)
-                0
+                if (n == 1) 0 else app.atlas.tiles.WindowTiles.LEVEL
             }
         }
         try {
@@ -531,13 +621,79 @@ class PackCountryTest {
             // the settings read: the moment made again with them, before the index comes
             until { m.state.value.prefs.mode == app.atlas.search.TravelMode.BIKE }
             assertEquals("NL", m.state.value.moment.hours.country)
-            came.set(true)
+            read.set(1)
             s.packCountries.indexRead()
             until { m.state.value.moment.hours.country == "BE" }
             assertEquals("BE", m.state.value.moment.hours.country)
+            read.set(2)
+            s.packCountries.indexRead()
+            until { m.state.value.moment.hours.country == "NL" }
+            assertEquals("read again at the second index", "NL", m.state.value.moment.hours.country)
         } finally {
             done.countDown()
         }
         s.close()
     }
+
+    /**
+     * B15's hook as MapData wires it (the app maintainer, 23 November 2026, batch 7 point 7: no test ran the wiring, so
+     * the hook taken out passed every test): the map's first camera over the Netherlands has its tiles' index read from
+     * the windows' folder, the country question counts it ([PackCountries.indexesRead]), and the sheet at Antwerp on a
+     * Dutch phone reads Belgium, where it read the phone's country while no index was in memory. Atlas's packs are
+     * switched off, so nothing is fetched: the list is the folder's copy, and so is the index.
+     */
+    @Test
+    fun anIndexTheMapReadsHasTheSheetReadTheCountryAgain() {
+        onPhone("nl-NL")
+        val root = TempFiles.dir("atlas-wired")
+        val dir = File(root, "engine/windows/index").apply { mkdirs() }
+        // the Netherlands' tiles' index for a core of the test's own: the towns' windows, each with nothing to draw, so
+        // that no tile is read; nothing at Antwerp
+        val windows = towns.map { app.atlas.geo.Mercator.tileAt(it, app.atlas.tiles.WindowTiles.LEVEL) }.distinct()
+            .map { t -> app.atlas.tiles.TilesIndex.Entry(t.x, t.y, 0L, 0, ByteArray(32)) }
+        val index = java.io.ByteArrayOutputStream().also { out ->
+            app.atlas.tiles.TilesIndex.of(app.atlas.tiles.WindowTiles.LEVEL, java.time.Instant.parse("2026-11-01T00:00:00Z"), 1_000L, "core-test", ByteArray(0), windows)
+                .write(out)
+        }.toByteArray()
+        // its SHA-256 in hex, as PackReads (internal to tiles) checks it
+        val sha = java.security.MessageDigest.getInstance("SHA-256").digest(index).joinToString("") { "%02x".format(it) }
+        File(dir, "netherlands-${sha.take(16)}.tiles.idx").writeBytes(index)
+        File(dir, "packs-latest.json").writeText(withTiles(sha, index.size))
+        val s = testServices(root = root)
+        runBlocking {
+            s.settings.edit {
+                it[app.atlas.services.SettingsKeys.PROVIDERS_OFF] = setOf("atlas-packs")
+                it[app.atlas.services.SettingsKeys.SEARCH_MODE] = app.atlas.search.TravelMode.BIKE.name
+            }
+        }
+        assertEquals("nothing is fetched", "atlas-packs", app.atlas.ui.mine.SourcesModel.blockedBy("github.com", s.sourcesOff()))
+        s.packCountries.learn(PackCatalog.parse(withTiles(sha, index.size)).packs)
+        MapEngine.countries = listOf(CountryTiles("netherlands", "Netherlands", box, levels = true))
+        s.mapData.coreVersion = { "core-test" }
+        s.mapData.wireCountries()
+        val m = SearchSheetModel(s, antwerp, "en")
+        // the settings read and the sheet's readings done: only the index's coming changes the moment
+        until { m.state.value.prefs.mode == app.atlas.search.TravelMode.BIKE && m.busy.isEmpty() }
+        assertEquals("NL", m.state.value.moment.hours.country)
+        val before = s.packCountries.indexesRead.value
+        val country = MapEngine.countries.first()
+        assertNull("not in memory yet", MapEngine.countryHolds!!.at(country, maastricht.lat, maastricht.lon))
+        until { s.packCountries.indexesRead.value > before }
+        assertTrue("the index read and counted", s.packCountries.indexesRead.value > before)
+        assertEquals(true, MapEngine.countryHolds!!.at(country, maastricht.lat, maastricht.lon))
+        until { m.state.value.moment.hours.country == "BE" }
+        assertEquals("BE", m.state.value.moment.hours.country)
+        s.close()
+    }
+
+    /**
+     * [published] with the Netherlands' tiles for the core "core-test" beside its places, their index the one of
+     * SHA-256 [sha] and [bytes] long; none of them at a real address.
+     */
+    private fun withTiles(sha: String, bytes: Int) = published.replace(
+        """"files": [""",
+        """"files": [
+           {"kind": "tiles", "url": "https://example.invalid/netherlands.tiles", "bytes": 1000, "sha256": "${"0".repeat(64)}", "core_version": "core-test"},
+           {"kind": "tiles-index", "url": "https://example.invalid/netherlands.tiles.idx", "bytes": $bytes, "sha256": "$sha", "core_version": "core-test"},""",
+    )
 }

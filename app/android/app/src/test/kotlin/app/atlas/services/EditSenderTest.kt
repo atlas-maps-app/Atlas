@@ -59,7 +59,7 @@ class EditSenderTest {
 
     private val osm by lazy { OsmEdits(Http(policies = emptyMap()), server.url("/").toString().trimEnd('/'), createdBy = "Atlas 0.24") }
 
-    /** OpenStreetMap's sign-in, giving token tok-1 to Erika. */
+    /** OpenStreetMap's sign-in, giving token tok-1 to Sam. */
     private class SignIn : OsmAccount.SignIn {
         override val redirectUri = OsmAccount.REDIRECT
 
@@ -67,7 +67,7 @@ class EditSenderTest {
 
         override suspend fun exchange(code: String, verifier: String) = "tok-1"
 
-        override suspend fun userName(token: String) = "Erika"
+        override suspend fun userName(token: String) = "Sam"
     }
 
     private fun account(signedIn: Boolean): OsmAccount = runBlocking {

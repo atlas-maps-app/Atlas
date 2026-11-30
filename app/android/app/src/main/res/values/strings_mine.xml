@@ -194,6 +194,8 @@
     <string name="mine_sent_photo">the spot you look at, to find a photo there</string>
     <string name="mine_sent_prices">the area around you, to about 100 m, and the kind of product</string>
     <string name="mine_sent_nothing">nothing about you: the same file for everyone</string>
+    <string name="mine_sent_article">the title of the article of a place you open</string>
+    <string name="mine_sent_bathing">the spot you search around, to find bathing water near it</string>
     <string name="mine_data_crumb">Settings · Data</string>
     <string name="mine_data_title">Where every number comes from</string>
     <string name="mine_data_text">Open data, a partner’s yes, or a link out. Atlas never pretends to be a browser or a person to copy another app, and names the source of every number. %1$d sources are on now.</string>
@@ -943,5 +945,24 @@
     <plurals name="mine_look_changed">
         <item quantity="one">from %2$s · %1$d colour changed</item>
         <item quantity="other">from %2$s · %1$d colours changed</item>
+    </plurals>
+    <!-- What was asked since Atlas started, under each source on the Privacy screen, and since when (the head): in memory only -->
+    <plurals name="mine_asked">
+        <item quantity="one">asked %1$d time, last %2$s</item>
+        <item quantity="other">asked %1$d times, last %2$s</item>
+    </plurals>
+    <string name="mine_asked_none">not asked</string>
+    <string name="mine_asked_since">Counted since Atlas started, %1$s. Nothing of it is kept.</string>
+    <string name="mine_asked_at">at %1$s</string>
+    <string name="mine_asked_on">on %1$s at %2$s</string>
+    <plurals name="mine_asked_refused">
+        <item quantity="one">held back %1$d time, last %2$s</item>
+        <item quantity="other">held back %1$d times, last %2$s</item>
+    </plurals>
+    <string name="mine_asked_hosts">also at %1$s</string>
+    <string name="mine_privacy_held">Not asked now</string>
+    <plurals name="mine_asked_hosts_more">
+        <item quantity="one">also at %1$s and %2$d more</item>
+        <item quantity="other">also at %1$s and %2$d more</item>
     </plurals>
 </resources>
