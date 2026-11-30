@@ -438,13 +438,22 @@ class Adb:
         return self.run("shell", command, timeout=timeout)
 
 
-def counts_command(pkg):
+def counts_command(pkg, tmp="/data/local/tmp"):
     """The shell line that counts pkg's crashes and ANRs in the device's log: two numbers, or a word where a logcat
-    failed (round 1d's point 6: a crash log that could not be read counted 0, as grep counts nothing in nothing)."""
-    return (f"if c=$(logcat -d -b crash); then printf '%s\\n' \"$c\" | grep -c -e '>>> {pkg} <<<' -e 'Process: {pkg}'; "
+    failed (round 1d's point 6: a crash log that could not be read counted 0, as grep counts nothing in nothing).
+
+    Each log goes to a file in tmp (the shell user's own folder on the device) and grep counts in the file: the log is
+    never held as an argument, which Linux refuses past 128 KiB where printf is no builtin of the shell (Android's
+    mksh), so a long log counted 0 (the app maintainer, 30 November, round 1e's point 3). A logcat that fails, or a file
+    that cannot be written, fails its `if` and says so. What it needs of the shell is POSIX's: `if … then … else … fi`,
+    `>` and `;` (mksh(1): "Compound commands" and "Input/output redirection"); grep, logcat and rm are the device's
+    own tools. It costs a step one write of each log on the device, and nothing over adb but the two numbers."""
+    crash, log = f"{tmp}/atlas-tester-crash.txt", f"{tmp}/atlas-tester-log.txt"
+    return (f"if logcat -d -b crash > {crash}; then grep -c -e '>>> {pkg} <<<' -e 'Process: {pkg}' {crash}; "
             f"else echo 'the crash log could not be read'; fi; "
-            f"if a=$(logcat -d); then printf '%s\\n' \"$a\" | grep -c 'ANR in {pkg}'; "
-            f"else echo 'the log could not be read'; fi")
+            f"if logcat -d > {log}; then grep -c 'ANR in {pkg}' {log}; "
+            f"else echo 'the log could not be read'; fi; "
+            f"rm -f {crash} {log}")
 
 
 def said(r):
@@ -1144,6 +1153,9 @@ class Runner:
         result = "ok" if ok else "failed"
         read = self.counts()
         if read is None:
+            # a look that could not be made is a failed step: nothing says Atlas did not crash in it (round 1e's point 3)
+            if result == "ok":
+                result = "failed"
             detail += f"; Atlas's crash and ANR counts could not be read after this step ({self.counts_error})"
             self.unread = self.unread or step.n
         else:

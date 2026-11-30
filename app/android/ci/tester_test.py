@@ -438,7 +438,7 @@ class Runs(unittest.TestCase):
         # and the run's end still keeps the crash buffer.
         self.config({"counts": ["0\n0"] + ["error"] * 3 + ["1\n0"], "crashlog": "FATAL EXCEPTION: main\nProcess: app.atlas\n"})
         code, calls, rows, out = self.run_flow("launch\ntap center\nback\n")
-        self.assertEqual([r[4] for r in rows[-3:]], ["ok", "ok", "crash"], rows)
+        self.assertEqual([r[4] for r in rows[-3:]], ["ok", "failed", "crash"], rows)
         self.assertIn("crash and ANR counts could not be read", rows[-2][5])
         self.assertIn("in this step or since step 2", rows[-1][5])
         shutil.rmtree(out)
@@ -455,14 +455,14 @@ class Runs(unittest.TestCase):
         self.assertEqual(["end", "crash"], rows[-1][0:1] + rows[-1][4:5], rows)
         self.assertIn("in step 2 or after it, whose counts could not be read", rows[-1][5])
         head = (out / "summary.md").read_text().split("| step |")[0]
-        self.assertIn("1 crash, 2 ok", head)
+        self.assertIn("1 crash, 1 failed, 1 ok", head)
         self.assertEqual(0, code)
 
     def test_a_crash_and_an_anr_the_end_finds_are_a_row_each(self):
         self.config({"counts": ["0\n0"] + ["error"] * 3 + ["1\n1"], "crashlog": "FATAL EXCEPTION: main\nProcess: app.atlas\n"})
         code, calls, rows, out = self.run_flow("launch\ntap center\n")
         self.assertEqual([("end", "crash"), ("end", "anr")], [(r[0], r[4]) for r in rows[-2:]], rows)
-        self.assertIn("1 anr, 1 crash, 2 ok", (out / "summary.md").read_text())
+        self.assertIn("1 anr, 1 crash, 1 failed, 1 ok", (out / "summary.md").read_text())
 
     def test_counts_read_again_with_nothing_new_add_no_row(self):
         self.config({"counts": ["0\n0"] + ["error"] * 3 + ["0\n0"]})
@@ -676,27 +676,61 @@ class Looks(unittest.TestCase):
         self.assertTrue(rows[-2][5].startswith('could not type "cafe": '), rows[-2])
         self.assertTrue(rows[-1][5].startswith("could not press KEYCODE_ENTER: "), rows[-1])
 
-    def test_the_counts_line_says_where_a_logcat_failed(self):
-        # the line the runner sends, run by a shell, with a logcat that fails and one that answers
+    def counts_line(self, script, shell=("/bin/sh", "-c"), line=None):
+        """The line the runner sends, run by a shell over a logcat of [script]'s, its files in a folder of the test's."""
         bin_ = self.dir / "bin"
-        bin_.mkdir()
+        bin_.mkdir(exist_ok=True)
+        tmp = self.dir / "devtmp"
+        tmp.mkdir(exist_ok=True)
         logcat = bin_ / "logcat"
-        def run(script):
-            logcat.write_text("#!/bin/sh\n" + script)
-            logcat.chmod(0o755)
-            p = subprocess.run(["/bin/sh", "-c", tester.counts_command("app.atlas")], capture_output=True, text=True,
-                               env={"PATH": f"{bin_}:/usr/bin:/bin"})
-            return [int(v) for v in re.findall(r"^\d+$", p.stdout, re.M)], p.stdout
-        nums, said = run('case "$*" in *crash*) echo "error: logcat read failure" >&2; exit 1;; esac\n'
-                         'echo "ANR in app.atlas (app.atlas/.MainActivity)"\n')
+        logcat.write_text("#!/bin/sh\n" + script)
+        logcat.chmod(0o755)
+        p = subprocess.run([*shell, line or tester.counts_command("app.atlas", tmp=str(tmp))], capture_output=True, text=True,
+                           env={"PATH": f"{bin_}:/usr/bin:/bin"})
+        return [int(v) for v in re.findall(r"^\d+$", p.stdout, re.M)], p.stdout + p.stderr
+
+    def test_the_counts_line_says_where_a_logcat_failed(self):
+        # the crash log fails, the main log answers
+        nums, said = self.counts_line('case "$*" in *crash*) echo "error: logcat read failure" >&2; exit 1;; esac\n'
+                                      'echo "ANR in app.atlas (app.atlas/.MainActivity)"\n')
         self.assertNotEqual(2, len(nums), said)
         self.assertIn("the crash log could not be read", said)
-        nums, said = run('case "$*" in *crash*) echo "--------- beginning of crash"; echo ">>> app.atlas <<<";; '
-                         '*) echo "ANR in app.atlas (app.atlas/.MainActivity)"; echo "ANR in app.atlas again";; esac\n')
+        # the main log fails, the crash log answers (round 1e's point 3: this half was never run)
+        nums, said = self.counts_line('case "$*" in *crash*) echo ">>> app.atlas <<<"; exit 0;; esac\n'
+                                      'echo "ANR in app.atlas (app.atlas/.MainActivity)"; echo "error: logcat read failure" >&2; exit 1\n')
+        self.assertEqual([1], nums, said)
+        self.assertIn("the log could not be read", said)
+        nums, said = self.counts_line('case "$*" in *crash*) echo "--------- beginning of crash"; echo ">>> app.atlas <<<";; '
+                                      '*) echo "ANR in app.atlas (app.atlas/.MainActivity)"; echo "ANR in app.atlas again";; esac\n')
         self.assertEqual([1, 2], nums, said)
-        nums, said = run('exit 0\n')
+        nums, said = self.counts_line('exit 0\n')
         self.assertEqual([0, 0], nums, said)
+        # and it leaves no file behind
+        self.assertEqual([], list((self.dir / "devtmp").iterdir()))
 
+    def test_a_log_of_more_than_a_mebibyte_counts_its_anr(self):
+        # Android's mksh has no builtin printf: a shell without one, and a log far past what one argument may hold
+        # (128 KiB on Linux, 1 MiB in all on macOS), with one ANR line in it (round 1e's point 3)
+        bash = shutil.which("bash")
+        if not bash:
+            self.skipTest("no bash to take printf's builtin from")
+        filler = self.dir / "filler.txt"
+        filler.write_text(("11-30 20:00:00.000  1000  1000 I ActivityManager: a line of the log that is no ANR at all\n") * 16_000)
+        self.assertGreater(filler.stat().st_size, 1 << 20)
+        script = (f'case "$*" in *crash*) echo ">>> app.atlas <<<"; exit 0;; esac\n'
+                  f'cat {filler}; echo "ANR in app.atlas (app.atlas/.MainActivity)"; cat {filler}\n')
+        no_printf = (bash, "-c", "enable -n printf; eval \"$0\"")
+        nums, said = self.counts_line(script, shell=(bash, "-c"))
+        self.assertEqual([1, 1], nums, said[-300:])
+        nums, said = self.counts_line(script, shell=(*no_printf,))
+        self.assertEqual([1, 1], nums, said[-300:])
+
+    def test_a_step_whose_counts_could_not_be_read_failed(self):
+        # the look that could not be made is a failed step, not "ok" (round 1e's point 3, the reader's finding 6)
+        self.config({"counts": ["0\n0"] + ["error"] * 3 + ["0\n0"]})
+        code, calls, rows, out = self.run_flow("launch\ntap center\n")
+        self.assertEqual(["ok", "failed"], [r[4] for r in rows[-2:]], rows)
+        self.assertIn("crash and ANR counts could not be read after this step", rows[-1][5])
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
