@@ -87,9 +87,15 @@
 // table's, those of tiles not drawn (left out, or ranked with them), the insertion pass's moves, and the item table's
 // room where it changed. ATLAS_PINCH_RESERVE=0: the item table without its room made at rest (World::reserve_items),
 // as before it.
-// Each rest waits for the sun as well (settle): its workers idle, nothing published since the frame before and no
-// tile's bits cross-fading (SunGlobals::fading), as buildings_vk_test's draw does, since those fades run on the sun's
-// own clock and a rest captured while one runs differs run to run.
+// The probe numbers-probe's switches (palette's jobs 0b and 0c; never for landing): ATLAS_PINCH_MASK=every makes the
+// soft shadows' mask every frame (Ground::make_mask_always), =cycle the ATLAS_PINCH_STILL frames two with it made and
+// two kept, and each rest's still frames are summed up by their mask (their fragments, GPU time, stage F and
+// dispatches); ATLAS_PINCH_SUN=whole builds every sun scene whole (SunGlobals::keep_parts(false)), and each pan says
+// the sun's work over it and the process's CPU time; ATLAS_PINCH_UPLOADS=1 logs each frame's dispatches by pass and the
+// sun's texels written; ATLAS_PINCH_SETTLE_LOG=1 logs the frames of each rest's settling (a tile's fade at a still
+// camera). Each rest waits for the sun as well (settle): its workers idle, nothing published since the frame before and
+// no tile's bits cross-fading (SunGlobals::fading), as buildings_vk_test's draw does, since those fades run on the
+// sun's own clock and a rest captured while one runs differs run to run.
 #include "base/arena.hpp"
 #include "base/pymath/PyMath.hpp"
 #include "frame/MapFrame.hpp"
@@ -145,6 +151,7 @@
 #include <sstream>
 #include <string>
 #include <string_view>
+#include <sys/resource.h>
 #include <system_error>
 #include <thread>
 #include <tuple>
@@ -395,6 +402,14 @@ struct Listed {
     if (items->growths() != growths) out += std::format(", grown {} time(s)", items->growths() - growths);
     if (world->items_reserve_ms() > 0.0) out += std::format(", made at rest in {:.2f} ms", world->items_reserve_ms());
     return out;
+}
+
+/// The process's CPU time so far, its user and system time together, in seconds (getrusage).
+[[nodiscard]] double process_cpu_seconds() {
+    rusage u{};
+    getrusage(RUSAGE_SELF, &u);
+    return static_cast<double>(u.ru_utime.tv_sec + u.ru_stime.tv_sec) +
+           (static_cast<double>(u.ru_utime.tv_usec + u.ru_stime.tv_usec) / 1.0e6);
 }
 
 /// The middle of `v` (its upper middle for an even count).
@@ -911,6 +926,35 @@ TEST_CASE("pinch audit: the app's pinch at the phone's frame, each frame's CPU a
             return nullptr;
         };
         const bool ripple_always = environment("ATLAS_PINCH_RIPPLE") == "every";
+        // ATLAS_PINCH_MASK=every: the soft shadows' mask made again every frame, its last result never standing
+        // (Ground::make_mask_always, as before the mask's key); =cycle: the ATLAS_PINCH_STILL frames two with it made,
+        // two with it kept, over and over, side by side whatever else runs. ATLAS_PINCH_SUN=whole: every sun scene
+        // built whole, no tile's part taken from the scene before (SunGlobals::keep_parts(false), as before the kept
+        // parts). The probe numbers-probe's (palette's job 0b), not for landing.
+        const bool mask_every = environment("ATLAS_PINCH_MASK") == "every";
+        const bool mask_cycle = environment("ATLAS_PINCH_MASK") == "cycle";
+        bool mask_always = mask_every;
+        const bool sun_whole = environment("ATLAS_PINCH_SUN") == "whole";
+        if (mask_every) MESSAGE("the soft shadows' mask made every frame");
+        if (mask_cycle) MESSAGE("the still frames two with the soft shadows' mask made, two with it kept");
+        if (sun_whole) MESSAGE("every sun scene built whole");
+        // ATLAS_PINCH_UPLOADS=1: each logged frame's dispatches by pass and the bytes its CPU wrote that the tool can
+        // see; ATLAS_PINCH_SETTLE_LOG=1: the frames of each rest's settling logged too (a tile's fade at a still
+        // camera, with ATLAS_PINCH_FADE). The probe's (palette's job 0c), not for landing.
+        const bool uploads_log = environment("ATLAS_PINCH_UPLOADS") == "1";
+        const bool settle_log = environment("ATLAS_PINCH_SETTLE_LOG") == "1";
+        // what each logged frame was, by its number (its mask made, kept or off; its stage F; its dispatches, by pass;
+        // the sun's texels it wrote), and the GPU's numbers by the frame they are of (FrameRecord::gpu_frame: GPU
+        // results are read late), for the still frames' sums
+        struct Logged {
+            std::string mask;
+            double stage_f = 0.0;
+            std::uint32_t dispatches = 0;
+            std::string by_pass;
+            std::size_t sun_texels = 0;
+        };
+        std::map<std::uint64_t, Logged> logged;
+        std::map<std::uint64_t, std::pair<double, double>> gpu_of; // its GPU ms and thousands of fragments
         // the kinds of fill every frame leaves out (ATLAS_PINCH_FILLS_OFF), by geometry::FillKind's names
         std::uint32_t fills_off = 0U;
         {
@@ -976,14 +1020,19 @@ TEST_CASE("pinch audit: the app's pinch at the phone's frame, each frame's CPU a
             c.pack_id = held != nullptr ? held->pack.number : 0;
             passes::Ground* g = ground();
             if (g != nullptr) g->make_ripple_always(ripple_always);
+            if (g != nullptr) g->make_mask_always(mask_always);
+            if (map.world() != nullptr && map.world()->sun() != nullptr) map.world()->sun()->keep_parts(!sun_whole);
             if (g != nullptr) g->leave_out_fills(fills_off);
             if (g != nullptr) g->draw_least_width(least_width);
             if (g != nullptr && least_px > 0.0F) g->least_width_px(least_px);
             if (g != nullptr) g->draw_thin_water(thin_water);
             if (g != nullptr) g->draw_marks(marks);
             const std::uint64_t ripples = g != nullptr ? g->ripple_makes() : 0U;
+            const std::uint64_t masks = g != nullptr ? g->mask_makes() : 0U;
             const auto at = std::chrono::steady_clock::now();
             const standin::Drawn s = session.draw(c, {});
+            // the world (and its sun) is made in the first frame: its scenes built from then on are told too
+            if (map.world() != nullptr && map.world()->sun() != nullptr) map.world()->sun()->keep_parts(!sun_whole);
             if (s.stale) session.remake();
             const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - at).count();
             const frame::FrameBuilder* b = map.builder();
@@ -996,6 +1045,27 @@ TEST_CASE("pinch audit: the app's pinch at the phone's frame, each frame's CPU a
                 const char* ripple = drawn_by == nullptr || !drawn_by->drew_ripple()              ? "off"
                                      : drawn_by->ripple_makes() != (drawn_by == g ? ripples : 0U) ? "made"
                                                                                                   : "kept";
+                // the frame's soft shadows' mask the same way, and what the still frames' sums take of the frame
+                const char* mask = drawn_by == nullptr || !drawn_by->drew_soft()            ? "off"
+                                   : drawn_by->mask_makes() != (drawn_by == g ? masks : 0U) ? "made"
+                                                                                            : "kept";
+                {
+                    Logged& l = logged[s.record.frame];
+                    l.mask = mask;
+                    l.stage_f = b != nullptr ? b->stage_f_ms() : 0.0;
+                    if (b != nullptr) {
+                        for (const frame::PassCounters& p : b->counters()) {
+                            const std::uint32_t n = p.total().dispatches;
+                            l.dispatches += n;
+                            if (n > 0) l.by_pass += std::format("{}{} {}", l.by_pass.empty() ? "" : ", ", p.pass(), n);
+                        }
+                    }
+                    const scene::SunGlobals* sun = map.world() != nullptr ? map.world()->sun() : nullptr;
+                    l.sun_texels = sun != nullptr ? sun->stats().texels : 0U;
+                    if ((s.record.flags & standin::frame_flag::gpu) != 0U) {
+                        gpu_of[s.record.gpu_frame] = {s.record.gpu_ms, static_cast<double>(s.record.fragments_k)};
+                    }
+                }
                 // the tiles drawn at their fade, and those kept under them (ENGINE.md's fades); of those kept under,
                 // the ones fading in themselves (a chain); the ground's tiles by level; and the settled tiles whose
                 // ground a settled ancestor's ground lies over, by the cells the ground draws of each (Ground's
@@ -1080,7 +1150,7 @@ TEST_CASE("pinch audit: the app's pinch at the phone's frame, each frame's CPU a
                     "fading over {} kept under ({} chained; ground tiles {}; {} settled under a settled "
                     "ancestor's ground, {} of them beside its places); {}; {}; {}; gpu before the main "
                     "pass {:.1f} ms, in it "
-                    "{:.1f}, after it {:.1f}; frame {}, gpu of frame {}; ripple {}",
+                    "{:.1f}, after it {:.1f}; frame {}, gpu of frame {}; ripple {}; mask {}",
                     tag, d, held != nullptr ? held->id : "-", map.drawn_pack(), map.complete(), ms,
                     b != nullptr ? b->stage_f_ms() : 0.0, b != nullptr ? b->record_ms() : 0.0, s.record.draws,
                     s.record.triangles_k, s.record.gpu_ms, s.record.fragments_k, fading, under, chained,
@@ -1089,13 +1159,21 @@ TEST_CASE("pinch audit: the app's pinch at the phone's frame, each frame's CPU a
                     b != nullptr ? stage_f_parts(*b) + ground_cpu(*b) + ranks_line(*b, map.world(), rank_every, growths)
                                  : std::string(),
                     s.record.gpu_offscreen_ms, s.record.gpu_main_ms, s.record.gpu_after_ms, s.record.frame,
-                    s.record.gpu_frame, ripple));
+                    s.record.gpu_frame, ripple, mask));
                 if (!environment("ATLAS_PINCH_HASH").empty() && b != nullptr) {
                     MESSAGE(std::format("{} {:6.0f} m: {}", tag, d, reflections_hash(*b)));
                 }
                 if (const passes::Buildings* p = buildings(); p != nullptr) {
                     MESSAGE(std::format("{} {:6.0f} m: the thin walls' list of up to {} chunks", tag, d,
                                         p->thin_wall_chunks()));
+                }
+                // the sun's texels are 8 bytes each (SunGlobals::prepare's copy into its buffer); the engine counts a
+                // frame's other uploads nowhere
+                if (uploads_log) {
+                    const Logged& l = logged[s.record.frame];
+                    MESSAGE(std::format("{} {:6.0f} m: {} dispatches ({}); the sun's texels written {} ({} bytes)", tag,
+                                        d, l.dispatches, l.by_pass.empty() ? std::string("none") : l.by_pass,
+                                        l.sun_texels, l.sun_texels * 8));
                 }
             }
             return s;
@@ -1112,7 +1190,7 @@ TEST_CASE("pinch audit: the app's pinch at the phone's frame, each frame's CPU a
             const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(240);
             int n = 0;
             while (std::chrono::steady_clock::now() < until) {
-                n += draw("settle", d, true, false).drawn ? 1 : 0;
+                n += draw("settle", d, true, settle_log).drawn ? 1 : 0;
                 if (settled() && n > 4) break;
                 if (!map.animating() && map.world() != nullptr) map.world()->residency().wait_idle();
             }
@@ -1650,20 +1728,70 @@ TEST_CASE("pinch audit: the app's pinch at the phone's frame, each frame's CPU a
                     }
                     map.set_passes(alone);
                 }
+                std::vector<std::uint64_t> still_frames;
                 for (int k = 0; k < count; ++k) {
                     const std::size_t mode = shapes_cycle ? static_cast<std::size_t>(k / 2) % modes.size() : 2;
                     if (shapes_cycle) most_shape_chunks = mode == 1 ? std::optional<std::uint32_t>(0) : std::nullopt;
                     const std::uint64_t bare = mode == 0 ? style::camera_part::walls | style::camera_part::roofs : 0U;
                     if (ranks_cycle) rank_every = (k / 2) % 2 == 0;
-                    const std::string tag = shapes_cycle ? std::format("still {:3d} {}", k, modes.at(mode))
-                                            : ranks_cycle
-                                                ? std::format("still {:3d} {}", k, rank_every ? "every" : "drawn")
-                                                : std::format("still {:3d}", k);
-                    (void)draw(tag, d, true, true, bare);
+                    if (mask_cycle) mask_always = (k / 2) % 2 == 0;
+                    const std::string tag =
+                        shapes_cycle  ? std::format("still {:3d} {}", k, modes.at(mode))
+                        : ranks_cycle ? std::format("still {:3d} {}", k, rank_every ? "every" : "drawn")
+                        : mask_cycle  ? std::format("still {:3d} {}", k, mask_always ? "made" : "kept")
+                                      : std::format("still {:3d}", k);
+                    still_frames.push_back(draw(tag, d, true, true, bare).record.frame);
                 }
                 if (ranks_cycle) rank_every = false;
                 if (shapes_cycle) most_shape_chunks = std::nullopt;
                 if (shapes_alone) map.set_passes(~std::uint64_t{0});
+                mask_always = mask_every;
+                // the still frames' GPU numbers come with later frames: a few more at rest, until each frame has its
+                // own
+                const auto all_read = [&] {
+                    return std::ranges::all_of(still_frames, [&](std::uint64_t f) { return gpu_of.contains(f); });
+                };
+                for (int k = 0; k < 4 && !all_read(); ++k) (void)draw(std::format("still +{}", k + 1), d, true, true);
+                // the still frames summed up by their soft shadows' mask (made, kept, off): each group's frames and the
+                // medians of its fragments, its GPU time, its stage F and its dispatches
+                {
+                    std::map<std::string, std::array<std::vector<double>, 4>> groups;
+                    std::size_t unread = 0;
+                    for (const std::uint64_t f : still_frames) {
+                        const auto lf = logged.find(f);
+                        const auto gf = gpu_of.find(f);
+                        if (lf == logged.end() || gf == gpu_of.end()) {
+                            ++unread;
+                            continue;
+                        }
+                        std::array<std::vector<double>, 4>& v = groups[lf->second.mask];
+                        v[0].push_back(gf->second.second);
+                        v[1].push_back(gf->second.first);
+                        v[2].push_back(lf->second.stage_f);
+                        v[3].push_back(static_cast<double>(lf->second.dispatches));
+                    }
+                    std::string line;
+                    for (const auto& [state, v] : groups) {
+                        line +=
+                            std::format("{}{} {} frames, {:.0f}k fragments, gpu {:.0f} ms, stage F {:.1f} ms, {:.0f} "
+                                        "dispatches",
+                                        line.empty() ? "" : "; ", state, v[0].size(), median(v[0]), median(v[1]),
+                                        median(v[2]), median(v[3]));
+                    }
+                    if (groups.contains("made") && groups.contains("kept")) {
+                        const double made = median(groups.at("made")[0]);
+                        const double keeps = median(groups.at("kept")[0]);
+                        if (made > 0.0) {
+                            line += std::format("; a frame that keeps its mask shades {:.0f}k fragments fewer than one "
+                                                "that makes it, {:.1f} % of its runs",
+                                                made - keeps, 100.0 * (made - keeps) / made);
+                        }
+                    }
+                    MESSAGE(std::format("still at {:.0f} m by the soft shadows' mask (medians): {}{}", d,
+                                        line.empty() ? std::string("no frame") : line,
+                                        unread > 0 ? std::format("; {} frames' GPU numbers not read", unread)
+                                                   : std::string()));
+                }
             }
             if (!environment("ATLAS_PINCH_COST").empty()) {
                 const frame::FrameBuilder* b = map.builder();
@@ -1762,6 +1890,10 @@ TEST_CASE("pinch audit: the app's pinch at the phone's frame, each frame's CPU a
             const scene::Residency& residency = map.world()->residency();
             const std::vector<std::pair<double, std::uint64_t>> times0 = residency.pass_times();
             const scene::ResidencyStats stats0 = residency.stats();
+            // and the sun's work over it, its workers left to finish after it, with the process's CPU time
+            scene::SunGlobals* pan_sun = map.world()->sun();
+            const scene::SunStats sun0 = pan_sun != nullptr ? pan_sun->stats() : scene::SunStats{};
+            const double cpu0 = process_cpu_seconds();
             std::vector<double> stage_f;
             std::size_t holed = 0;
             for (int k = 1; k <= frames; ++k) {
@@ -1799,6 +1931,24 @@ TEST_CASE("pinch audit: the app's pinch at the phone's frame, each frame's CPU a
                                     "workers' stage T {:.0f} ms{}",
                                     d, n, median(stage_f), p95, n == 0 ? 0.0 : stage_f.back(), holed, built,
                                     stats1.failed - stats0.failed, stats1.cancelled - stats0.cancelled, total, by));
+            }
+            {
+                if (pan_sun != nullptr) pan_sun->wait_idle();
+                const scene::SunStats sun1 = pan_sun != nullptr ? pan_sun->stats() : scene::SunStats{};
+                MESSAGE(std::format(
+                    "pan at {:.0f} m, the sun {}: {} scenes built in {:.0f} ms ({} kept as built with tiles made "
+                    "whole, "
+                    "{:.0f} ms), their tiles' parts {} taken from the scene before and {} made ({} of those made "
+                    "again), "
+                    "{} runs in {:.0f} ms over {} tiles, the tallest solids {:.0f} ms ({} tiles decoded); the "
+                    "process's "
+                    "CPU {:.1f} s over the pan and the sun's work after it",
+                    d, sun_whole ? "with every scene built whole" : "with its parts kept", sun1.scenes - sun0.scenes,
+                    sun1.scenes_ms - sun0.scenes_ms, sun1.wholes - sun0.wholes, sun1.wholes_ms - sun0.wholes_ms,
+                    sun1.parts_kept - sun0.parts_kept, sun1.parts_made - sun0.parts_made,
+                    sun1.parts_remade - sun0.parts_remade, sun1.runs - sun0.runs, sun1.runs_ms - sun0.runs_ms,
+                    sun1.run_tiles - sun0.run_tiles, sun1.maxh_ms - sun0.maxh_ms, sun1.maxh_tiles - sun0.maxh_tiles,
+                    process_cpu_seconds() - cpu0));
             }
             (void)draw("pan end", d, true, true);
             write("end");
