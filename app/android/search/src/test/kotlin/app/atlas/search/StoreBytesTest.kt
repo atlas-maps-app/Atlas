@@ -5,6 +5,7 @@ import app.atlas.geo.LatLon
 import app.atlas.model.OsmId
 import app.atlas.model.OsmType
 import app.atlas.model.Place
+import app.atlas.places.Category
 import app.atlas.providers.OverpassElement
 import androidx.sqlite.SQLiteStatement
 import org.junit.Assert.assertEquals
@@ -22,10 +23,12 @@ import java.security.MessageDigest
  * paths' encoding) changes the hash, and asks for a new VERSION: the old stores are then refused and taken again, where
  * today they would answer by the old rules and nothing would say so.
  *
- * Not what a filing anew rewrites, which is no reason for a version ([StoreSchema]'s KDoc; the app maintainer, 23
- * November, round 1d's point 1): the places are filed under rules of the test's own, which file none ([UNFILED]), so
- * `categories.json` reaches no row; and a place's symbol (kinds, symbols), which a filing anew and the reader itself
- * take from the tables of the day, is left out with the dictionary's strings that are only symbols.
+ * Not what a filing anew rewrites, which is no reason for a version ([StoreSchema]'s KDoc): the places are filed under
+ * rules of the test's own ([OWN]), by category ids that `categories.json` never names (the app maintainer, 30
+ * November, round 1e's point 1). So the category column, its lookup and stat rows under [StoreSchema.CATEGORY_KEY] and
+ * its `_c` tokens are pinned, by rules that never change, and `categories.json` reaches none of them. A place's symbol
+ * (kinds, symbols), which the reader takes from the tables of the day, is left out with the dictionary's strings that
+ * are only symbols.
  *
  * The rows, not the file: SQLite's pages and FTS5's segments may differ between two SQLite builds with the same rows.
  */
@@ -36,8 +39,8 @@ class StoreBytesTest {
     private fun node(id: Long, lat: Double, lon: Double, vararg tags: Pair<String, String>) =
         OverpassElement(OsmType.NODE, id, mapOf(*tags), lat, lon)
 
-    /** A store filed under no rules of `categories.json`'s, made fresh in its own file. */
-    private fun store(name: String): PlaceStore = PlaceStore.open(tmp.newFile("$name.db").also { it.delete() }, UNFILED, refile = false)
+    /** A store filed under the test's own rules, made fresh in its own file. */
+    private fun store(name: String): PlaceStore = PlaceStore.open(tmp.newFile("$name.db").also { it.delete() }, OWN, refile = false)
 
     /** The fixed places: written here, so no fixture's change moves the hash. */
     private fun write(s: PlaceStore) = s.writer(regionName = "Pinned", country = "NL").use { w ->
@@ -155,12 +158,38 @@ class StoreBytesTest {
         assertTrue(one.getValue("address").lines().size >= 5)
         assertEquals(1, one.getValue("outline").lines().size)
         assertEquals(1, one.getValue("paths").lines().size)
-        // filed under no rules: no category in any row
-        assertTrue(one.getValue("place"), one.getValue("place").lines().all { it.split("|")[8] == "null" })
+        // filed under the test's own rules: a category in the place's column, the lookup and stat rows and the tokens
+        assertTrue(one.getValue("place"), one.getValue("place").lines().any { it.split("|")[8] != "null" })
+        assertTrue(one.getValue("lookup"), one.getValue("lookup").lines().any { it.startsWith("${StoreSchema.CATEGORY_KEY}|") })
+        assertTrue(one.getValue("stat"), one.getValue("stat").lines().any { it.startsWith("${StoreSchema.CATEGORY_KEY}|") })
+        assertTrue(one.getValue("place_fts"), one.getValue("place_fts").lines().any { it.startsWith("_c") })
     }
 
     private companion object {
-        /** The test's own rules: they file no place, so a change of `categories.json` reaches no row. */
-        val UNFILED = Filing("StoreBytesTest: unfiled") { null }
+        /**
+         * The test's own rules: a few of the fixed places filed by category ids that `categories.json` never names, so
+         * how a category is kept is pinned and a change of `categories.json` reaches no row. Their symbols are none of
+         * the map's, so a place's symbol comes from its kind or its tags as it would with no category.
+         */
+        val OWN = Filing("StoreBytesTest: own rules") { tags ->
+            when {
+                tags["amenity"] in setOf("cafe", "restaurant") -> category("pinned-eat")
+                tags["shop"] != null -> category("pinned-shops")
+                tags["leisure"] == "park" || tags["boundary"] == "national_park" -> category("pinned-green")
+                else -> null
+            }
+        }
+
+        private val made = HashMap<String, Category>()
+
+        /** A leaf of the test's own: [Category]'s constructor is the places module's, so it is called as the JVM sees it. */
+        private fun category(id: String): Category = synchronized(made) {
+            made.getOrPut(id) {
+                val make = Category::class.java.declaredConstructors.single { it.parameterCount == 13 }
+                make.isAccessible = true
+                make.newInstance(id, false, null, "pinned", "pinned.none", 0, null, null, emptyMap<String, String>(), emptySet<String>(),
+                    emptyList<String>(), emptyList<String>(), null) as Category
+            }
+        }
     }
 }
