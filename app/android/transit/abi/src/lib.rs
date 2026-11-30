@@ -314,6 +314,8 @@ pub const MIN_STEPS_K: u32 = (atlas_transit::query::MIN_STEPS / 1000) as u32;
 pub const MAX_STEPS_K: u32 = (atlas_transit::query::MAX_STEPS / 1000) as u32;
 /// A walk of a caller's own ([`P_WALKS`]) takes fewer seconds than this, or its stop is left out.
 pub const MAX_WALK_S: u32 = atlas_transit::file::MAX_TIME;
+/// The stops a place may stand for: of more, the nearest stay, and the answer says `CUT_PLACE`.
+pub const MAX_ENDS: usize = atlas_transit::plan::MAX_ENDS;
 
 // An answer's numbers: its head, then each journey's head and legs.
 pub const A_HEAD: usize = 8;
@@ -479,6 +481,7 @@ pub const NAMES: &[(&str, i64)] = &[
     ("MAX_WALK_MM_S", MAX_WALK_MM_S as i64),
     ("MAX_CHANGE_S", MAX_CHANGE_S as i64),
     ("MAX_WALK_S", MAX_WALK_S as i64),
+    ("MAX_ENDS", MAX_ENDS as i64),
     ("MAX_PENALTY", MAX_PENALTY as i64),
     ("MAX_OPTIONS", MAX_OPTIONS as i64),
     ("MAX_DEPARTURES", MAX_DEPARTURES as i64),

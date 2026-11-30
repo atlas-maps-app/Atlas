@@ -60,6 +60,12 @@ impl Open {
         assert_eq!(unsafe { atlas_transit_answer(self.0, out.as_mut_ptr(), n) }, n);
         out
     }
+    /// What this timetable's last plan was given: the labels it might hold and the steps it might take
+    /// (`Planner::given`).
+    fn given(&self) -> (usize, u64) {
+        // SAFETY: an open timetable with no plan under way, as the one thread that uses it knows
+        unsafe { (*self.0).planner.given() }
+    }
 }
 
 impl Drop for Open {
@@ -255,7 +261,15 @@ fn the_header_names_the_same_numbers() {
         format!("the labels a plan may hold at once ({})", own.limits.labels),
         format!("in thousands ({})", own.limits.steps / 1000),
         format!("{} MB at the planner's own 2,000,000, {} MB at ATLAS_TRANSIT_MAX_LABELS", mb(own.limits.labels), mb(MAX_LABELS)),
-        format!("at the planner's own {} rides", own.max_rides),
+        // (the stops' cells: 16 bytes a stop for each ride and one more, for the stops the header names)
+        format!(
+            "for the 65,221 stops of the Netherlands {:.1} MB at the planner's own {} rides and {:.1} MB at ATLAS_TRANSIT_MAX_RIDES",
+            (65_221 * CELL_BYTES * (own.max_rides as usize + 1)) as f64 / 1e6,
+            own.max_rides,
+            (65_221 * CELL_BYTES * (MAX_RIDES as usize + 1)) as f64 / 1e6
+        ),
+        "measured once (November 2026, on the Netherlands' timetable of 16 November, 28 days) and no test holds them".to_string(),
+        "a place stood for more than ATLAS_TRANSIT_MAX_ENDS stops".to_string(),
         "the planner's own 100,000,000 is seconds".to_string(),
     ] {
         assert!(said.contains(&words), "the header no longer says: {words}");
@@ -517,10 +531,14 @@ fn head_of(own: &Answer) -> [i32; A_HEAD] {
 /// send: the fuzzed queries above all carry the same two (the generator fixes them, so that it stays fast). One
 /// question on Utrecht's day that needs some thousands of each, so that a cap below its need cuts it short and
 /// says how far it came, and each number sent is held to the planner's own answer under that cap: the labels as
-/// they are, the steps as a thousand times the number, worked out here in 64 bits. The numbers: all the small
-/// ones, every power of two and the numbers beside it, those just past which a thousand times the number passes
-/// 32 bits once, twice and on (4,294,968 first), the question's own need and the numbers beside it, the largest,
-/// some below zero (the planner's own), and some hundreds drawn over all lengths.
+/// they are, the steps as a thousand times the number, worked out here in 64 bits. From the question's need on
+/// every answer is the whole one, whatever the cap, so there the answers hold nothing: for every number sent, what
+/// the plan was given (`Planner::given`, read from the search itself) is held to the header's words, the number
+/// taken as the nearest between the least and the most, and the planner's own for a number below zero. That is
+/// what holds the two upper bounds, which no answer shows. The numbers: all the small ones, every power of two and
+/// the numbers beside it, those just past which a thousand times the number passes 32 bits once, twice and on
+/// (4,294,968 first), each bound and the numbers beside it, the question's own need and the numbers beside it, the
+/// largest, some below zero, and some hundreds drawn over all lengths.
 #[test]
 fn the_labels_and_the_steps_cross_over_their_whole_range() {
     let b = bytes("utrecht-20261117.tt");
@@ -539,6 +557,9 @@ fn the_labels_and_the_steps_cross_over_their_whole_range() {
     let mut rng = Rng(0x1ABE15);
     let mut numbers: Vec<i64> = (-2..=48).collect();
     numbers.extend([i32::MIN as i64, i32::MAX as i64 - 1, i32::MAX as i64]);
+    for bound in [MIN_LABELS as i64, MAX_LABELS as i64, MIN_STEPS_K as i64, MAX_STEPS_K as i64] {
+        numbers.extend([bound - 1, bound, bound + 1]);
+    }
     for bit in 6..31 {
         numbers.extend([(1i64 << bit) - 1, 1 << bit, (1 << bit) + 1]);
     }
@@ -553,7 +574,10 @@ fn the_labels_and_the_steps_cross_over_their_whole_range() {
         numbers.push((rng.next() >> (33 + rng.below(31))) as i64);
     }
     for (at, name, need, cap) in [(Q_STEPS_K, "steps, in thousands", steps_k, Answer::STEPS), (Q_LABELS, "labels", labels, Answer::LABELS)] {
-        let (mut cut, mut whole) = (0, 0);
+        let (mut cut, mut whole, mut at_most, mut at_least) = (0, 0, 0, 0);
+        // (what the header says of the two: the planner's own, and the least and the most each is held to)
+        let (own_labels, own_steps) = (2_000_000i64, 100_000_000i64);
+        let (least, most) = if at == Q_LABELS { (MIN_LABELS as i64, MAX_LABELS as i64) } else { (MIN_STEPS_K as i64 * 1000, MAX_STEPS_K as i64 * 1000) };
         for v in numbers.iter().copied().chain(need - 3..=need + 3).chain([need / 2, need * 2, need * 1000, need * 1024]) {
             let v = v as i32;
             let mut sent = send(&q);
@@ -571,6 +595,12 @@ fn the_labels_and_the_steps_cross_over_their_whole_range() {
             let (journeys, head) = received(&got);
             assert_eq!(head, head_of(&own), "{name}: {v}");
             assert_eq!(journeys, own.journeys, "{name}: {v}");
+            // what the interface's plan was given: the number sent, taken as the header says
+            let taken = if v < 0 { None } else { Some((v as i64 * if at == Q_LABELS { 1 } else { 1000 }).clamp(least, most)) };
+            let given = if at == Q_LABELS { (taken.unwrap_or(own_labels), own_steps) } else { (own_labels, taken.unwrap_or(own_steps)) };
+            assert_eq!(t.given(), (given.0 as usize, given.1 as u64), "{name}: {v} sent");
+            at_most += (taken == Some(most)) as usize;
+            at_least += (taken == Some(least)) as usize;
             // the planner itself, so that the comparison means something: cut short by this cap below the
             // question's need (and saying that it came as far as the cap), whole from its need on
             let short = own.cut_by & cap != 0;
@@ -578,8 +608,9 @@ fn the_labels_and_the_steps_cross_over_their_whole_range() {
             cut += short as usize;
             whole += !short as usize;
         }
-        println!("{name}: {cut} numbers cut the question short and {whole} left it whole; it needs {need}");
+        println!("{name}: {cut} numbers cut the question short and {whole} left it whole; it needs {need}; {at_least} were taken as the least and {at_most} as the most");
         assert!(cut >= 40 && whole >= 300 && past_32_bits >= 100, "{name}: {cut}, {whole}, {past_32_bits}");
+        assert!(at_least >= 20 && at_most >= 20, "{name}: {at_least} at the least, {at_most} at the most");
     }
 }
 
@@ -1155,13 +1186,21 @@ fn a_plan_is_stopped_from_another_thread() {
 }
 
 /// A number outside what the header says it is held to is taken as the nearest inside: the answer is the bound's
-/// own, number for number, and for each bound on a question where the number matters (a number one further inside
-/// gives another answer, where one can be had cheaply). No query is refused for a number too large or too small.
-/// Not held here, and why: the most labels and the most steps (an answer that needs 512 MB, or minutes, to tell
-/// them from one below is no test); the most a bag holds and the most rides (no question of these files fills a
-/// bag of 16 or needs a seventeenth ride); the most moments (a window has no more than a day's seconds); and the
-/// day and the longest change, where every number past the bound is answered alike whatever it is (a day outside
-/// the file has no service, a change longer than the horizon is none): those two bounds keep the sums in 32 bits.
+/// own, number for number, and for each bound on a question where the number matters: a number inside gives
+/// another answer, where one can be had cheaply. That number is the one beside the bound where that is cheap (the
+/// least labels, bag, options, moments and rides, the most options), and one further in for the rest (five thousand
+/// steps more, ten minutes of horizon, a fiftieth of the reach, twice or half the speed, a change of ten minutes):
+/// there the answer shows that the bound's number matters, not where the bound lies to the unit. No query is
+/// refused for a number too large or too small.
+/// What no answer shows, and where it is held instead: the most labels and the most steps (an answer that tells
+/// them from fewer needs 512 MB, or minutes) by what a plan was given, in
+/// `the_labels_and_the_steps_cross_over_their_whole_range`; the most seconds of a caller's walk (twelve days,
+/// past every horizon) by the stops a place stands for, in the planner's `tests/tiny.rs`. Held here only as "a
+/// number past the bound is answered as the bound is": the most a bag holds and the most rides (no question of
+/// these files fills a bag of 16 or needs a seventeenth ride), the most moments (a window has no more than a
+/// day's seconds), and the day and the longest change, where every number past the bound is answered alike
+/// whatever it is (a day outside the file has no service, a change longer than the horizon is none): those two
+/// bounds keep the sums in 32 bits.
 #[test]
 fn a_number_outside_its_bounds_is_the_nearest_inside() {
     let b = bytes("utrecht-20261117.tt");

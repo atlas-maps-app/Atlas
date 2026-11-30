@@ -75,8 +75,8 @@
 //! And on Venster the search back from Z boards V2b as an arrival V3a waits for, under a rule that names no trip:
 //! the trip before it, V2a, is an arrival of the same line, and V3a does not wait for it (V3x left in between).
 //! On Enkel the boarding kept is itself the one vehicle of an arrival (E2b, behind E2a, the one vehicle of another):
-//! it is held at C for what waits for E2b, and its riders have no later bus, kept as little as riding (they were
-//! given E2c, and E3a waited for them). On Los those ahead are under a rule and the boarding kept is from standing
+//! its riders have no later bus, kept as little as riding (they were given E2c, the one trip E3a waits for at D,
+//! and E3a waited for them; nothing on the island waits for E2b itself). On Los those ahead are under a rule and the boarding kept is from standing
 //! ready, which has every later bus (it was let go as if those ahead could board all it can). And on Dicht the bar
 //! names no ride: a search that read it as one would let nothing wait.
 use atlas_transit::file::{StopText, TripText};

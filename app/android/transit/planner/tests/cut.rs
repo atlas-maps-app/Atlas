@@ -924,6 +924,64 @@ fn a_search_stops_at_its_caps() {
     assert_eq!((one.journeys.len(), one.cut_short, one.cut_by), (1, true, Answer::OPTIONS));
 }
 
+/// The labels a plan may hold and the steps it may take are held to their bounds at both ends, and inside them a
+/// plan is given the number asked for: what the search itself was given says so (`Planner::given`). No answer could:
+/// a plan that tells the most labels from fewer would hold 512 MB of them, and the most steps are minutes.
+#[test]
+fn a_plan_is_given_its_caps_held_to_their_bounds() {
+    use atlas_transit::query::{MAX_LABELS, MAX_STEPS, MIN_LABELS, MIN_STEPS};
+    let b = bytes("tiny.tt");
+    let tt = Timetable::open(&b).unwrap();
+    let mut p = Planner::new(tt).unwrap();
+    assert_eq!(p.given(), (0, 0));
+    let mut q = Query::new(Place::Stop(0), Place::Stop(1), 0, 8 * 3600);
+    p.plan(&q);
+    // (the planner's own, where a query says nothing: the README's and the header's two numbers)
+    assert_eq!(p.given(), (2_000_000, 100_000_000));
+    let labels = [
+        (0, MIN_LABELS),
+        (1, MIN_LABELS),
+        (MIN_LABELS - 1, MIN_LABELS),
+        (MIN_LABELS, MIN_LABELS),
+        (MIN_LABELS + 1, MIN_LABELS + 1),
+        (5000, 5000),
+        (2_000_000, 2_000_000),
+        (4_000_000, 4_000_000),
+        (4_000_001, 4_000_001),
+        (MAX_LABELS - 1, MAX_LABELS - 1),
+        (MAX_LABELS, MAX_LABELS),
+        (MAX_LABELS + 1, MAX_LABELS),
+        (u32::MAX, MAX_LABELS),
+    ];
+    let steps = [
+        (0, MIN_STEPS),
+        (MIN_STEPS - 1, MIN_STEPS),
+        (MIN_STEPS, MIN_STEPS),
+        (MIN_STEPS + 1, MIN_STEPS + 1),
+        (1_000_000_000, 1_000_000_000),
+        (1_000_000_001, 1_000_000_001),
+        (1 << 32, 1 << 32),
+        (MAX_STEPS - 1, MAX_STEPS - 1),
+        (MAX_STEPS, MAX_STEPS),
+        (MAX_STEPS + 1, MAX_STEPS),
+        (u64::MAX, MAX_STEPS),
+    ];
+    for (asked, given) in labels {
+        q.limits = Default::default();
+        q.limits.labels = asked;
+        p.plan(&q);
+        assert_eq!(p.given(), (given as usize, 100_000_000), "{asked} labels asked for");
+    }
+    for (asked, given) in steps {
+        q.limits = Default::default();
+        q.limits.steps = asked;
+        p.plan(&q);
+        assert_eq!(p.given(), (2_000_000, given), "{asked} steps asked for");
+    }
+    // (the bounds as the header and the README have them)
+    assert_eq!((MIN_LABELS, MAX_LABELS, MIN_STEPS, MAX_STEPS), (1024, 16_000_000, 10_000, 10_000_000_000));
+}
+
 /// Whatever cap a search meets, and wherever in it, the answer says so: an answer that is not the whole one is
 /// marked as cut short. Each query is asked with its steps capped at every twentieth of what the whole search took,
 /// and with few labels: so the cap falls in the first search, in the count from the journey's end, between two

@@ -105,7 +105,7 @@ const CHANGE: u8 = 2;
 const DEAD: u8 = 0x80;
 const NEVER: i32 = i32::MAX;
 /// The most stops a search begins at, or ends at: of the stops a place stands for, the nearest so many.
-const MAX_ENDS: usize = 4096;
+pub const MAX_ENDS: usize = 4096;
 
 /// Whether the riders of `e` could have boarded every trip of the route that the riders of `c` could, `c`'s own
 /// and the later ones, as far as the way each boarded says ([`Boarded`]); that `e` is here no later and no dearer
@@ -675,6 +675,8 @@ pub struct Planner<'a> {
     /// The lists of the days asked about lately.
     days: Vec<DayTrips>,
     work: Work,
+    /// What the last plan's search was given ([`Planner::given`]).
+    given: (usize, u64),
 }
 
 impl Answer {
@@ -916,7 +918,7 @@ impl<'a> Planner<'a> {
         }
         odd.sort_unstable();
         odd.shrink_to_fit();
-        Ok(Planner { tt, ix: Index { by_lat, back_first, back, rules_by_to, rule_from, rule_to, bound, max_time, hop, odd, own_change, waits, waits_at, waiting, wait_reach }, days: Vec::new(), work: Work::default() })
+        Ok(Planner { tt, ix: Index { by_lat, back_first, back, rules_by_to, rule_from, rule_to, bound, max_time, hop, odd, own_change, waits, waits_at, waiting, wait_reach }, days: Vec::new(), work: Work::default(), given: (0, 0) })
     }
 
     /// Gives back the memory a planner works with: the search's lists, which it keeps from one plan to the next so
@@ -1272,7 +1274,17 @@ impl<'a> Planner<'a> {
             (cut, why) = (true, why | Answer::OPTIONS);
         }
         debug_assert_eq!(cut, why != 0);
-        Answer { journeys: keep, cut_short: cut, cut_by: why, horizon: followed, searches, labels: s.w.labels.len() as u32, steps: s.steps.taken, later: s.later_most }
+        let answer = Answer { journeys: keep, cut_short: cut, cut_by: why, horizon: followed, searches, labels: s.w.labels.len() as u32, steps: s.steps.taken, later: s.later_most };
+        self.given = (s.max_labels, s.steps.most);
+        answer
+    }
+
+    /// What the last plan's search was given: the labels it might hold at once and the steps it might take, as the
+    /// search itself had them, each held to its bounds; (0, 0) before the first plan. For the tests, which hold
+    /// the two bounds by it: an answer says what a plan took, and what it might have taken shows in none (to tell
+    /// the most labels from one fewer, a plan would have to hold 512 MB of them; the most steps take minutes).
+    pub fn given(&self) -> (usize, u64) {
+        self.given
     }
 }
 

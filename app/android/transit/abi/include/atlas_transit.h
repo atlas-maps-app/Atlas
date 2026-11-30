@@ -187,7 +187,8 @@ const uint8_t *atlas_transit_meta(const atlas_transit *t, const uint8_t *key, si
  *   ATLAS_TRANSIT_Q_DEPARTURES    moments searched (2048)
  *   ATLAS_TRANSIT_Q_HORIZON       how long after the asked moment a journey may be under way, in seconds (86400)
  *   ATLAS_TRANSIT_Q_WHOLE         1: the search goes as far as the horizon at once (it gives the same, later)
- *   ATLAS_TRANSIT_Q_BAG           where wishes cost: the ways kept apart to one stop with one count of rides (8)
+ *   ATLAS_TRANSIT_Q_BAG           where wishes cost: the ways kept apart to one stop with one count of rides (8);
+ *                                 without wishes that cost it is one, whatever this says
  *   ATLAS_TRANSIT_Q_LABELS        the labels a plan may hold at once (2000000): its memory
  *   ATLAS_TRANSIT_Q_STEPS_K       the steps a plan may take, in thousands (100000): its time
  * An answer that met _Q_OPTIONS, _Q_DEPARTURES, _Q_BAG, _Q_LABELS or _Q_STEPS_K says that it was cut short, and by
@@ -236,12 +237,14 @@ void atlas_transit_stop(const atlas_transit *t);
  *   ATLAS_TRANSIT_A_CUT_SHORT   0: the answer is whole. Else a cap was met, so an option may be missing (or one
  *                               leaves sooner than it need), and a bit says which, for whoever sets the caps:
  *                               ATLAS_TRANSIT_CUT_STEPS, _CUT_LABELS, _CUT_MOMENTS (more moments to search from
- *                               than _Q_DEPARTURES), _CUT_BAG, _CUT_OPTIONS, _CUT_PLACE (a place stood for more
- *                               stops than a search begins at), _CUT_DAYS (more service days could matter than a
- *                               search reads), _CUT_CHEAPER (with _CUT_STEPS: they ran out while a boarding read
- *                               on for a cheaper trip). An app says "cut short" for any of them. And
- *                               _CUT_STOPPED, which is no cap: atlas_transit_stop ended the plan, and nobody is
- *                               shown its answer.
+ *                               than _Q_DEPARTURES), _CUT_BAG (a bag was full: a stop's, of _Q_BAG ways, where
+ *                               wishes cost; or a route's, of the 64 boardings kept beside the first where the
+ *                               feed's rules keep riders apart, with wishes or without), _CUT_OPTIONS, _CUT_PLACE
+ *                               (a place stood for more than ATLAS_TRANSIT_MAX_ENDS stops), _CUT_DAYS (more service
+ *                               days could matter than a search reads), _CUT_CHEAPER (with _CUT_STEPS: they ran out
+ *                               while a boarding read on for a cheaper trip). An app says "cut short" for any of
+ *                               them. And _CUT_STOPPED, which is no cap: atlas_transit_stop ended the plan, and
+ *                               nobody is shown its answer.
  *   ATLAS_TRANSIT_A_HORIZON     how long past the asked moment journeys were followed, in seconds
  *   ATLAS_TRANSIT_A_SEARCHES, _A_LABELS, _A_STEPS_K, _A_LATER   what the search did, for a timing overlay
  *   ATLAS_TRANSIT_A_SPARE       0; nothing yet
@@ -301,6 +304,7 @@ int32_t atlas_transit_trim(atlas_transit *t);
 #define ATLAS_TRANSIT_MAX_WALK_MM_S 100000  /* to this */
 #define ATLAS_TRANSIT_MAX_CHANGE_S 1048575  /* _Q_CHANGE_S */
 #define ATLAS_TRANSIT_MAX_WALK_S 1048576    /* a walk of `from_walks` or `to_walks` takes fewer seconds than this */
+#define ATLAS_TRANSIT_MAX_ENDS 4096         /* the stops a place may stand for: of more the nearest, with _CUT_PLACE */
 #define ATLAS_TRANSIT_MAX_PENALTY 86400     /* a wish's seconds: a day */
 #define ATLAS_TRANSIT_MAX_OPTIONS 1024      /* _Q_OPTIONS, from 1 */
 #define ATLAS_TRANSIT_MAX_DEPARTURES 100000 /* _Q_DEPARTURES, from 1 (a window has no more moments than seconds) */
@@ -329,7 +333,12 @@ int32_t atlas_transit_trim(atlas_transit *t);
  * Steps are time. Where they were measured (one core of a desktop computer; a phone is slower) a second is some
  * 30 million steps, and the slowest of sixty questions across the Netherlands at 17:30 took 12 million. So the
  * planner's own 100,000,000 is seconds and ATLAS_TRANSIT_MAX_STEPS_K is minutes: atlas_transit_stop is how a plan
- * that nobody waits for is ended. */
+ * that nobody waits for is ended.
+ *
+ * Of these figures, the labels' megabytes and the stops' are arithmetic on the numbers below, and the interface's
+ * test works them out. The days' lists, the steps a second and the slowest question's steps were measured once
+ * (November 2026, on the Netherlands' timetable of 16 November, 28 days) and no test holds them: they say how
+ * large, not how much exactly. */
 #define ATLAS_TRANSIT_LABEL_BYTES 32
 #define ATLAS_TRANSIT_CELL_BYTES 16
 
