@@ -60,7 +60,7 @@ class MineHub(private val services: Services) {
      */
     val packs: PackLists by lazy {
         PackLists(
-            PackCatalog(PackCatalog.DEFAULT_URL, services.http.client, File(services.dirs.regions, "packs-latest.json")),
+            PackCatalog(PackCatalog.DEFAULT_URL, services.http(SourcesModel.ATLAS_PACKS.id).client, File(services.dirs.regions, "packs-latest.json")),
             offline = services.config.offline,
         )
     }
@@ -159,15 +159,15 @@ class MineHub(private val services: Services) {
 
     internal fun deps() = RegionDeps(
         packs = { packs.all() },
-        packDownloader = PackDownloader(services.http.client),
+        packDownloader = PackDownloader(services.http(SourcesModel.ATLAS_PACKS.id).client),
         replacePlaces = services::replacingPlaceStore,
         importPlaces = { bbox, name, target, report ->
             withContext(Dispatchers.IO) {
                 target.parentFile?.mkdirs()
                 val store = PlaceStore.open(target)
                 try {
-                    // the house numbers OpenStreetMap lacks, from OpenAddresses, unless the user switched it off
-                    val addresses = services.openAddresses.takeIf { OpenAddresses.ID !in services.sourcesOff() }
+                    // the house numbers OpenStreetMap lacks, from OpenAddresses, unless the user switched it off (then held back)
+                    val addresses = services.openAddresses.takeUnless { services.heldBack(OpenAddresses.ID) }
                     RegionImport(services.overpass, addresses = addresses).import(bbox, store, name = name) { p -> report(p.fraction.toFloat()) }
                 } finally {
                     store.close()

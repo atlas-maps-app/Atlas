@@ -40,8 +40,13 @@ class TrailStore(private val file: File) {
         file.useLines { lines -> lines.mapNotNull(::parse).toList() }
     }
 
-    /** How many points are kept. */
-    fun count(): Int = synchronized(lock) { if (!file.isFile) 0 else file.useLines { l -> l.count { it.isNotBlank() } } }
+    /** How many points are kept: the file read whole. */
+    fun count(): Int = synchronized(lock) { counted++; if (!file.isFile) 0 else file.useLines { l -> l.count { it.isNotBlank() } } }
+
+    /** How often [count] read the file: for tests, which hold where it is read. */
+    @Volatile
+    internal var counted = 0
+        private set
 
     /** Bytes the file takes. */
     fun bytes(): Long = synchronized(lock) { if (file.isFile) file.length() else 0L }

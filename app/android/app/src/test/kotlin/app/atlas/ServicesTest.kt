@@ -36,7 +36,7 @@ class ServicesTest {
         assertNotNull(s.settings)
         assertNotNull(s.keys)
         assertFalse(s.connectivity.online.value)
-        assertNotNull(s.http)
+        assertNotNull(s.http(app.atlas.providers.Overpass.INFO.id))
         assertNotNull(s.localData)
         assertNotNull(s.overpass)
         assertNotNull(s.weather)
@@ -307,9 +307,9 @@ class ServicesTest {
             // the region as it was: its parks kept long ago, so Atlas asks for none at its start
             val target = pack(File(root, "places/region.db").apply { parentFile.mkdirs() }, 1L..3L, "Old")
             keep(target, app.atlas.search.NationalParks.KEPT, "2026-01-01T00:00:00Z")
-            val overpass = app.atlas.providers.Overpass(app.atlas.providers.Http(), listOf(server.url("/api/interpreter").toString()))
             val online = kotlinx.coroutines.flow.MutableStateFlow(false)
-            val s = Services(RuntimeEnvironment.getApplication(), ServicesConfig(root = root, mapEngine = false, overpass = overpass,
+            val s = Services(RuntimeEnvironment.getApplication(), ServicesConfig(root = root, mapEngine = false,
+                overpassEndpoints = listOf(server.url("/api/interpreter").toString()),
                 connectivity = object : app.atlas.services.Connectivity {
                     override val online = online
                     override val metered = kotlinx.coroutines.flow.MutableStateFlow(false)
@@ -362,8 +362,8 @@ class ServicesTest {
             val root = TempFiles.dir("atlas-stores")
             val target = pack(File(root, "places/region.db").apply { parentFile.mkdirs() }, 1L..3L, "Old")
             val online = kotlinx.coroutines.flow.MutableStateFlow(false)
-            val overpass = app.atlas.providers.Overpass(app.atlas.providers.Http(), listOf(server.url("/api/interpreter").toString()))
-            val s = Services(RuntimeEnvironment.getApplication(), ServicesConfig(root = root, mapEngine = false, overpass = overpass,
+            val s = Services(RuntimeEnvironment.getApplication(), ServicesConfig(root = root, mapEngine = false,
+                overpassEndpoints = listOf(server.url("/api/interpreter").toString()),
                 connectivity = object : app.atlas.services.Connectivity {
                     override val online = online
                     override val metered = kotlinx.coroutines.flow.MutableStateFlow(false)
