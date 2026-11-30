@@ -26,7 +26,7 @@ internal object StoreSchema {
      * new [VERSION], pinned here beside the old ones; an old one is never changed.
      */
     val BYTES: Map<Int, String> = mapOf(
-        5 to "76d65eb84edf428f59cf823c5ddf988ce79623feb22d970d5d27f5c61c1eb2c0",
+        5 to "c8c51dde3a59d1e6f459395b42247583b4a9d43ad2d079a35f645b1cf9d5721e",
     )
 
     /** The tokenizer of both text indexes: Atlas folds the text itself, so it only splits; `_` starts a kind token. */

@@ -19,16 +19,28 @@ import java.security.MessageDigest
  * What a store holds, held by a hash (the reviewer, 18 November, finding 7): fixed places in, every table's rows out in
  * a fixed order, the text indexes by their words and the rows that hold each, and their SHA-256 pinned beside
  * [StoreSchema.VERSION] in [StoreSchema.BYTES]. A change of what the writer puts in a store (the lookup keys and the
- * longest value held by its id, the fold, the importance, the kind tokens, the brands, the boxes, the outlines' and
- * paths' encoding) changes the hash, and asks for a new VERSION: the old stores are then refused and taken again, where
- * today they would answer by the old rules and nothing would say so.
+ * longest value held by its id, how a category is kept, the fold, the importance, the kind tokens, the brands, the
+ * boxes, the outlines' and paths' encoding) changes the hash, and asks for a new VERSION: the old stores are then
+ * refused and taken again, where today they would answer by the old rules and nothing would say so.
  *
- * Not what a filing anew rewrites, which is no reason for a version ([StoreSchema]'s KDoc): the places are filed under
- * rules of the test's own ([OWN]), by category ids that `categories.json` never names (the app maintainer, 30
- * November, round 1e's point 1). So the category column, its lookup and stat rows under [StoreSchema.CATEGORY_KEY] and
- * its `_c` tokens are pinned, by rules that never change, and `categories.json` reaches none of them. A place's symbol
- * (kinds, symbols), which the reader takes from the tables of the day, is left out with the dictionary's strings that
- * are only symbols.
+ * Not what the tables of the day put in a store (the app maintainer, 30 November, round 1e's points 1 and 2):
+ * - The places are filed under rules of the test's own ([OWN]), by category ids that `categories.json` never names.
+ *   So the category column, its lookup and stat rows under [StoreSchema.CATEGORY_KEY] and its `_c` tokens are pinned,
+ *   by rules that never change, and `categories.json` reaches none of them; a store is filed anew when, and only
+ *   when, `categories.json` changes ([Filing], [StoreRefile]).
+ * - The dictionary's strings are dumped by their text, not their ids, wherever an id stands (the place's columns, its
+ *   tags, the lookup and stat rows, the streets, the kind tokens): a string interned or not before another (a symbol
+ *   two places share, or no longer share, after a `kinds.tsv` edit) moves no other's row. The ids OSM's commonest
+ *   values are seeded with are pinned by id, as they never move.
+ * - A place's symbol (`kinds.tsv`, `symbols.json`) is left out, with the dictionary's strings that are only symbols:
+ *   the reader takes a kind's symbol from the tables of the day.
+ * - The typo vocabulary keeps its tables' shape and the words of the places' own names and tags; what the kinds'
+ *   names add (`kind_names.tsv`, the presets' translated names, the cuisines' names) is taken out.
+ *
+ * So a change of `kinds.tsv`, `symbols.json`, `kind_names.tsv`, the presets' names or `categories.json` alone never
+ * reaches this test. And a version's hash changes only in a commit that touches nothing else under `search/src/main`
+ * than [StoreSchema.BYTES]: a commit that changes the writer and the hash of an old version both makes every phone's
+ * store answer by rules it was not written with.
  *
  * The rows, not the file: SQLite's pages and FTS5's segments may differ between two SQLite builds with the same rows.
  */
@@ -88,46 +100,94 @@ class StoreBytesTest {
         w.finish()
     }
 
-    /** Every column of [st]'s row, typed, as text. */
-    private fun row(st: SQLiteStatement): String = (0 until st.getColumnCount()).joinToString("|") { i ->
-        if (st.isNull(i)) "null" else when (st.getColumnType(i)) {
-            androidx.sqlite.SQLITE_DATA_BLOB -> "x" + st.getBlob(i).joinToString("") { "%02x".format(it) }
-            androidx.sqlite.SQLITE_DATA_INTEGER -> st.getLong(i).toString()
-            androidx.sqlite.SQLITE_DATA_FLOAT -> st.getDouble(i).toString()
-            else -> "'" + st.getText(i) + "'"
-        }
-    }
-
-    /** Each table's dump, by name: its rows in order; a text index's words, each with the rows that hold it. */
+    /**
+     * Each table's dump, by name: its columns, then its rows in order, a dictionary id given as the string it stands for
+     * ('text'); a text index's words, each with the rows that hold it.
+     */
     private fun dump(s: PlaceStore): Map<String, String> = s.locked {
         val out = sortedMapOf<String, String>()
+        val values = HashMap<Long, String>()
+        s.stmt("SELECT id, v FROM tagvalue") { st -> while (st.step()) values[st.getLong(0)] = st.getText(1) }
+        val keys = HashMap<Long, String>()
+        s.stmt("SELECT id, k FROM tagkey") { st -> while (st.step()) keys[st.getLong(0)] = st.getText(1) }
+        val symbols = s.stmt("SELECT DISTINCT symbol FROM place") { st -> buildSet { while (st.step()) add(st.getLong(0)) } }
+        val used = HashSet<Long>()
+        fun value(id: Long): String = if (id <= 0) id.toString() else { used += id; "'" + (values[id] ?: "?$id") + "'" }
+        // a tags blob as it is held: each tag's key id, then its value by its string or inline with its length
+        fun tags(blob: ByteArray): String {
+            val src = ByteSource(blob)
+            val parts = ArrayList<String>()
+            while (src.hasMore) {
+                val k = src.varint()
+                val code = src.varint()
+                parts += if (code and 1L == 1L) "$k=${code ushr 1}:'${src.string((code ushr 1).toInt())}'" else "$k=#${value(code ushr 1)}"
+            }
+            return parts.joinToString(" ")
+        }
+        fun token(term: String): String = KIND_TOKEN.matchEntire(term)?.let { m -> m.groupValues[1] + value(m.groupValues[2].toLong()) } ?: term
         for (t in StoreSchema.TABLES + "meta") {
+            if (t == "tagvalue" || t == "word" || t == "gram") continue
             out[t] = if (t.endsWith("_fts")) {
                 s.exec("CREATE VIRTUAL TABLE IF NOT EXISTS temp.v_$t USING fts5vocab(main, $t, 'row')")
                 val words = s.stmt("SELECT term FROM temp.v_$t ORDER BY term") { st -> buildList { while (st.step()) add(st.getText(0)) } }
-                words.joinToString("\n") { w ->
+                words.map { w ->
                     val rows = s.stmt("SELECT rowid FROM $t WHERE $t MATCH ?1 ORDER BY rowid") { st ->
                         st.bindText(1, "\"" + w.replace("\"", "\"\"") + "\"")
                         buildList { while (st.step()) add(st.getLong(0)) }
                     }
-                    "$w ${rows.joinToString(",")}"
-                }
+                    "${token(w)} ${rows.joinToString(",")}"
+                }.sorted().joinToString("\n")
             } else {
                 // the import's time is no part of what a store says; a place's symbol is the tables' of the day (above)
                 val where = if (t == "meta") " WHERE key <> 'imported'" else ""
                 val cols = s.stmt("SELECT * FROM $t LIMIT 0") { st -> (0 until st.getColumnCount()).map { st.getColumnName(it) } }
-                val select = cols.map { c ->
-                    when {
-                        t == "place" && c == "symbol" -> "NULL"
-                        t == "tagvalue" && c == "v" -> "CASE WHEN id IN (SELECT symbol FROM place) THEN '(a symbol)' ELSE v END"
-                        else -> c
+                val rows = s.stmt("SELECT * FROM $t$where") { st ->
+                    buildList {
+                        while (st.step()) add(cols.indices.joinToString("|") { i ->
+                            val c = "$t.${cols[i]}"
+                            when {
+                                st.isNull(i) -> "null"
+                                c == "place.symbol" -> "(a symbol)"
+                                c in BLOBS -> tags(st.getBlob(i))
+                                c in VALUES -> value(st.getLong(i))
+                                else -> cell(st, i)
+                            }
+                        })
                     }
                 }
-                s.stmt("SELECT ${select.joinToString(",")} FROM $t$where ORDER BY ${(1..cols.size).joinToString(",")}") { st -> buildList { while (st.step()) add(row(st)) } }
-                    .joinToString("\n")
+                (listOf(cols.joinToString("|")) + rows.sorted()).joinToString("\n")
             }
         }
+        // the dictionary: the seeded ids by id, the rest by their strings, but those that are only symbols
+        val seeded = Dictionaries.COMMON_VALUES.size.toLong()
+        out["tagvalue"] = (values.filterKeys { it <= seeded }.toSortedMap().map { (id, v) -> "$id|'$v'" } +
+            values.filterKeys { it > seeded && (it !in symbols || it in used) }.values.sorted().map { "'$it'" }).joinToString("\n")
+        // the vocabulary: the words of the places' own names and tags, in the order of their ids, each with the places
+        // that use it; what the kinds' names add is taken out
+        val kinds = s.kindWords().vocabulary
+        val words = s.stmt("SELECT id, w, n FROM word ORDER BY id") { st -> buildList { while (st.step()) add(Triple(st.getLong(0), st.getText(1), st.getLong(2))) } }
+        val own = words.mapNotNull { (id, w, n) -> (n - (kinds[w] ?: 0L)).takeIf { it > 0 }?.let { id to "$w $it" } }.toMap()
+        out["word"] = own.values.joinToString("\n")
+        out["gram"] = s.stmt("SELECT g, words FROM gram ORDER BY g") { st ->
+            buildList {
+                while (st.step()) {
+                    val src = ByteSource(st.getBlob(1))
+                    var id = 0L
+                    val held = ArrayList<String>()
+                    while (src.hasMore) { id += src.varint(); own[id]?.let { held += it.substringBefore(' ') } }
+                    if (held.isNotEmpty()) add("${st.getLong(0)} ${held.joinToString(",")}")
+                }
+            }
+        }.joinToString("\n")
         out
+    }
+
+    /** A column's value as text, typed. */
+    private fun cell(st: SQLiteStatement, i: Int): String = when (st.getColumnType(i)) {
+        androidx.sqlite.SQLITE_DATA_BLOB -> "x" + st.getBlob(i).joinToString("") { "%02x".format(it) }
+        androidx.sqlite.SQLITE_DATA_INTEGER -> st.getLong(i).toString()
+        androidx.sqlite.SQLITE_DATA_FLOAT -> st.getDouble(i).toString()
+        else -> "'" + st.getText(i) + "'"
     }
 
     private fun sha(text: String) = MessageDigest.getInstance("SHA-256").digest(text.toByteArray()).joinToString("") { "%02x".format(it) }
@@ -139,8 +199,10 @@ class StoreBytesTest {
         assertEquals("the newest pinned version is this Atlas's", StoreSchema.VERSION, StoreSchema.BYTES.keys.max())
         assertEquals(
             "what a store holds has changed. Where the writer's rows changed on purpose, give StoreSchema a new VERSION and " +
-                "pin this hash under it (never change an old one). A change of categories.json, kinds or symbols alone must " +
-                "not reach this test (a filing anew repairs it): where it does, the dump takes in what it must leave out. " +
+                "pin this hash under it (never change an old one), in a commit that touches nothing else under search/src/main. " +
+                "A change of kinds.tsv, symbols.json, kind_names.tsv, the presets' names or categories.json alone must not reach " +
+                "this test: the reader takes a kind's symbol from the tables of the day, a store is filed anew when categories.json " +
+                "changes, and nothing repairs the rest. Where one does reach it, the dump takes in what it must leave out. " +
                 "The hash now: $hash. Each table now:\n" + tables.entries.joinToString("\n") { (t, d) -> "  $t ${sha(d).take(12)} (${d.lines().size} lines)" },
             StoreSchema.BYTES[StoreSchema.VERSION], hash,
         )
@@ -154,15 +216,19 @@ class StoreBytesTest {
         assertEquals(one, two)
         // and the dump holds what was written: the text index's words, the trees, the address points
         assertTrue(one.getValue("place_fts"), "vondelpark" in one.getValue("place_fts"))
-        assertEquals(2, one.getValue("tree").lines().size)
-        assertTrue(one.getValue("address").lines().size >= 5)
-        assertEquals(1, one.getValue("outline").lines().size)
-        assertEquals(1, one.getValue("paths").lines().size)
-        // filed under the test's own rules: a category in the place's column, the lookup and stat rows and the tokens
-        assertTrue(one.getValue("place"), one.getValue("place").lines().any { it.split("|")[8] != "null" })
-        assertTrue(one.getValue("lookup"), one.getValue("lookup").lines().any { it.startsWith("${StoreSchema.CATEGORY_KEY}|") })
-        assertTrue(one.getValue("stat"), one.getValue("stat").lines().any { it.startsWith("${StoreSchema.CATEGORY_KEY}|") })
-        assertTrue(one.getValue("place_fts"), one.getValue("place_fts").lines().any { it.startsWith("_c") })
+        // (a table's first line is its columns)
+        fun rows(t: String) = one.getValue(t).lines().size - 1
+        assertEquals(2, rows("tree"))
+        assertTrue(rows("address") >= 5)
+        assertEquals(1, rows("outline"))
+        assertEquals(1, rows("paths"))
+        // filed under the test's own rules: the categories in the place's column, the lookup and stat rows and the tokens
+        assertTrue(one.getValue("place"), one.getValue("place").lines().drop(1).any { it.split("|")[8] == "'pinned-eat'" })
+        assertTrue(one.getValue("lookup"), one.getValue("lookup").lines().any { it.startsWith("${StoreSchema.CATEGORY_KEY}|'pinned-eat'|") })
+        assertTrue(one.getValue("stat"), "${StoreSchema.CATEGORY_KEY}|'pinned-eat'|2" in one.getValue("stat").lines())
+        assertTrue(one.getValue("place_fts"), one.getValue("place_fts").lines().any { it.startsWith("_c'pinned-eat' ") })
+        // no id stands for a string anywhere it is dumped: the kind tokens are their strings
+        assertTrue(one.getValue("place_fts"), one.getValue("place_fts").lines().none { KIND_TOKEN.matches(it.substringBefore(' ')) })
     }
 
     private companion object {
@@ -191,5 +257,14 @@ class StoreBytesTest {
                     emptyList<String>(), emptyList<String>(), null) as Category
             }
         }
+
+        /** The dictionary's columns, given as the strings their ids stand for. */
+        val VALUES = setOf("place.preset", "place.category", "place.brand", "place.source", "lookup.v", "stat.v", "street.city", "street.country")
+
+        /** The tags blobs, given tag by tag. */
+        val BLOBS = setOf("place.tags", "place.extra")
+
+        /** A kind token of the text index: `_p`, `_c` or `_u` and a dictionary id ([Kind.token]). */
+        val KIND_TOKEN = Regex("(_[a-z])([0-9]+)")
     }
 }
