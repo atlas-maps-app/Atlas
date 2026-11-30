@@ -355,7 +355,7 @@ class MapLookWritesTest {
         MapLookWrites.add(m, red, "Mine", "Sunlit")
         val mine = MapLookModel.savedOf(m[SettingsKeys.MAP_PALETTES]).single()
         m[SettingsKeys.MAP_PALETTES] = MapLookModel.textOf(listOf(mine, SavedPalette("Mine copy", mine.code)))!!
-        MapLookWrites.take(m, red, mine.code)
+        MapLookWrites.take(m, red, mine)
         val copy = SavedPalette("Mine copy", mine.code)
         MapLookWrites.rename(m, copy, "Ours")
         assertEquals(listOf("Mine", "Ours"), MapLookModel.savedOf(m[SettingsKeys.MAP_PALETTES]).map { it.name })
@@ -364,7 +364,7 @@ class MapLookWritesTest {
         assertEquals("Ours", MapLookWrites.save(m, bluer, "Ours", copy.copy(name = "Ours")))
         assertEquals(listOf(mine.code, PaletteCode.write(MapLookModel.withTone(bluer, MapLookModel.tone(m).drawn))), MapLookModel.savedOf(m[SettingsKeys.MAP_PALETTES]).map { it.code })
         m[SettingsKeys.MAP_PALETTES] = MapLookModel.textOf(listOf(mine, copy))!!
-        MapLookWrites.take(m, red, mine.code)
+        MapLookWrites.take(m, red, mine)
         MapLookWrites.remove(m, copy)
         assertEquals(listOf(mine), MapLookModel.savedOf(m[SettingsKeys.MAP_PALETTES]))
         assertEquals(mine.code, m[SettingsKeys.MAP_LOOK_FROM])

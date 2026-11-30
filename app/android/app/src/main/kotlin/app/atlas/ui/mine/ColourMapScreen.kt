@@ -157,9 +157,10 @@ fun ColourMapScreen(args: Dest.ColourMap, nav: Navigator) {
         val prefs = settings.data.first()
         val now = MapLookModel.current(prefs[SettingsKeys.MAP_PALETTE])
         val list = MapLookModel.savedOf(prefs[SettingsKeys.MAP_PALETTES])
-        // the saved palette the map draws, else the one its look came from where that is still saved
-        val came = list.getOrNull(MapLookModel.savedIndex(list, MapLookModel.drawn(prefs)))
-            ?: list.firstOrNull { it.code == prefs[SettingsKeys.MAP_LOOK_FROM] }
+        // the saved palette the map draws (the one its look came from, where two draw it alike), else the one its look
+        // came from where that is still saved: by its name and code (round 1e, point 8)
+        val from = MapLookModel.from(prefs)
+        val came = list.getOrNull(MapLookModel.savedIndex(list, MapLookModel.drawn(prefs), from)) ?: from
         fromCode = came?.code
         fromName = came?.name
         takenNames = list.map { it.name }

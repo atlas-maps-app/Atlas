@@ -3,12 +3,14 @@ package app.atlas.ui.mine
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isSelectable
 import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.v2.createComposeRule
@@ -463,6 +465,45 @@ class MapLookScreenTest {
         }
         compose.settle()
         soon { assertEquals(listOf(canal, sepia), s.saved()) }
+    }
+
+    /**
+     * Two saved palettes on one code: a tap on the second's row rings it, and Colour the map opens from it and its Save
+     * replaces it, "Mine" as it was (the app maintainer, 30 November, round 1e's point 8; the reader S2's finding 3: by
+     * the code alone the tap did nothing, the ring and the line meant the first, and Save wrote over "Mine").
+     */
+    @Test
+    fun theSecondOfTwoPalettesOfOneCodeIsTheOneTappedAndSaved() {
+        val s = phone(palettes = false)
+        val mine = SavedPalette("Mine", PaletteCode.write(Palette(Preset.INK)))
+        val copy = SavedPalette("Mine copy", mine.code)
+        s.edit {
+            it[SettingsKeys.MAP_PALETTES] = MapLookModel.textOf(listOf(mine, copy))!!
+            MapLookWrites.take(it, mine.palette!!, mine)
+        }
+        val nav = show(Dest.MapLook(), s)
+        fun row(name: String) = compose.onNode(hasText(name) and isSelectable())
+        row("Mine").performScrollTo().assertIsSelected()
+        row("Mine copy").performScrollTo().performClick()
+        compose.settle()
+        soon { row("Mine copy").assertIsSelected() }
+        row("Mine").assertIsNotSelected()
+        assertEquals(copy.name, s.prefs()[SettingsKeys.MAP_LOOK_FROM_NAME])
+        compose.runOnUiThread { nav.go(Dest.ColourMap) }
+        compose.settle(30_000)
+        change()
+        compose.onNodeWithText("Save").performClick()
+        compose.settle()
+        val offered = compose.onNode(hasContentDescription("Name of the palette")).fetchSemanticsNode().config[SemanticsProperties.EditableText].text
+        assertEquals("the name offered is the copy's", "Mine copy", offered)
+        compose.onNode(hasTestTag("save-sheet")).performClick()
+        compose.settle()
+        soon { assertEquals(Dest.MapLook(), nav.stack.last()) }
+        val after = s.saved()
+        assertEquals(listOf("Mine", "Mine copy"), after.map { it.name })
+        assertEquals("Mine is as it was", mine, after[0])
+        assertNotEquals("the copy is replaced", mine.code, after[1].code)
+        soon { row("Mine copy").performScrollTo().assertIsSelected() }
     }
 
     /**

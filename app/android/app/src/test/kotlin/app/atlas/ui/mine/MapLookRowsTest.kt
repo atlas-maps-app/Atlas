@@ -34,7 +34,7 @@ class MapLookRowsTest {
     private fun phone(theme: String?): Services = MineFixtures.withPalettes(testServices(places = false).apply { keepFixtureForecast() }, drawn = false).also { s ->
         runBlocking {
             s.settings.edit { m ->
-                MapLookWrites.take(m, MineFixtures.CANAL_EVENING, MapLookModel.savedOf(m[SettingsKeys.MAP_PALETTES]).single().code)
+                MapLookWrites.take(m, MineFixtures.CANAL_EVENING, MapLookModel.savedOf(m[SettingsKeys.MAP_PALETTES]).single())
                 if (theme == null) m.remove(SettingsKeys.MAP_THEME) else m[SettingsKeys.MAP_THEME] = theme
             }
         }

@@ -98,13 +98,15 @@ fun MapLookScreen(args: Dest.MapLook, nav: Navigator) {
     val code by settings.flow(SettingsKeys.MAP_PALETTE).collectAsStateWithLifecycle(null)
     val savedText by settings.flow(SettingsKeys.MAP_PALETTES).collectAsStateWithLifecycle(null)
     val from by settings.flow(SettingsKeys.MAP_LOOK_FROM).collectAsStateWithLifecycle(null)
+    val fromName by settings.flow(SettingsKeys.MAP_LOOK_FROM_NAME).collectAsStateWithLifecycle(null)
     val toneOn by settings.flow(SettingsKeys.MAP_TONE_ON).collectAsStateWithLifecycle(null)
     val toneKept by settings.flow(SettingsKeys.MAP_TONE).collectAsStateWithLifecycle(null)
     val current = remember(code) { MapLookModel.current(code) }
     val tone = MapLookModel.tone(toneOn, toneKept)
     val drawn = MapLookModel.look(current, tone.drawn)
     val saved = remember(savedText) { MapLookModel.savedOf(savedText) }
-    val savedAt = MapLookModel.savedIndex(saved, drawn)
+    // the row ringed: the palette the look came from where it draws it, by its name and code (round 1e, point 8)
+    val savedAt = MapLookModel.savedIndex(saved, drawn, MapLookModel.from(saved, from, fromName))
     // the palette whose sheet is open, by its code: its place in the list may be another's by the next frame
     // the palette whose sheet is open, by its name and its code together: two saved palettes may share a code (the app
     // maintainer, 23 November, round 1d's point 9)
@@ -141,7 +143,7 @@ fun MapLookScreen(args: Dest.MapLook, nav: Navigator) {
             stringResource(R.string.mine_settings_look), onBack = { nav.back() }, bottomPadding = 90.dp,
             trailing = { DayNight(theme) { t -> scope.launch { settings.set(SettingsKeys.MAP_THEME, t.name) } } },
         ) {
-            PresetsCard(drawn, lookLine(MapLookModel.line(drawn, saved, from), names), names) { p ->
+            PresetsCard(drawn, lookLine(MapLookModel.line(drawn, saved, from, fromName), names), names) { p ->
                 edit { MapLookWrites.pick(it, Palette(p)) }
             }
             ToneCard(
@@ -159,7 +161,7 @@ fun MapLookScreen(args: Dest.MapLook, nav: Navigator) {
             )
             PalettesCard(
                 saved, savedAt, names,
-                onTake = { i -> saved[i].palette?.let { p -> edit { MapLookWrites.pick(it, p, saved[i].code) } } },
+                onTake = { i -> saved.getOrNull(i)?.let { s -> s.palette?.let { p -> edit { MapLookWrites.pick(it, p, s) } } } },
                 onShare = { i ->
                     sharing = saved[i].code
                     sharingName = saved[i].name
@@ -394,12 +396,13 @@ internal fun lookRowValue(settings: SettingsStore): String {
     val code by settings.flow(SettingsKeys.MAP_PALETTE).collectAsStateWithLifecycle(null)
     val savedText by settings.flow(SettingsKeys.MAP_PALETTES).collectAsStateWithLifecycle(null)
     val from by settings.flow(SettingsKeys.MAP_LOOK_FROM).collectAsStateWithLifecycle(null)
+    val fromName by settings.flow(SettingsKeys.MAP_LOOK_FROM_NAME).collectAsStateWithLifecycle(null)
     val toneOn by settings.flow(SettingsKeys.MAP_TONE_ON).collectAsStateWithLifecycle(null)
     val toneKept by settings.flow(SettingsKeys.MAP_TONE).collectAsStateWithLifecycle(null)
     val theme by settings.flow(SettingsKeys.MAP_THEME).collectAsStateWithLifecycle(null)
     val look = MapLookModel.look(MapLookModel.current(code), MapLookModel.tone(toneOn, toneKept).drawn)
     val names = presetNames()
-    val name = when (val line = MapLookModel.line(look, MapLookModel.savedOf(savedText), from)) {
+    val name = when (val line = MapLookModel.line(look, MapLookModel.savedOf(savedText), from, fromName)) {
         is MapLookModel.Line.Saved -> line.name
         is MapLookModel.Line.Exact -> names.getValue(line.preset)
         is MapLookModel.Line.Changed -> stringResource(R.string.mine_look_changed_from, line.from ?: names.getValue(line.base))
