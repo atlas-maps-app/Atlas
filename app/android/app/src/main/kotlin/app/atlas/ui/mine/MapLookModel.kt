@@ -258,7 +258,9 @@ internal object MapLookModel {
 
     /**
      * The longest text a code comes in, typed, pasted or handed to Atlas by a link or a share: a palette of every colour
-     * its own is some 1,300 letters (the app maintainer, 23 November, round 1d's point 11: a link cut at 400).
+     * its own, all 63 slots, is 504 characters (257 bytes in 412 letters, with its dashes and `AT1-TODAY-`), 514 as a
+     * link (round 1d's point 11: a link cut at 400; the count, round 1e's point 10). 2,000 leaves room for what a newer
+     * Atlas adds.
      */
     const val TEXT_MAX = 2000
 

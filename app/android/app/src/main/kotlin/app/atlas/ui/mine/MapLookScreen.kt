@@ -107,7 +107,6 @@ fun MapLookScreen(args: Dest.MapLook, nav: Navigator) {
     val saved = remember(savedText) { MapLookModel.savedOf(savedText) }
     // the row ringed: the palette the look came from where it draws it, by its name and code (round 1e, point 8)
     val savedAt = MapLookModel.savedIndex(saved, drawn, MapLookModel.from(saved, from, fromName))
-    // the palette whose sheet is open, by its code: its place in the list may be another's by the next frame
     // the palette whose sheet is open, by its name and its code together: two saved palettes may share a code (the app
     // maintainer, 23 November, round 1d's point 9)
     var sharing by rememberSaveable { mutableStateOf<String?>(null) }
