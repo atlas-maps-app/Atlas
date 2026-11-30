@@ -56,6 +56,10 @@ on:
         description: "Draw the relief's pictures over these terrain runs' artifacts (terrain.yml's artifact ids, comma-separated)"
         type: string
         default: ''
+      probe:
+        description: "The probe numbers-probe's job alone (palette's jobs 0b and 0c): the pinch tool over Noord-Holland's published windows and levels; no other job runs"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -102,6 +106,7 @@ jobs:
   # run begins. A job that waits for a runner would otherwise check out its branch as it is when it starts, and a push
   # to app no longer cancels the run before it.
   core-changes:
+    if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.probe) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
@@ -144,7 +149,7 @@ jobs:
   # packs would pass without a word.
   tiles:
     needs: core-changes
-    if: ${{ !cancelled() && needs.core-changes.outputs.core != 'false' }}
+    if: ${{ !cancelled() && needs.core-changes.outputs.core != 'false' && !(github.event_name == 'workflow_dispatch' && inputs.probe) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     outputs:
@@ -184,7 +189,7 @@ jobs:
   core:
     name: ${{ matrix.task }} ${{ matrix.arch }}${{ matrix.shards > 1 && format(' {0}/{1}', matrix.shard, matrix.shards) || '' }}
     needs: [core-changes, tiles]
-    if: ${{ !cancelled() && needs.core-changes.outputs.core != 'false' }}
+    if: ${{ !cancelled() && needs.core-changes.outputs.core != 'false' && !(github.event_name == 'workflow_dispatch' && inputs.probe) }}
     runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
     # A job's work is a share of what one job did until 30 October (an hour and a half for host-debug x86_64's build
     # and its two runs of the tests), but a build that finds no cache compiles everything, and tidy without its cache
@@ -1052,6 +1057,224 @@ jobs:
         with:
           name: ctest-costs
           path: measured/
+
+  # The probe numbers-probe's job (palette's jobs 0b and 0c; this branch never lands): the pinch tool
+  # (tests/frame/pinch_audit_vk_test.cpp, its head) in a host-release build on lavapipe from the Android emulator package,
+  # as the host jobs run it, over Noord-Holland's windows and lean levels taken from the Netherlands' published tiles
+  # (packs-latest) by range, as a phone takes them (tools/pinch/take.py). Every number comes from this one runner, its
+  # load beside each run:
+  # - the soft shadows' mask at the audit's view (the Westerkerk from 5 km pitched 48 at bearing 22, by day, at rest, the
+  #   phone's frame and the user's 256 MB of heaps): the still frames two with the mask made, two with it kept
+  #   (ATLAS_PINCH_MASK=cycle), their fragments side by side;
+  # - the frame key's measurement (job 0c): at rest at 5 and 10 km, each still frame's stage F by part and by pass, its
+  #   dispatches by pass and the sun's texels written (ATLAS_PINCH_UPLOADS); the settling frames logged too
+  #   (ATLAS_PINCH_SETTLE_LOG), a tile's fade at a still camera (ATLAS_PINCH_FADE);
+  # - the sun over one pan at the audit's view, its scenes' parts kept and every scene built whole (ATLAS_PINCH_SUN),
+  #   twice each in turn: its scenes, their builds' milliseconds, and the process's CPU time over the pan.
+  probe:
+    if: github.event_name == 'workflow_dispatch' && inputs.probe
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    env:
+      TOOLS: ${{ github.workspace }}/cache/atlas-tools
+      OUT: ${{ runner.temp }}/probe
+    steps:
+      - uses: actions/checkout@v7
+      - name: Pins
+        run: |
+          pin() { grep "^$1=" app/android/mapcore/tools.properties | cut -d= -f2-; }
+          host=linux-x86_64
+          {
+            echo "HOST_PLATFORM=$host"
+            echo "SLANG_VERSION=$(pin slang.version)"
+            echo "SLANG_FILE=$(pin slang.$host.file)"
+            echo "SLANG_SHA256=$(pin slang.$host.sha256)"
+            echo "CMAKE_FILE=$(pin cmake.$host.file)"
+            echo "CMAKE_SHA256=$(pin cmake.$host.sha256)"
+            echo "CMAKE_VERSION=$(pin cmake.version)"
+            echo "NINJA_VERSION=$(pin ninja.version)"
+            echo "NINJA_FILE=$(pin ninja.$host.file)"
+            echo "NINJA_SHA256=$(pin ninja.$host.sha256)"
+            echo "EMULATOR_FILE=$(pin emulator.linux-x86_64.file)"
+            echo "EMULATOR_SHA1=$(pin emulator.linux-x86_64.sha1)"
+          } >> "$GITHUB_ENV"
+      - name: LLVM ${{ env.LLVM }} (clang, libc++, lld) from apt.llvm.org
+        run: |
+          sudo install -d -m 0755 /etc/apt/keyrings
+          curl -fsSL --retry 20 --retry-delay 30 --retry-all-errors https://apt.llvm.org/llvm-snapshot.gpg.key | sudo tee /etc/apt/keyrings/apt.llvm.org.asc > /dev/null
+          echo "deb [signed-by=/etc/apt/keyrings/apt.llvm.org.asc] http://apt.llvm.org/noble/ llvm-toolchain-noble-$LLVM main" |
+            sudo tee /etc/apt/sources.list.d/llvm.list > /dev/null
+          for try in $(seq 20); do
+            sudo apt-get update -q && apt-cache show "clang-$LLVM" > /dev/null 2>&1 && break
+            echo "::warning::apt.llvm.org's clang-$LLVM is not there (try $try of 20); again in 30 s"
+            sleep 30
+          done
+          sudo apt-get install -y -q --no-install-recommends clang-$LLVM lld-$LLVM libc++-$LLVM-dev libc++abi-$LLVM-dev \
+            libclang-rt-$LLVM-dev llvm-$LLVM ccache time
+          {
+            echo "CC=clang-$LLVM"
+            echo "CXX=clang++-$LLVM"
+            echo "CXXFLAGS=-stdlib=libc++"
+            echo "LDFLAGS=-stdlib=libc++"
+          } >> "$GITHUB_ENV"
+      - name: Rust, as rust-toolchain.toml pins it
+        run: '"$GITHUB_WORKSPACE/.github/scripts/rust.sh"'
+      - name: CMake ${{ env.CMAKE_VERSION }} and Ninja ${{ env.NINJA_VERSION }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/bin" && cd "$RUNNER_TEMP"
+          curl -fsSLO "https://github.com/Kitware/CMake/releases/download/v$CMAKE_VERSION/$CMAKE_FILE"
+          echo "$CMAKE_SHA256  $CMAKE_FILE" | sha256sum -c -
+          tar -xzf "$CMAKE_FILE"
+          curl -fsSLO "https://github.com/ninja-build/ninja/releases/download/v$NINJA_VERSION/$NINJA_FILE"
+          echo "$NINJA_SHA256  $NINJA_FILE" | sha256sum -c -
+          unzip -q "$NINJA_FILE" -d "$RUNNER_TEMP/bin"
+          echo "$RUNNER_TEMP/${CMAKE_FILE%.tar.gz}/bin" >> "$GITHUB_PATH"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - uses: actions/cache@v6
+        with:
+          path: ${{ env.TOOLS }}/slang-${{ env.SLANG_VERSION }}-${{ env.HOST_PLATFORM }}
+          key: slang-${{ env.SLANG_SHA256 }}
+      - name: Slang ${{ env.SLANG_VERSION }}
+        run: |
+          dir="$TOOLS/slang-$SLANG_VERSION-$HOST_PLATFORM"
+          if [ ! -x "$dir/bin/slangc" ]; then
+            curl -fsSLo "$RUNNER_TEMP/$SLANG_FILE" "https://github.com/shader-slang/slang/releases/download/v$SLANG_VERSION/$SLANG_FILE"
+            echo "$SLANG_SHA256  $RUNNER_TEMP/$SLANG_FILE" | sha256sum -c -
+            mkdir -p "$dir"
+            tar -xzf "$RUNNER_TEMP/$SLANG_FILE" -C "$dir" --exclude='*slang-llvm*' --exclude='*share/doc*' \
+              --exclude='*standard-module*' --exclude='*libgfx*' --exclude='*gfx.slang*'
+          fi
+          "$dir/bin/slangc" -v
+      # host-release x86_64's ccache entry, restored only: the probe keeps none
+      - name: ccache
+        run: |
+          {
+            echo "CCACHE_DIR=$HOME/.cache/ccache"
+            echo "CCACHE_BASEDIR=$GITHUB_WORKSPACE"
+            echo "CCACHE_MAXSIZE=3G"
+            echo "CCACHE_SLOPPINESS=pch_defines,time_macros,include_file_mtime,include_file_ctime"
+            echo "CMAKE_C_COMPILER_LAUNCHER=ccache"
+            echo "CMAKE_CXX_COMPILER_LAUNCHER=ccache"
+          } >> "$GITHUB_ENV"
+      - uses: actions/cache/restore@v6
+        with:
+          path: ~/.cache/ccache
+          key: ccache-core-host-release-x86_64-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: ccache-core-host-release-x86_64-
+      - uses: actions/cache@v6
+        with:
+          path: ${{ runner.temp }}/emulator-vulkan
+          key: emulator-vulkan-${{ env.EMULATOR_SHA1 }}
+      # lavapipe as the host jobs take it (their step "lavapipe from the Android emulator package"), without the
+      # validation layer, which the pinch tool does not load
+      - name: lavapipe from the Android emulator package
+        run: |
+          dir="$RUNNER_TEMP/emulator-vulkan"
+          if [ ! -e "$dir/lvp_icd.json" ]; then
+            curl -fsSLo "$RUNNER_TEMP/$EMULATOR_FILE" "https://dl.google.com/android/repository/$EMULATOR_FILE"
+            echo "$EMULATOR_SHA1  $RUNNER_TEMP/$EMULATOR_FILE" | sha1sum -c -
+            unzip -q "$RUNNER_TEMP/$EMULATOR_FILE" 'emulator/lib64/vulkan/*' -d "$RUNNER_TEMP/emulator"
+            rm "${RUNNER_TEMP:?}/${EMULATOR_FILE:?}"
+            mv "$RUNNER_TEMP/emulator/emulator/lib64/vulkan" "$dir"
+            rm -f "${dir:?}"/*swiftshader* "${dir:?}"/*MoltenVK* "${dir:?}"/*kosmickrisp* "${dir:?}"/glslangValidator
+          fi
+          loader=
+          for f in "$dir/libvulkan.so.1" "$dir/libvulkan.so"; do
+            if [ -e "$f" ]; then loader=$f; break; fi
+          done
+          if [ -z "$loader" ]; then sudo apt-get install -y -q libvulkan1 && loader=/usr/lib/x86_64-linux-gnu/libvulkan.so.1; fi
+          {
+            echo "ATLAS_VULKAN_LOADER=$loader"
+            echo "VK_DRIVER_FILES=$dir/lvp_icd.json"
+            echo "LD_LIBRARY_PATH=$dir"
+            echo "ATLAS_REQUIRE_VULKAN=1"
+          } > "$RUNNER_TEMP/vulkan.env"
+          cat "$RUNNER_TEMP/vulkan.env"
+      # the runner and its lavapipe, named beside the numbers
+      - name: The runner and its lavapipe
+        run: |
+          mkdir -p "$OUT"
+          {
+            echo "runner: $(lscpu | sed -n 's/^Model name: *//p'), $(nproc) vCPUs, $(free -g | awk '/^Mem:/ { print $2 }') GB, ${ImageOS:-?} ${ImageVersion:-?}"
+            echo "lavapipe: the Android emulator package $EMULATOR_FILE (sha1 $EMULATOR_SHA1)"
+            echo "lavapipe's ICD: $(tr -d '\n ' < "$RUNNER_TEMP/emulator-vulkan/lvp_icd.json")"
+            echo "lavapipe's library: $(grep -a -o -m1 'Mesa [0-9][0-9.]*[-a-z0-9.]*' "$RUNNER_TEMP/emulator-vulkan/libvulkan_lvp.so" | head -1)"
+            echo "load at the start: $(cat /proc/loadavg)"
+          } | tee "$OUT/runner.txt" >> "$GITHUB_STEP_SUMMARY"
+      - name: Noord-Holland's windows and levels, from packs-latest
+        run: |
+          python3 -I "$CP/tools/pinch/take.py" "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/packs-latest" \
+            "$RUNNER_TEMP/nh" | tee "$OUT/take.txt"
+          cp "$RUNNER_TEMP/nh/take.json" "$OUT/"
+          cat "$OUT/take.txt" >> "$GITHUB_STEP_SUMMARY"
+      - name: Build (host-release, atlas_tests)
+        working-directory: ${{ env.CP }}
+        run: |
+          ccache --zero-stats > /dev/null
+          cmake --preset host-release -DATLAS_TOOLS_DIR="$TOOLS"
+          cmake --build --preset host-release --target atlas_tests -j 4
+          ccache --show-stats | sed -n 1,8p
+      # Each run alone on the runner, one after another, with lavapipe's two threads as the audit's old Mac ran it
+      # (LP_NUM_THREADS=2), the load before and after it in its log.
+      - name: The pinch tool's runs
+        working-directory: ${{ env.CP }}
+        run: |
+          export LP_NUM_THREADS=2
+          export ATLAS_PINCH_TILES="$RUNNER_TEMP/nh/windows,$RUNNER_TEMP/nh/levels" ATLAS_PINCH_BLOCK=0 ATLAS_PINCH_PACKS=none
+          export ATLAS_PINCH_PLACE=52.3735,4.8755,22,48 ATLAS_PINCH_HEAPS=256
+          # a run that fails is said and the others still run; the step fails at its end
+          failed=
+          run() {
+            local name=$1; shift
+            echo "== $name: $* (load $(cut -d' ' -f1-3 /proc/loadavg))"
+            {
+              echo "load before: $(cat /proc/loadavg)"
+              # the Vulkan variables for the test alone, as the host jobs' Test step reads them
+              if (set -a; . "$RUNNER_TEMP/vulkan.env"; set +a; exec env "$@" ATLAS_PINCH_OUT="$OUT/$name" \
+                /usr/bin/time -f "the run: %e s, %U s user, %S s system, peak %M KB" \
+                build/host-release/atlas_tests -tc='pinch audit*' --duration=true) 2>&1; then
+                echo "exit 0"
+              else
+                echo "exit $?"
+                failed="$failed $name"
+              fi
+              echo "load after: $(cat /proc/loadavg)"
+            } > "$OUT/$name.log"
+            grep -E 'still at|pan at|^exit|the run:|^load ' "$OUT/$name.log" | sed 's/.*MESSAGE: //' | tail -20 || true
+          }
+          # the mask, and job 0c's views at rest: the pinch from 5 to 10 km, then each rest settled (tiles fading in
+          # over 3 s, those frames logged), then 16 still frames, two with the mask made and two kept in turn
+          run rests ATLAS_PINCH_FROM=5000 ATLAS_PINCH_TO=10000 ATLAS_PINCH_FRAMES=24 ATLAS_PINCH_REST=5000,10000 \
+            ATLAS_PINCH_STILL=16 ATLAS_PINCH_MASK=cycle ATLAS_PINCH_UPLOADS=1 ATLAS_PINCH_SETTLE_LOG=1 ATLAS_PINCH_FADE=3
+          # the sun over one pan from rest at 5 km: 8 px a frame at the target over 150 frames (1,200 px, 1.6 km to the
+          # bearing's right), with its scenes' parts kept and with every scene built whole, twice each in turn
+          pan=(ATLAS_PINCH_FROM=5000 ATLAS_PINCH_TO=5000 ATLAS_PINCH_FRAMES=1 ATLAS_PINCH_PAN=5000 ATLAS_PINCH_PAN_STEP=8
+            ATLAS_PINCH_PAN_FRAMES=150 ATLAS_PINCH_PAN_KEEP=0)
+          run pan-parts-1 "${pan[@]}"
+          run pan-whole-1 "${pan[@]}" ATLAS_PINCH_SUN=whole
+          run pan-parts-2 "${pan[@]}"
+          run pan-whole-2 "${pan[@]}" ATLAS_PINCH_SUN=whole
+          if [ -n "$failed" ]; then echo "::error::these runs failed:$failed"; exit 1; fi
+      - name: The numbers
+        if: always()
+        run: |
+          {
+            echo "### The probe's lines"
+            echo '```'
+            for f in "$OUT"/*.log; do
+              [ -e "$f" ] || continue
+              echo "-- $(basename "$f" .log)"
+              grep -E 'still at|pan at|the run:|^load (before|after)|^exit' "$f" | sed 's/.*MESSAGE: //' || true
+            done
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Keep the probe's logs
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: probe
+          path: ${{ runner.temp }}/probe/
+          if-no-files-found: ignore
 
   # The MODS probe (plan-vector T3): do `import std` and Vulkan-Hpp's `import vulkan` build with NDK r30 for Android and
   # with LLVM 21 (NDK r30's major version) on the host, through Kitware's CMake 4.2.x? The answer and its errors are
