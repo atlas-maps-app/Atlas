@@ -223,16 +223,26 @@ class SignEverywhereTest {
      * The place alone, at the one point about the Westerkerk where What's here takes a place as its spot and not a
      * building of the bundled map; the spot's card then names it.
      */
-    private fun spot(p: Place, name: String) {
+    private fun spot(p: Place, name: String, sign: String?) {
         val at = p.copy(location = jumbo.location)
         show(Dest.WhatsHere(at.location.lat, at.location.lon), places = listOf(at))
         compose.waitUntil(20_000) { compose.onAllNodes(hasText(p.tags["name"]!!) and hasText("At this spot", substring = true, ignoreCase = true)).fetchSemanticsNodes().isNotEmpty() }
         capture("sign_spot_$name")
+        // the tile as drawn: a chain's spot tile is its sign at the spot's 48 dp, and a place of no chain's draws no sign
+        val signs = compose.onAllNodes(SemanticsMatcher.keyIsDefined(TileMark), useUnmergedTree = true).fetchSemanticsNodes()
+            .filter { it.config[TileMark].startsWith("sign:") }
+        if (sign == null) {
+            assertTrue("${p.tags["name"]}: no sign is drawn, but ${signs.map { it.config[TileMark] }}", signs.isEmpty())
+        } else {
+            val side = with(compose.density) { 48.dp.roundToPx() }
+            val tiles = signs.filter { it.size.width == side && it.size.height == side }.map { it.config[TileMark] }
+            assertEquals("${p.tags["name"]}: the spot's 48 dp tile", listOf("sign:$sign"), tiles)
+        }
     }
 
-    @Test fun aLogoChainsSpot() = spot(ah, "logo")
-    @Test fun aColourOnlyChainsSpot() = spot(jumbo, "colour_only")
-    @Test fun aSpotOfNoChain() = spot(buurt, "no_chain")
+    @Test fun aLogoChainsSpot() = spot(ah, "logo", "albertheijn-1cf55d")
+    @Test fun aColourOnlyChainsSpot() = spot(jumbo, "colour_only", "jumbo-1cf55d")
+    @Test fun aSpotOfNoChain() = spot(buurt, "no_chain", null)
 
     /**
      * What's here's "Nearest" rows wear the rule: the sign for a chain with a colour of its own, in the row's 40 dp with
