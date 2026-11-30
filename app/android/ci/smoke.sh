@@ -983,9 +983,10 @@ map_phase() {
 # Hidden (ENGINE.md's audit, B1): the warm home at rest goes to the background as a phone leaves it, for HIDDEN_S seconds
 # (75: the live moment's tick of a minute falls inside), and comes back as the launcher brings it. While hidden the core
 # draws no frame: no `vk frame` line between `vk hidden: on` and `vk hidden: off`. Back, it draws at once: a frame
-# within HIDDEN_BACK_S seconds (60: where the surface went at the stop the core makes its pipelines again first, 9 s
-# and over 10 s on the emulator), the same process (no second `vk first frame`). Called in the map phase, after the
-# swipe. The two lines themselves have 30 s each: the render thread logs them, behind whatever it is at.
+# within HIDDEN_BACK_S seconds (60: where the surface went at the stop the core keeps the map's frame and makes its
+# targets again for the new one, 0.3 to 0.6 s on the emulator on 28 November, its pipelines too only where the new
+# surface's formats are not the frame's), the same process (no second `vk first frame`). Called in the map phase,
+# after the swipe. The two lines themselves have 30 s each: the render thread logs them, behind whatever it is at.
 # The app's pid now, or nothing where it has none.
 app_pid() { adb shell pidof $PKG | tr -d '\r' | awk '{print $1}'; }
 
@@ -1026,8 +1027,9 @@ hidden_once() {
     return 1
   fi
   wait_line "$m" 30 "vk hidden: off" || { echo "MAP FAILED: no 'vk hidden: off' within 30 s of the return"; FAIL=1; }
-  # The first frame back: at once where the surface outlived the stop; where it did not, once the core has made its
-  # pipelines again for the new one (9 s and over 10 s on the emulator, 18 November), so up to $wait s; then 2 s more.
+  # The first frame back: at once where the surface outlived the stop; where it did not, once the core has made the
+  # kept frame's targets again for the new one (0.3 to 0.6 s on the emulator, 28 November; its pipelines too, 8 to 14 s
+  # there, where the new one's formats are not the frame's), so up to $wait s; then 2 s more.
   for i in $(seq 1 "$wait"); do
     since_marker "$m" | sed -n '/AtlasMap: vk hidden: off/,$p' | grep -q 'AtlasMap: vk frame ' && break
     sleep 1
@@ -1038,10 +1040,17 @@ hidden_once() {
   delay=$(since_marker "$m" | awk 'function t(s,  a) { split(s, a, ":"); return a[1] * 3600 + a[2] * 60 + a[3] }
     /AtlasMap: vk hidden: off/ { off = t($2) } off && /AtlasMap: vk frame / { d = t($2) - off; if (d < 0) d += 86400; printf "%.1f", d; exit }')
   firsts=$(since_marker "$m" | grep -c 'AtlasMap: vk first frame ')
-  # A window whose surface did not outlive the stop comes back with a new one, and the core makes its pipelines again
-  # for it (Session::release_window) before the first frame: say which, as that is the delay's cause.
+  # A window whose surface did not outlive the stop comes back with a new one. The core kept the map's frame across it
+  # (Session::detach) and makes its targets again for the new one before the first frame (`vk passes resized`), or,
+  # where the new one's formats are not the frame's, its pipelines (`vk passes prepared`): say which, as that is the
+  # delay's cause.
   if since_marker "$m" | sed -n '/AtlasMap: vk hidden: off/,$p' | grep -q 'AtlasMap: vk window: surface created'; then
-    surface="a new surface (the old one went at the stop), the pipelines made again"
+    surface="a new surface (the old one went at the stop)"
+    if since_marker "$m" | sed -n '/AtlasMap: vk hidden: off/,$p' | grep -q 'AtlasMap: vk passes prepared'; then
+      surface="$surface, the pipelines made again"
+    elif since_marker "$m" | sed -n '/AtlasMap: vk hidden: off/,$p' | grep -q 'AtlasMap: vk passes resized'; then
+      surface="$surface, the frame kept: its targets made again, no pipeline"
+    fi
   else
     surface="the surface kept"
   fi
