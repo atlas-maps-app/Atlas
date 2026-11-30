@@ -316,6 +316,58 @@ class TerrainFetchTest {
     }
 
     @Test
+    fun followWaitsBeforeItAsksAgainWhileTerrainLatestIsDown() = runTest {
+        publish("terrain-20261113")
+        assertTrue(fetch().start())
+        // a day on: the phone online, its terrain on it, and terrain-latest answering 503
+        clock += WorldFetch.DAY_MS
+        gh.down = true
+        val before = gh.githubRequests.size
+        // the guard: after 25 requests terrain-latest answers again, so a follow that never waits ends, and this test with it
+        val fetch = TerrainFetch(terrain, latest, now = { if (gh.githubRequests.size - before >= 25) gh.down = false; clock }, drop = { drops++ })
+        val said = ArrayList<String>()
+        val follow = launch { fetch.follow(MutableStateFlow(true), { said += it }, {}) }
+        val asked = { gh.githubRequests.drop(before).count { it.url.encodedPath.endsWith("/terrain.json") } }
+        try {
+            runCurrent()
+            assertEquals("terrain.json asked for again and again with no wait between, while terrain-latest was down", 1, asked())
+            assertTrue(said.last(), said.last().startsWith("terrain-20261113 goes on, terrain.json not had: "))
+            // asked again once the wait is over, the wait doubling as after a failed start
+            advanceTimeBy(WorldFetch.FIRST_WAIT_MS - 1)
+            runCurrent()
+            assertEquals(1, asked())
+            advanceTimeBy(1)
+            runCurrent()
+            assertEquals(2, asked())
+            advanceTimeBy(2 * WorldFetch.FIRST_WAIT_MS - 1)
+            runCurrent()
+            assertEquals(2, asked())
+            advanceTimeBy(1)
+            runCurrent()
+            assertEquals(3, asked())
+            // up again: had once the wait is over, then not asked for until a day has passed
+            gh.down = false
+            advanceTimeBy(4 * WorldFetch.FIRST_WAIT_MS)
+            runCurrent()
+            assertEquals(4, asked())
+            advanceTimeBy(3 * WorldFetch.DUE_CHECK_MS)
+            runCurrent()
+            assertEquals(4, asked())
+            // a day on and down again: the wait starts over from the first
+            clock += WorldFetch.DAY_MS
+            gh.down = true
+            advanceTimeBy(WorldFetch.DUE_CHECK_MS)
+            runCurrent()
+            assertEquals(5, asked())
+            advanceTimeBy(WorldFetch.FIRST_WAIT_MS)
+            runCurrent()
+            assertEquals(6, asked())
+        } finally {
+            follow.cancel()
+        }
+    }
+
+    @Test
     fun aListNamesItsRegionsIndexesByTheirRegion() {
         val ok = """{"format": 1, "release": "t", "url": "https://example.org/t", "sources": [],
             "regions": [{"id": "netherlands", "box": [50, 3, 53, 7], "index": {"name": "netherlands-terrain.idx", "bytes": 10, "sha256": "${"ab".repeat(32)}"}}]}"""

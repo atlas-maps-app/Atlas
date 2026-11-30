@@ -91,6 +91,10 @@ class WorldFetch(
     var nextKeep: WorldKeepList? = null
         private set
 
+    // why world.json was not had at the last start, where the phone's world went on without it; null where it was
+    @Volatile
+    private var missed: String? = null
+
     /** Whether world.json was asked for a day ago or more (or never, or the clock went back): [start] asks again. */
     fun due(): Boolean {
         val asked = runCatching { File(dir, ASKED).readText().trim().toLong() }.getOrNull() ?: return true
@@ -124,6 +128,7 @@ class WorldFetch(
                 fetch(latest + JSON, newest, -1, null) { readRelease(it.readText(), scheme) }
                 File(dir, ASKED).writeText("$asked\n")
             }
+            missed = fetched.exceptionOrNull()?.let { it.message ?: it.toString() }
             // the phone's world goes on until world-latest answers
             if (fetched.isFailure && phone == null && !newest.isFile) fetched.getOrThrow()
         }
@@ -311,11 +316,12 @@ class WorldFetch(
 
     /**
      * The world's files for the life of the process: [start] once the phone is [online], then again each day (world.json
-     * at most once a day). What failed is tried again once the phone is online: [firstWait] on, doubling to
-     * [longestWait] while it fails, or at once where the phone loses its network and comes back meanwhile (a phone's
-     * network goes now and then: on 1 November CI's emulator moved from its Wi-Fi to its mobile network as the world was
-     * asked for). [said] gets the `vk world` lines (CI's world phase reads them), [landed] is called as the world on the
-     * phone changes. Blocking calls: run it off the main thread. Never returns.
+     * at most once a day). What failed is tried again once the phone is online, and so is world.json where a start could
+     * not have it (the phone's world going on; it is still due): [firstWait] on, doubling to [longestWait] while it
+     * fails, or at once where the phone loses its network and comes back meanwhile (a phone's network goes now and then:
+     * on 1 November CI's emulator moved from its Wi-Fi to its mobile network as the world was asked for). [said] gets
+     * the `vk world` lines (CI's world phase reads them), [landed] is called as the world on the phone changes. Blocking
+     * calls: run it off the main thread. Never returns.
      */
     suspend fun follow(
         online: StateFlow<Boolean>,
@@ -338,12 +344,14 @@ class WorldFetch(
                     }
                     landed()
                 }
-                wait = firstWait
-                // the next look at world.json once a day has passed since the last
-                while (!due()) delay(DUE_CHECK_MS)
-                continue
-            }
-            if (w != null) {
+                if (!due()) {
+                    wait = firstWait
+                    // the next look at world.json once a day has passed since the last
+                    while (!due()) delay(DUE_CHECK_MS)
+                    continue
+                }
+                said("${w.release.tag} goes on, $JSON not had: $missed")
+            } else if (w != null) {
                 // the phone's world goes on while a new one's files do not come
                 said("${w.release.tag} goes on, the newest not on the phone yet: ${started.exceptionOrNull()?.message}")
                 if (!had) landed()
