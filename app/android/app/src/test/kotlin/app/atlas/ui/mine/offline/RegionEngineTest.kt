@@ -29,6 +29,7 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
 import java.io.IOException
+import java.nio.file.Files
 import java.security.MessageDigest
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -165,7 +166,7 @@ class RegionEngineTest {
     }
 
     private fun RegionDeps.withWorld(world: WorldKeep) = RegionDeps(
-        packs, packDownloader, importPlaces, segments, segmentSizes, mapBuilder, voices, clock, tilesVersion, keepParks, world,
+        packs, packDownloader, importPlaces, segments, segmentSizes, mapBuilder, voices, clock, tilesVersion, world,
     )
 
     @Test
@@ -228,28 +229,24 @@ class RegionEngineTest {
         packs, packDownloader, importPlaces, segments, segmentSizes, mapBuilder, voices, clock, tilesVersion,
     )
 
-    private fun RegionDeps.withParks(keep: suspend (BBox, File) -> Unit) = RegionDeps(
-        packs, packDownloader, importPlaces, segments, segmentSizes, mapBuilder, voices, clock, tilesVersion, keep,
-    )
-
+    /**
+     * The engine opens no store at a region's path: after the hand it records the layer, and the country's parks come
+     * through the store `Services` attached, its one connection on the file (the app maintainer, 19 November, B1).
+     */
     @Test
-    fun theCountrysNationalParksComeWithTheRegionsPlacesAndAFailureThereLeavesItWhole() {
-        val p = thePack()
-        val asked = ArrayList<File>()
-        // kept in the region's store after its places: the store grows by them, and its record with it
-        val e = engine(deps({ listOf(p) }).withParks { _, file -> asked += file; file.appendBytes(ByteArray(2_000)) })
+    fun afterTheHandTheEngineWritesNothingToTheRegionsPlaces() {
+        var atHand = ""
+        fun hand(target: File, move: () -> Unit) {
+            move()
+            atHand = "${target.length()} ${target.lastModified()} ${target.readBytes().contentHashCode()}"
+        }
+        val e = engine(deps({ listOf(thePack()) }).replacing(::hand))
         val id = RegionEngine.idFor("Around Amsterdam")
         e.begin(id, "Around Amsterdam", inside, setOf(RegionLayer.PLACES))
         runBlocking { e.resume(id) }
-        assertEquals(listOf(files.places(id)), asked)
-        assertEquals(82_000L, files.get(id)!!.layers.getValue(RegionLayer.PLACES).bytes)
-        // none to be had (offline, Overpass down): the places are taken all the same, the parks later
-        val other = engine(deps({ listOf(p) }).withParks { _, _ -> throw IOException("offline") })
-        val again = RegionEngine.idFor("Around Amsterdam again")
-        other.begin(again, "Around Amsterdam again", inside, setOf(RegionLayer.PLACES))
-        runBlocking { other.resume(again) }
-        assertEquals(80_000L, files.get(again)!!.layers.getValue(RegionLayer.PLACES).bytes)
-        assertEquals(80_000L, files.places(again).length())
+        val target = files.places(id)
+        assertEquals(atHand, "${target.length()} ${target.lastModified()} ${target.readBytes().contentHashCode()}")
+        assertEquals(80_000L, files.get(id)!!.layers.getValue(RegionLayer.PLACES).bytes)
     }
 
     @Test
@@ -367,6 +364,106 @@ class RegionEngineTest {
         }
         // not those of the schema before it (packs-20261117's), nor one the list names in a way that is no number
         for (schema in listOf("4", "x")) assertNull(schema, engine(deps({ emptyList() })).readablePlaces(packOfSchema(schema, id = "q$schema")))
+    }
+
+    private fun RegionDeps.replacing(replace: (File, () -> Unit) -> Unit) = RegionDeps(
+        packs, packDownloader, importPlaces, segments, segmentSizes, mapBuilder, voices, clock, tilesVersion, world, replace,
+    )
+
+    /**
+     * A region's places, from its pack or imported, come onto their path through [RegionDeps.replacePlaces], which lets
+     * go of the store open on the old file first (the reviewer, 18 November, finding 2): the move happens inside it, and
+     * nothing else puts the file there.
+     */
+    @Test
+    fun aRegionsPlacesComeOntoTheirPathThroughTheStoresHand() {
+        val moves = ArrayList<String>()
+        // what the path holds when the hand is entered, and after its move: the old file (or none) until the move runs,
+        // whole paths (the app maintainer, 19 November, B5's R3)
+        fun holds(f: File) = if (!f.isFile) "nothing" else if (f.length() < 100) "\"${f.readText()}\"" else "${f.length()} bytes"
+        fun hand(target: File, move: () -> Unit) {
+            val before = holds(target)
+            move()
+            moves += "${target.path}: $before, then ${holds(target)}"
+        }
+        val e = engine(deps({ listOf(thePack()) }).replacing(::hand))
+        val id = RegionEngine.idFor("Around Amsterdam")
+        e.begin(id, "Around Amsterdam", inside, setOf(RegionLayer.PLACES))
+        runBlocking { e.resume(id) }
+        assertEquals(listOf("${files.places(id).path}: nothing, then 80000 bytes"), moves)
+        // imported where the pack's places cannot be read, over a store taken before
+        moves.clear()
+        val around = BBox(4.84, 52.32, 4.96, 52.41)
+        val i = engine(deps({ listOf(packOfSchema("6", box = around)) }, import = { _, _, f, _ -> f.writeText("imported") }).replacing(::hand))
+        val town = RegionEngine.idFor("The town")
+        files.places(town).apply { parentFile?.mkdirs(); writeText("the store taken before") }
+        i.begin(town, "The town", this.town, setOf(RegionLayer.PLACES))
+        runBlocking { i.resume(town) }
+        assertEquals(listOf("${files.places(town).path}: \"the store taken before\", then \"imported\""), moves)
+        assertEquals("imported", files.places(town).readText())
+    }
+
+    /**
+     * Imported places that cannot be moved to the region's file are not recorded as taken, and the old file stays where
+     * it was (the reviewer, 18 November, finding 6; the app maintainer, 23 November, round 1d's point 3: the old file was
+     * deleted before the second move, which failed): here the part is gone at the move.
+     */
+    @Test
+    fun importedPlacesThatCannotBeMovedInAreNotTakenAndTheOldFileStays() {
+        val e = engine(deps({ emptyList() }, import = { _, _, f, _ -> f.writeText("imported"); f.delete() }))
+        val id = RegionEngine.idFor("The town")
+        files.places(id).apply { parentFile?.mkdirs(); writeText("the old store") }
+        e.begin(id, "The town", town, setOf(RegionLayer.PLACES))
+        val err = runCatching { runBlocking { e.resume(id) } }.exceptionOrNull()
+        assertTrue("$err", err is IOException)
+        assertNull("${files.get(id)?.layers}", files.get(id)?.layers?.get(RegionLayer.PLACES))
+        assertEquals("the old store", files.places(id).readText())
+        assertNotNull(e.details.value.single().error)
+    }
+
+    /** A folder where the file goes is moved aside and the places taken (round 1d, point 3: once the update failed there). */
+    @Test
+    fun aFolderWhereThePlacesGoIsMovedAside() {
+        val e = engine(deps({ emptyList() }, import = { _, _, f, _ -> f.writeText("imported") }))
+        val id = RegionEngine.idFor("The town")
+        files.places(id).apply { mkdirs(); File(this, "held").writeText("x") }
+        e.begin(id, "The town", town, setOf(RegionLayer.PLACES))
+        runBlocking { e.resume(id) }
+        assertEquals("imported", files.places(id).readText())
+        assertEquals("overpass", files.get(id)!!.layers.getValue(RegionLayer.PLACES).kind)
+        assertFalse(File(files.places(id).path + ".old").exists())
+    }
+
+    /** The map the phone built is moved in alike: where it cannot be, the old map stays and the error is recorded (point 3). */
+    @Test
+    fun aBuiltMapThatCannotBeMovedInLeavesTheOldOne() {
+        val e = engine(deps({ emptyList() }, builder = { _, _, _, target, _ -> target.writeBytes(ByteArray(10)); target.delete(); 10L }))
+        val id = RegionEngine.idFor("The town")
+        files.atlas(id).apply { parentFile?.mkdirs(); writeText("the old map") }
+        e.begin(id, "The town", town, setOf(RegionLayer.MAP))
+        val err = runCatching { runBlocking { e.resume(id) } }.exceptionOrNull()
+        assertTrue("$err", err is IOException)
+        assertNull("${files.get(id)?.layers}", files.get(id)?.layers?.get(RegionLayer.MAP))
+        assertEquals("the old map", files.atlas(id).readText())
+        assertNotNull(e.details.value.single().error)
+    }
+
+    /** [RegionEngine.moveIn] itself: in over an old file; and where the move in fails, the old file back. */
+    @Test
+    fun aMoveInPutsTheOldFileBackWhereTheNewCannotGoIn() {
+        val dir = Files.createTempDirectory("atlas-move").toFile()
+        try {
+            val target = File(dir, "a.db").apply { writeText("old") }
+            val part = File(dir, "a.db.part").apply { writeText("new") }
+            RegionEngine.moveIn(part, target)
+            assertEquals("new", target.readText())
+            assertFalse(part.exists())
+            assertTrue(runCatching { RegionEngine.moveIn(File(dir, "gone.part"), target) }.exceptionOrNull() is IOException)
+            assertEquals("new", target.readText())
+            assertFalse(File(dir, "a.db.old").exists())
+        } finally {
+            dir.deleteRecursively()
+        }
     }
 
     /** Where the phone can build the area (a town), the places of a pack it cannot read are imported, as where there is no pack. */

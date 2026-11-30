@@ -69,6 +69,9 @@ internal class NaturalParser(
 
     private enum class AmountUnit { KW, MONEY, STARS, YEARS, AGE, RECENT, FLOORS, SEATS, SPACES, ROOMS }
 
+    /** The amounts that are measures of a place (seats, rooms, kW, a price), which a comparison of years and times does not compare. */
+    private val COUNTED = setOf(AmountUnit.KW, AmountUnit.MONEY, AmountUnit.STARS, AmountUnit.FLOORS, AmountUnit.SEATS, AmountUnit.SPACES, AmountUnit.ROOMS)
+
     private class Attr(val meaning: Meaning.Attribute, val said: Said, val negated: Boolean, val soft: Boolean = false)
 
     /** What a comparison, a colour, a floor or a closing time asks of a target, resolved by its kind of place. */
@@ -82,7 +85,7 @@ internal class NaturalParser(
         class Colour(val family: String, said: Said, soft: Boolean) : Cond(said, soft)
 
         /** Opens or closes ([kind]) within [window] minutes of [at]. */
-        class Change(val kind: ChangeKind, val at: LocalTime, val window: Int, said: Said, soft: Boolean) : Cond(said, soft)
+        class Change(val kind: ChangeKind, val at: LocalTime, val window: Int, said: Said, soft: Boolean, val side: ChangeSide? = null) : Cond(said, soft)
 
         /** Its [key] [op] that of the place called [name] ("taller than the Westertoren"). */
         class Than(val key: String, val op: CompareOp, val name: String, said: Said, soft: Boolean) : Cond(said, soft)
@@ -179,7 +182,7 @@ internal class NaturalParser(
 
     fun parse(text: String): ParsedQuery {
         val words = Words.split(text)
-        val items = outside(scan(words))
+        val items = outside(nightHours(scan(words)))
         return assemble(text, items, words.map { it.text })
     }
 
@@ -188,6 +191,41 @@ internal class NaturalParser(
         val next = items.subList(i + 1, items.size).firstOrNull { n -> n.role() != Meaning.Role.FILLER }
         val area = next is Item.Unknown || next is Item.M && (next.meaning is Meaning.Area || next.meaning == Meaning.Town)
         if (it is Item.M && it.meaning is Meaning.Attribute && Words.fold(it.raw) in OUTSIDE_WORDS && area) Item.M(Meaning.Word(Meaning.Role.OUTSIDE), it.said, it.lang) else it
+    }
+
+    /**
+     * A word of the night right after an hour belongs to the hour (Search's H2): 6 to 11 are the evening's, 12 is
+     * midnight, 1 to 5 stay the night's. "voor 11 uur 's nachts" is 23:00, "vor 12 Uhr nachts" 00:00, "before 2 at
+     * night" 02:00, and the night's word is no second ask. An hour that says its half of the day keeps it ("23 uur").
+     * And "away" after a distance is "within" it.
+     */
+    private fun nightHours(items: List<Item>): List<Item> {
+        val out = ArrayList<Item>(items.size)
+        var k = 0
+        while (k < items.size) {
+            val it = items[k]
+            val next = items.getOrNull(k + 1)
+            // "cafes 10 min away": within the distance, as "cafes within 10 min" (Search's W11), not near a brand "Away"
+            if (it is Item.Distance && next != null && Words.fold(next.raw) == "away") {
+                out += Item.M(Meaning.Word(Meaning.Role.WITHIN), next.said, "en")
+                out += it
+                k += 2
+                continue
+            }
+            if (it is Item.Time && next != null && night(next) && (it.ambiguous || it.time.hour == 12)) {
+                val t = when {
+                    it.time.hour == 12 -> it.time.withHour(0)
+                    it.time.hour in 6..11 -> it.time.plusHours(12)
+                    else -> it.time
+                }
+                out += Item.Time(t, Said.of(listOf(it.said, next.said)), ambiguous = false)
+                k += 2
+                continue
+            }
+            out += it
+            k++
+        }
+        return out
     }
 
     // ------------------------------------------------------------------------------------------------- words
@@ -491,16 +529,18 @@ internal class NaturalParser(
             val n = number(m.groupValues[1]) ?: return null
             val unit = m.groupValues[2]
             if (unit in MINUTES) {
-                val (speed, used) = mode(words, i + 1)
-                return (n * speed to true) to 1 + used
+                val (mode, used) = mode(words, i + 1)
+                return (Travel.metres(n, mode) to true) to 1 + used
             }
             return (n * (LENGTH[unit] ?: return null) to false) to 1
         }
         val n = (if (words[i].isNumber || NUMBER.matches(w)) number(w) else null) ?: return null
         val unit = words.getOrNull(i + 1)?.text ?: return null
         if (unit in MINUTES) {
-            val (speed, used) = mode(words, i + 2)
-            return (n * speed to true) to 2 + used
+            // the minutes the results' own minutes give back (Travel), not a speed of the parser's (the reviewer, 18
+            // November, W6)
+            val (mode, used) = mode(words, i + 2)
+            return (Travel.metres(n, mode) to true) to 2 + used
         }
         val f = LENGTH[unit] ?: return null
         return (n * f to false) to 2
@@ -508,13 +548,13 @@ internal class NaturalParser(
 
     private fun number(s: String): Double? = s.replace(',', '.').toDoubleOrNull()
 
-    /** The travel mode after "5 min": metres per minute, and how many words it took. Walking unless told. */
-    private fun mode(words: List<Word>, at: Int): Pair<Double, Int> {
+    /** The travel mode after "5 min", and how many words it took. Walking unless told. */
+    private fun mode(words: List<Word>, at: Int): Pair<TravelMode, Int> {
         val texts = words.drop(at).take(4).map { it.text }
         for ((phrase, speed) in MODES) {
             if (texts.size >= phrase.size && texts.subList(0, phrase.size) == phrase) return speed to phrase.size
         }
-        return WALK to 0
+        return TravelMode.WALK to 0
     }
 
     // ------------------------------------------------------------------------------------------------- grammar
@@ -569,6 +609,8 @@ internal class NaturalParser(
         var lastOpenAt = -1
         var goes: Said? = null
         var goesAt: Pair<LocalTime, Said>? = null
+        // "winkels die voor 18 uur sluiten": a time before or after, waiting for its verb at the end
+        var waitsForVerb: Triple<LocalTime, Said, Boolean>? = null
         var builtWord = false
         var counted = false
         // "per neighbourhood": what a count is told by
@@ -923,6 +965,45 @@ internal class NaturalParser(
             else change = kind to said
         }
 
+        /**
+         * The next item after [i] that is not a filler word is a verb of opening or closing ("… 18 uur sluiten"); a word
+         * of the night between them is passed over ("voor 2 uur 's nachts sluiten", "vor 2 Uhr nachts schließen").
+         */
+        fun verbNext(i: Int): Boolean =
+            ((items.subList(i + 1, items.size).firstOrNull { it.role() != Meaning.Role.FILLER && !night(it) } as? Item.M)?.meaning is Meaning.Change)
+
+        /**
+         * The open word with no time of its own ("open", "ouvert") is the last before the time at [i], past "at" (the
+         * French "à" too, which the lexicon holds as "in") and a comparison.
+         */
+        fun openWordTook(i: Int): Boolean {
+            val before = (i - 1 downTo 0).firstOrNull { k ->
+                val it = items[k]
+                it.role() != Meaning.Role.FILLER && it.role() != Meaning.Role.AT && it.role() != Meaning.Role.IN &&
+                    (it as? Item.M)?.meaning !is Meaning.Compare
+            } ?: return false
+            return ((items[before] as? Item.M)?.meaning as? Meaning.Open)?.time == OpenTime.Now
+        }
+
+        /** "open" with no time of its own, as the open word reads it: open now, or on the day said after it. */
+        fun openNow(i: Int, said: Said) {
+            if (current.hasNoun) withTarget().open.let { o ->
+                if (o.word == null) o.word = OpenTime.Now
+                o.raw += said
+                if (closedNext) { o.closed = true; closedNext = false }
+            } else openPart(i, { if (it.word == null) it.word = OpenTime.Now }, said)
+        }
+
+        /** Nothing but filler words after [i] in its clause (up to a comma or the end). */
+        fun lastInClause(i: Int): Boolean {
+            for (k in i + 1 until items.size) {
+                val it = items[k]
+                if (it is Item.Comma) return true
+                if (it.role() != Meaning.Role.FILLER) return false
+            }
+            return true
+        }
+
         /** A clock time: when places close or open, an "until", "before" or "after", or plainly when to be open. */
         fun clockTime(at: LocalTime, said: Said, i: Int, ambiguous: Boolean = false) {
             recognised++
@@ -931,10 +1012,31 @@ internal class NaturalParser(
                 goesAt = at to said
                 return
             }
+            val op = cmp?.first?.op
+            // "winkels die voor 18 uur sluiten", "Geschäfte, die vor 18 Uhr schließen": a time before or after with the
+            // verb at the end waits for it, as "gaat om 8 uur open" waits for "open": closing before 18:00, not open then;
+            // and so does one at a time ("winkels die om 18 uur sluiten": closing at 18:00, the search maintainer's
+            // batch 2 contract, 19 November)
+            // but a time the open word before it took is that opening's and waits for nothing: "shops open at 9 closing
+            // at 17" is open at 9 and closing at 17 (Search's S2)
+            if (change == null && until == null && !openWordTook(i) && verbNext(i)) {
+                waitsForVerb = Triple(at, said, ambiguous)
+                return
+            }
             var t = at
             var amb = ambiguous
             // "open until 10", "closes at 8": the evening's
             if (amb && (until != null || change?.first == ChangeKind.CLOSES) && t.hour in 5..11) {
+                t = t.plusHours(12)
+                amb = false
+            }
+            // "shops that close before 4", "what closes before 4": the afternoon's; a bar's is the night's 4 (Search's H3)
+            if (amb && change?.first == ChangeKind.CLOSES && t.hour in 1..4 && current.noun?.query?.let { nightKind(it) } != true) {
+                t = t.plusHours(12)
+                amb = false
+            }
+            // "opens after 2": no place opens at or after two in the night as an answer, so the afternoon's
+            if (amb && change?.first == ChangeKind.OPENS && (op == CompareOp.GT || op == CompareOp.GE) && t.hour in 1..4) {
                 t = t.plusHours(12)
                 amb = false
             }
@@ -951,6 +1053,12 @@ internal class NaturalParser(
                     openPart(i, { it.clock = t.minusMinutes(BEFORE_MINUTES) }, Said.of(listOfNotNull(ch.second, c?.second, said)))
                 ch != null && ch.first == ChangeKind.CLOSES && after ->
                     openPart(i, { it.clock = t }, Said.of(listOfNotNull(ch.second, c?.second, said)))
+                // "closes before 6", "opens after 9": one-sided, not "at about" (the reviewer, 18 November, W2)
+                ch != null && (before || after) -> {
+                    recognised--
+                    val side = if (before) ChangeSide.AT_OR_BEFORE else ChangeSide.AT_OR_AFTER
+                    cond(Cond.Change(ch.first, t, AT_MINUTES, Said.of(listOfNotNull(ch.second, c?.second, said)), takeSoft(), side), i)
+                }
                 ch != null -> {
                     recognised--
                     val window = if (around) AROUND_MINUTES else AT_MINUTES
@@ -986,7 +1094,9 @@ internal class NaturalParser(
         }
 
         fun amountOf(item: Item.Amount, i: Int) {
-            val c = cmp?.first
+            // a word that compares years and times ("voor", "before", "na", "since") says nothing of a count: "restaurant
+            // voor 6 personen" is for six, not fewer than six (the reviewer, 18 November, W3)
+            val c = cmp?.first?.takeUnless { it.dim == Meaning.Dim.YEAR && item.unit in COUNTED }
             val said = Said.of(listOfNotNull(cmp?.second, item.said))
             val (dim, op) = when (item.unit) {
                 AmountUnit.YEARS, AmountUnit.AGE -> { age(item.value, item.said, i); return }
@@ -1065,6 +1175,8 @@ internal class NaturalParser(
                 is Item.Comma -> {
                     danglingNear()
                     afterComma = true
+                    // a "not" that nothing took ends with its clause (the reviewer, 18 November, W4)
+                    negateNext = false
                     // a comma ends "with …": "a café with an outlet, charge the car nearby"
                     endWith()
                     cmp = null
@@ -1114,7 +1226,10 @@ internal class NaturalParser(
                             i = end
                             continue
                         }
-                        else -> unknown += item.raw
+                        // a word it does not know takes the "not" before it, which lands on nothing else: "restaurant
+                        // niet te duur in Utrecht" is not "not in Utrecht" (the reviewer, 18 November, W4)
+                        // but a degree word passes it on: "not too close to the motorway" is not close to it (Search's S3)
+                        else -> { unknown += item.raw; if (f !in DEGREE) negateNext = false }
                     }
                 }
                 is Item.Number -> {
@@ -1143,7 +1258,9 @@ internal class NaturalParser(
                         }
                         // "closes at 6", "open until 10", "after 10": hours
                         !isYear && n in 0..24 && (change != null || until != null || c?.dim == Meaning.Dim.YEAR) -> {
-                            val h = if ((change?.first == ChangeKind.CLOSES || until != null) && n in 5..11) n + 12 else n
+                            // "opens after 2": an opening after 1 to 4 can only be the afternoon's
+                            val afterOpens = change?.first == ChangeKind.OPENS && (c?.op == CompareOp.GT || c?.op == CompareOp.GE) && n in 1..4
+                            val h = if ((change?.first == ChangeKind.CLOSES || until != null) && n in 5..11 || afterOpens) n + 12 else n
                             clockTime(LocalTime.of(h % 24, 0), item.said, i)
                         }
                         isYear && (c != null || built != null || lastRole == Meaning.Role.FROM || lastRole == Meaning.Role.IN || lastRole == Meaning.Role.OF || approx != null) ->
@@ -1190,9 +1307,29 @@ internal class NaturalParser(
                     when (val m = item.meaning) {
                         is Meaning.Noun -> { recognised++; noun(m, item.said, i) }
                         is Meaning.Attribute -> { recognised++; attribute(m, item.said); lastWasRowNoun = false }
-                        is Meaning.Open -> {
+                        // "bars die voor 2 uur 's nachts sluiten": the night's word between a time and its verb says which
+                        // two it is and waits with it; it is no time to be open at
+                        // "bars open after midnight": closing at or after midnight, not open at the lexicon's 01:00, and the
+                        // open word before it with no time of its own is this one's (Search's H5)
+                        is Meaning.Open -> if (Words.fold(item.raw) in AFTER_MIDNIGHT && cmp == null && change == null && until == null) {
                             recognised++
                             endWith()
+                            val before = (i - 1 downTo 0).map { items[it] }.firstOrNull { it.role() != Meaning.Role.FILLER }
+                            val openWord = before?.takeIf { ((it as? Item.M)?.meaning as? Meaning.Open)?.time == OpenTime.Now }
+                            if (openWord != null) for (o in listOf(current.open, withTarget().open, pendingOpen)) {
+                                if (o.word == OpenTime.Now && o.raw.remove(openWord.said)) o.word = null
+                            }
+                            val said = Said.of(listOfNotNull(openWord?.said, item.said))
+                            cond(Cond.Change(ChangeKind.CLOSES, LocalTime.MIDNIGHT, AT_MINUTES, said, takeSoft(), ChangeSide.AT_OR_AFTER), i)
+                            lastWasRowNoun = false
+                        } else if (waitsForVerb != null && night(item) && verbNext(i)) {
+                            recognised++
+                            waitsForVerb = waitsForVerb?.let { (t, said, _) -> Triple(t, Said.of(listOf(said, item.said)), false) }
+                        } else {
+                            recognised++
+                            endWith()
+                            // "not open on Monday" is closed then, as "closed on Monday" is (W4)
+                            if (negateNext) { negateNext = false; closedNext = true }
                             val t = m.time
                             if (goes != null && t == OpenTime.Now) {
                                 // "gaat om 8 uur open"
@@ -1220,6 +1357,7 @@ internal class NaturalParser(
                         is Meaning.Day -> {
                             recognised++
                             endWith()
+                            if (negateNext) { negateNext = false; closedNext = true }
                             openPart(i, { o ->
                                 when {
                                     m.weekend -> o.weekend = true
@@ -1266,7 +1404,19 @@ internal class NaturalParser(
                             }
                         }
                         Meaning.Built -> { recognised++; built = item.said; builtWord = true }
-                        is Meaning.Change -> { recognised++; change = m.kind to item.said }
+                        // "cafés die open gaan", "Läden die aufmachen": a verb of opening that ends its clause with no time is
+                        // open now, as "die open zijn" is (Search's S6); with a time it waits for it or takes it
+                        is Meaning.Change -> if (m.kind == ChangeKind.OPENS && waitsForVerb == null && goes == null && cmp == null &&
+                            until == null && change == null && lastInClause(i)) {
+                            recognised++
+                            endWith()
+                            openNow(i, item.said)
+                            lastWasRowNoun = false
+                        } else {
+                            recognised++
+                            change = m.kind to item.said
+                            waitsForVerb?.let { (t, said, amb) -> waitsForVerb = null; recognised--; clockTime(t, said, i, amb) }
+                        }
                         is Meaning.AskFor -> {
                             recognised++
                             aside += i
@@ -1423,7 +1573,18 @@ internal class NaturalParser(
                                 Meaning.Role.APPROX -> { recognised++; approx = item.said }
                                 Meaning.Role.UNTIL -> { recognised++; until = item.said }
                                 // "closed on Monday"; the end of "gaat … dicht", "macht … zu"
-                                Meaning.Role.CLOSED -> {
+                                // "nicht zu nah": "zu" with more of its clause after it is the degree word, and the "not"
+                                // goes on to that word (Search's S3), not "not closed"
+                                Meaning.Role.CLOSED -> if (negateNext && goes == null && Words.fold(item.raw) in DEGREE && !lastInClause(i)) {
+                                    recognised++
+                                } else if (negateNext && goes == null) {
+                                    // "shops not closed on sunday": not closed is open, as "shops open on sunday" (Search's S3)
+                                    recognised++
+                                    negateNext = false
+                                    endWith()
+                                    openNow(i, item.said)
+                                    lastWasRowNoun = false
+                                } else {
                                     recognised++
                                     val before = (i - 1 downTo 0).firstOrNull { items[it].role() != Meaning.Role.FILLER }
                                     val day = lastOpen?.takeIf { before == lastOpenAt && !items.timeFollows(i) }
@@ -1799,9 +1960,11 @@ internal class NaturalParser(
                 CondQuery(q, q, ChipKind.PROPERTY, if (key == START_DATE) "ui-history" else if (key == ELE) "ui-mountain" else "ui-ruler", "$key${c.op.symbol}${c.name}")
             }
             is Cond.Change -> {
-                val q = Query.ChangesAt(c.kind, c.at, c.window, day)
+                val q = Query.ChangesAt(c.kind, c.at, c.window, day, c.side)
                 val word = if (c.kind == ChangeKind.CLOSES) "closes" else "opens"
-                CondQuery(q, q, ChipKind.OPEN, if (c.kind == ChangeKind.CLOSES) "ui-sunset" else "ui-sunrise", "$word ${c.at}")
+                // the chip's words read back as the same condition: "closes before 18:00"
+                val side = when (c.side) { ChangeSide.AT_OR_BEFORE -> " before"; ChangeSide.AT_OR_AFTER -> " after"; null -> "" }
+                CondQuery(q, q, ChipKind.OPEN, if (c.kind == ChangeKind.CLOSES) "ui-sunset" else "ui-sunrise", "$word$side ${c.at}")
             }
         }
     }
@@ -1941,10 +2104,19 @@ internal class NaturalParser(
 
     private fun nightlife(q: Query): Boolean = sample(q)["amenity"] == "nightclub"
 
+    /** Bars, pubs, clubs, casinos: a bare 1 to 4 they close by is the night's. */
+    private fun nightKind(q: Query): Boolean = sample(q)["amenity"] in NIGHT_KINDS
+
     /** Parks, woods, gardens, beaches: where a bank is a bench. */
     private fun outdoors(q: Query): Boolean = sample(q).keys.any { it in OUTDOOR_KEYS }
 
     private fun Item.role(): Meaning.Role? = ((this as? Item.M)?.meaning as? Meaning.Word)?.role
+
+    /** A word of the night: "at night", "'s nachts", "in der Nacht" (the lexicon's 01:00), German "nachts" (late). */
+    private fun night(item: Item): Boolean {
+        val t = ((item as? Item.M)?.meaning as? Meaning.Open)?.time ?: return false
+        return t == OpenTime.Late || t == OpenTime.Today(LocalTime.of(1, 0))
+    }
 
     /** Whether a day or a time comes next, past small words ("closed on Monday"). */
     private fun List<Item>.timeFollows(i: Int): Boolean {
@@ -1991,6 +2163,8 @@ internal class NaturalParser(
          * The tag a comparison with another place compares ("taller than", "older than"); not a year's "before", whose
          * word after is more often a time than a place ("before the war").
          */
+        /** Words of degree, which neither take a "not" nor end it: the next word does ("not too close"). */
+        val DEGREE = setOf("too", "very", "so", "te", "zo", "erg", "heel", "zu", "sehr", "trop", "tres", "si")
         val THAN_KEYS = mapOf(Meaning.Dim.TALL to HEIGHT, Meaning.Dim.ELEVATION to ELE, Meaning.Dim.AGE to START_DATE)
 
         /** "Next to", "naast", "neben", "à côté de": nearer than near. */
@@ -2005,7 +2179,6 @@ internal class NaturalParser(
         const val CHANGE_WINDOW = 30
         const val NOON_HOUR = 12
         const val AROUND_ME = 1_000.0
-        const val WALK = 80.0
 
         /** "Before 8": open at a quarter to. "Closes at 19:30": within this many minutes of it; "around 19:30": within this many. */
         const val BEFORE_MINUTES = 15L
@@ -2125,6 +2298,10 @@ internal class NaturalParser(
         /** "the last 10 years", "afgelopen 10 jaar", "ces 10 dernières années". */
         val RECENT = setOf("last", "past", "afgelopen", "laatste", "letzten", "letzte", "vergangenen", "vergangene", "derniers", "dernieres", "dernier", "derniere")
         val EVENING = setOf("restaurant", "bar", "pub", "biergarten", "nightclub", "cinema", "theatre", "music_venue", "casino", "events_venue", "concert_hall")
+        val NIGHT_KINDS = setOf("bar", "pub", "biergarten", "nightclub", "casino")
+
+        /** "After midnight" said: closing at or after it, not open at the lexicon's 01:00 (Search's H5). */
+        val AFTER_MIDNIGHT = setOf("after midnight", "na middernacht", "nach mitternacht", "apres minuit")
         val OUTDOOR_KEYS = setOf("leisure", "landuse", "natural", "boundary")
         val BANK_WORDS = setOf("bank", "banken", "banke")
 
@@ -2172,14 +2349,14 @@ internal class NaturalParser(
             "mi" to 1609.344, "mile" to 1609.344, "miles" to 1609.344, "ft" to 0.3048, "feet" to 0.3048, "foot" to 0.3048,
             "yd" to 0.9144, "yards" to 0.9144,
         )
-        val MODES: List<Pair<List<String>, Double>> = listOf(
-            "walk" to WALK, "walking" to WALK, "on foot" to WALK, "lopen" to WALK, "te voet" to WALK, "wandelen" to WALK,
-            "zu fuss" to WALK, "fuss" to WALK, "a pied" to WALK, "gehen" to WALK, "fussweg" to WALK,
-            "by bike" to 250.0, "by bicycle" to 250.0, "bike" to 250.0, "cycling" to 250.0, "fietsen" to 250.0, "met de fiets" to 250.0,
-            "fiets" to 250.0, "mit dem rad" to 250.0, "mit dem fahrrad" to 250.0, "rad" to 250.0, "fahrrad" to 250.0, "a velo" to 250.0, "velo" to 250.0,
-            "by car" to 600.0, "drive" to 600.0, "driving" to 600.0, "rijden" to 600.0, "met de auto" to 600.0, "auto" to 600.0,
-            "mit dem auto" to 600.0, "fahrt" to 600.0, "en voiture" to 600.0, "voiture" to 600.0,
-        ).map { (p, s) -> p.split(' ') to s }.sortedByDescending { it.first.size }
+        val MODES: List<Pair<List<String>, TravelMode>> = listOf(
+            "walk", "walking", "on foot", "lopen", "te voet", "wandelen", "zu fuss", "fuss", "a pied", "gehen", "fussweg",
+        ).map { it to TravelMode.WALK }.plus(listOf(
+            "by bike", "by bicycle", "bike", "cycling", "fietsen", "met de fiets", "fiets", "mit dem rad", "mit dem fahrrad", "rad",
+            "fahrrad", "a velo", "velo",
+        ).map { it to TravelMode.BIKE }).plus(listOf(
+            "by car", "drive", "driving", "rijden", "met de auto", "auto", "mit dem auto", "fahrt", "en voiture", "voiture",
+        ).map { it to TravelMode.CAR }).map { (p, m) -> p.split(' ') to m }.sortedByDescending { it.first.size }
         val SORT_SYMBOLS = mapOf(
             SortBy.DISTANCE to "ui-navigation", SortBy.RATING to "ui-star", SortBy.OPEN_LONGEST to "ui-clock", SortBy.RELEVANCE to "ui-sparkles",
             SortBy.OLDEST to "ui-history", SortBy.NEWEST to "ui-sparkles", SortBy.TALLEST to "ui-ruler", SortBy.HIGHEST to "ui-mountain",

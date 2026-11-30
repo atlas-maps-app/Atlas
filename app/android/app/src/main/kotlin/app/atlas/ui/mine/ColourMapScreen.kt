@@ -144,7 +144,9 @@ fun ColourMapScreen(args: Dest.ColourMap, nav: Navigator) {
     var asking by rememberSaveable { mutableStateOf(false) }
     var naming by rememberSaveable { mutableStateOf(false) }
     var name by rememberSaveable { mutableStateOf("") }
-    var saving by rememberSaveable { mutableStateOf(false) }
+    // a write under way: this screen's, whose coroutine ends with it, so not kept when the screen is made again (a
+    // turn, the app sent back): kept, Save stayed dead with nothing writing (the reviewer, 18 November, finding 12)
+    var saving by remember { mutableStateOf(false) }
     var saved by rememberSaveable { mutableStateOf(false) }
     // what a tap met and where, a building's face or the ground: its colour picked, its callout over the map until the
     // map moves or the sheet picks another
@@ -196,7 +198,7 @@ fun ColourMapScreen(args: Dest.ColourMap, nav: Navigator) {
         if (saving || !ready || MapLookModel.nameSays(clean, others()) != MapLookModel.NameSays.Fine) return
         saving = true
         val kept = working
-        val replace = fromCode?.takeIf { clean == fromName }
+        val replace = fromCode?.takeIf { clean == fromName }?.let { SavedPalette(fromName!!, it) }
         scope.launch {
             var as_ = clean
             settings.edit { as_ = MapLookWrites.save(it, kept, clean, replace) }

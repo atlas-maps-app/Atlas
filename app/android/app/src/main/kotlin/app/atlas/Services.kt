@@ -57,6 +57,7 @@ import app.atlas.services.SavedCamera
 import app.atlas.services.SettingsKeys
 import app.atlas.services.SettingsStore
 import app.atlas.services.SwitchableLocation
+import app.atlas.services.StoreCare
 import app.atlas.services.SystemConnectivity
 import app.atlas.ui.mine.SourcesModel
 import app.atlas.services.Voice
@@ -75,11 +76,14 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import java.io.File
+import java.nio.file.Files
+import java.nio.file.attribute.BasicFileAttributes
 import java.time.Clock
 import kotlin.time.Duration.Companion.days
 import kotlin.time.Duration.Companion.seconds
@@ -106,6 +110,10 @@ data class ServicesConfig(
     val overpassEndpoints: List<String>? = null,
     /** The network's state in place of the phone's ([Services.connectivity]; tests: online or on mobile data at will). */
     val connectivity: Connectivity? = null,
+    /** A file's identity in place of the system's (tests: one the system cannot say). */
+    val fileKey: ((File) -> Any?)? = null,
+    /** Called with each new store file just before it is attached (tests: a file that goes after the listing). */
+    val beforeAttach: ((File) -> Unit)? = null,
 )
 
 /**
@@ -230,7 +238,7 @@ class Services(context: Context, val config: ServicesConfig = ServicesConfig()) 
             mapData.packs.rescan()
             app.atlas.mapview.MapEngine.invalidate()
         }
-        regionVersion.value++
+        regionVersion.update { it + 1 }
     }
 
     /** The saved camera, read once at start so the first frame of the map is already in place. */
@@ -246,6 +254,9 @@ class Services(context: Context, val config: ServicesConfig = ServicesConfig()) 
 
     private val openStores = HashMap<File, PlaceStore>()
 
+    /** The file each open store was opened on, by the file's own identity (its inode), so a file put in its place is seen. */
+    private val openKeys = HashMap<File, Any>()
+
     private val unreadable = MutableStateFlow<Map<File, UnreadableStore>>(emptyMap())
 
     /**
@@ -253,6 +264,34 @@ class Services(context: Context, val config: ServicesConfig = ServicesConfig()) 
      * again. Looked at again with the files ([reloadRegions]).
      */
     val unreadableStores: StateFlow<Map<File, UnreadableStore>> = unreadable.asStateFlow()
+
+    /**
+     * Runs [move], which puts a region's new places file at [file]'s path (an update, or the places taken again), with
+     * the store open on the old file closed first and its log (`-wal`, `-shm`) removed, then attaches the new file; no
+     * look at the files comes between. Held open across the move, the store went on reading the old, unlinked file
+     * until Atlas started again, and its log lay beside the new file, where a process ended with the store open would
+     * leave it to be read into the new file (the reviewer, 18 November, finding 2).
+     */
+    fun replacingPlaceStore(file: File, move: () -> Unit) {
+        if (config.placeStores != null) return move()
+        // made first, outside the lock: its making takes the lock too (a sync)
+        val regions = placeStores
+        synchronized(openStores) {
+            val path = canonical(file)
+            for (f in openStores.keys.filter { canonical(it) == path }) detachStore(f, regions)
+            for (suffix in listOf("-wal", "-shm")) File(file.path + suffix).delete()
+            try {
+                move()
+            } finally {
+                syncPlaceStores(regions)
+            }
+        }
+    }
+
+    private fun canonical(f: File): String = runCatching { f.canonicalPath }.getOrDefault(f.absolutePath)
+
+    /** The file's identity on its disk (device and inode), or null where the system does not say. */
+    private fun fileKey(f: File): Any? = if (config.fileKey != null) config.fileKey.invoke(f) else runCatching { Files.readAttributes(f.toPath(), BasicFileAttributes::class.java).fileKey() }.getOrNull()
 
     /**
      * How many places and addresses the downloaded regions held when [app.atlas.ui.search.HereContext] last asked them,
@@ -264,7 +303,7 @@ class Services(context: Context, val config: ServicesConfig = ServicesConfig()) 
     @Volatile
     internal var regionsCounted: Int = -1
 
-    /** How many regions' stores went this run, each once it was detached ([syncPlaceStores], under its lock). */
+    /** How many regions' stores went this run, each once it was detached ([detachStore], under [syncPlaceStores]' lock). */
     @Volatile
     internal var storesGone: Int = 0
         private set
@@ -286,43 +325,62 @@ class Services(context: Context, val config: ServicesConfig = ServicesConfig()) 
     }
 
     /**
-     * Attaches the store files in `places/` that are new and detaches (and closes) the ones that are gone. A store filed
+     * Attaches the store files in `places/` that are new and detaches (and closes) the ones that are gone or were
+     * replaced by another file at their path (seen by the file's identity, where the system says it). A store filed
      * under other category rules (an update of Atlas changed them) is attached as it was filed and filed anew in the
      * background, once; one that cannot be opened goes to [unreadableStores].
      */
     private fun syncPlaceStores(regions: Regions) = synchronized(openStores) {
         val files = dirs.places.listFiles { f -> f.isFile && f.name.endsWith(".db") }.orEmpty().toSet()
-        for (gone in openStores.keys - files) {
-            openStores.remove(gone)?.let { regions.detach(it); runCatching { it.close() } }
+        // gone, or another file at the same path (one written over it outside [replacingPlaceStore]): the store held
+        // reads the old, unlinked file until it is closed
+        val replaced = openStores.keys.filter { it in files && replacedFile(openKeys[it], fileKey(it)) }
+        for (gone in openStores.keys - files + replaced) detachStore(gone, regions)
+        val refused = HashMap<File, UnreadableStore>()
+        for (f in files - openStores.keys) {
+            config.beforeAttach?.invoke(f)
+            val key = fileKey(f)
+            // a file listed that went before its open (a region deleted, an unreadable store dropped) is not made again
+            val opened = runCatching { PlaceStore.open(f, refile = false, create = false) }
+            val store = opened.getOrNull()
+            if (store == null) {
+                if (f.exists()) refused[f] = UnreadableStore(f, opened.exceptionOrNull())
+                continue
+            }
+            openStores[f] = store
+            key?.let { openKeys[f] = it }
+            regions.attach(store)
+            // filed anew where it was filed under other rules (its places answer as they were filed meanwhile), then its
+            // country's national parks once the phone is online, through this store alone: a new region's too
+            care.start(store)
+        }
+        unreadable.value = refused
+    }
+
+    /** Lets go of the store open on [f]: its look-after ended, out of the regions searched, closed. */
+    private fun detachStore(f: File, regions: Regions) {
+        openStores.remove(f)?.let { store ->
+            care.stop(store)
+            regions.detach(store)
+            runCatching { store.close() }
             // what the regions said with it a frame reads no more, till they are asked again ([regionsCounted]); a
             // count made as it went is not kept ([counted]), told once it is detached: a count after it is without it
             storesGone++
             regionsCounted = -1
         }
-        val refused = HashMap<File, UnreadableStore>()
-        for (f in files - openStores.keys) {
-            val opened = runCatching { PlaceStore.open(f, refile = false) }
-            val store = opened.getOrNull()
-            if (store == null) {
-                refused[f] = UnreadableStore(f, opened.exceptionOrNull())
-                continue
-            }
-            openStores[f] = store
-            regions.attach(store)
-            // a country takes a while: its places answer as they were filed meanwhile, then what is built from them again
-            val refile = store.needsRefile
-            // a download from before its country's national parks came with it takes them once the phone is online, once
-            // a run of the app, after any filing anew (one writer at a time)
-            val parks = !config.offline && store.meta(NationalParks.KEPT) == null
-            if (refile || parks) scope.launch(Dispatchers.IO) {
-                if (refile && runCatching { store.refile() }.isSuccess) regionVersion.value++
-                if (parks) {
-                    connectivity.online.first { it }
-                    store.bounds?.center?.let { at -> runCatching { NationalParks(overpass).keep(at, store) } }
-                }
-            }
-        }
-        unreadable.value = refused
+        openKeys.remove(f)
+    }
+
+    /**
+     * What Atlas does for each store it attaches ([StoreCare]): the filing anew, then the parks, then the regions'
+     * version bumped, so what was built from the store is built again.
+     */
+    internal val care: StoreCare by lazy {
+        StoreCare(
+            scope, connectivity.online,
+            keepParks = if (config.offline) null else { at, store -> NationalParks(overpass).keep(at, store) },
+            changed = { regionVersion.update { it + 1 } },
+        )
     }
 
     /**
@@ -621,6 +679,13 @@ class Services(context: Context, val config: ServicesConfig = ServicesConfig()) 
     }
 
     companion object {
+        /**
+         * Whether a store's file was replaced by another at its path: its identity when opened ([recorded]) and now
+         * ([now]) both known and not the same. A key that cannot be read (the system says none, or the file went
+         * between the listing and the look) is not another file.
+         */
+        fun replacedFile(recorded: Any?, now: Any?): Boolean = recorded != null && now != null && recorded != now
+
         /** The Westerkerk, Amsterdam: the CI demo location and the first view before any fix. */
         val WESTERKERK = LatLon(52.37452, 4.88377)
 

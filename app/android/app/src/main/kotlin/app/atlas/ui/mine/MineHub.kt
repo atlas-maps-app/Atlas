@@ -160,6 +160,7 @@ class MineHub(private val services: Services) {
     internal fun deps() = RegionDeps(
         packs = { packs.all() },
         packDownloader = PackDownloader(services.http(SourcesModel.ATLAS_PACKS.id).client),
+        replacePlaces = services::replacingPlaceStore,
         importPlaces = { bbox, name, target, report ->
             withContext(Dispatchers.IO) {
                 target.parentFile?.mkdirs()
@@ -168,17 +169,6 @@ class MineHub(private val services: Services) {
                     // the house numbers OpenStreetMap lacks, from OpenAddresses, unless the user switched it off (then held back)
                     val addresses = services.openAddresses.takeUnless { services.heldBack(OpenAddresses.ID) }
                     RegionImport(services.overpass, addresses = addresses).import(bbox, store, name = name) { p -> report(p.fraction.toFloat()) }
-                } finally {
-                    store.close()
-                }
-            }
-        },
-        // the country's national parks, so its largest greens are there offline however small the region
-        keepParks = if (services.config.offline) null else { bbox, target ->
-            withContext(Dispatchers.IO) {
-                val store = PlaceStore.open(target)
-                try {
-                    NationalParks(services.overpass).keep(bbox.center, store)
                 } finally {
                     store.close()
                 }

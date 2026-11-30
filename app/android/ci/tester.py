@@ -13,14 +13,16 @@ settings, svc, sendevent for two fingers, and the emulator's console (adb emu) f
 keeps a screenshot (shots/NN-<name>.png), when it started, how long its action took and whether it did what it said;
 steps.tsv has them all, summary.md the same as a table for the job's summary. A step that fails is recorded with its
 screenshot (and, for a text it did not find, the screen's texts in shots/NN-<name>.ui.xml) and the run goes on, unless
-its line ends "or stop". A crash or an ANR during a step marks that step. The device's log (logcat.txt), the crash
+its line ends "or stop". A crash or an ANR during a step marks that step; one the run's end finds where the counts
+could not be read after a step is a closing row of its own, naming the steps it may have been in. The device's log (logcat.txt), the crash
 buffer (crash.txt) and the ANR traces (anr/) are kept beside them, with the device's facts (device.txt) and the runner's
 own log (run.log).
 
 Exit status: 0 when the flow ran, whatever its steps did; 2 when the flow does not parse; 3 when the harness failed (no
-device, no APK, an install that failed, the device gone for good during the run).
+device, no APK, an install that failed, the device gone for good during the run, or Atlas's crash and ANR counts that
+could not be read up to the run's end, so the run cannot say that Atlas did not crash).
 Environment: ATLAS_ADB (the adb to run, default adb), ATLAS_TESTER_POLL (seconds between looks at the screen while a step
-waits for a text, default 0.5), ATLAS_TESTER_LOOK (seconds a tap or long press on a text looks for it, default 5),
+waits for a text, default 0.5), ATLAS_TESTER_LOOK (seconds a tap or long press on a text looks for it, and a type for a focused field, default 5),
 ATLAS_TESTER_SCALE (scales the pauses the runner makes on its own, such as the settle after each step; default 1, the
 tests set 0).
 
@@ -81,6 +83,10 @@ def env_float(name, default):
 SCALE = env_float("ATLAS_TESTER_SCALE", 1.0)
 POLL = env_float("ATLAS_TESTER_POLL", 0.5)
 LOOK = env_float("ATLAS_TESTER_LOOK", 5.0)
+# The settle before the run's last read of the crash and ANR counts: an ANR's line comes five seconds or more after
+# the input that hung (scaled as the runner's other pauses are). 10 s stays until CI's emulator shows how long an ANR
+# takes to reach its log (the app maintainer, 23 November, round 1d's point 8).
+END_SETTLE = 10
 
 
 # --- the flow --------------------------------------------------------------------------------------------------------
@@ -162,12 +168,21 @@ DURATION = re.compile(r"^(\d+(?:\.\d+)?)(ms|s|sec|m|min)?$", re.I)
 COORD = re.compile(r"^\d+(?:\.\d+)?%?$")
 
 
-def duration(tok, line, what="a time"):
+# The job has 60 minutes for everything (tester.yml), the emulator's start and the install among them: no one line may
+# take most of them.
+MAX_WAIT = 600.0    # a wait, for a text or a time
+MAX_SHORT = 60.0    # a press, a swipe, the settle after each step
+
+
+def duration(tok, line, what="a time", most=MAX_WAIT):
     m = DURATION.match(tok) if not isinstance(tok, Quoted) else None
     if not m:
         raise FlowError(line, f"{what} such as 5s, 500ms or 2m, not {tok!r}")
     value, unit = float(m.group(1)), (m.group(2) or "s").lower()
-    return value / 1000 if unit == "ms" else value * 60 if unit in ("m", "min") else value
+    seconds = value / 1000 if unit == "ms" else value * 60 if unit in ("m", "min") else value
+    if seconds > most:
+        raise FlowError(line, f"{what} of at most {most / 60:g}m (the job has 60 minutes in all), not {tok!r}")
+    return seconds
 
 
 def is_duration(tok):
@@ -235,7 +250,7 @@ def parse_command(toks, line):
         if verb == "longpress":
             args["ms"] = LONGPRESS_MS
             if i < len(rest):
-                args["ms"] = int(duration(rest[i], line, "how long to press") * 1000); i += 1
+                args["ms"] = int(duration(rest[i], line, "how long to press", MAX_SHORT) * 1000); i += 1
         done(rest, i, line, verb)
         return verb, args
     if verb == "type":
@@ -271,7 +286,7 @@ def parse_command(toks, line):
         else:
             raise FlowError(line, "swipe takes up, down, left or right [from a place], or x1 y1 x2 y2")
         if i < len(rest):
-            args["ms"] = int(duration(rest[i], line, "how long the swipe takes") * 1000); i += 1
+            args["ms"] = int(duration(rest[i], line, "how long the swipe takes", MAX_SHORT) * 1000); i += 1
         done(rest, i, line, verb)
         return "swipe", args
     if verb == "zoom":
@@ -350,7 +365,7 @@ def parse_command(toks, line):
     if verb == "settle":
         if len(rest) != 1:
             raise FlowError(line, "settle takes a time, such as settle 2s")
-        return "settle", {"seconds": duration(rest[0], line)}
+        return "settle", {"seconds": duration(rest[0], line, most=MAX_SHORT)}
     raise FlowError(line, f"no such line: {toks[0]!r} (tester-flows.md lists them)")
 
 
@@ -423,6 +438,31 @@ class Adb:
         return self.run("shell", command, timeout=timeout)
 
 
+def counts_command(pkg, tmp="/data/local/tmp"):
+    """The shell line that counts pkg's crashes and ANRs in the device's log: two numbers, or a word where a logcat
+    failed (round 1d's point 6: a crash log that could not be read counted 0, as grep counts nothing in nothing).
+
+    Each log goes to a file in tmp (the shell user's own folder on the device) and grep counts in the file: the log is
+    never held as an argument, which Linux refuses past 128 KiB where printf is no builtin of the shell (Android's
+    mksh), so a long log counted 0 (the app maintainer, 30 November, round 1e's point 3). A logcat that fails, or a file
+    that cannot be written, fails its `if` and says so. What it needs of the shell is POSIX's: `if … then … else … fi`,
+    `>` and `;` (mksh(1): "Compound commands" and "Input/output redirection"); grep, logcat and rm are the device's
+    own tools. It costs a step one write of each log on the device, and nothing over adb but the two numbers."""
+    crash, log = f"{tmp}/atlas-tester-crash.txt", f"{tmp}/atlas-tester-log.txt"
+    return (f"if logcat -d -b crash > {crash}; then grep -c -e '>>> {pkg} <<<' -e 'Process: {pkg}' {crash}; "
+            f"else echo 'the crash log could not be read'; fi; "
+            f"if logcat -d > {log}; then grep -c 'ANR in {pkg}' {log}; "
+            f"else echo 'the log could not be read'; fi; "
+            f"rm -f {crash} {log}")
+
+
+def said(r):
+    """What a command said, from both its streams: adb and the device's tools write a failure's reason to stderr, often
+    after progress on stdout ("Performing Streamed Install"), so on a failure stderr comes first."""
+    parts = [r.err, r.out] if r.rc != 0 else [r.out, r.err]
+    return cell(" ".join(p for p in parts if p and p.strip()))
+
+
 def sh_quote(s):
     return "'" + s.replace("'", "'\\''") + "'"
 
@@ -442,10 +482,20 @@ class Node:
     desc: str
     bounds: tuple  # x1, y1, x2, y2
     pkg: str
+    editable: bool = False  # a text field: its text is what was typed into it
+    focused: bool = False   # where typing goes
 
     @property
     def label(self):
         return self.text or self.desc
+
+    @property
+    def answers(self):
+        """Whether a wait or an expect may see this node: not a text field, whose text is what the flow itself typed (a
+        search field reads "cafe" the moment it is typed), so a wait for it would pass whatever the app did. A focused
+        node that is no field answers: a button with the focus (after a key tab, on an emulator with a keyboard) shows
+        what the app put there (the app maintainer, 23 November, round 1d's point 5)."""
+        return not self.editable
 
     @property
     def centre(self):
@@ -454,6 +504,9 @@ class Node:
 
 
 BOUNDS = re.compile(r"\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\]")
+# uiautomator names no "editable"; a text field is known by its class: Android's EditText and those made from it, which
+# is also how Compose's text fields describe themselves.
+EDITABLE = re.compile(r"(EditText|AutoCompleteTextView|SearchAutoComplete)$")
 
 
 def ui_nodes(xml):
@@ -466,7 +519,8 @@ def ui_nodes(xml):
         b = tuple(int(v) for v in m.groups())
         if b[2] <= b[0] or b[3] <= b[1]:
             continue
-        nodes.append(Node(n.get("text", ""), n.get("content-desc", ""), b, n.get("package", "")))
+        nodes.append(Node(n.get("text", ""), n.get("content-desc", ""), b, n.get("package", ""),
+                          bool(EDITABLE.search(n.get("class", ""))), n.get("focused") == "true"))
     return nodes
 
 
@@ -476,6 +530,12 @@ def find(nodes, text):
     exact = [n for n in nodes if q in (fold(n.text), fold(n.desc))]
     within = [n for n in nodes if n not in exact and (q in fold(n.text) or q in fold(n.desc))]
     return exact + within
+
+
+def atlas_shown(nodes):
+    """Whether the screen read holds any of Atlas's own nodes. An absence counts only then: on the launcher after one
+    back too many, under Android's "keeps stopping" dialog or on a permission sheet, every text of Atlas's is absent."""
+    return any(n.pkg == PKG for n in nodes)
 
 
 def png_size(data):
@@ -590,6 +650,12 @@ def utc_now():
     return time.strftime("%H:%M:%S", time.gmtime(t)) + f".{int(t * 1000) % 1000:03d}"
 
 
+def utc_stamp():
+    """A whole UTC timestamp, date included (a step's start: sums across midnight hold)."""
+    t = time.time()
+    return time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(t)) + f".{int(t * 1000) % 1000:03d}Z"
+
+
 def slug(s, limit=28):
     s = re.sub(r"[^a-z0-9]+", "-", fold(s)).strip("-")
     return s[:limit].rstrip("-")
@@ -616,6 +682,8 @@ class Runner:
         self.shots.mkdir(parents=True, exist_ok=True)
         self.apk = Path(apk) if apk else None
         self.tag, self.label = tag, label
+        # what the last look that failed said: ip's, the screenshot's, the counts' (round 1d's point 6)
+        self.ip_error = self.shot_error = self.counts_error = ""
         self.logfile = open(self.out / "run.log", "a", encoding="utf-8")
         self.adb = Adb(self.log)
         self.natural = (1080, 2400)
@@ -629,6 +697,7 @@ class Runner:
         self.getevent = None    # getevent -pl's list of input devices
         self.stream = self.stream_file = None
         self.failed = None      # why the harness failed
+        self.unread = None      # the first step after which the crash and ANR counts could not be read, since a read
 
     def log(self, message):
         line = f"{utc_now()} {message}"
@@ -665,16 +734,23 @@ class Runner:
             self.dump_error = f"the dump did not parse: {e}"
             return None
 
-    def seen(self, nodes):
-        labels = []
+    def seen(self, nodes, every=False):
+        """The screen's texts for a failed step's detail; those only a field shows are marked, since a wait or an expect
+        does not look at them (Node.answers); every: the step looked at every node (a tap), so none is marked."""
+        labels, answering = [], set()
         for n in nodes:
             if n.label and n.label not in labels:
                 labels.append(n.label)
-        return "saw: " + (", ".join(f'"{cell(s)[:40]}"' for s in labels[:10]) or "no text at all") + \
+            if n.label and (n.answers or every):
+                answering.add(n.label)
+        def one(s):
+            return f'"{cell(s)[:40]}"' + ("" if s in answering else " (a field's, not looked at)")
+        return "saw: " + (", ".join(one(s) for s in labels[:10]) or "no text at all") + \
             (f" and {len(labels) - 10} more" if len(labels) > 10 else "")
 
-    def look(self, text, limit, gone=False):
-        """Polls the screen until `text` shows (or, gone, no longer shows), up to `limit` seconds.
+    def look(self, text, limit, gone=False, answers=False):
+        """Polls the screen until `text` shows (or, gone, no longer shows), up to `limit` seconds; answers: only in nodes
+        that may answer a wait (Node.answers), as `wait` and `expect` look, where a tap looks at every node.
         Returns (ok, seconds it took, nodes found, the last nodes)."""
         t0 = time.monotonic()
         nodes, good = None, None
@@ -682,8 +758,8 @@ class Runner:
             nodes = self.dump()
             if nodes is not None:
                 good = nodes
-                hits = find(nodes, text)
-                if bool(hits) != gone:
+                hits = find([n for n in nodes if n.answers] if answers else nodes, text)
+                if (not hits and atlas_shown(nodes)) if gone else hits:
                     return True, time.monotonic() - t0, hits, nodes
             if time.monotonic() - t0 >= limit:
                 return False, time.monotonic() - t0, [], good
@@ -697,10 +773,10 @@ class Runner:
         _, text, nth = where
         ok, took, hits, nodes = self.look(text, LOOK)
         if not ok:
-            why = self.dump_error if nodes is None else self.seen(nodes)
+            why = self.dump_error if nodes is None else self.seen(nodes, every=True)
             return None, None, f'"{text}" not on the screen in {LOOK:g} s; {why}'
         if len(hits) < nth:
-            return None, None, f'"{text}" shows {len(hits)} time(s), not {nth}; {self.seen(nodes)}'
+            return None, None, f'"{text}" shows {len(hits)} time(s), not {nth}; {self.seen(nodes, every=True)}'
         x, y = hits[nth - 1].centre
         return x, y, f'"{cell(hits[nth - 1].label)[:40]}" at {x},{y}'
 
@@ -713,17 +789,24 @@ class Runner:
         ok = r.rc == 0 and fields.get("Status") == "ok" and "Error" not in r.out
         detail = ", ".join(f"{k} {v}" for k, v in fields.items() if k != "Status")
         if not ok:
-            detail = (detail + "; " if detail else "") + cell(r.out or r.err)[:200]
+            detail = (detail + "; " if detail else "") + said(r)[:200]
         return ok, detail
 
     def do_close(self, a):
         self.adb.shell(f"am force-stop {PKG}")
-        pid = self.adb.shell(f"pidof {PKG}").out.strip()
-        return not pid, "closed" if not pid else f"still running as {pid}"
+        r = self.adb.shell(f"pidof {PKG}")
+        pid = r.out.strip()
+        # pidof says 1 and nothing where no process has the name: anything else is a look that failed, not a closing
+        # (round 1d's point 6: a pidof that timed out read as closed)
+        if r.rc == 1 and not pid:
+            return True, "closed"
+        if r.rc == 0 and pid:
+            return False, f"still running as {pid}"
+        return False, f"could not look whether Atlas still runs: pidof {PKG} failed: {said(r)[:200] or f'exit {r.rc}'}"
 
     def do_fresh(self, a):
         r = self.adb.shell(f"pm clear {PKG}")
-        return "Success" in r.out, cell(r.out or r.err)[:200]
+        return "Success" in r.out, said(r)[:200]
 
     def do_background(self, a):
         r = self.adb.shell("input keyevent KEYCODE_HOME")
@@ -739,7 +822,7 @@ class Runner:
             for p in PERMISSIONS[w]:
                 r = self.adb.shell(f"pm {verb} {PKG} {p}")
                 if r.rc != 0 or "Exception" in r.out or "Error" in r.out:
-                    failed.append(f"{p}: {cell(r.out or r.err)[:120]}")
+                    failed.append(f"{p}: {said(r)[:120]}")
         return not failed, "; ".join(failed) or f"{verb}ed {', '.join(what)}"
 
     def do_grant(self, a):
@@ -760,15 +843,30 @@ class Runner:
         if x is None:
             return False, detail
         r = self.adb.shell(f"input swipe {x} {y} {x} {y} {a['ms']}", timeout=60 + a["ms"] // 1000)
-        return r.rc == 0, f"pressed {a['ms']} ms " + detail
+        return r.rc == 0, f"pressed {a['ms']} ms " + detail + ("" if r.rc == 0 else f"; {said(r)[:200]}")
 
     def do_type(self, a):
+        # adb's input text goes to whatever has the focus, and says nothing where nothing takes it (the home's bar
+        # opens the search without focusing its field): no focused field, no typing (the app maintainer, 19 November).
+        t0, nodes = time.monotonic(), None
+        while True:
+            got = self.dump()
+            nodes = got if got is not None else nodes
+            if got is not None and any(n.editable and n.focused for n in got):
+                break
+            if time.monotonic() - t0 >= LOOK:
+                if nodes is None:
+                    return False, f"the screen could not be read, so no field is known to have the focus: {self.dump_error}"
+                return False, f"no field has the focus: tap a field first; {self.seen(nodes)}"
+            time.sleep(POLL)
         r = self.adb.shell("input text " + sh_quote(a["text"].replace(" ", "%s")))
-        return r.rc == 0 and "Exception" not in r.out, f'typed "{a["text"]}"' if r.rc == 0 else cell(r.out or r.err)[:200]
+        ok = r.rc == 0 and "Exception" not in r.out
+        return ok, f'typed "{a["text"]}"' if ok else f'could not type "{a["text"]}": {said(r)[:200]}'
 
     def do_key(self, a):
         r = self.adb.shell(f"input keyevent {a['code']}")
-        return r.rc == 0 and "Exception" not in r.out, f"pressed {a['code']}"
+        ok = r.rc == 0 and "Exception" not in r.out
+        return ok, f"pressed {a['code']}" if ok else f"could not press {a['code']}: {said(r)[:200]}"
 
     def do_swipe(self, a):
         W, H = self.screen()
@@ -789,8 +887,10 @@ class Runner:
                 x1, y1 = (x1 - sign * length // 2, y1) if horizontal else (x1, y1 - sign * length // 2)
             x2, y2 = (x1 + sign * length, y1) if horizontal else (x1, y1 + sign * length)
             x2, y2 = min(max(x2, W // 50), W - 1 - W // 50), min(max(y2, H // 50), H - 1 - H // 50)
-        r = self.adb.shell(f"input swipe {x1} {y1} {x2} {y2} {a['ms']}")
-        return r.rc == 0, f"swiped {x1},{y1} to {x2},{y2} in {a['ms']} ms"
+        # as a long press: adb's 60 s and the swipe's own time (a swipe of a minute timed out at 60 s)
+        r = self.adb.shell(f"input swipe {x1} {y1} {x2} {y2} {a['ms']}", timeout=60 + a["ms"] // 1000)
+        done = f"swiped {x1},{y1} to {x2},{y2} in {a['ms']} ms"
+        return r.rc == 0, done if r.rc == 0 else f"{done}; {said(r)[:200]}"
 
     def two_fingers(self, frames, what):
         if self.touch is None:
@@ -802,7 +902,7 @@ class Runner:
         if not self.touch:
             return False, "no multi-touch screen in getevent -pl (device.txt has its list)"
         r = self.adb.shell(self.touch.script(frames, self.natural, self.rotation), timeout=60)
-        return r.rc == 0, what if r.rc == 0 else f"{what}: {cell(r.out or r.err)[:200]}"
+        return r.rc == 0, what if r.rc == 0 else f"{what}: {said(r)[:200]}"
 
     def _centre(self, a):
         if "at" not in a:
@@ -844,11 +944,13 @@ class Runner:
             time.sleep(a["seconds"])
             return True, f"waited {a['seconds']:g} s"
         gone = a.get("gone", False)
-        ok, took, hits, nodes = self.look(a["text"], a["limit"], gone)
+        ok, took, hits, nodes = self.look(a["text"], a["limit"], gone, answers=True)
         what = f'"{a["text"]}"' + (" gone" if gone else "")
         if ok:
             return True, f"{what} after {took:.1f} s" + ("" if gone else f': "{cell(hits[0].label)[:40]}"')
         why = self.dump_error if nodes is None else self.seen(nodes)
+        if gone and nodes is not None and not atlas_shown(nodes):
+            why = "Atlas is not on the screen; " + why
         return False, f"{what} not within {a['limit']:g} s; {why}"
 
     def do_expect(self, a):
@@ -860,8 +962,10 @@ class Runner:
             self.pause(1)
         if nodes is None:
             return False, f"the screen could not be read: {self.dump_error}"
-        hits = find(nodes, a["text"])
+        hits = find([n for n in nodes if n.answers], a["text"])
         if a.get("gone"):
+            if not atlas_shown(nodes):
+                return False, f'Atlas is not on the screen, so no "{a["text"]}" says nothing; {self.seen(nodes)}'
             return not hits, f'no "{a["text"]}"' if not hits else f'"{a["text"]}" shows: "{cell(hits[0].label)[:40]}"'
         return bool(hits), f'"{cell(hits[0].label)[:40]}"' if hits else f'no "{a["text"]}"; {self.seen(nodes)}'
 
@@ -873,17 +977,26 @@ class Runner:
         r = self.adb.run("emu", "geo", "fix", f"{a['lon']}", f"{a['lat']}")
         ok = r.rc == 0 and "KO" not in r.out
         where = a.get("name", f"{a['lat']}, {a['lon']}")
-        return ok, f"at {where} ({a['lat']}, {a['lon']})" if ok else f"geo fix: {cell(r.out or r.err)[:200]}"
+        return ok, f"at {where} ({a['lat']}, {a['lon']})" if ok else f"geo fix: {said(r)[:200]}"
 
     def addresses(self):
+        """The device's addresses but its own; None where ip failed, which is no answer (round 1d's point 6: a failed
+        ip read as no address, so "network off" passed without looking)."""
         r = self.adb.shell("ip -o -4 addr show")
+        if r.rc != 0:
+            self.ip_error = f"ip -o -4 addr show failed: {said(r)[:200] or f'exit {r.rc}'}"
+            return None
         return [m.group(1) + " " + m.group(2) for m in re.finditer(r"^\d+:\s+(\S+)\s+inet (\S+)", r.out, re.M)
                 if m.group(1) != "lo" and not m.group(1).startswith("dummy")]
 
     def await_network(self, up, limit):
+        """Whether the device came to have an address (up) or none within limit seconds, and what it has; (False, None)
+        where it could not be looked at."""
         t0 = time.monotonic()
         while True:
             have = self.addresses()
+            if have is None:
+                return False, None
             if bool(have) == up or time.monotonic() - t0 >= limit:
                 return bool(have) == up, have
             time.sleep(max(POLL, 0.05))
@@ -893,6 +1006,8 @@ class Runner:
         if mode == "off":
             self.adb.shell("svc wifi disable; svc data disable")
             ok, have = self.await_network(False, 15)
+            if have is None:
+                return False, "could not look whether it is off: " + self.ip_error
             return ok, "off" if ok else f"still has {', '.join(have)} after 15 s"
         self.adb.shell("svc wifi enable; svc data enable")
         speed = a.get("speed", "full")
@@ -900,9 +1015,11 @@ class Runner:
         answers = [self.adb.run("emu", "network", "speed", speed), self.adb.run("emu", "network", "delay", delay)]
         console = all(r.rc == 0 and "KO" not in r.out for r in answers)
         ok, have = self.await_network(True, 30)
+        if have is None:
+            return False, "could not look whether it is on: " + self.ip_error
         detail = f"{'slow: speed ' + speed + ', delay ' + delay if mode == 'slow' else 'on'}"
         if not console:
-            detail += "; the emulator's console said " + "; ".join(cell(r.out or r.err)[:80] for r in answers)
+            detail += "; the emulator's console said " + "; ".join(said(r)[:80] for r in answers)
         detail += f"; {', '.join(have)}" if ok else "; no address after 30 s"
         return ok and console, detail
 
@@ -916,18 +1033,26 @@ class Runner:
     # -- the run's frame
 
     def counts(self):
-        """How many of Atlas's crashes and ANRs the device's log holds."""
-        r = self.adb.shell(f"logcat -d -b crash | grep -c -e '>>> {PKG} <<<' -e 'Process: {PKG}'; "
-                           f"logcat -d | grep -c 'ANR in {PKG}'", timeout=60)
-        nums = [int(v) for v in re.findall(r"^\d+$", r.out, re.M)]
-        return (nums[0], nums[1]) if len(nums) == 2 else (self.crashes, self.anrs)
+        """How many of Atlas's crashes and ANRs the device's log holds, asked up to three times; None where the shell's
+        answer never parsed (the last counts kept in its place would hide a crash in the step, or put it on a later one)."""
+        for attempt in range(3):
+            if attempt:
+                self.pause(1)
+            r = self.adb.shell(counts_command(PKG), timeout=60)
+            nums = [int(v) for v in re.findall(r"^\d+$", r.out, re.M)]
+            if len(nums) == 2:
+                return nums[0], nums[1]
+            self.counts_error = f"logcat said {said(r)[:160]!r}"
+            self.log(f"the crash and ANR counts did not parse: {said(r)[:200]!r}")
+        return None
 
     def screenshot(self, name):
         r = self.adb.run("exec-out", "screencap", "-p", binary=True, timeout=60)
         if r.rc == 0 and png_size(r.out):
             (self.shots / name).write_bytes(r.out)
             return name
-        self.log(f"no screenshot for {name}: {r.err.strip() or 'not a PNG'}")
+        self.shot_error = f"exec-out screencap -p {'failed: ' + (r.err.strip() or f'exit {r.rc}') if r.rc != 0 else 'gave no PNG'}"
+        self.log(f"no screenshot for {name}: {self.shot_error}")
         return ""
 
     def record(self, n, line, start, ms, result, detail, shot):
@@ -940,6 +1065,9 @@ class Runner:
                 f.write("step\tline\tstart\tms\tresult\tdetail\tshot\n")
             f.write("\t".join(v.replace("\t", " ") for v in row) + "\n")
         self.log(f"step {n} {result} in {ms} ms: {cell(line)} ({cell(detail)})")
+        # The table as far as the run has got, so a job killed at its time limit still shows the steps it ran;
+        # finish() writes it again at the end.
+        self.summary(ended=False)
 
     def facts(self):
         lines = []
@@ -974,19 +1102,19 @@ class Runner:
         try:
             state = self.adb.run("get-state", timeout=30)
             if state.out.strip() != "device":
-                return self.harness(f"no device: adb get-state said {cell(state.out or state.err)[:200]!r}")
+                return self.harness(f"no device: adb get-state said {said(state)[:200]!r}")
             if self.adb.shell("getprop sys.boot_completed").out.strip() != "1":
                 return self.harness("the device has not finished booting")
             if not self.apk or not self.apk.is_file():
                 return self.harness(f"no APK at {self.apk}")
-            t0, start = time.monotonic(), utc_now()
+            t0, start = time.monotonic(), utc_stamp()
             r = self.adb.run("install", "-r", str(self.apk), timeout=600)
             ms = int((time.monotonic() - t0) * 1000)
             ok = r.rc == 0 and "Success" in r.out
             self.record(0, f"install {self.apk.name}", start, ms, "ok" if ok else "failed",
-                        cell(r.out or r.err)[-200:], "")
+                        said(r)[:200], "")
             if not ok:
-                return self.harness(f"the install failed: {cell(r.out or r.err)[-300:]}")
+                return self.harness(f"the install failed: {said(r)[:300]}")
             self.facts()
             self.adb.run("logcat", "-b", "all", "-c")
             self.stream_file = open(self.out / "logcat.txt", "wb")
@@ -1004,7 +1132,7 @@ class Runner:
                     self.log(f"step {step.n} failed and its line says stop: the steps after it are skipped")
             if self.adb.gone:
                 return self.harness("the device left during the run and did not come back")
-            return 0
+            return self.closing()
         except HarnessError as e:
             return self.harness(str(e))
         finally:
@@ -1012,7 +1140,7 @@ class Runner:
 
     def step(self, step):
         self.last_ui = None
-        start, t0 = utc_now(), time.monotonic()
+        start, t0 = utc_stamp(), time.monotonic()
         try:
             ok, detail = getattr(self, f"do_{step.verb}")(step.args)
         except HarnessError:
@@ -1023,17 +1151,52 @@ class Runner:
         if step.verb not in ("wait", "expect", "shot", "settle"):
             self.pause(self.settle)
         result = "ok" if ok else "failed"
-        crashes, anrs = self.counts()
-        if crashes > self.crashes:
-            result, detail = "crash", f"Atlas crashed ({crashes - self.crashes}); " + detail
-        if anrs > self.anrs:
-            result, detail = "anr", f"Atlas did not answer (ANR); " + detail
-        self.crashes, self.anrs = crashes, anrs
+        read = self.counts()
+        if read is None:
+            # a look that could not be made is a failed step: nothing says Atlas did not crash in it (round 1e's point 3)
+            if result == "ok":
+                result = "failed"
+            detail += f"; Atlas's crash and ANR counts could not be read after this step ({self.counts_error})"
+            self.unread = self.unread or step.n
+        else:
+            crashes, anrs = read
+            when = f" (in this step or since step {self.unread}, after which they could not be read)" if self.unread else ""
+            if crashes > self.crashes:
+                result, detail = "crash", f"Atlas crashed ({crashes - self.crashes}){when}; " + detail
+            if anrs > self.anrs:
+                result, detail = "anr", f"Atlas did not answer (ANR){when}; " + detail
+            self.crashes, self.anrs, self.unread = crashes, anrs, None
         base = f"{step.n:02d}-{shot_name(step)}"
         shot = self.screenshot(base + ".png")
+        # a shot is its picture: without one the step failed, and says which command (round 1d's point 6)
+        if step.verb == "shot" and not shot and result == "ok":
+            result, detail = "failed", f"no picture: {self.shot_error}; " + detail
         if result != "ok" and self.last_ui:
             (self.shots / (base + ".ui.xml")).write_text(self.last_ui, encoding="utf-8")
         self.record(step.n, step.text, start, ms, result, detail, shot)
+
+    def closing(self):
+        """The run's end, before its exit code: after a settle long enough for an ANR's line (it comes five seconds or
+        more after the input that hung), Atlas's crash and ANR counts are read once more, whether or not the last
+        steps' were read. More than the rows hold is a closing row of its own (crash or anr, and the steps it may
+        have been in); counts that cannot be read at the end either are the harness's failure (exit 3): the run
+        cannot say that Atlas did not crash. Counts read again with nothing new in them add no row."""
+        since = self.unread
+        self.pause(END_SETTLE)
+        read = self.counts()
+        if read is None:
+            return self.harness(f"Atlas's crash and ANR counts could not be read {f'from step {since} on' if since else 'at the run’s end'}: "
+                                "the run cannot say that Atlas did not crash or hang there")
+        crashes, anrs = read
+        self.log(f"at the run's end: {crashes} crash(es), {anrs} ANR(s) in the device's log")
+        where = (f"in step {since} or after it, whose counts could not be read" if since else
+                 "in the last step or after it (an ANR is written seconds after the input that hung)")
+        if crashes > self.crashes:
+            self.record("end", "(the run's end)", utc_stamp(), 0, "crash", f"Atlas crashed ({crashes - self.crashes}) {where}", "")
+        if anrs > self.anrs:
+            self.record("end", "(the run's end)", utc_stamp(), 0, "anr", f"Atlas did not answer (ANR) {where}", "")
+        self.crashes, self.anrs, self.unread = max(self.crashes, crashes), max(self.anrs, anrs), None
+        return 0
 
     def finish(self):
         if self.stream:
@@ -1059,7 +1222,7 @@ class Runner:
                 self.adb.run("pull", f"/data/anr/{n}", str(anr / n), timeout=60)
         self.summary()
 
-    def summary(self):
+    def summary(self, ended=True):
         harness = self.failed
         counts = {}
         for row in self.rows[1:] if self.rows and self.rows[0][0] == "0" else self.rows:
@@ -1067,13 +1230,18 @@ class Runner:
         head = f"### Tester: {self.tag or 'an alpha'}, flow {self.label}\n\n"
         if harness:
             head += f"**The harness failed:** {harness}\n\n"
+        if not ended:
+            head += "**The run had not ended when this was written:** the steps so far.\n\n"
         head += (", ".join(f"{v} {k}" for k, v in sorted(counts.items())) or "no steps ran") + "\n\n"
         table = "| step | line | start | ms | result | detail |\n|---:|---|---|---:|---|---|\n"
         for n, line, start, ms, result, detail, shot in self.rows:
             mark = result if result == "ok" else f"**{result}**"
             table += f"| {n} | `{line.replace('|', '/').replace('`', chr(39))}` | {start} | {ms} | {mark} | " \
                      f"{detail.replace('|', '/')[:300]} |\n"
-        (self.out / "summary.md").write_text(head + table, encoding="utf-8")
+        # whole or not at all: a job killed inside the write keeps the table written before
+        part = self.out / "summary.md.part"
+        part.write_text(head + table, encoding="utf-8")
+        os.replace(part, self.out / "summary.md")
 
 
 def main(argv=None):

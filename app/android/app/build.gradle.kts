@@ -100,6 +100,9 @@ android {
                 // from and the licence texts taken into art/licences/, so a change to one of them runs the tests again.
                 it.inputs.files(rootProject.fileTree(rootProject.projectDir) { include("*/LICENSES.md", "mapcore/cpp/LICENSES.md", "app/src/main/kotlin/app/atlas/ui/*/LICENSES.md", "app/src/main/kotlin/app/atlas/ui/mine/art/licences/*") })
                     .withPropertyName("licenceFiles").withPathSensitivity(PathSensitivity.RELATIVE)
+                // TesterExampleTest takes its steps from the tester's example flow: a change to the flow runs it again
+                it.inputs.file(rootProject.file("ci/tester-example.flow")).withPropertyName("testerExampleFlow")
+                    .withPathSensitivity(PathSensitivity.RELATIVE)
                 // Screenshot tests always record, so a plain test run leaves the PNGs to look at (CI keeps them).
                 it.systemProperty("roborazzi.test.record", "true")
                 it.systemProperty("atlas.shots", layout.buildDirectory.dir("outputs/roborazzi").get().asFile.absolutePath)

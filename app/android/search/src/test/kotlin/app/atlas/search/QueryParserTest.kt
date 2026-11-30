@@ -74,9 +74,10 @@ class QueryParserTest {
         val within = parse("cafe within 500 m")
         assertEquals(500.0, find<Query.Within>(within.query).single().radius, 0.0)
         val walk = parse("restaurant 5 min walk")
-        assertEquals(400.0, find<Query.Within>(walk.query).single().radius, 0.0)
+        // the minutes Travel gives back, not 80 m a minute (the reviewer's W6)
+        assertEquals(Travel.metres(5.0, TravelMode.WALK), find<Query.Within>(walk.query).single().radius, 0.0)
         val bike = parse("supermarket within 10 minutes by bike")
-        assertEquals(2500.0, find<Query.Within>(bike.query).single().radius, 0.0)
+        assertEquals(Travel.metres(10.0, TravelMode.BIKE), find<Query.Within>(bike.query).single().radius, 0.0)
         val far = parse("café not near a bar")
         assertTrue(far.query is Query.NotNear)
     }
@@ -319,12 +320,103 @@ class QueryParserTest {
         assertEquals(RouteAsk("gogh museum", "centraal station", null, "van"), route("van gogh museum naar centraal station", "nl"))
         assertEquals(RouteAsk(null, "Bahnhof", null, null), route("wie komme ich zum Bahnhof", "de"))
         assertEquals(RouteAsk("la gare", "la tour eiffel", null, "de"), route("de la gare a la tour eiffel", "fr"))
+        // "de", "du" and "des" lead a way, in lower case as with capitals (the search field asks for no capital): a
+        // capital may rescue a way, lower case never loses one (the search maintainer, 19 November)
+        assertEquals(RouteAsk("Dam", "la gare", null, "de"), route("de Dam à la gare", "fr"))
+        assertEquals(RouteAsk("dam", "la gare", null, "de"), route("de dam à la gare", "fr"))
+        assertEquals(RouteAsk("Gare du Nord", "Bastille", null, "de"), route("de Gare du Nord à Bastille", "fr"))
+        assertEquals(RouteAsk("gare du nord", "bastille", null, "de"), route("de gare du nord à bastille", "fr"))
+        assertEquals(RouteAsk("Louvre", "la tour eiffel", null, "du"), route("du Louvre à la tour eiffel", "fr"))
+        assertEquals(RouteAsk("louvre", "la tour eiffel", null, "du"), route("du louvre à la tour eiffel", "fr"))
+        assertEquals(RouteAsk("l'hôtel", "la gare", null, "de"), route("de l'hôtel à la gare", "fr"))
+        assertEquals(RouteAsk("invalides", "la tour eiffel", null, "des"), route("des invalides à la tour eiffel", "fr"))
+        assertEquals(RouteAsk("Halles", "Bastille", null, "des"), route("des Halles à Bastille", "fr"))
+        assertEquals(RouteAsk("bilt", "utrecht", null, "de"), route("de bilt naar utrecht", "nl"))
+        assertEquals(RouteAsk("pijp", "centraal station", null, "de"), route("de pijp naar centraal station", "nl"))
+        // and not where the end is no place (a time, "nearby", how it serves) or "des" is "some" before a kind: searches
+        for (t in listOf("des cafés à Paris", "des cafés à paris", "Des cafés à Paris", "des toilettes à proximité",
+            "du pain à proximité", "de la bière à emporter", "des restaurants ouverts jusqu'à 23h", "DES CAFÉS À PARIS")) assertEquals(t, null, route(t, "fr"))
+        for (t in listOf("de supermarkt open tot 22 uur", "De supermarkt open tot 22 uur", "de Jumbo open tot 22 uur", "de jumbo open tot 22 uur"))
+            assertEquals(t, null, route(t, "nl"))
         assertEquals(RouteAsk(null, "the nearest pharmacy", null, null), route("route to the nearest pharmacy"))
         assertEquals(RouteAsk(null, "Westerkerk", "BIKE", null), route("directions to Westerkerk by bike"))
         assertEquals(RouteAsk(null, "Albert Heijn", "WALK", null), route("walk to Albert Heijn"))
         assertEquals(RouteAsk("Amsterdam", "Utrecht", null, null), route("Amsterdam to Utrecht"))
         // not ways: a kind or something to do on either side, a time
         for (t in listOf("lake to swim", "park to walk the dog", "bike to rent", "open from 9 to 5", "cafe to work")) assertEquals(t, null, route(t))
+    }
+
+    /**
+     * A town named like a word is a place (the search maintainer, 19 November, round 1c's point 1): an end is no place
+     * only where its "to" word is part of what it says ("tot 22 uur", "à proximité", "à emporter"), with a place after
+     * it or not, or where it is only a time. A lone word after a plain "to" ("naar best", "à orange") is a name.
+     */
+    @Test
+    fun aTownNamedLikeAWordIsAPlace() {
+        fun route(text: String, lang: String) = QueryParser.parse(text, lang).route
+        // ways on eface0ba that were searches on 1b637154: Best, Orange and Billig are towns as well as words
+        for ((t, l) in listOf("van eindhoven naar best" to "nl", "van eindhoven naar Best" to "nl", "van tilburg naar best" to "nl",
+            "de bilt naar best" to "nl", "from eindhoven to best" to "en", "from eindhoven to best buy" to "en", "de lyon à orange" to "fr",
+            "from avignon to orange" to "en", "from anaheim to orange" to "en", "von köln nach billig" to "de",
+            // and ways that a looser rule must not lose
+            "de cannes à nice" to "fr", "from the dam to there" to "en", "from Westerkerk to here" to "en",
+            "van schiphol naar het centrum" to "nl", "from home to the nearest pharmacy" to "en", "van het werk naar huis" to "nl",
+            "from heathrow to terminal 5" to "en",
+        )) assertNotNull("$t ($l)", route(t, l))
+        // searches: an end that is only a time, or one whose "to" word is part of what it says, a place after it or not
+        for ((t, l) in listOf("from 9h to 18h" to "en", "de 9h à 18h" to "fr", "van 9 tot 17 uur" to "nl", "from 9am to 5pm" to "en",
+            "von 9 Uhr bis 18 Uhr" to "de", "van maandag tot vrijdag" to "nl", "de supermarkt open tot 22 uur" to "nl",
+            "de jumbo open tot 22 uur" to "nl", "des toilettes à proximité" to "fr", "du pain à proximité" to "fr",
+            "du pain à emporter" to "fr", "de la bière à emporter" to "fr", "des restaurants ouverts jusqu'à 23h" to "fr",
+            "de supermarkt open tot 22 uur in amsterdam" to "nl", "de jumbo open tot 22 uur bij het station" to "nl",
+            "du pain à emporter à paris" to "fr",
+            // and an end that is only how near, as on 1b637154
+            "de la gare à 5 minutes" to "fr", "from the station to nearby" to "en",
+        )) assertEquals("$t ($l)", null, route(t, l))
+    }
+
+    /**
+     * A start with a name in it is a name (the search maintainer, 19 November, round 1c's point 2), typed in lower case
+     * as well: a word no kind reads, with a hyphen or a "de" or "du" inside the start, or a brand of two words. "Des"
+     * before a lone kind word is "some", the price accepted, and so is a kind with what it is like, or kinds joined.
+     */
+    @Test
+    fun aStartWithANameInItIsAName() {
+        fun route(text: String) = QueryParser.parse(text, "fr").route
+        for (t in listOf("des champs-élysées à la concorde", "des jardins du luxembourg à la tour eiffel", "des galeries lafayette à l'opéra",
+            "des arènes de nîmes à la gare", "des Jardins du Luxembourg à la tour Eiffel", "des Halles à Bastille",
+        )) assertNotNull(t, route(t))
+        for (t in listOf("des halles à bastille", "des halles à la gare", "des arènes à la gare", "des cafés à paris", "Des cafés à Paris",
+            "DES CAFÉS À PARIS", "des cafés ouverts à paris", "des restaurants italiens à lyon", "des toilettes à proximité",
+            "des restaurants ouverts jusqu'à 23h", "des bars à vin", "des cafés sympas à paris",
+            // kinds joined by a hyphen, a "de" or side by side are kinds, as on 1b637154
+            "des magasins de vêtements à lyon", "des vélos de location à lyon", "des bars-tabacs à paris", "des cafés restaurants à paris",
+            "des chambres d'hôtes à paris",
+            // a brand of one word is a kind's word as well
+            "des lidl à lyon", "des starbucks à paris",
+        )) assertEquals(t, null, route(t))
+    }
+
+    @Test
+    fun waysAsOnTheirDayAndHoursNoWay() {
+        fun route(text: String, lang: String) = QueryParser.parse(text, lang).route
+        // ways on eface0ba that stay ways (the search maintainer's independent read, 19 November): "here" is the
+        // searcher's place, not "nearby"; a possessive or "cet" is no article; towns whose names are words; "weg" and
+        // "route" meet the from-to pattern first; "des" before a name
+        for ((t, l) in listOf("from Westerkerk to here" to "en", "van de Dam naar hier" to "nl", "de la gare à ici" to "fr",
+            "de mon hôtel à la gare" to "fr", "de notre camping à la plage" to "fr", "de cet hôtel à la gare" to "fr",
+            "de markt naar het station" to "nl", "de tours à paris" to "fr", "de nice à cannes" to "fr", "de weg naar het station" to "nl",
+            "de route naar utrecht" to "nl", "des Halles à Bastille" to "fr", "Des Cafés à Paris" to "fr",
+            // and the search maintainer's run on eface0ba (19 November, "Shown")
+            "De dam à la gare" to "fr", "De gare du nord à bastille" to "fr", "de l'aéroport à mon hôtel" to "fr", "De markt naar het station" to "nl",
+            "de paris à lyon" to "fr", "de Paris à Lyon" to "fr", "de ma maison à l'école" to "fr", "de chez moi à la gare" to "fr",
+            "de 5 rue de rivoli à bastille" to "fr", "du marché à la gare" to "fr", "de château-thierry à paris" to "fr", "de fontaine à grenoble" to "fr",
+            "de bus naar het station" to "nl", "de trein naar utrecht" to "nl", "de kerk naar het park" to "nl",
+            "de gare du nord à bastille" to "en", "de dam naar centraal station" to "en", "de dam naar centraal station" to "de",
+        )) assertNotNull("$t ($l)", route(t, l))
+        assertEquals(null, route("du pain à emporter", "fr"))
+        // an end that is only a time is no way: hours, not a place ("from 9h to 18h" was a way on eface0ba)
+        for ((t, l) in listOf("from 9h to 18h" to "en", "de 9h à 18h" to "fr")) assertEquals(t, null, route(t, l))
     }
 
     @Test
@@ -337,7 +429,7 @@ class QueryParserTest {
         // a time asked about, a circle, an order
         val late = view("restaurant open after 22:00 with vegan options within 10 min walk")!!
         assertEquals(java.time.LocalDateTime.of(2026, 11, 3, 22, 0), late.at)
-        assertEquals(800.0, late.radius!!, 0.0)
+        assertEquals(Travel.metres(10.0, TravelMode.WALK), late.radius!!, 0.0)
         assertEquals(Order.NEAREST, view("nearest pharmacy")!!.order)
         // a cuisine is the restaurants' cuisine; one key's values are their kind's narrowest node with them chosen
         assertEquals(setOf("cuisine=pizza"), view("pizza")!!.selection.ids().toSet())
@@ -348,5 +440,180 @@ class QueryParserTest {
         assertEquals(setOf("wheelchair=~no", "wheelchair=!"), view("toilets not wheelchair accessible")!!.selection.ids().toSet())
         // more than a view holds stays a query
         for (t in listOf("restaurant near a park", "charger 150 kW", "how many benches", "cinema after dinner")) assertEquals(t, null, view(t))
+    }
+
+    /** The reviewer's W4 (18 November): a "not" that nothing takes does not land on the next thing. */
+    @Test
+    fun aNotThatNothingTakesLandsOnNothingElse() {
+        val dear = parse("restaurant niet te duur in Utrecht", "nl")
+        assertTrue("$dear", find<Query.Not>(dear.query).none { it.part is Query.InArea })
+        assertEquals(listOf("Utrecht"), find<Query.InArea>(dear.query).map { it.name })
+        val monday = parse("restaurant not open on monday")
+        val openMonday = { q: Query -> q is Query.OpenAt && (q.time as? OpenTime.OnDay)?.day == DayOfWeek.MONDAY }
+        assertTrue("${monday.query}", find<Query.ClosedOn>(monday.query).any { it.day == DayOfWeek.MONDAY } ||
+            find<Query.Not>(monday.query).any { n -> find<Query.OpenAt>(n.part).any(openMonday) })
+    }
+
+    /** The reviewer's W5: two times are no way's ends. */
+    @Test
+    fun twoTimesAreNoWaysEnds() {
+        val between = parse("bakkerij open tussen 7:00 en 8:00", "nl")
+        assertEquals(null, between.route)
+        assertTrue("${between.query}", find<Query.OpenAt>(between.query).isNotEmpty())
+        assertEquals(null, parse("bakery open between 7:00 and 8:00").route)
+        assertEquals(null, parse("cafe open between 10 pm and 11 pm").route)
+    }
+
+    /**
+     * The reviewer's W6: minutes are the metres the results' own minutes give back (Travel), for each way of going; and
+     * Search's S1: the figures as numbers, and every n of a day exact (n's metres say at most n, one metre more says more).
+     */
+    @Test
+    fun minutesAreTheMetresTheResultsOwnMinutesGiveBack() {
+        for ((text, metres) in listOf(
+            "cafe within 5 min walk" to 307, "cafe within 10 min walk" to 615, "restaurants within 15 minutes walk" to 923,
+            "cafe 1 min walk" to 61, "cafe within 120 min walk" to 7_384, "cafe within 10min walk" to 615,
+            "bar 2 min by bike" to 200, "bar 5 min by bike" to 800, "pharmacy 10 minutes by bike" to 1_800, "bar 15min by bike" to 2_800,
+            "cafe 5 min by car" to 297, "cafe 10 min by car" to 1_785, "beach within 30 minutes drive" to 13_571, "cafe 3 min drive" to 0,
+        )) assertEquals(text, metres.toDouble(), find<Query.Within>(parse(text).query).single().radius, 0.0)
+        for (mode in TravelMode.entries) for (n in 1..1_440) {
+            val m = Travel.metres(n.toDouble(), mode)
+            assertTrue("$n min ${mode.name.lowercase()}: ${m.toInt()} m is ${Travel.minutes(m, mode)} min", m == 0.0 || Travel.minutes(m, mode) <= n)
+            if (m > 0) assertTrue("$n min ${mode.name.lowercase()}: ${m.toInt() + 1} m is still $n min", Travel.minutes(m + 1, mode) > n)
+        }
+    }
+
+    /** [f]'s value, read on a thread of its own within a second, so that a figure read for ever cannot hold the build. */
+    private fun <T> soon(what: String, f: () -> T): T {
+        var out: Result<T>? = null
+        val t = Thread { out = runCatching(f) }.apply { isDaemon = true; start() }
+        t.join(1_000)
+        assertFalse("$what: still read after a second", t.isAlive)
+        return out!!.getOrThrow()
+    }
+
+    /** Search's S1: a minutes figure of any size is read at once; over a day is a day's, and none is no circle. */
+    @Test
+    fun aMinutesFigureOfAnySizeIsReadAtOnce() {
+        for (text in listOf("cafe 9999999999 min", "cafes within 9999999999 min walk", "cafes within 2147483647 min drive")) {
+            soon(text) { parse(text) }
+        }
+        for (mode in TravelMode.entries) {
+            val day = soon("1440 ${mode.name}") { Travel.metres(1_440.0, mode) }
+            assertTrue(mode.name, day > 0)
+            for (more in listOf(1_441.0, 100_000.0, 9_999_999_999.0, Double.POSITIVE_INFINITY)) {
+                assertEquals("$more ${mode.name}", day, soon("$more ${mode.name}") { Travel.metres(more, mode) }, 0.0)
+            }
+            for (none in listOf(0.0, -5.0, Double.NaN, Double.NEGATIVE_INFINITY)) {
+                assertEquals("$none ${mode.name}", 0.0, soon("$none ${mode.name}") { Travel.metres(none, mode) }, 0.0)
+            }
+        }
+        val drive = soon("cafes within 100000 min drive") { find<Query.Within>(parse("cafes within 100000 min drive").query).single().radius }
+        assertEquals(Travel.metres(1_440.0, TravelMode.CAR), drive, 0.0)
+    }
+
+    /** Search's S3: a degree word ("too", "te", "zu") neither takes a "not" nor ends it; "not closed" is not closed. */
+    @Test
+    fun aDegreeWordPassesANotOn() {
+        fun q(t: String, l: String) = parse(t, l).query.toString()
+        for ((t, twin, l) in listOf(
+            Triple("hotel not too close to the motorway", "hotel not close to the motorway", "en"),
+            Triple("hotel niet te dicht bij de snelweg", "hotel niet dicht bij de snelweg", "nl"),
+            Triple("hotel nicht zu nah an der autobahn", "hotel nicht nah an der autobahn", "de"),
+            Triple("camping not too far from the beach", "camping not far from the beach", "en"),
+        )) assertEquals(t, q(twin, l), q(t, l))
+        // the twins read not near; the German one does not ("nah" is a word the parser does not know, older than W4):
+        // reported to Search and left
+        for ((twin, l) in listOf("hotel not close to the motorway" to "en", "hotel niet dicht bij de snelweg" to "nl"))
+            assertTrue("$twin: ${q(twin, l)}", find<Query.NotNear>(parse(twin, l).query).isNotEmpty())
+        // W4's own lines stay: nothing negated where the "not" lands on an unknown word
+        for ((t, l) in listOf("restaurant niet te duur in Utrecht" to "nl", "restaurants not too expensive in utrecht" to "en", "restaurants not expensive in utrecht" to "en")) {
+            val p = parse(t, l).query
+            assertEquals("$t: $p", listOf("utrecht"), find<Query.InArea>(p).map { it.name!!.lowercase() })
+            assertTrue("$t: $p", find<Query.Not>(p).isEmpty())
+        }
+        assertTrue(q("not chepa restaurants", "en"), find<Query.Not>(parse("not chepa restaurants").query).isEmpty())
+        assertTrue(q("cafes not xyzzy open now", "en"), find<Query.Not>(parse("cafes not xyzzy open now").query).isEmpty())
+        assertTrue(q("hotels not in amsterdam", "en"), find<Query.Not>(parse("hotels not in amsterdam").query).any { it.part is Query.InArea })
+        // "not" and "closed" do not add up to closed
+        assertEquals(q("shops open on sunday", "en"), q("shops not closed on sunday", "en"))
+        assertTrue(q("shops not closed on sunday", "en"), find<Query.ClosedOn>(parse("shops not closed on sunday").query).isEmpty())
+    }
+
+    /** Each way of [aTownNamedLikeAWordIsAPlace] goes from its start to its end (Search's S8: a way, not any way). */
+    @Test
+    fun aTownNamedLikeAWordIsAPlaceFromItsStartToItsEnd() {
+        val wrong = ArrayList<String>()
+        for ((t, l, ends) in listOf(
+            Triple("van eindhoven naar best", "nl", "eindhoven" to "best"), Triple("van eindhoven naar Best", "nl", "eindhoven" to "Best"),
+            Triple("van tilburg naar best", "nl", "tilburg" to "best"), Triple("de bilt naar best", "nl", "bilt" to "best"),
+            Triple("from eindhoven to best", "en", "eindhoven" to "best"), Triple("from eindhoven to best buy", "en", "eindhoven" to "best buy"),
+            Triple("de lyon à orange", "fr", "lyon" to "orange"), Triple("from avignon to orange", "en", "avignon" to "orange"),
+            Triple("from anaheim to orange", "en", "anaheim" to "orange"), Triple("von köln nach billig", "de", "köln" to "billig"),
+            Triple("de cannes à nice", "fr", "cannes" to "nice"), Triple("from the dam to there", "en", "the dam" to "there"),
+            Triple("from Westerkerk to here", "en", "Westerkerk" to "here"), Triple("van schiphol naar het centrum", "nl", "schiphol" to "het centrum"),
+            Triple("from home to the nearest pharmacy", "en", "home" to "the nearest pharmacy"), Triple("van het werk naar huis", "nl", "het werk" to "huis"),
+            Triple("from heathrow to terminal 5", "en", "heathrow" to "terminal 5"),
+        )) {
+            val r = QueryParser.parse(t, l).route
+            if (r == null || r.from to r.to != ends) wrong += "$t ($l): ${r?.from} to ${r?.to}"
+        }
+        assertTrue(wrong.joinToString("\n"), wrong.isEmpty())
+    }
+
+    /**
+     * A phrase of the lexicon that begins at the "to" word is what the line says, whatever its chip (Search's W8): "de la
+     * bière au soleil" is a search, as "du café à l'ombre" is; "de paris au mans" stays a way, and so does "from home to
+     * work", whose "to work" is an aim's phrase.
+     */
+    @Test
+    fun aPhraseThatBeginsAtTheToWordIsWhatTheLineSays() {
+        fun route(text: String, lang: String) = QueryParser.parse(text, lang).route
+        for (t in listOf("de la bière au soleil", "du café à l'ombre")) assertEquals(t, null, route(t, "fr"))
+        assertEquals("paris" to "mans", route("de paris au mans", "fr")?.let { it.from to it.to })
+        assertEquals("home" to "work", route("from home to work", "en")?.let { it.from to it.to })
+    }
+
+    /**
+     * "Ins", "in die", "zum" and "zur" after "von" or "vom" lead to the end, and the French "d'" starts a way (Search's
+     * W9); "ins kino" alone stays a search, and "d'autres cafés à paris" is "some".
+     */
+    @Test
+    fun theGermanAndFrenchWaysThatWereMissing() {
+        fun route(text: String, lang: String) = QueryParser.parse(text, lang).route?.let { it.from to it.to }
+        assertEquals("flughafen" to "zentrum", route("vom flughafen ins zentrum", "de"))
+        assertEquals("bahnhof" to "altstadt", route("vom bahnhof in die altstadt", "de"))
+        assertEquals("flughafen" to "zentrum", route("vom flughafen zum zentrum", "de"))
+        assertEquals("köln" to "innenstadt", route("von köln zur innenstadt", "de"))
+        assertEquals(null, route("ins kino", "de"))
+        assertEquals("avignon" to "orange", route("d'avignon à orange", "fr"))
+        assertEquals(route("de lyon à orange", "fr")?.second, route("d'avignon à orange", "fr")?.second)
+        assertEquals(null, route("d'autres cafés à paris", "fr"))
+    }
+
+    /**
+     * The sun in the afternoon, in the morning or with a terrace is the sun, as "terrace with afternoon sun" is, not
+     * Sunday; "terras met zon" too (Search's W10). A "sun" by an opening stays Sunday.
+     */
+    @Test
+    fun theSunIsTheSunAndSundayStaysSunday() {
+        fun sunday(text: String, lang: String = "en") = "SUNDAY" in parse(text, lang).query.toString()
+        fun sun(text: String, lang: String = "en") = parse(text, lang).chips.any { it.symbol == "ui-sun" && it.kind != ChipKind.OPEN }
+        assertTrue(sun("terrace with afternoon sun"))
+        assertFalse(sunday("terrace with afternoon sun"))
+        for ((t, l) in listOf(
+            "terrace in the afternoon sun" to "en", "cafe in the morning sun" to "en", "terrace with sun" to "en", "terras met zon" to "nl",
+        )) {
+            assertTrue("$t: the sun", sun(t, l))
+            assertFalse("$t: not Sunday", sunday(t, l))
+        }
+        for (t in listOf("bkery opn sun", "open sun afternoon", "cafes open sun morning")) assertTrue("$t: Sunday", sunday(t))
+    }
+
+    /** "Cafes 10 min away" is "cafes within 10 min", not near a brand called Away (Search's W11). */
+    @Test
+    fun aDistanceAwayIsWithinIt() {
+        assertEquals(parse("cafes within 10 min").query, parse("cafes 10 min away").query)
+        assertEquals(parse("bakeries within 500 m").query, parse("bakeries 500 m away").query)
     }
 }
