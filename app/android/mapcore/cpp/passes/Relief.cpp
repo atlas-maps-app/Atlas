@@ -260,7 +260,7 @@ void Relief::update(const frame::FrameState& state) {
         } else {
             // a raster waiting its turn, or for a layer, has one in a next frame and asks for it; one the array
             // refused, or cannot take, never has one and asks for nothing
-            if (got.error() == NoLayer::turn || got.error() == NoLayer::full) waiting = true;
+            waiting = true; // RED: every reason asks for the next frame, as before
             if (draw.under.tile == nullptr) continue;
             part = &draw.under;
             layer = layer_of(part->tile->serial);
