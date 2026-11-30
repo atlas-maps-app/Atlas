@@ -1074,7 +1074,7 @@ jobs:
   probe:
     if: github.event_name == 'workflow_dispatch' && inputs.probe
     runs-on: ubuntu-24.04
-    timeout-minutes: 180
+    timeout-minutes: 330
     env:
       TOOLS: ${{ github.workspace }}/cache/atlas-tools
     steps:
@@ -1167,8 +1167,9 @@ jobs:
         with:
           path: ${{ runner.temp }}/emulator-vulkan
           key: emulator-vulkan-${{ env.EMULATOR_SHA1 }}
-      # lavapipe as the host jobs take it (their step "lavapipe from the Android emulator package"), without the
-      # validation layer, which the pinch tool does not load
+      # lavapipe and the validation layer as the host jobs take them (their step "lavapipe from the Android emulator
+      # package"): the tests' fixture asks for the layer where Vulkan is required, in the one session it opens to see
+      # that Vulkan is there; the tool's own session draws without it (unless ATLAS_PINCH_VALIDATE)
       - name: lavapipe from the Android emulator package
         run: |
           dir="$RUNNER_TEMP/emulator-vulkan"
@@ -1185,12 +1186,23 @@ jobs:
             if [ -e "$f" ]; then loader=$f; break; fi
           done
           if [ -z "$loader" ]; then sudo apt-get install -y -q libvulkan1 && loader=/usr/lib/x86_64-linux-gnu/libvulkan.so.1; fi
+          ls -la "$dir" "$dir/layers" || true
           {
             echo "ATLAS_VULKAN_LOADER=$loader"
             echo "VK_DRIVER_FILES=$dir/lvp_icd.json"
             echo "LD_LIBRARY_PATH=$dir"
             echo "ATLAS_REQUIRE_VULKAN=1"
           } > "$RUNNER_TEMP/vulkan.env"
+          if [ -e "$dir/layers/VkLayer_khronos_validation.json" ]; then
+            echo "VK_ADD_LAYER_PATH=$dir/layers" >> "$RUNNER_TEMP/vulkan.env"
+          elif [ -n "$LAVAPIPE_IMAGE_X86_64" ]; then
+            id=$(docker create "$LAVAPIPE_IMAGE_X86_64" /none) && sudo mkdir -p /opt/vulkan && sudo docker cp "$id:/opt/vulkan/." /opt/vulkan/
+            echo "VK_ADD_LAYER_PATH=/opt/vulkan/share/vulkan/explicit_layer.d" >> "$RUNNER_TEMP/vulkan.env"
+            # the image's layer manifest names its library without a path, for the loader to find on LD_LIBRARY_PATH
+            echo "LD_LIBRARY_PATH=$dir:/opt/vulkan/lib" >> "$RUNNER_TEMP/vulkan.env"
+          else
+            echo "::error::the emulator package has no validation layer and LAVAPIPE_IMAGE_X86_64 is not pinned" && exit 1
+          fi
           cat "$RUNNER_TEMP/vulkan.env"
       # the runner and its lavapipe, named beside the numbers
       - name: The runner and its lavapipe
@@ -1217,9 +1229,11 @@ jobs:
           cmake --build --preset host-release --target atlas_tests -j 4
           ccache --show-stats | sed -n 1,8p
       # Each run alone on the runner, one after another, with lavapipe's two threads as the audit's old Mac ran it
-      # (LP_NUM_THREADS=2), the load before and after it in its log.
+      # (LP_NUM_THREADS=2), the load before and after it in its log; a run stopped after 80 minutes, the step after 270,
+      # so that the numbers and the logs are kept whatever happens.
       - name: The pinch tool's runs
         working-directory: ${{ env.CP }}
+        timeout-minutes: 270
         run: |
           export LP_NUM_THREADS=2
           export ATLAS_PINCH_TILES="$RUNNER_TEMP/nh/windows,$RUNNER_TEMP/nh/levels" ATLAS_PINCH_BLOCK=0 ATLAS_PINCH_PACKS=none
@@ -1233,8 +1247,8 @@ jobs:
               echo "load before: $(cat /proc/loadavg)"
               # the Vulkan variables for the test alone, as the host jobs' Test step reads them
               if (set -a; . "$RUNNER_TEMP/vulkan.env"; set +a; exec env "$@" ATLAS_PINCH_OUT="$OUT/$name" \
-                /usr/bin/time -f "the run: %e s, %U s user, %S s system, peak %M KB" \
-                build/host-release/atlas_tests -tc='pinch audit*' --duration=true) 2>&1; then
+                timeout -s INT -k 60 80m /usr/bin/time -f "the run: %e s, %U s user, %S s system, peak %M KB" \
+                stdbuf -oL -eL build/host-release/atlas_tests -tc='pinch audit*' --duration=true) 2>&1; then
                 echo "exit 0"
               else
                 echo "exit $?"
