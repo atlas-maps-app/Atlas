@@ -705,6 +705,13 @@ impl Answer {
     /// No cap: the plan was told to stop ([`Planner::plan_while`]) and gave what it had. Never with `STEPS` or
     /// `CHEAPER`, whose steps it did not take.
     pub const STOPPED: u32 = 256;
+    /// The most journeys an answer has for a query's `limits.options`, and the most legs one of them has for its
+    /// `max_rides`: each number as the search holds it, whatever was asked; and a journey is its rides, a walk
+    /// before the first where it begins on foot, one after the last where it ends so, and at most one between two
+    /// rides. What whoever makes room for an answer goes by (the C interface: the caller's array).
+    pub fn most(options: u32, max_rides: u32) -> (usize, usize) {
+        (options.clamp(1, MAX_OPTIONS) as usize, 2 * max_rides.clamp(1, MAX_RIDES) as usize + 1)
+    }
     /// Each cap's bit and its name, for a tool to say which.
     pub const CAPS: [(u32, &'static str); 9] = [
         (Answer::STEPS, "steps"),
@@ -1217,7 +1224,7 @@ impl<'a> Planner<'a> {
             keep
         };
         let mut keep = best(&journeys);
-        let options = q.limits.options.clamp(1, MAX_OPTIONS) as usize;
+        let options = Answer::most(q.limits.options, q.max_rides).0;
         // Asked for one moment, with more options than may be shown: the fastest stay (the earliest arrivals;
         // arriving by, the latest departures). Weighing, the fastest are those that are in first with their cost
         // added, which is what the wishes say an arrival is worth: of a bus in at 10:00 that costs a quarter of
@@ -1274,6 +1281,7 @@ impl<'a> Planner<'a> {
             (cut, why) = (true, why | Answer::OPTIONS);
         }
         debug_assert_eq!(cut, why != 0);
+        debug_assert!(keep.iter().all(|j| j.legs.len() <= Answer::most(q.limits.options, q.max_rides).1), "a journey of more legs than an answer has room for");
         let answer = Answer { journeys: keep, cut_short: cut, cut_by: why, horizon: followed, searches, labels: s.w.labels.len() as u32, steps: s.steps.taken, later: s.later_most };
         self.given = (s.max_labels, s.steps.most);
         answer

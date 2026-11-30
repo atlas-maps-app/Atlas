@@ -13,18 +13,20 @@
  * - the file's bytes stay where they are, unchanged, from atlas_transit_open until atlas_transit_close;
  * - atlas_transit_close comes last: after every other call on that timetable has returned, on every thread, and
  *   with none begun later. The library cannot hold to this for the caller (a call that meets a close reads memory
- *   that is gone): whoever closes holds the lock under which every plan, answer and close of that timetable is
- *   made.
+ *   that is gone): whoever closes holds the lock under which every plan and close of that timetable is made.
  *
  * Threads otherwise: a timetable's numbers and names (atlas_transit_number, _text, _meta) may be read from any
- * thread at any time while it is open, during a plan too. One plan at a time on a timetable, and its answer read
- * before the next plan: here the library holds to it itself. While a plan is under way, a second atlas_transit_plan
- * on that timetable is refused (0), and so are atlas_transit_answer (0: the answer is not there yet) and
- * atlas_transit_trim (0: the memory is in use); none of them touches anything. Two timetables know nothing of each
- * other.
+ * thread at any time while it is open, during a plan too. One plan at a time on a timetable: here the library holds
+ * to it itself. While a plan is under way, a second atlas_transit_plan on that timetable is refused
+ * (ATLAS_TRANSIT_BUSY), and so is atlas_transit_trim (the same: the memory is in use); neither touches anything.
+ * A plan writes its answer to its caller's own array before it returns and leaves nothing of it with the
+ * timetable: no thread is given the answer to another thread's question, and nothing a later plan does changes an
+ * answer already given. Two timetables know nothing of each other.
  *
- * What it gets: a query that cannot be read is refused whole (atlas_transit_plan gives 0) and never planned without
- * the part that was not understood; a number out of range names nothing (ATLAS_TRANSIT_NONE, or no bytes); a null
+ * What it gets: a query that cannot be read is refused whole (atlas_transit_plan gives ATLAS_TRANSIT_UNREADABLE)
+ * and never planned without the part that was not understood; a plan that gives no answer says why, each reason a
+ * number of its own below zero, and none of them is "nothing found": an answer with no journeys is an answer, of
+ * ATLAS_TRANSIT_A_HEAD numbers. A number out of range names nothing (ATLAS_TRANSIT_NONE, or no bytes); a null
  * timetable answers nothing. Memory comes from malloc; where the planner finds itself wrong, it says where in one
  * line ("atlas_transit: panic at <file>:<line>") and aborts: on the standard error, and on Android also as the
  * abort message of the crash's record: in logcat at once, in the tombstone, and so in what an app reads of its
@@ -46,7 +48,7 @@ extern "C" {
 #endif
 
 /* The interface's version: atlas_transit_abi() gives the library's, and the two must be equal. */
-#define ATLAS_TRANSIT_ABI 2
+#define ATLAS_TRANSIT_ABI 3
 /* Nothing: no stop, no station, no colour, no such record. */
 #define ATLAS_TRANSIT_NONE (-1)
 /* No day: what ATLAS_TRANSIT_N_DAY_OF gives for a number that is no date. */
@@ -77,7 +79,7 @@ uint32_t atlas_transit_abi(void);
 atlas_transit *atlas_transit_open(const uint8_t *bytes, size_t len, int32_t index_most, int32_t *why);
 
 /* Closes it; the bytes are the caller's again. Null closes nothing. After every other call on it has returned (see
- * the head of this file): never during a plan, an answer or a name being read. */
+ * the head of this file): never during a plan or a name being read. */
 void atlas_transit_close(atlas_transit *t);
 
 /* A number of the timetable: `what` says which; `id` is the stop, line, route or trip; `at` the place along a route
@@ -158,9 +160,27 @@ const uint8_t *atlas_transit_text(const atlas_transit *t, uint32_t what, uint32_
  * key is not UTF-8, or where it is longer than 4,096 bytes. */
 const uint8_t *atlas_transit_meta(const atlas_transit *t, const uint8_t *key, size_t key_len, size_t *len);
 
-/* Plans. Gives how many numbers the answer has: it stays with the timetable until the next plan, and
- * atlas_transit_answer reads it. 0: the query could not be read, and nothing was planned; or another plan on this
- * timetable is under way, or its answer is being read, and nothing was touched.
+/* Why a plan gave no answer (atlas_transit_plan, below zero), and why no memory was given back (atlas_transit_trim).
+ * In each case nothing was planned and nothing written. */
+#define ATLAS_TRANSIT_BUSY (-1)         /* a plan on this timetable is under way (or its memory is being given back) */
+#define ATLAS_TRANSIT_UNREADABLE (-2)   /* the query cannot be read */
+#define ATLAS_TRANSIT_NO_ROOM (-3)      /* `cap` is below atlas_transit_answer_most for this query, or `out` cannot
+                                           be written (null, or not aligned for a number) */
+#define ATLAS_TRANSIT_NO_TIMETABLE (-4) /* the timetable is null */
+
+/* The most numbers an answer to this query has: the room atlas_transit_plan asks for. Worked out from the query's
+ * own numbers (_Q_OPTIONS and _Q_MAX_RIDES, as the planner holds them): ATLAS_TRANSIT_A_HEAD, and for each journey
+ * it may give ATLAS_TRANSIT_J_HEAD and a leg for each ride it may have, for a walk between two rides, and for a
+ * walk at either end. 11,272 numbers with both left out, 344,072 at ATLAS_TRANSIT_MAX_OPTIONS and
+ * ATLAS_TRANSIT_MAX_RIDES. 0 for an array that has numbers and cannot be read, which no plan takes. */
+size_t atlas_transit_answer_most(const int32_t *query, size_t query_len);
+
+/* Plans, and writes the answer's numbers to `out`, which has room for `cap` numbers. Gives how many numbers the
+ * answer has: ATLAS_TRANSIT_A_HEAD at least, and no more than atlas_transit_answer_most says for the query. Or,
+ * below zero, why there is no answer, the first of these that holds: ATLAS_TRANSIT_NO_TIMETABLE, _UNREADABLE,
+ * _NO_ROOM, _BUSY. What a call's own arguments say comes before what another call is doing, so the same call is
+ * refused the same way whatever else runs; a caller that gets _BUSY asks again when the other plan has returned
+ * (or tells it to stop first). The answer is the caller's own when this returns.
  *
  * `query` holds the query's numbers, each at its place, ATLAS_TRANSIT_Q_NEEDED of them at least and
  * ATLAS_TRANSIT_Q_LEN at most (a longer query is refused: its sender reads another header than the library's):
@@ -215,22 +235,7 @@ const uint8_t *atlas_transit_meta(const atlas_transit *t, const uint8_t *key, si
  *   ATLAS_TRANSIT_W_BOX       1 or 0; south, west, north, east
  *   ATLAS_TRANSIT_W_OUTLINE   1 or 0; then latitude and longitude of each corner
  *   ATLAS_TRANSIT_W_KIND      the bytes of a kind's name in UTF-8, a number each ("Intercity")
- * ATLAS_TRANSIT_MAX_WISHES at most. */
-size_t atlas_transit_plan(atlas_transit *t, const int32_t *query, size_t query_len, const int32_t *from_walks,
-                          size_t from_walks_len, const int32_t *to_walks, size_t to_walks_len, const int32_t *wishes,
-                          size_t wishes_len);
-
-/* Tells the plan under way on this timetable to stop: from any thread, at any time while the timetable is open.
- * The plan ends soon (it looks every 1,024 steps of its search: within some milliseconds on a country's file,
- * wherever it is), and its answer is what it had by then, with ATLAS_TRANSIT_CUT_STOPPED at
- * ATLAS_TRANSIT_A_CUT_SHORT: for whoever no longer waits for the answer (a new destination was typed, the screen
- * was left, the pack is being swapped). The word is for the plan that runs when it is said. With no plan under way
- * it does nothing, and the plan that begins afterwards runs whole: to stop a plan that has not begun, do not begin
- * it. */
-void atlas_transit_stop(const atlas_transit *t);
-
-/* Copies the last answer's numbers to `out`, `cap` of them at most, and gives how many it has. 0, with nothing
- * copied, while a plan on this timetable is under way.
+ * ATLAS_TRANSIT_MAX_WISHES at most.
  *
  * An answer: ATLAS_TRANSIT_A_HEAD numbers, then each journey, by departure. Of the head:
  *   ATLAS_TRANSIT_A_JOURNEYS    how many journeys follow
@@ -263,13 +268,24 @@ void atlas_transit_stop(const atlas_transit *t);
  *   ATLAS_TRANSIT_L_DAY         the trip's own service day (the day before the asked one for a trip that left
  *                               before midnight)
  *   ATLAS_TRANSIT_L_BOARD, _L_ALIGHT   the places along the route where the rider gets on and off */
-size_t atlas_transit_answer(const atlas_transit *t, int32_t *out, size_t cap);
+int32_t atlas_transit_plan(atlas_transit *t, const int32_t *query, size_t query_len, const int32_t *from_walks,
+                           size_t from_walks_len, const int32_t *to_walks, size_t to_walks_len, const int32_t *wishes,
+                           size_t wishes_len, int32_t *out, size_t cap);
+
+/* Tells the plan under way on this timetable to stop: from any thread, at any time while the timetable is open.
+ * The plan ends soon (it looks every 1,024 steps of its search: within some milliseconds on a country's file,
+ * wherever it is), and its answer is what it had by then, with ATLAS_TRANSIT_CUT_STOPPED at
+ * ATLAS_TRANSIT_A_CUT_SHORT: for whoever no longer waits for the answer (a new destination was typed, the screen
+ * was left, the pack is being swapped). The word is for the plan that runs when it is said. With no plan under way
+ * it does nothing, and the plan that begins afterwards runs whole: to stop a plan that has not begun, do not begin
+ * it. */
+void atlas_transit_stop(const atlas_transit *t);
 
 /* Gives a timetable's working memory back to the C library: the search's lists and the lists of the days asked
- * about, which the next plan makes again (it takes that much longer, once). The index made at open stays, and so
- * does the last answer. For when nobody waits for a plan: the screen was left, the system asks for memory. 1: given
- * back. 0, and nothing done: no timetable; or a plan on it is under way or its answer is being read (ask again once
- * that has returned, or stop the plan first). */
+ * about, which the next plan makes again (it takes that much longer, once). The index made at open stays. For when
+ * nobody waits for a plan: the screen was left, the system asks for memory. 1: given back. With nothing done:
+ * ATLAS_TRANSIT_NO_TIMETABLE; or ATLAS_TRANSIT_BUSY while a plan on it is under way (ask again once that has
+ * returned, or stop the plan first). */
 int32_t atlas_transit_trim(atlas_transit *t);
 
 #define ATLAS_TRANSIT_Q_FROM 0
@@ -326,7 +342,8 @@ int32_t atlas_transit_trim(atlas_transit *t);
  *   Netherlands 9.4 MB at the planner's own 8 rides and 17.7 MB at ATLAS_TRANSIT_MAX_RIDES;
  * - the lists of the days asked about lately, which no number of a query bounds: sixteen days at most, 25 to 27 MB
  *   for the Netherlands once questions have gone over three weeks;
- * - the last answer, 4 bytes a number.
+ * - while a plan writes its answer: the answer once more beside the caller's own array, 4 bytes a number
+ *   (1.4 MB at the most, atlas_transit_answer_most), given back before the plan returns.
  * Memory that malloc refuses ends the process, and a phone's system ends the app long before: _Q_LABELS is the
  * number to set by the memory there is.
  *

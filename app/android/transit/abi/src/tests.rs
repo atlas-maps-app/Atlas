@@ -50,15 +50,13 @@ impl Open {
         // SAFETY: `len` bytes of the file
         std::str::from_utf8(unsafe { std::slice::from_raw_parts(p, len) }).unwrap()
     }
-    /// A plan as an app makes one: the numbers in, the answer's length out, then the answer copied to a buffer of
-    /// that length.
+    /// A plan as an app makes one (`plan_on`), or why there is no answer.
+    fn asked(&self, sent: &Sent) -> Result<Vec<i32>, i32> {
+        plan_on(self.0, sent)
+    }
+    /// The same where an answer is due: the query is one that can be read, and no other call is at the timetable.
     fn plan(&self, sent: &Sent) -> Vec<i32> {
-        // SAFETY: an open timetable, used by this thread alone; four arrays with their lengths
-        let n = unsafe { atlas_transit_plan(self.0, sent.query.as_ptr(), sent.query.len(), sent.from.as_ptr(), sent.from.len(), sent.to.as_ptr(), sent.to.len(), sent.wishes.as_ptr(), sent.wishes.len()) };
-        let mut out = vec![i32::MIN; n];
-        // SAFETY: room for `n` numbers
-        assert_eq!(unsafe { atlas_transit_answer(self.0, out.as_mut_ptr(), n) }, n);
-        out
+        self.asked(sent).unwrap_or_else(|why| panic!("the plan was refused: {why}"))
     }
     /// What this timetable's last plan was given: the labels it might hold and the steps it might take
     /// (`Planner::given`).
@@ -73,6 +71,26 @@ impl Drop for Open {
         // SAFETY: opened above, closed once
         unsafe { atlas_transit_close(self.0) }
     }
+}
+
+/// A plan as an app makes one: the room an answer to the query can take is asked for, memory of that room is made,
+/// the numbers go in and the answer comes out into it. The answer's numbers; or, where the plan gave none, what it
+/// gave instead. Every plan of these tests that is not after a refusal of its own comes through here, so each of
+/// them holds that an answer has `A_HEAD` numbers at least and no more than the room that was asked for it.
+fn plan_on(t: *mut AtlasTransit, sent: &Sent) -> Result<Vec<i32>, i32> {
+    // SAFETY: the query's array with its length
+    let room = unsafe { atlas_transit_answer_most(sent.query.as_ptr(), sent.query.len()) };
+    let mut out: Vec<i32> = Vec::with_capacity(room);
+    // SAFETY: an open timetable; four arrays with their lengths; memory for `room` numbers, this call's alone
+    let n = unsafe { atlas_transit_plan(t, sent.query.as_ptr(), sent.query.len(), sent.from.as_ptr(), sent.from.len(), sent.to.as_ptr(), sent.to.len(), sent.wishes.as_ptr(), sent.wishes.len(), out.as_mut_ptr(), room) };
+    if n < 0 {
+        assert!([BUSY, UNREADABLE, NO_ROOM, NO_TIMETABLE].contains(&n), "a plan gave {n}");
+        return Err(n);
+    }
+    assert!(n as usize >= A_HEAD && n as usize <= room, "an answer of {n} numbers, where {room} is the most");
+    // SAFETY: the plan wrote that many numbers, by its own word
+    unsafe { out.set_len(n as usize) };
+    Ok(out)
 }
 
 /// A query as the numbers an app sends.
@@ -242,13 +260,16 @@ fn the_header_names_the_same_numbers() {
     // "no such stop" is told where -1 is a place on the map, that the library is built for 64 bits alone, and
     // what holds between threads
     let said = header.split_whitespace().filter(|word| *word != "*").collect::<Vec<_>>().join(" ");
-    for words in ["3 a generic node, 4 a boarding area", "-1 is a latitude and a longitude like any other", "built for 64-bit targets alone", "after every other call on that timetable has returned", "a second atlas_transit_plan on that timetable is refused (0), and so are atlas_transit_answer", "atlas_transit_trim (0: the memory is in use)"] {
+    for words in ["3 a generic node, 4 a boarding area", "-1 is a latitude and a longitude like any other", "built for 64-bit targets alone", "after every other call on that timetable has returned", "a second atlas_transit_plan on that timetable is refused (ATLAS_TRANSIT_BUSY), and so is atlas_transit_trim (the same: the memory is in use)", "no thread is given the answer to another thread's question", "none of them is \"nothing found\"", "the first of these that holds: ATLAS_TRANSIT_NO_TIMETABLE, _UNREADABLE, _NO_ROOM, _BUSY"] {
         assert!(said.contains(words), "the header no longer says: {words}");
     }
     // what the planner takes where a number is left out, and what the labels cost at their cap and at the most:
     // the header's own figures, worked out here from the planner's
     let own = Query::new(Place::Stop(0), Place::Stop(0), 0, 0);
     let mb = |labels: u32| labels as usize * LABEL_BYTES / 1_000_000;
+    let thousands = |n: usize| if n < 1000 { n.to_string() } else { format!("{},{:03}", n / 1000, n % 1000) };
+    let mut at_most = [0i32; Q_LEN];
+    (at_most[Q_OPTIONS], at_most[Q_MAX_RIDES]) = (MAX_OPTIONS as i32, MAX_RIDES as i32);
     for words in [
         format!("0 asks for the one moment ({})", own.window),
         format!("the most rides a journey may have ({})", own.max_rides),
@@ -269,6 +290,9 @@ fn the_header_names_the_same_numbers() {
             (65_221 * CELL_BYTES * (MAX_RIDES as usize + 1)) as f64 / 1e6
         ),
         "measured once (November 2026, on the Netherlands' timetable of 16 November, 28 days) and no test holds them".to_string(),
+        // (the room an answer may take: with the query's options and rides left out, and at the most of both)
+        format!("{} numbers with both left out, {} at ATLAS_TRANSIT_MAX_OPTIONS and ATLAS_TRANSIT_MAX_RIDES", thousands(most(&[])), thousands(most(&at_most))),
+        format!("({:.1} MB at the most, atlas_transit_answer_most)", (most(&at_most) * 4) as f64 / 1e6),
         "a place stood for more than ATLAS_TRANSIT_MAX_ENDS stops".to_string(),
         "the planner's own 100,000,000 is seconds".to_string(),
     ] {
@@ -276,9 +300,11 @@ fn the_header_names_the_same_numbers() {
     }
     assert_eq!((own.limits.labels, own.limits.steps), (2_000_000, 100_000_000));
     // and each function the library gives is declared there
-    for function in ["abi", "open", "close", "number", "text", "meta", "plan", "stop", "answer", "trim"] {
+    for function in ["abi", "open", "close", "number", "text", "meta", "answer_most", "plan", "stop", "trim"] {
         assert!(header.contains(&format!("atlas_transit_{function}(")), "{function}");
     }
+    // (and the one it gave before the third version of the interface is not: a plan's answer is read by no call)
+    assert!(!header.contains("atlas_transit_answer("));
 }
 
 /// Through the interface a timetable says of every stop, line, operator, route and trip what the planner's own
@@ -471,10 +497,14 @@ fn the_paper_answers_come_through() {
 
 /// An answer crosses whole. Queries at the edge of every field, written as numbers and planned through the
 /// interface, give what the planner gives when it is asked directly: every journey, every leg, whether it was cut
-/// short, and what the search did. Both planners are asked the same questions in the same order.
+/// short, and what the search did. Both planners are asked the same questions in the same order. And each answer
+/// has room in what was asked for it (`plan_on`), by what the room is worked out from: no more journeys than the
+/// options the planner holds the query to, no journey of more rides than it may have, and none of more legs than
+/// its rides, a walk between two of them and a walk at either end.
 #[test]
 fn an_answer_crosses_whole() {
     let mut seen = [0usize; 6];
+    let mut full = [0usize; 3];
     let mut caps = [0usize; 8];
     for (name, queries) in [("edges.tt", 60_000), ("tiny.tt", 30_000), ("autumn.tt", 30_000), ("utrecht-20261117.tt", 1500)] {
         let b = bytes(name);
@@ -502,6 +532,15 @@ fn an_answer_crosses_whole() {
             let (journeys, head) = received(&v);
             assert_eq!(journeys, own.journeys, "{name}, query {i}: {q:?}");
             assert_eq!(head, head_of(&own), "{name}, query {i}: {q:?}");
+            let (most_journeys, most_legs) = Answer::most(q.limits.options, q.max_rides);
+            assert!(own.journeys.len() <= most_journeys, "{name}, query {i}: {} journeys: {q:?}", own.journeys.len());
+            for j in own.journeys.iter() {
+                let rides = j.legs.iter().filter(|l| matches!(l, Leg::Ride { .. })).count();
+                assert!(rides == j.rides as usize && j.legs.len() <= 2 * rides.max(1) + 1 && 2 * rides.max(1) + 1 <= most_legs, "{name}, query {i}: {j:?}: {q:?}");
+                full[1] += (j.legs.len() == most_legs) as usize;
+            }
+            full[0] += (own.journeys.len() == most_journeys) as usize;
+            full[2] += (v.len() == most(&sent.query)) as usize;
             // (what the queries were: enough of each kind for the check to mean something)
             seen[0] += !own.journeys.is_empty() as usize;
             seen[1] += own.cut_short as usize;
@@ -516,6 +555,10 @@ fn an_answer_crosses_whole() {
         }
     }
     println!("{seen:?}: answers with journeys, cut short, with wishes, places that are walks, legs, wishes for an area or a kind");
+    println!("{full:?}: answers with as many journeys as the query's options, journeys with as many legs as its rides allow, answers that fill their room");
+    // (so the room is no more than is needed: some answers have every journey they may, some journeys every leg,
+    // and some answers both, to the last number)
+    assert!(full[0] >= 100 && full[1] >= 10 && full[2] >= 1, "{full:?}");
     assert!(seen[0] > 3000 && seen[1] > 300 && seen[2] > 50_000 && seen[3] > 10_000 && seen[4] > 6000 && seen[5] > 30_000, "{seen:?}");
     // which cap an answer met crosses too, a bit each: the caps these queries meet, by how many answers
     println!("{:?}", Answer::CAPS.iter().zip(caps.iter()).map(|(cap, n)| (cap.1, *n)).collect::<Vec<_>>());
@@ -614,8 +657,9 @@ fn the_labels_and_the_steps_cross_over_their_whole_range() {
     }
 }
 
-/// A query that cannot be read is refused whole: 0, and no answer. Each case here is a query that is planned as it
-/// should be, and then the same with one thing wrong.
+/// A query that cannot be read is refused whole: `UNREADABLE`, which is no answer's length, with nothing planned
+/// and nothing written where the answer would go. Each case here is a query that is planned as it should be, and
+/// then the same with one thing wrong.
 #[test]
 fn a_query_that_cannot_be_read_is_refused() {
     let b = bytes("edges.tt");
@@ -623,13 +667,30 @@ fn a_query_that_cannot_be_read_is_refused() {
     let t = Open::of(&b);
     let stop = |id: &str| (0..tt.stops()).find(|s| tt.stop_text(*s, StopText::Id) == id).unwrap() as i32;
     let good = Sent { query: vec![P_STOP, stop("WA"), 0, P_STOP, stop("WZ"), 0, 0, hm(7, 55) as i32], ..Sent::default() };
+    // (a plan before the first, with a cap of its own on the labels: what the timetable's last plan was given
+    // stays that as long as nothing is planned)
+    let mut marked = good.clone();
+    marked.query.resize(Q_LEN, -1);
+    marked.query[Q_LABELS] = 5000;
     let planned = |s: &Sent| {
-        let v = t.plan(s);
-        assert!(v.is_empty() || v.len() >= A_HEAD);
-        // (nothing of an answer before is left where a query is refused)
-        // SAFETY: an open timetable; no buffer, so nothing is written
-        assert_eq!(unsafe { atlas_transit_answer(t.0, null_mut(), 0) }, v.len());
-        !v.is_empty()
+        assert_eq!(t.plan(&marked).len(), A_HEAD + J_HEAD + 3 * L_LEN);
+        assert_eq!(t.given().0, 5000);
+        // room for the longest answer any query has, so that no room is not why; and nothing of it is written
+        let mut out = vec![-9i32; A_HEAD + MAX_OPTIONS as usize * (J_HEAD + (2 * MAX_RIDES as usize + 1) * L_LEN)];
+        // SAFETY: an open timetable, used by this thread alone; four arrays with their lengths; room for as many
+        // numbers as said
+        let n = unsafe { atlas_transit_plan(t.0, s.query.as_ptr(), s.query.len(), s.from.as_ptr(), s.from.len(), s.to.as_ptr(), s.to.len(), s.wishes.as_ptr(), s.wishes.len(), out.as_mut_ptr(), out.len()) };
+        if n >= 0 {
+            assert!(n as usize >= A_HEAD && out[n as usize..].iter().all(|v| *v == -9));
+            assert_eq!(t.given().0, 2_000_000, "planned, with the planner's own labels");
+            return true;
+        }
+        assert_eq!(n, UNREADABLE);
+        assert!(out.iter().all(|v| *v == -9), "a refused plan wrote to its caller's array");
+        assert_eq!(t.given().0, 5000, "a refused query was planned");
+        // (and what it says through the tests' own way of planning is the same)
+        assert_eq!(t.asked(s).err(), Some(UNREADABLE));
+        false
     };
     assert!(planned(&good));
     let with = |change: &dyn Fn(&mut Sent)| {
@@ -728,8 +789,10 @@ fn a_query_that_cannot_be_read_is_refused() {
     assert!(planned(&good));
 }
 
-/// Null where a pointer is asked for, a buffer shorter than the answer, an array that is not there: no harm, and
-/// what could be given is given.
+/// Null where a pointer is asked for, an array that is not there, room that is too little, a call that meets
+/// another: no harm, what could be given is given, and what is not given says why, each reason with a value of
+/// its own that is no answer's length. (The reviewer's finding 10 of 30 Nov: one 0 stood for busy, for a query
+/// that could not be read, and for no room, and a caller could take it for "nothing found".)
 #[test]
 fn null_pointers_and_short_buffers_do_no_harm() {
     let b = bytes("edges.tt");
@@ -752,10 +815,14 @@ fn null_pointers_and_short_buffers_do_no_harm() {
         len = 7;
         assert!(!atlas_transit_meta(none, b"first_day".as_ptr(), 9, &mut len).is_null() && len == 0);
         let q = [P_STOP, stop("WA"), 0, P_STOP, stop("WZ"), 0, 0, hm(7, 55) as i32];
-        assert_eq!(atlas_transit_plan(none, q.as_ptr(), q.len(), null(), 0, null(), 0, null(), 0), 0);
-        let mut out = [5i32; 4];
-        assert_eq!(atlas_transit_answer(none, out.as_mut_ptr(), 4), 0);
-        assert_eq!(out, [5; 4]);
+        // the room an answer to it may take: the planner's own 64 options of 8 rides, each with its walks
+        let room = atlas_transit_answer_most(q.as_ptr(), q.len());
+        assert_eq!(room, A_HEAD + 64 * (J_HEAD + 17 * L_LEN));
+        let mut out = vec![-9i32; room + 3];
+        let untouched = |out: &[i32]| out.iter().all(|v| *v == -9);
+        assert_eq!(atlas_transit_plan(none, q.as_ptr(), q.len(), null(), 0, null(), 0, null(), 0, out.as_mut_ptr(), room), NO_TIMETABLE);
+        assert_eq!(atlas_transit_trim(none), NO_TIMETABLE);
+        assert!(untouched(&out));
         // a timetable, and names asked for without a place for their length; a key that is not there
         assert!(!atlas_transit_text(t.0, T_STOP_NAME, 0, 0, null_mut()).is_null());
         len = 7;
@@ -767,17 +834,22 @@ fn null_pointers_and_short_buffers_do_no_harm() {
         // cannot be read (no pointer, one that is not a number's place, more numbers than memory holds) refuses
         // the plan, whichever of the four it is: a plan without the wishes it was sent with would pass for the
         // answer to them.
-        let whole = A_HEAD + J_HEAD + 3 * L_LEN;
+        let whole = (A_HEAD + J_HEAD + 3 * L_LEN) as i32;
         let dangling = core::ptr::NonNull::<i32>::dangling().as_ptr() as *const i32;
-        assert_eq!(atlas_transit_plan(t.0, q.as_ptr(), q.len(), null(), 0, null(), 0, null(), 0), whole);
-        assert_eq!(atlas_transit_plan(t.0, q.as_ptr(), q.len(), dangling, 0, dangling, 0, dangling, 0), whole);
-        assert_eq!(atlas_transit_plan(t.0, q.as_ptr(), q.len(), q.as_ptr().byte_add(1), 0, null(), 0, q.as_ptr().byte_add(3), 0), whole);
+        assert_eq!(atlas_transit_plan(t.0, q.as_ptr(), q.len(), null(), 0, null(), 0, null(), 0, out.as_mut_ptr(), room), whole);
+        let first = out[..whole as usize].to_vec();
+        assert_eq!(received(&first).0.len(), 1);
+        assert!(untouched(&out[whole as usize..]));
+        assert_eq!(atlas_transit_plan(t.0, q.as_ptr(), q.len(), dangling, 0, dangling, 0, dangling, 0, out.as_mut_ptr(), room), whole);
+        assert_eq!(atlas_transit_plan(t.0, q.as_ptr(), q.len(), q.as_ptr().byte_add(1), 0, null(), 0, q.as_ptr().byte_add(3), 0, out.as_mut_ptr(), room), whole);
+        assert_eq!(out[..whole as usize], first);
         let wish = [W_NO_WHEELCHAIR, H_NEVER, 0, 0];
         let walk = [stop("WA"), 60];
         let good: [&[i32]; 4] = [&q, &walk, &walk, &wish];
-        let plan = |a: [(*const i32, usize); 4]| atlas_transit_plan(t.0, a[0].0, a[0].1, a[1].0, a[1].1, a[2].0, a[2].1, a[3].0, a[3].1);
+        let plan = |a: [(*const i32, usize); 4], out: *mut i32, cap: usize| atlas_transit_plan(t.0, a[0].0, a[0].1, a[1].0, a[1].1, a[2].0, a[2].1, a[3].0, a[3].1, out, cap);
         let sent = good.map(|a| (a.as_ptr(), a.len()));
-        assert_eq!(plan(sent), whole);
+        assert_eq!(plan(sent, out.as_mut_ptr(), room), whole);
+        out.fill(-9);
         // (the same numbers one byte off a number's place, in memory of their own)
         let mut kept = Vec::new();
         let mut askew = |numbers: &[i32]| {
@@ -795,34 +867,105 @@ fn null_pointers_and_short_buffers_do_no_harm() {
             for (unreadable, why) in [((null(), a.len()), "no pointer"), ((askew(a), a.len()), "askew"), ((a.as_ptr(), isize::MAX as usize / 4 + 1), "too long"), ((a.as_ptr(), usize::MAX), "longer still")] {
                 let mut with = sent;
                 with[which] = unreadable;
-                assert_eq!(plan(with), 0, "{name}: {why}");
-                // (and a refused plan leaves no answer of the plan before)
-                assert_eq!(atlas_transit_answer(t.0, null_mut(), 0), 0);
+                assert_eq!(plan(with, out.as_mut_ptr(), room), UNREADABLE, "{name}: {why}");
+                // (and nothing is written for it; nor is it asked how much room there is, where it is the query)
+                assert!(untouched(&out), "{name}: {why}");
+                // (with no room either, and with no timetable: the first reason that holds is the one given)
+                assert_eq!(plan(with, null_mut(), 0), UNREADABLE, "{name}: {why}");
+                assert_eq!(atlas_transit_plan(none, with[0].0, with[0].1, with[1].0, with[1].1, with[2].0, with[2].1, with[3].0, with[3].1, out.as_mut_ptr(), room), NO_TIMETABLE);
+                if which == 0 {
+                    assert_eq!(atlas_transit_answer_most(unreadable.0, unreadable.1), 0, "{why}");
+                }
             }
         }
-        let n = atlas_transit_plan(t.0, q.as_ptr(), q.len(), null(), 0, null(), 0, null(), 0);
-        assert_eq!(n, whole);
-        // the answer into no buffer, into one too short, into one just long enough, into a longer one
-        assert_eq!(atlas_transit_answer(t.0, null_mut(), 100), n);
-        assert_eq!(atlas_transit_answer(t.0, out.as_mut_ptr(), 0), n);
-        assert_eq!(out, [5; 4]);
-        assert_eq!(atlas_transit_answer(t.0, out.as_mut_ptr(), 2), n);
-        assert_eq!(out, [1, 0, 5, 5]);
-        let mut whole = vec![-9i32; n + 3];
-        assert_eq!(atlas_transit_answer(t.0, whole.as_mut_ptr(), n), n);
-        assert_eq!(whole[n..], [-9; 3]);
-        let mut again = vec![-9i32; n + 3];
-        assert_eq!(atlas_transit_answer(t.0, again.as_mut_ptr(), n + 3), n);
-        assert_eq!(again, whole);
-        assert_eq!(received(&whole[..n]).0.len(), 1);
-        // and into a buffer that is no number's place nothing is written
+        // Where the answer goes: no array, one that is no number's place, one with less room than the query's
+        // answer may take. `NO_ROOM` each time, before anything is planned (what the timetable's last plan was
+        // given stays what the plan before it left) and with nothing written; a plan whose answer would have
+        // fitted the room there is, too: the room is asked for before the answer is known.
+        let mut marked = [-1i32; Q_LEN];
+        marked[..q.len()].copy_from_slice(&q);
+        marked[Q_LABELS] = 5000;
+        assert_eq!(atlas_transit_answer_most(marked.as_ptr(), marked.len()), room);
+        let plan_marked = |out: *mut i32, cap: usize| atlas_transit_plan(t.0, marked.as_ptr(), marked.len(), null(), 0, null(), 0, null(), 0, out, cap);
+        let plan_q = |out: *mut i32, cap: usize| atlas_transit_plan(t.0, q.as_ptr(), q.len(), null(), 0, null(), 0, null(), 0, out, cap);
+        assert_eq!(plan_marked(out.as_mut_ptr(), room), whole);
+        assert_eq!((t.given().0, &out[..whole as usize]), (5000, &first[..]));
+        out.fill(-9);
         let mut bytes = [0x55u8; 64];
         let odd = bytes.as_mut_ptr().add(bytes.as_ptr().align_offset(4) + 1) as *mut i32;
-        assert_eq!(atlas_transit_answer(t.0, odd, 8), n);
-        assert_eq!(bytes, [0x55u8; 64]);
-        // a place of walks with an empty array: no stop to begin at, so no journey, but a query all the same
+        for (place, cap, why) in [(null_mut(), room, "no array"), (null_mut(), usize::MAX, "no array of any length"), (odd, room, "askew"), (out.as_mut_ptr(), 0, "no room"), (out.as_mut_ptr(), whole as usize, "room for this answer, not for every answer"), (out.as_mut_ptr(), room - 1, "a number short")] {
+            assert_eq!(plan_q(place, cap), NO_ROOM, "{why}");
+            assert!(untouched(&out) && bytes == [0x55u8; 64], "{why}");
+            assert_eq!(t.given().0, 5000, "{why}: planned all the same");
+        }
+        // room enough, to the number and past it: the answer, and nothing written past its end
+        for cap in [room, room + 3, usize::MAX] {
+            out.fill(-9);
+            assert_eq!(plan_q(out.as_mut_ptr(), cap), whole, "{cap}");
+            assert_eq!(out[..whole as usize], first);
+            assert!(untouched(&out[whole as usize..]));
+            assert_eq!(t.given().0, 2_000_000);
+        }
+        // The room a query's answer may take is worked out from its options and its rides as the planner holds
+        // them: left out or below zero the planner's own, and each number held to its bounds.
+        let most_of = |options: i32, rides: i32| {
+            let mut numbers = [-1i32; Q_LEN];
+            (numbers[Q_OPTIONS], numbers[Q_MAX_RIDES]) = (options, rides);
+            atlas_transit_answer_most(numbers.as_ptr(), numbers.len())
+        };
+        let by = |journeys: usize, rides: usize| A_HEAD + journeys * (J_HEAD + (2 * rides + 1) * L_LEN);
+        for (options, rides, journeys, held) in [(-1, -1, 64, 8), (i32::MIN, i32::MIN, 64, 8), (0, 0, 1, 1), (1, 1, 1, 1), (2, 2, 2, 2), (64, 8, 64, 8), (1023, 15, 1023, 15), (1024, 16, 1024, 16), (1025, 17, 1024, 16), (i32::MAX, i32::MAX, 1024, 16), (-1, 16, 64, 16), (1024, -1, 1024, 8)] {
+            assert_eq!(most_of(options, rides), by(journeys, held), "{options} options, {rides} rides");
+        }
+        // (a query too short to say either has the planner's own; so has no query at all, and numbers that are no
+        // query have a number all the same: the plan refuses them)
+        for (len, journeys, rides) in [(0, 64, 8), (1, 64, 8), (Q_NEEDED, 64, 8), (Q_MAX_RIDES, 64, 8), (Q_MAX_RIDES + 1, 64, 9), (Q_OPTIONS, 64, 9), (Q_OPTIONS + 1, 9, 9), (Q_LEN, 9, 9)] {
+            assert_eq!(atlas_transit_answer_most([9i32; Q_LEN].as_ptr(), len), by(journeys, rides), "{len} numbers");
+        }
+        assert_eq!(atlas_transit_answer_most(null(), 0), by(64, 8));
+        assert_eq!(atlas_transit_answer_most([9i32; Q_LEN + 4].as_ptr(), Q_LEN + 4), by(9, 9));
+        // An answer that fills its room to the last number: one option asked for, of two rides, from a walk to a
+        // walk on the island where a walk lies between the two rides. Five legs, and the room is that of five.
+        let (from, to) = ([stop("WA"), 60], [stop("WZ"), 90]);
+        let mut full = [-1i32; Q_LEN];
+        full[..Q_NEEDED].copy_from_slice(&[P_WALKS, 0, 0, P_WALKS, 0, 0, 0, hm(7, 55) as i32]);
+        (full[Q_OPTIONS], full[Q_MAX_RIDES]) = (1, 2);
+        let tight = atlas_transit_answer_most(full.as_ptr(), full.len());
+        assert_eq!(tight, A_HEAD + J_HEAD + 5 * L_LEN);
+        out.fill(-9);
+        let plan_full = |out: *mut i32, cap: usize| atlas_transit_plan(t.0, full.as_ptr(), full.len(), from.as_ptr(), 2, to.as_ptr(), 2, null(), 0, out, cap);
+        assert_eq!(plan_full(out.as_mut_ptr(), tight - 1), NO_ROOM);
+        assert!(untouched(&out));
+        assert_eq!(plan_full(out.as_mut_ptr(), tight), tight as i32);
+        let (journeys, head) = received(&out[..tight]);
+        assert_eq!((head[A_JOURNEYS], head[A_CUT_SHORT], journeys[0].rides, journeys[0].legs.len()), (1, 0, 2, 5), "{journeys:?}");
+        assert!(untouched(&out[tight..]));
+        // What a plan says while another call has the timetable, said here by the handle's own word for it (the
+        // threads' tests meet it by chance): busy, for a plan and for the working memory; and what the call's own
+        // arguments say is said first.
+        for doing in [PLANNING, STOPPING, TRIMMING] {
+            out.fill(-9);
+            (*t.0).doing.store(doing, Ordering::Release);
+            assert_eq!(plan_q(out.as_mut_ptr(), room), BUSY);
+            assert_eq!(atlas_transit_trim(t.0), BUSY);
+            assert_eq!(plan_q(out.as_mut_ptr(), room - 1), NO_ROOM);
+            assert_eq!(plan(sent, null_mut(), room), NO_ROOM);
+            let mut unreadable = sent;
+            unreadable[3] = (null(), 4);
+            assert_eq!(plan(unreadable, out.as_mut_ptr(), room), UNREADABLE);
+            assert_eq!(atlas_transit_plan(t.0, q.as_ptr(), Q_NEEDED - 1, null(), 0, null(), 0, null(), 0, out.as_mut_ptr(), room), UNREADABLE);
+            assert!(untouched(&out));
+            // (none of them took what the other call has, or gave it back)
+            assert_eq!((*t.0).doing.load(Ordering::Acquire), doing);
+            (*t.0).doing.store(IDLE, Ordering::Release);
+        }
+        assert_eq!(plan_q(out.as_mut_ptr(), room), whole);
+        assert_eq!(atlas_transit_trim(t.0), 1);
+        // a place of walks with an empty array: no stop to begin at, so no journey, but a query all the same, and
+        // an answer of its head alone, which is not "no answer"
         let walks = [P_WALKS, 0, 0, P_STOP, stop("WZ"), 0, 0, hm(7, 55) as i32];
-        assert_eq!(atlas_transit_plan(t.0, walks.as_ptr(), walks.len(), null(), 0, null(), 0, null(), 0), A_HEAD);
+        assert_eq!(atlas_transit_plan(t.0, walks.as_ptr(), walks.len(), null(), 0, null(), 0, null(), 0, out.as_mut_ptr(), room), A_HEAD as i32);
+        assert_eq!((out[A_JOURNEYS], out[A_CUT_SHORT]), (0, 0));
     }
 }
 
@@ -1023,17 +1166,17 @@ fn a_long_question(tt: &Timetable) -> Query {
 }
 
 /// One plan at a time on a timetable, and the library holds to it: while a plan runs, a second plan is refused and
-/// so is a reading of the answer and a giving back of the working memory (0, all three), and none touches what the
-/// plan is writing. So three threads that plan the same question, read its answer and have the working memory
-/// given back, with no lock between them, each get the whole answer or nothing. (How often two of them meet is
-/// the machine's to say: on a busy one the three made their forty plans each almost one after the other, and
-/// three refusals were seen where a quiet one sees a hundred thousand. So they go on until each kind of refusal
-/// has been seen more than a hundred times among them.)
+/// so is a giving back of the working memory (`BUSY`, both), and neither touches what the plan is writing. So three
+/// threads that plan the same question and have the working memory given back, with no lock between them, each
+/// get the whole answer or are told the timetable is busy, and nothing else. (How often two of them meet is the
+/// machine's to say: on a busy one the three made their forty plans each almost one after the other, and three
+/// refusals were seen where a quiet one sees a hundred thousand. So they go on until each kind of refusal has been
+/// seen more than a hundred times among them.)
 #[test]
-fn a_plan_under_way_refuses_a_second_plan_and_a_reading() {
+fn a_plan_under_way_refuses_a_second_plan() {
     use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
     struct Shared(*mut AtlasTransit);
-    // SAFETY: the interface's own word since this test: a plan or a reading that meets a plan under way is refused
+    // SAFETY: the interface's own word: a plan that meets a plan under way is refused
     unsafe impl Sync for Shared {}
     let b = bytes("utrecht-20261117.tt");
     let tt = Timetable::open(&b).unwrap();
@@ -1042,79 +1185,139 @@ fn a_plan_under_way_refuses_a_second_plan_and_a_reading() {
     let sent = send(&a_long_question(&tt));
     let whole = t.plan(&sent);
     assert!(whole.len() > A_HEAD + J_HEAD && whole[A_CUT_SHORT] == 0 && whole[A_STEPS_K] > 100, "{:?}", &whole[..A_HEAD.min(whole.len())]);
-    // the plans, the readings and the givings back refused so far, among the three
-    let seen = [AtomicU32::new(0), AtomicU32::new(0), AtomicU32::new(0)];
+    // the plans and the givings back refused so far, among the three
+    let seen = [AtomicU32::new(0), AtomicU32::new(0)];
     let counts = std::thread::scope(|scope| {
         let threads: Vec<_> = (0..3)
             .map(|_| {
                 let (shared, sent, whole, seen) = (&shared, &sent, &whole, &seen);
                 scope.spawn(move || {
-                    let (mut planned, mut refused, mut read, mut unread, mut trimmed, mut untrimmed) = (0u32, 0u32, 0u32, 0u32, 0u32, 0u32);
-                    let mut out = vec![0i32; whole.len()];
+                    let (mut planned, mut refused, mut trimmed, mut untrimmed) = (0u32, 0u32, 0u32, 0u32);
+                    // SAFETY (the three calls below): an open timetable
+                    let mut trim = || match unsafe { atlas_transit_trim(shared.0) } {
+                        1 => {
+                            trimmed += 1;
+                            true
+                        }
+                        why => {
+                            assert_eq!(why, BUSY);
+                            untrimmed += 1;
+                            seen[1].fetch_add(1, Relaxed);
+                            false
+                        }
+                    };
                     // (until this thread has made forty plans of its own, so that the three are at it together
                     // for the whole run and not one after the others have given up; and on until the refusals
                     // have been seen, 4,000 plans at the most, so that a library that refuses nothing fails
                     // the count below and does not run for ever)
                     while planned < 40 || (planned < 4000 && seen.iter().any(|kind| kind.load(Relaxed) <= 100)) {
-                        // SAFETY: an open timetable and four arrays with their lengths
-                        let n = unsafe { atlas_transit_plan(shared.0, sent.query.as_ptr(), sent.query.len(), sent.from.as_ptr(), sent.from.len(), sent.to.as_ptr(), sent.to.len(), sent.wishes.as_ptr(), sent.wishes.len()) };
-                        if n == 0 {
-                            refused += 1;
-                            seen[0].fetch_add(1, Relaxed);
-                            std::thread::yield_now();
-                        } else {
-                            assert_eq!(n, whole.len());
-                            planned += 1;
-                            // (after every tenth plan of its own a thread has the working memory given back,
-                            // asking until no plan of the others' is under way: the plans after it make their
-                            // lists anew, and answer the same)
-                            while planned % 10 == 0 {
-                                // SAFETY: an open timetable
-                                match unsafe { atlas_transit_trim(shared.0) } {
-                                    0 => {
-                                        untrimmed += 1;
-                                        seen[2].fetch_add(1, Relaxed);
-                                    }
-                                    _ => {
-                                        trimmed += 1;
-                                        break;
-                                    }
+                        match plan_on(shared.0, sent) {
+                            Ok(got) => {
+                                assert_eq!(&got, whole);
+                                planned += 1;
+                                // (after every tenth plan of its own a thread has the working memory given back,
+                                // asking until no plan of the others' is under way: the plans after it make their
+                                // lists anew, and answer the same)
+                                while planned % 10 == 0 && !trim() {
+                                    std::thread::yield_now();
                                 }
+                            }
+                            Err(why) => {
+                                assert_eq!(why, BUSY);
+                                refused += 1;
+                                seen[0].fetch_add(1, Relaxed);
+                                // (and it is asked for in the middle of the others' plans: where this thread's
+                                // plan was refused, one of theirs is under way or just over)
+                                trim();
                                 std::thread::yield_now();
                             }
                         }
-                        // SAFETY: an open timetable, and room for as many numbers as said
-                        let m = unsafe { atlas_transit_answer(shared.0, out.as_mut_ptr(), out.len()) };
-                        if m == 0 {
-                            unread += 1;
-                            seen[1].fetch_add(1, Relaxed);
-                        } else {
-                            assert_eq!((m, &out), (whole.len(), whole));
-                            read += 1;
-                        }
-                        // (and it is asked for in the middle of the others' plans: where this thread's plan was
-                        // refused, one of theirs is under way or just over)
-                        if n == 0 {
-                            // SAFETY: an open timetable
-                            match unsafe { atlas_transit_trim(shared.0) } {
-                                0 => {
-                                    untrimmed += 1;
-                                    seen[2].fetch_add(1, Relaxed);
-                                }
-                                _ => trimmed += 1,
-                            }
-                        }
                     }
-                    [planned, refused, read, unread, trimmed, untrimmed]
+                    [planned, refused, trimmed, untrimmed]
                 })
             })
             .collect();
-        threads.into_iter().map(|h| h.join().unwrap()).fold([0u32; 6], |sum, one| core::array::from_fn(|k| sum[k] + one[k]))
+        threads.into_iter().map(|h| h.join().unwrap()).fold([0u32; 4], |sum, one| core::array::from_fn(|k| sum[k] + one[k]))
     });
-    println!("three threads at one timetable: {} plans made and {} refused, {} answers read and {} refused, its working memory given back {} times and {} times not", counts[0], counts[1], counts[2], counts[3], counts[4], counts[5]);
-    assert!(counts[0] >= 120 && counts[1] > 100 && counts[2] > 0 && counts[3] > 100 && counts[4] >= 12 && counts[5] > 100, "{counts:?}");
+    println!("three threads at one timetable: {} plans made and {} refused as busy, its working memory given back {} times and {} times not", counts[0], counts[1], counts[2], counts[3]);
+    assert!(counts[0] >= 120 && counts[1] > 100 && counts[2] >= 12 && counts[3] > 100, "{counts:?}");
     // and when all is quiet the answer is there, whole
     assert_eq!(t.plan(&sent), whole);
+}
+
+/// Three threads at one timetable, each with a question of its own and no lock between them: whatever answer a
+/// thread is given is the answer to its own question, never another's. (The reviewer's finding 8 of 30 Nov: a
+/// plan left its answer with the timetable for a second call to read, and another thread's plan could replace it
+/// between the two. The three threads of the test above ask the same question, so they could not see it. Since
+/// the third version of the interface a plan writes its answer to its caller's own array before it returns.)
+#[test]
+fn a_thread_is_given_the_answer_to_its_own_question() {
+    use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
+    struct Shared(*mut AtlasTransit);
+    // SAFETY: the interface's own word: a plan that meets a plan under way is refused
+    unsafe impl Sync for Shared {}
+    let b = bytes("utrecht-20261117.tt");
+    let tt = Timetable::open(&b).unwrap();
+    let t = Open::of(&b);
+    let shared = Shared(t.0);
+    let stops: Vec<u32> = (0..tt.stops()).filter(|s| tt.stop(*s).kind == 0 && tt.routes_at(*s).0 != tt.routes_at(*s).1).collect();
+    let questions: Vec<Sent> = (0..3)
+        .map(|k| {
+            let mut q = Query::new(Place::Stop(stops[stops.len() * (k + 1) / 9]), Place::Stop(stops[stops.len() * (8 - k) / 9]), 0, (7 + k as u32) * 3600);
+            q.window = 1800;
+            send(&q)
+        })
+        .collect();
+    let wholes: Vec<Vec<i32>> = questions.iter().map(|sent| t.plan(sent)).collect();
+    for (k, whole) in wholes.iter().enumerate() {
+        assert!(whole.len() > A_HEAD && whole[A_JOURNEYS] > 0 && whole[A_CUT_SHORT] == 0, "question {k}: {:?}", &whole[..A_HEAD.min(whole.len())]);
+        assert!(wholes.iter().skip(k + 1).all(|other| other != whole), "two of the questions have one answer");
+    }
+    // In turn, as two threads may come to run with no lock between them: the first plans its question, the second
+    // plans another, and what the first was given is still the answer to its own. (Before the third version the
+    // first then read "the last answer", and was given the second thread's.)
+    {
+        let (to_second, second_hears) = std::sync::mpsc::channel::<()>();
+        let (to_first, first_hears) = std::sync::mpsc::channel::<()>();
+        let (shared, questions, wholes) = (&shared, &questions, &wholes);
+        let given = std::thread::scope(|scope| {
+            let first = scope.spawn(move || {
+                let given = plan_on(shared.0, &questions[0]);
+                to_second.send(()).unwrap();
+                first_hears.recv().unwrap();
+                given
+            });
+            scope.spawn(move || {
+                second_hears.recv().unwrap();
+                assert_eq!(plan_on(shared.0, &questions[1]).as_ref(), Ok(&wholes[1]));
+                to_first.send(()).unwrap();
+            });
+            first.join().unwrap()
+        });
+        assert_eq!(given.as_ref(), Ok(&wholes[0]), "the first thread was given another answer than its own");
+    }
+    let (own, others, refused) = (AtomicU32::new(0), AtomicU32::new(0), AtomicU32::new(0));
+    std::thread::scope(|scope| {
+        for (sent, whole) in questions.iter().zip(wholes.iter()) {
+            let (shared, own, others, refused) = (&shared, &own, &others, &refused);
+            scope.spawn(move || {
+                for _ in 0..3000 {
+                    match plan_on(shared.0, sent) {
+                        Ok(got) if &got == whole => own.fetch_add(1, Relaxed),
+                        Ok(_) => others.fetch_add(1, Relaxed),
+                        Err(why) => {
+                            assert_eq!(why, BUSY);
+                            std::thread::yield_now();
+                            refused.fetch_add(1, Relaxed)
+                        }
+                    };
+                }
+            });
+        }
+    });
+    println!("three threads with a question each: {} answers were the thread's own, {} were not, {} plans refused as busy", own.load(Relaxed), others.load(Relaxed), refused.load(Relaxed));
+    assert_eq!(others.load(Relaxed), 0, "a thread was given the answer to another thread's question");
+    assert!(own.load(Relaxed) >= 300, "{} answers", own.load(Relaxed));
 }
 
 /// A plan can be stopped from another thread: the plan under way ends soon, gives what it has, and its answer says
@@ -1123,7 +1326,7 @@ fn a_plan_under_way_refuses_a_second_plan_and_a_reading() {
 #[test]
 fn a_plan_is_stopped_from_another_thread() {
     struct Shared(*mut AtlasTransit);
-    // SAFETY: the interface's own word: a stop from any thread, and a reading that meets a plan is refused
+    // SAFETY: the interface's own word: a stop from any thread
     unsafe impl Sync for Shared {}
     let b = bytes("utrecht-20261117.tt");
     let tt = Timetable::open(&b).unwrap();
@@ -1137,38 +1340,22 @@ fn a_plan_is_stopped_from_another_thread() {
     unsafe { atlas_transit_stop(shared.0) };
     unsafe { atlas_transit_stop(null()) };
     assert_eq!(t.plan(&sent), whole);
-    let (mut stopped, mut late, mut refused, mut fewest) = (0, 0, 0, i32::MAX);
+    let (mut stopped, mut late, mut fewest) = (0, 0, i32::MAX);
     for _ in 0..300 {
         let got = std::thread::scope(|scope| {
             let (shared, sent) = (&shared, &sent);
-            let planning = scope.spawn(move || {
-                // SAFETY: an open timetable and four arrays with their lengths
-                let n = unsafe { atlas_transit_plan(shared.0, sent.query.as_ptr(), sent.query.len(), sent.from.as_ptr(), sent.from.len(), sent.to.as_ptr(), sent.to.len(), sent.wishes.as_ptr(), sent.wishes.len()) };
-                let mut out = vec![i32::MIN; n];
-                // (a refused plan has no answer of its own; and a reading may meet the other thread's look)
-                while n > 0 {
-                    // SAFETY: room for `n` numbers
-                    match unsafe { atlas_transit_answer(shared.0, out.as_mut_ptr(), n) } {
-                        0 => std::hint::spin_loop(),
-                        m => {
-                            assert_eq!(m, n);
-                            break;
-                        }
-                    }
-                }
-                out
-            });
-            // the plan is under way once the answer before it can no longer be read
-            while !planning.is_finished() && unsafe { atlas_transit_answer(shared.0, null_mut(), 0) } != 0 {
+            let planning = scope.spawn(move || plan_on(shared.0, sent));
+            // the plan is under way once the handle says that somebody has its planner (read here as the tests
+            // may: no call of the interface says it without taking the planner itself)
+            // SAFETY: an open timetable; the flag is read by any thread, as an atomic is
+            while !planning.is_finished() && unsafe { &(*shared.0).doing }.load(Ordering::Relaxed) == IDLE {
                 std::hint::spin_loop();
             }
             unsafe { atlas_transit_stop(shared.0) };
-            planning.join().unwrap()
+            // (no other call is at the timetable: the plan is not refused)
+            planning.join().unwrap().unwrap()
         });
-        if got.is_empty() {
-            // (the plan met this thread's look at the answer, and was refused: I4)
-            refused += 1;
-        } else if got[A_CUT_SHORT] == 0 {
+        if got[A_CUT_SHORT] == 0 {
             // (it was done before the word came)
             assert_eq!(got, whole);
             late += 1;
@@ -1181,7 +1368,7 @@ fn a_plan_is_stopped_from_another_thread() {
         // and the plan after it is whole
         assert_eq!(t.plan(&sent), whole);
     }
-    println!("300 plans of {},000 steps told to stop from another thread: {stopped} stopped (the soonest after {fewest},000 steps), {late} done before the word came, {refused} refused", whole[A_STEPS_K]);
+    println!("300 plans of {},000 steps told to stop from another thread: {stopped} stopped (the soonest after {fewest},000 steps), {late} done before the word came", whole[A_STEPS_K]);
     assert!(stopped >= 100 && fewest * 4 < whole[A_STEPS_K], "{stopped} stopped, the soonest after {fewest},000 of {},000 steps", whole[A_STEPS_K]);
 }
 
@@ -1383,39 +1570,37 @@ mod counted {
 }
 
 /// A timetable gives its working memory back when asked (the app's screen was left, the system asks for memory):
-/// what a plan left held, all but the answer, which stays to be read. The next plan takes the same memory anew and
-/// answers the same. No timetable gives nothing back.
+/// all that a plan left held, to the byte. Nothing of an answer is among it: the answer is its caller's, and what
+/// the plan held of it while it wrote is given back before the plan returns. The next plan takes the same memory
+/// anew and answers the same. No timetable gives nothing back, and says that it is none.
 #[test]
 fn a_timetable_gives_its_working_memory_back() {
     let b = bytes("utrecht-20261117.tt");
     let tt = Timetable::open(&b).unwrap();
     let t = Open::of(&b);
     let sent = send(&a_long_question(&tt));
-    // SAFETY (here and below): an open timetable; four arrays with their lengths
-    let plan = || unsafe { atlas_transit_plan(t.0, sent.query.as_ptr(), sent.query.len(), sent.from.as_ptr(), sent.from.len(), sent.to.as_ptr(), sent.to.len(), sent.wishes.as_ptr(), sent.wishes.len()) };
-    let read = |n: usize| {
-        let mut out = vec![0i32; n];
-        assert_eq!(unsafe { atlas_transit_answer(t.0, out.as_mut_ptr(), n) }, n);
-        out
-    };
+    // SAFETY (here and below): an open timetable; four arrays with their lengths; room for the answer, made
+    // before anything is counted
+    let room = unsafe { atlas_transit_answer_most(sent.query.as_ptr(), sent.query.len()) };
+    let mut out = vec![0i32; room];
+    let plan = |out: &mut Vec<i32>| unsafe { atlas_transit_plan(t.0, sent.query.as_ptr(), sent.query.len(), sent.from.as_ptr(), sent.from.len(), sent.to.as_ptr(), sent.to.len(), sent.wishes.as_ptr(), sent.wishes.len(), out.as_mut_ptr(), out.len()) };
     let mut n = 0;
-    let first = counted::held_by(|| n = plan());
-    let whole = read(n);
-    assert!(n > A_HEAD + J_HEAD && first > 500_000, "{n} numbers, {first} bytes");
-    // planned again, nothing more is held; given back, all of it but the answer's own numbers
-    assert_eq!(counted::held_by(|| assert_eq!(plan(), n)), 0);
+    let first = counted::held_by(|| n = plan(&mut out));
+    assert!(n as usize > A_HEAD + J_HEAD && first > 500_000, "{n} numbers, {first} bytes");
+    let whole = out[..n as usize].to_vec();
+    // planned again, nothing more is held; given back, all of it
+    assert_eq!(counted::held_by(|| assert_eq!(plan(&mut out), n)), 0);
     let back = -counted::held_by(|| assert_eq!(unsafe { atlas_transit_trim(t.0) }, 1));
-    println!("a plan on Utrecht's day left {first} bytes held; {back} were given back, and the answer of {n} numbers stays");
-    assert!(back > 500_000 && back <= first && first - back <= 8 * n as isize + 64, "{back} of {first}");
-    // the answer stays to be read, nothing more is there to give back, and no timetable has nothing
-    assert_eq!(read(n), whole);
+    println!("a plan on Utrecht's day left {first} bytes held, and {back} were given back; its answer of {n} numbers is the caller's");
+    assert_eq!(back, first);
+    // nothing more is there to give back, and no timetable has nothing
     assert_eq!(counted::held_by(|| assert_eq!(unsafe { atlas_transit_trim(t.0) }, 1)), 0);
-    assert_eq!(unsafe { atlas_transit_trim(null_mut()) }, 0);
+    assert_eq!(unsafe { atlas_transit_trim(null_mut()) }, NO_TIMETABLE);
     // and the next plan takes anew what was given back, to the byte, and answers the same
-    assert_eq!(counted::held_by(|| assert_eq!(plan(), n)), back);
-    assert_eq!(read(n), whole);
+    out.fill(0);
+    assert_eq!(counted::held_by(|| assert_eq!(plan(&mut out), n)), back);
+    assert_eq!(out[..n as usize], whole);
 }
-
 
 /// What a panic says is one line with a 0 after it, as C ends a string: `atlas_transit: panic at <file>:<line>`.
 /// On a phone the standard error is closed, and the line goes to the crash's record (bionic's abort message, which
