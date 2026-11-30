@@ -1077,14 +1077,16 @@ jobs:
     timeout-minutes: 180
     env:
       TOOLS: ${{ github.workspace }}/cache/atlas-tools
-      OUT: ${{ runner.temp }}/probe
     steps:
       - uses: actions/checkout@v7
+      # OUT: the probe's logs, the runner's account and take.json, kept as the artifact probe (a job's env cannot name
+      # the runner's folders)
       - name: Pins
         run: |
           pin() { grep "^$1=" app/android/mapcore/tools.properties | cut -d= -f2-; }
           host=linux-x86_64
           {
+            echo "OUT=$RUNNER_TEMP/probe"
             echo "HOST_PLATFORM=$host"
             echo "SLANG_VERSION=$(pin slang.version)"
             echo "SLANG_FILE=$(pin slang.$host.file)"
@@ -1273,7 +1275,7 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: probe
-          path: ${{ runner.temp }}/probe/
+          path: ${{ env.OUT }}/
           if-no-files-found: ignore
 
   # The MODS probe (plan-vector T3): do `import std` and Vulkan-Hpp's `import vulkan` build with NDK r30 for Android and
