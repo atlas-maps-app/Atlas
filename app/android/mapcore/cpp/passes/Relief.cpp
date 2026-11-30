@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <expected>
 
 namespace atlas::passes {
 
@@ -120,6 +121,9 @@ void Relief::release() noexcept {
 
 bool Relief::make_array() {
     if (array_) return true;
+#if defined(ATLAS_TESTS)
+    if (refuse_array_) refused_ = true;
+#endif
     if (refused_ || device_ == nullptr) return false;
     const auto made = [this]() -> gpu::Result<void> {
         const vk::raii::Device& d = device_->handle();
@@ -209,21 +213,22 @@ void Relief::update(const frame::FrameState& state) {
         }
         return best;
     };
-    // the layer of a raster's texels, sent up where they are not there yet and the frame has a turn left
-    const auto ready = [&](const scene::ReliefPart& part, bool fade) -> std::optional<std::uint32_t> {
+    // the layer of a raster's texels, sent up where they are not there yet and the frame has a turn left; else why not
+    const auto ready = [&](const scene::ReliefPart& part, bool fade) -> std::expected<std::uint32_t, NoLayer> {
         const scene::ReliefTile& tile = *part.tile;
-        if (const auto l = layer_of(tile.serial)) return l;
+        if (const auto l = layer_of(tile.serial)) return *l;
         const std::uint32_t n = tile.bake.side;
-        if (copies_.size() >= max_uploads || n > side || tile.bake.texels.size() != std::size_t{n} * n) return {};
-        if (!make_array()) return {};
+        if (n > largest_side() || tile.bake.texels.size() != std::size_t{n} * n) return std::unexpected(NoLayer::unfit);
+        if (copies_.size() >= uploads_a_frame()) return std::unexpected(NoLayer::turn);
+        if (!make_array()) return std::unexpected(NoLayer::refused);
         const std::optional<std::uint32_t> l = take_layer();
-        if (!l) return {};
+        if (!l) return std::unexpected(NoLayer::full);
         const vk::DeviceSize offset = (slot * staging_bytes) + (copies_.size() * raster_bytes);
         std::memcpy(staging_.bytes().data() + offset, tile.bake.texels.data(),
                     tile.bake.texels.size() * sizeof(std::uint32_t));
         copies_.push_back({.layer = *l, .side = n, .offset = offset});
         layers_.at(*l) = {.serial = tile.serial, .drawn = number, .since = fade ? state.seconds : -1.0e30};
-        return l;
+        return *l;
     };
     // the light lies on the ground alone: where the world does not draw under everything, on the plate's square about
     // the frame's origin (the sky beyond it at the lowest painter slot would pass the light's depth test as the
@@ -248,9 +253,14 @@ void Relief::update(const frame::FrameState& state) {
         }
         const scene::ReliefPart* part = &draw.part;
         // a tile lit where nothing lit it fades in; one that takes over from a coarser raster is its light at once
-        std::optional<std::uint32_t> layer = ready(*part, draw.under.tile == nullptr);
-        if (!layer) {
-            waiting = true;
+        const std::expected<std::uint32_t, NoLayer> got = ready(*part, draw.under.tile == nullptr);
+        std::optional<std::uint32_t> layer;
+        if (got) {
+            layer = *got;
+        } else {
+            // a raster waiting its turn, or for a layer, has one in a next frame and asks for it; one the array
+            // refused, or cannot take, never has one and asks for nothing
+            if (got.error() == NoLayer::turn || got.error() == NoLayer::full) waiting = true;
             if (draw.under.tile == nullptr) continue;
             part = &draw.under;
             layer = layer_of(part->tile->serial);
@@ -276,7 +286,7 @@ void Relief::update(const frame::FrameState& state) {
              .part = {static_cast<float>(u + (east0 * extent)), static_cast<float>(v + (south0 * extent)),
                       static_cast<float>((east1 - east0) * extent), static_cast<float>((south1 - south0) * extent)}});
     }
-    // a raster waiting its turn goes up in the next frame
+    // a raster waiting goes up in the next frame
     if (waiting) fading_ = true;
     if (!copies_.empty()) staging_.flush();
     if (s.quads.empty()) return;

@@ -14,7 +14,9 @@
 // in one array (257 × 257, A2B10G10R10, a layer a raster, as many as the scene bakes at most), made when the first
 // raster comes: a map without terrain takes none of its memory. A raster's texels go up in the frame that first draws
 // it (the upload phase, before the main pass), at most max_uploads a frame; a tile whose raster waits its turn is lit
-// by the coarser raster under it meanwhile (ReliefDraw::under), and a tile lit where none was fades in.
+// by the coarser raster under it meanwhile (ReliefDraw::under), and a tile lit where none was fades in. A raster
+// waiting its turn asks for the next frame; one that cannot have a layer whatever the frame (the array refused, or a
+// raster the array cannot take) is left unlit, and the map at rest stays at rest.
 #pragma once
 
 #include "frame/Pass.hpp"
@@ -22,6 +24,7 @@
 #include "gpu/Memory.hpp"
 #include "scene/Relief.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <optional>
@@ -69,6 +72,15 @@ public:
     }
     /// The rasters whose texels went up, all told.
     [[nodiscard]] std::uint64_t uploads() const noexcept { return uploads_; }
+#if defined(ATLAS_TESTS)
+    /// The tests' switches (tests/frame/relief_vk_test.cpp; only where the tests are built). `refuse_array`: the array
+    /// refused when it is first needed, as a device without room for it refuses it. `take_sides_to`: rasters of more
+    /// than `n` texels a side taken as ones the array cannot take, as one past `side` would be. `upload_at_most`: at
+    /// most `n` rasters go up in a frame (up to max_uploads; 0 holds every raster to its turn).
+    void refuse_array(bool refuse) noexcept { refuse_array_ = refuse; }
+    void take_sides_to(std::uint32_t n) noexcept { largest_side_ = std::min(n, side); }
+    void upload_at_most(std::uint32_t n) noexcept { uploads_a_frame_ = std::min(n, max_uploads); }
+#endif
 
 private:
     static constexpr std::uint32_t upload_phase = 0;
@@ -97,6 +109,14 @@ private:
         layouts::ground_relief::ReliefPush push{};
     };
 
+    /// Why a raster has no layer in a frame.
+    enum class NoLayer : std::uint8_t {
+        turn,    ///< the frame's uploads are spent: it goes up in a next frame
+        refused, ///< the array was refused (refused_)
+        unfit,   ///< a raster the array cannot take: more than `side` texels a side, or not side² texels
+        full,    ///< every layer holds a raster this frame draws
+    };
+
     /// The array, its view and both slots' sets, made once a raster is to go up; false where the device has no room.
     [[nodiscard]] bool make_array();
     /// The layer holding raster `serial`, or none.
@@ -109,6 +129,16 @@ private:
     bool fading_ = false;
     bool written_ = false; ///< the array has been written to (its layout: read by shaders between uploads)
     bool refused_ = false; ///< the array could not be made: not tried again until the next prepare
+#if defined(ATLAS_TESTS)
+    bool refuse_array_ = false;
+    std::uint32_t largest_side_ = side;
+    std::uint32_t uploads_a_frame_ = max_uploads;
+    [[nodiscard]] std::uint32_t largest_side() const noexcept { return largest_side_; }
+    [[nodiscard]] std::uint32_t uploads_a_frame() const noexcept { return uploads_a_frame_; }
+#else
+    [[nodiscard]] static constexpr std::uint32_t largest_side() noexcept { return side; }
+    [[nodiscard]] static constexpr std::uint32_t uploads_a_frame() noexcept { return max_uploads; }
+#endif
 
     // ---- What prepare makes (the array once needed).
     const gpu::Device* device_ = nullptr;

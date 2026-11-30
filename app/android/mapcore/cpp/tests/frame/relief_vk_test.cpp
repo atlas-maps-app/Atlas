@@ -184,12 +184,12 @@ public:
 };
 
 /// The map's relief pass.
-[[nodiscard]] const passes::Relief* relief_pass(const frame::MapFrame& map) {
-    const frame::FrameBuilder* b = map.builder();
+[[nodiscard]] passes::Relief* relief_pass(frame::MapFrame& map) {
+    frame::FrameBuilder* b = map.builder();
     if (b == nullptr) return nullptr;
     for (const std::unique_ptr<frame::Pass>& p : b->passes()) {
         // NOLINTNEXTLINE(cppcoreguidelines-pro-type-static-cast-downcast): "relief" is passes::Relief
-        if (p->name() == "relief") return static_cast<const passes::Relief*>(p.get());
+        if (p->name() == "relief") return static_cast<passes::Relief*>(p.get());
     }
     return nullptr;
 }
@@ -282,6 +282,53 @@ void write_ppm(const fs::path& path, const gpu::Pixels& pixels) {
     return (north * (1.0F - ty)) + (south * ty);
 }
 
+/// The terrain pack the cases list, written in a folder: about the dunes' place, one level 12 raster (tile `x12`,
+/// `y12`), and a level 13 raster of its north-west quarter alone, both of one surface (a level 12 sample is every
+/// second level 13 sample).
+struct DunesPack {
+    fs::path path;
+    std::uint32_t x12 = 0;
+    std::uint32_t y12 = 0;
+
+    /// The map's packs: this one.
+    [[nodiscard]] std::vector<frame::MapPack> listed() const {
+        frame::MapPack p;
+        p.number = 7;
+        p.ref.id = "terrain/test/9/0/0";
+        p.ref.kind = tiles::PackKind::terrain_country;
+        p.ref.path = path.string();
+        return std::vector<frame::MapPack>{p};
+    }
+
+    /// Looking north-east over the middle of the level 12 tile, where its four quarters meet, from 2.5 km.
+    [[nodiscard]] style::CameraState camera() const {
+        const double mid_lon = (((x12 + 0.5) / 4096.0) * 360.0) - 180.0;
+        const double mid_lat = latitude_of(y12 + 0.5, 12);
+        return camera_at(mid_lat, mid_lon, 40.0, 48.0, 2'500.0);
+    }
+};
+
+[[nodiscard]] DunesPack dunes_pack(const fs::path& dir) {
+    const std::array<double, 2> at12 = pyramid_of(52.40, 4.58, 12);
+    DunesPack dunes{.path = dir / "dunes-terrain.atlas",
+                    .x12 = static_cast<std::uint32_t>(at12[0]),
+                    .y12 = static_cast<std::uint32_t>(at12[1])};
+    namespace terrain = test::terrain;
+    terrain::Raster coarse =
+        terrain::raster_of(257, 8, [](std::int64_t r, std::int64_t c) { return hills(2 * r, 2 * c); });
+    terrain::Raster fine = terrain::raster_of(257, 8, [](std::int64_t r, std::int64_t c) { return hills(r, c); });
+    coarse.step = 0.25;
+    fine.step = 0.25;
+    std::vector<test::TileBytes> tiles;
+    tiles.push_back(terrain::terrain_tile(12, dunes.x12, dunes.y12, coarse));
+    tiles.push_back(terrain::terrain_tile(13, dunes.x12 * 2, dunes.y12 * 2, fine));
+    constexpr std::array<std::uint8_t, 2> levels{13, 12};
+    const std::vector<std::byte> pack = terrain::terrain_pack(std::move(tiles), levels);
+    std::ofstream out(dunes.path, std::ios::binary);
+    for (const std::byte b : pack) out.put(static_cast<char>(b));
+    return dunes;
+}
+
 } // namespace
 
 TEST_CASE("the app's map lights the ground by its terrain pack's heights: each pixel the flat frame's times the twin's "
@@ -293,33 +340,10 @@ TEST_CASE("the app's map lights the ground by its terrain pack's heights: each p
 
     // A terrain pack about the dunes' place: one level 12 raster, and a level 13 raster of its north-west quarter
     // alone, both of one surface (a level 12 sample is every second level 13 sample).
-    const std::array<double, 2> at12 = pyramid_of(52.40, 4.58, 12);
-    const auto x12 = static_cast<std::uint32_t>(at12[0]);
-    const auto y12 = static_cast<std::uint32_t>(at12[1]);
-    namespace terrain = test::terrain;
-    terrain::Raster coarse =
-        terrain::raster_of(257, 8, [](std::int64_t r, std::int64_t c) { return hills(2 * r, 2 * c); });
-    terrain::Raster fine = terrain::raster_of(257, 8, [](std::int64_t r, std::int64_t c) { return hills(r, c); });
-    coarse.step = 0.25;
-    fine.step = 0.25;
-    std::vector<test::TileBytes> tiles;
-    tiles.push_back(terrain::terrain_tile(12, x12, y12, coarse));
-    tiles.push_back(terrain::terrain_tile(13, x12 * 2, y12 * 2, fine));
-    constexpr std::array<std::uint8_t, 2> levels{13, 12};
-    const std::vector<std::byte> pack = terrain::terrain_pack(std::move(tiles), levels);
-    const fs::path pack_path = dir / "dunes-terrain.atlas";
-    {
-        std::ofstream out(pack_path, std::ios::binary);
-        for (const std::byte b : pack) out.put(static_cast<char>(b));
-    }
-    const auto listed = [&pack_path] {
-        frame::MapPack p;
-        p.number = 7;
-        p.ref.id = "terrain/test/9/0/0";
-        p.ref.kind = tiles::PackKind::terrain_country;
-        p.ref.path = pack_path.string();
-        return std::vector<frame::MapPack>{p};
-    };
+    const DunesPack dunes = dunes_pack(dir);
+    const std::uint32_t x12 = dunes.x12;
+    const std::uint32_t y12 = dunes.y12;
+    const auto listed = [&dunes] { return dunes.listed(); };
 
     auto started = gpu::start_guarded(start_in(dir));
     ATLAS_REQUIRE(started.has_value(), started.error().reason);
@@ -335,9 +359,7 @@ TEST_CASE("the app's map lights the ground by its terrain pack's heights: each p
     map.set_theme(moment(false));
 
     // looking north-east over the middle of the level 12 tile, where its four quarters meet, from 2.5 km
-    const double mid_lon = (((x12 + 0.5) / 4096.0) * 360.0) - 180.0;
-    const double mid_lat = latitude_of(y12 + 0.5, 12);
-    const style::CameraState camera = camera_at(mid_lat, mid_lon, 40.0, 48.0, 2'500.0);
+    const style::CameraState camera = dunes.camera();
 
     // before the pack: the flat frame
     const std::optional<gpu::Pixels> before = draw_lit(session, map, *kept, camera);
@@ -489,6 +511,78 @@ TEST_CASE("the app's map lights the ground by its terrain pack's heights: each p
         write_ppm(fs::path(out) / "hills-flat.ppm", *before);
         write_ppm(fs::path(out) / "hills-relief.ppm", *lit);
         write_ppm(fs::path(out) / "hills-relief-no-sky-view.ppm", *plain);
+    }
+    session.close();
+}
+
+TEST_CASE("the relief lets the map rest where a raster can have no layer whatever the frame (the array refused, a "
+          "raster the array cannot take); a raster waiting its turn asks for the next frame") {
+    if (!test::open_session()) return; // no Vulkan here
+    const Folder folder("rest");
+    const fs::path& dir = folder.path();
+    if (!can_start(dir)) return;
+    const DunesPack dunes = dunes_pack(dir);
+
+    auto started = gpu::start_guarded(start_in(dir));
+    ATLAS_REQUIRE(started.has_value(), started.error().reason);
+    frame::MapFrame map(2, nullptr, {.cache_dir = dir});
+    standin::Session session(*started, {.cache_file = dir / "pipelines.bin", .spirv = 42});
+    map.set_screen(false, false, false);
+    CHECK(session.map(&map).empty());
+    auto window = std::make_unique<KeptWindow>();
+    KeptWindow* kept = window.get();
+    std::string why;
+    ATLAS_REQUIRE(session.attach(std::move(window), size, why), why);
+    map.set_theme(moment(false));
+    map.set_terrain(true);
+    const style::CameraState camera = dunes.camera();
+    // the flat frame first: the map at rest, its relief pass made, no raster sent up
+    ATLAS_REQUIRE(draw_lit(session, map, *kept, camera).has_value(), "no frame was read back");
+    passes::Relief* pass = relief_pass(map);
+    ATLAS_REQUIRE(pass != nullptr, "no relief pass");
+
+    // the pack's two rasters baked and drawn: the map comes to rest (draw_lit: two frames that ask for no other) with
+    // neither sent up
+    const auto rests_unlit = [&] {
+        CHECK(map.set_packs(dunes.listed()) == "terrain/test/9/0/0 opened\n");
+        CHECK(draw_lit(session, map, *kept, camera, 30.0).has_value());
+        const scene::ReliefTiles* tiles = map.world() != nullptr ? map.world()->relief_tiles() : nullptr;
+        ATLAS_REQUIRE(tiles != nullptr, "no relief tiles");
+        CHECK_FALSE(tiles->frame().draws.empty());
+        CHECK(tiles->frame().wanted == 0);
+        CHECK(pass->uploads() == 0);
+        CHECK_FALSE(pass->fading());
+    };
+    SUBCASE("the array refused") {
+        pass->refuse_array(true);
+        rests_unlit();
+    }
+    SUBCASE("rasters the array cannot take") {
+        // the pack's rasters are 257 texels a side
+        pass->take_sides_to(129);
+        rests_unlit();
+    }
+    SUBCASE("rasters waiting their turn") {
+        // every raster held to its turn: each frame asks for the next while they wait
+        pass->upload_at_most(0);
+        CHECK(map.set_packs(dunes.listed()) == "terrain/test/9/0/0 opened\n");
+        scene::ReliefTiles* tiles = map.world() != nullptr ? map.world()->relief_tiles() : nullptr;
+        ATLAS_REQUIRE(tiles != nullptr, "no relief tiles");
+        for (int i = 0; i < 20; ++i) {
+            const standin::Drawn d = session.draw(camera, {});
+            if (d.stale) session.remake();
+            tiles->wait_idle();
+        }
+        CHECK_FALSE(tiles->frame().draws.empty());
+        CHECK(tiles->frame().wanted == 0);
+        CHECK(pass->uploads() == 0);
+        CHECK(pass->fading());
+        CHECK(map.animating());
+        // their turn: both go up, and the map comes to rest
+        pass->upload_at_most(passes::Relief::max_uploads);
+        CHECK(draw_lit(session, map, *kept, camera, 30.0).has_value());
+        CHECK(pass->uploads() == 2);
+        CHECK_FALSE(pass->fading());
     }
     session.close();
 }
