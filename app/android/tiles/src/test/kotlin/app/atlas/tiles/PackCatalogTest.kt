@@ -248,8 +248,8 @@ class PackCatalogTest {
         val atlas = ByteArray(30_000) { (it * 7 + it / 1000).toByte() }
         val store = ByteArray(20_000) { (it % 251).toByte() }
         publish(atlas, store)
-        val lux = PackCatalog(gh.url("packs.json")).pack("luxembourg")!!
-        val dl = PackDownloader()
+        val lux = PackCatalog(gh.url("packs.json"), client = tilesClient).pack("luxembourg")!!
+        val dl = PackDownloader(client = tilesClient)
         for ((file, want) in listOf(lux.atlasFile!! to atlas, lux.places!! to store)) {
             val target = File(dir, "hand/${file.name}").apply { parentFile.mkdirs(); writeText("the old file") }
             val seen = ArrayList<String>()

@@ -159,7 +159,7 @@ class TesterExampleTest {
         server.start()
         try {
             val s = testServices()
-            val engine = SearchEngine(s.placeStores, geocoder = Photon(s.http, server.url("/").toString().trimEnd('/')))
+            val engine = SearchEngine(s.placeStores, geocoder = Photon(s.http(Photon.INFO.id), server.url("/").toString().trimEnd('/')))
             val got = runBlocking { engine.search(Flow.typed, SearchContext(location = Services.WESTERKERK, lang = "en", online = true, hours = Nowhere)) }
             val online = got.items.filterIsInstance<SearchItem.Online>()
             assertEquals(got.items.toString(), 1, online.size)
