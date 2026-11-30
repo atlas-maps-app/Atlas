@@ -1159,8 +1159,6 @@ public:
     [[nodiscard]] LightStats light_stats() const;
     void wait_for_light() const;
 #endif
-    /// The maps the frame draws.
-    [[nodiscard]] std::span<const GroundFrame::LightDrawn> light_drawn() const noexcept { return frame_.light_tiles; }
     /// A bake of the night's light is under way: frames are due until its map is drawn.
     [[nodiscard]] bool fading() const noexcept override;
 #if defined(ATLAS_TESTS)

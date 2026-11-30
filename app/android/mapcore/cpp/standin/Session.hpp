@@ -275,10 +275,6 @@ public:
     /// device and the instance behind the close stage. Once; the session does nothing after it.
     void close();
 
-#if defined(ATLAS_TESTS)
-    /// The session's start (the guard, the device), for the tests and the façade's facts.
-    [[nodiscard]] const gpu::Started& started() const noexcept { return started_; }
-#endif
     /// The output drawn into now, if any.
     [[nodiscard]] const gpu::Output* output() const noexcept { return output_.get(); }
     /// Whether the guard's colour stage is open (VK bench's 10-bit work may reach the driver).
