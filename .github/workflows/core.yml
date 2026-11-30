@@ -303,13 +303,15 @@ jobs:
       - name: Rust, as rust-toolchain.toml pins it
         run: |
           "$GITHUB_WORKSPACE/.github/scripts/rust.sh" ${{ (matrix.task == 'android' || matrix.task == 'tidy-android') && 'android' || (matrix.task == 'tidy' && env.SHARD == '1') && 'lint' || '' }}
+      # Each download tries again where it is refused: on 30 November 2026 GitHub answered one release download in
+      # eight with an error (HTTP 618), and a job whose Ninja did not come failed before it built anything.
       - name: CMake ${{ env.CMAKE_VERSION }} and Ninja ${{ env.NINJA_VERSION }}
         run: |
           mkdir -p "$RUNNER_TEMP/bin" && cd "$RUNNER_TEMP"
-          curl -fsSLO "https://github.com/Kitware/CMake/releases/download/v$CMAKE_VERSION/$CMAKE_FILE"
+          curl -fsSLO --retry 8 --retry-delay 15 --retry-all-errors "https://github.com/Kitware/CMake/releases/download/v$CMAKE_VERSION/$CMAKE_FILE"
           echo "$CMAKE_SHA256  $CMAKE_FILE" | sha256sum -c -
           tar -xzf "$CMAKE_FILE"
-          curl -fsSLO "https://github.com/ninja-build/ninja/releases/download/v$NINJA_VERSION/$NINJA_FILE"
+          curl -fsSLO --retry 8 --retry-delay 15 --retry-all-errors "https://github.com/ninja-build/ninja/releases/download/v$NINJA_VERSION/$NINJA_FILE"
           echo "$NINJA_SHA256  $NINJA_FILE" | sha256sum -c -
           unzip -q "$NINJA_FILE" -d "$RUNNER_TEMP/bin"
           echo "$RUNNER_TEMP/${CMAKE_FILE%.tar.gz}/bin" >> "$GITHUB_PATH"
@@ -323,7 +325,7 @@ jobs:
         run: |
           dir="$TOOLS/slang-$SLANG_VERSION-$HOST_PLATFORM"
           if [ ! -x "$dir/bin/slangc" ]; then
-            curl -fsSLo "$RUNNER_TEMP/$SLANG_FILE" "https://github.com/shader-slang/slang/releases/download/v$SLANG_VERSION/$SLANG_FILE"
+            curl -fsSL --retry 8 --retry-delay 15 --retry-all-errors -o "$RUNNER_TEMP/$SLANG_FILE" "https://github.com/shader-slang/slang/releases/download/v$SLANG_VERSION/$SLANG_FILE"
             echo "$SLANG_SHA256  $RUNNER_TEMP/$SLANG_FILE" | sha256sum -c -
             mkdir -p "$dir"
             tar -xzf "$RUNNER_TEMP/$SLANG_FILE" -C "$dir" --exclude='*slang-llvm*' --exclude='*share/doc*' \
@@ -389,7 +391,7 @@ jobs:
         run: |
           dir="$RUNNER_TEMP/emulator-vulkan"
           if [ ! -e "$dir/lvp_icd.json" ]; then
-            curl -fsSLo "$RUNNER_TEMP/$EMULATOR_FILE" "https://dl.google.com/android/repository/$EMULATOR_FILE"
+            curl -fsSL --retry 8 --retry-delay 15 --retry-all-errors -o "$RUNNER_TEMP/$EMULATOR_FILE" "https://dl.google.com/android/repository/$EMULATOR_FILE"
             echo "$EMULATOR_SHA1  $RUNNER_TEMP/$EMULATOR_FILE" | sha1sum -c -
             unzip -q "$RUNNER_TEMP/$EMULATOR_FILE" 'emulator/lib64/vulkan/*' -d "$RUNNER_TEMP/emulator"
             rm "$RUNNER_TEMP/$EMULATOR_FILE"
@@ -1098,7 +1100,7 @@ jobs:
         run: |
           pin() { grep "^$1=" app/android/mapcore/tools.properties | cut -d= -f2-; }
           version=$(pin mods.cmake.version); file=$(pin mods.cmake.linux-x86_64.file)
-          curl -fsSLO "https://github.com/Kitware/CMake/releases/download/v$version/$file"
+          curl -fsSLO --retry 8 --retry-delay 15 --retry-all-errors "https://github.com/Kitware/CMake/releases/download/v$version/$file"
           echo "$(pin mods.cmake.linux-x86_64.sha256)  $file" | sha256sum -c -
           tar -xzf "$file" && export PATH="$PWD/${file%.tar.gz}/bin:$PATH"
           { yes || true; } | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;$(pin ndk.version)" > /dev/null
