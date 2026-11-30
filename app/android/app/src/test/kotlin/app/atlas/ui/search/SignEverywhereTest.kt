@@ -6,7 +6,12 @@ import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import app.atlas.Services
 import app.atlas.geo.LatLon
 import app.atlas.mapview.Marker
@@ -228,6 +233,33 @@ class SignEverywhereTest {
     @Test fun aLogoChainsSpot() = spot(ah, "logo")
     @Test fun aColourOnlyChainsSpot() = spot(jumbo, "colour_only")
     @Test fun aSpotOfNoChain() = spot(buurt, "no_chain")
+
+    /**
+     * What's here's "Nearest" rows wear the rule: the sign for a chain with a colour of its own, in the row's 40 dp with
+     * its status light; else the row's tile as before, [RowTile] (on `app`, 579703f6, a row's tile carries no
+     * [TileMark] at all: so Ekoplaza's and Buurtsuper's rows have none). The four about the Westerkerk, where the spot
+     * is the church's building.
+     */
+    @Test
+    fun whatsHeresNearestRowsWearTheRule() {
+        show(Dest.WhatsHere(here.lat, here.lon), places = shops)
+        val names = shops.map { it.tags["name"]!! }
+        fun row(n: String) = hasText(n) and hasClickAction() and !hasText("At this spot", substring = true, ignoreCase = true)
+        compose.waitUntil(20_000) { names.all { compose.onAllNodes(row(it)).fetchSemanticsNodes().isNotEmpty() } }
+        // the sheet up to the farthest of them, Jumbo's, so that the picture shows the four
+        compose.onNode(row("Jumbo")).performScrollTo()
+        capture("sign_nearest")
+        val tiles = names.associateWith { compose.onAllNodes(row(it)).fetchSemanticsNodes().single().config.getOrNull(TileMark) }
+        assertEquals(
+            mapOf("Albert Heijn" to "sign:albertheijn-1cf55d", "Jumbo" to "sign:jumbo-1cf55d", "Ekoplaza" to null, "Buurtsuper" to null),
+            tiles,
+        )
+        // a sign keeps the row's 40 dp tile
+        val side = with(compose.density) { 40.dp.roundToPx() }
+        for (t in compose.onAllNodes(SemanticsMatcher.keyIsDefined(TileMark), useUnmergedTree = true).fetchSemanticsNodes()) {
+            assertEquals("${t.config[TileMark]}: a row's tile", side to side, t.size.width to t.size.height)
+        }
+    }
 
     private fun eat(name: String, dark: Boolean = false) {
         show(Dest.Eat("map"), places = eateries, dark = dark)
