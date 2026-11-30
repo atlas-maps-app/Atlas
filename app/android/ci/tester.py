@@ -809,12 +809,15 @@ class Runner:
         return "Success" in r.out, said(r)[:200]
 
     def do_background(self, a):
+        # input prints a refused key's exception and still exits 0, as for do_key (round 1e's point 7)
         r = self.adb.shell("input keyevent KEYCODE_HOME")
-        return r.rc == 0, "Home pressed"
+        ok = r.rc == 0 and "Exception" not in r.out
+        return ok, "Home pressed" if ok else f"could not press Home: {said(r)[:200]}"
 
     def do_back(self, a):
         r = self.adb.shell("input keyevent " + " ".join(["KEYCODE_BACK"] * a["times"]))
-        return r.rc == 0, f"Back pressed {a['times']} time(s)"
+        ok = r.rc == 0 and "Exception" not in r.out
+        return ok, f"Back pressed {a['times']} time(s)" if ok else f"could not press Back: {said(r)[:200]}"
 
     def _perms(self, verb, what):
         failed = []
@@ -836,7 +839,7 @@ class Runner:
         if x is None:
             return False, detail
         r = self.adb.shell(f"input tap {x} {y}")
-        return r.rc == 0, "tapped " + detail
+        return (True, "tapped " + detail) if r.rc == 0 else (False, f"could not tap {detail}: {said(r)[:200] or f'exit {r.rc}'}")
 
     def do_longpress(self, a):
         x, y, detail = self.place(a["target"], "longpress")
@@ -972,7 +975,8 @@ class Runner:
     def do_location(self, a):
         if "enabled" in a:
             r = self.adb.shell(f"cmd location set-location-enabled {'true' if a['enabled'] else 'false'}")
-            return r.rc == 0, f"location {'on' if a['enabled'] else 'off'}"
+            way = "on" if a["enabled"] else "off"
+            return (True, f"location {way}") if r.rc == 0 else (False, f"could not turn the location {way}: {said(r)[:200] or f'exit {r.rc}'}")
         self.adb.shell("cmd location set-location-enabled true")
         r = self.adb.run("emu", "geo", "fix", f"{a['lon']}", f"{a['lat']}")
         ok = r.rc == 0 and "KO" not in r.out

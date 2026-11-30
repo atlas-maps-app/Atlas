@@ -120,6 +120,10 @@ def main(args):
         out(a, 0 if a.strip() else 1)
     if cmd.startswith("input text") or cmd.startswith("input keyevent"):
         reply("input", "")
+    if cmd.startswith("input tap"):
+        reply("tap", "")
+    if cmd.startswith("cmd location"):
+        reply("location", "")
     if cmd.startswith("pm clear"):
         out("Success\n")
     if cmd.startswith("ip -o -4 addr"):

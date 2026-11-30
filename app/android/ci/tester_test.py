@@ -676,6 +676,22 @@ class Looks(unittest.TestCase):
         self.assertTrue(rows[-2][5].startswith('could not type "cafe": '), rows[-2])
         self.assertTrue(rows[-1][5].startswith("could not press KEYCODE_ENTER: "), rows[-1])
 
+    def test_the_other_steps_that_failed_say_so(self):
+        # back and background read the exception input prints with exit 0, as key does; tap and location say what
+        # failed where they said they did it (round 1e's point 7, the reader S2's finding 5)
+        self.config({"input": {"out": "java.lang.SecurityException: Injecting to another application", "rc": 0}})
+        code, calls, rows, out = self.run_flow("back\nbackground\n")
+        self.assertEqual(["failed", "failed"], [r[4] for r in rows[-2:]], rows)
+        self.assertTrue(rows[-2][5].startswith("could not press Back: java.lang.SecurityException"), rows[-2])
+        self.assertTrue(rows[-1][5].startswith("could not press Home: java.lang.SecurityException"), rows[-1])
+        shutil.rmtree(out)
+        self.config({"tap": {"out": "Error: no such display", "rc": 1}, "location": {"out": "Unknown command", "rc": 255}})
+        code, calls, rows, out = self.run_flow("tap center\nlocation off\n")
+        self.assertEqual(["failed", "failed"], [r[4] for r in rows[-2:]], rows)
+        self.assertTrue(rows[-2][5].startswith("could not tap "), rows[-2])
+        self.assertIn("Error: no such display", rows[-2][5])
+        self.assertEqual("could not turn the location off: Unknown command", rows[-1][5])
+
     def counts_line(self, script, shell=("/bin/sh", "-c"), line=None):
         """The line the runner sends, run by a shell over a logcat of [script]'s, its files in a folder of the test's."""
         bin_ = self.dir / "bin"
