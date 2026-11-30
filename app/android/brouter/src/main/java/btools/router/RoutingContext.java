@@ -53,6 +53,10 @@ public final class RoutingContext {
 
   public int memoryclass = 64;
 
+  // ATLAS begin: the cells this route reads where no 5-degree file is (btools.mapaccess.CellSource), or null
+  public btools.mapaccess.CellSource cellSource;
+  // ATLAS end
+
   public boolean carMode;
   public boolean bikeMode;
   public boolean footMode;
