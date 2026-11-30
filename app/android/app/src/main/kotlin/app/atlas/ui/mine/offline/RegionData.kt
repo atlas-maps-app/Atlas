@@ -2,6 +2,7 @@ package app.atlas.ui.mine.offline
 
 import app.atlas.geo.BBox
 import app.atlas.services.RegionLayer
+import app.atlas.tiles.FileMoves
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
@@ -174,11 +175,17 @@ class RegionFiles(val regions: File, val places: File, val segments: File) {
         return freed
     }
 
-    /** Removes the files of [id] that only it uses (the map's tiles or atlas pack, the place store); returns bytes freed. */
+    /**
+     * Removes the files of [id] that only it uses (the map's tiles or atlas pack, the place store), with what a download
+     * or a move left beside them (a partial download, a part built or imported, an old file moved aside: round 1e's
+     * point 5); returns bytes freed.
+     */
     @Synchronized
     fun deleteOwn(id: String): Long {
         var freed = 0L
-        val downloads = listOf(atlas(id), places(id), tiles(id), tilesIndex(id)).flatMap { listOf(File(it.path + ".download"), File(it.path + ".download.id")) }
+        val downloads = listOf(atlas(id), places(id), tiles(id), tilesIndex(id)).flatMap {
+            listOf(File(it.path + ".download"), File(it.path + ".download.id"), File(it.path + ".part"), FileMoves.aside(it), File(it.path + ".unpacking"))
+        }
         for (f in listOf(atlas(id), places(id), tiles(id), tilesIndex(id), File(places(id).path + "-wal"), File(places(id).path + "-shm"), meta(id)) + downloads) {
             if (f.isFile) { freed += f.length(); f.delete() }
         }

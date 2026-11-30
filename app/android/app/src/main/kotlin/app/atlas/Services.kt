@@ -59,6 +59,7 @@ import app.atlas.services.SettingsStore
 import app.atlas.services.SwitchableLocation
 import app.atlas.services.StoreCare
 import app.atlas.services.SystemConnectivity
+import app.atlas.tiles.FileMoves
 import app.atlas.ui.mine.SourcesModel
 import app.atlas.services.Voice
 import kotlinx.coroutines.CoroutineScope
@@ -313,8 +314,17 @@ class Services(context: Context, val config: ServicesConfig = ServicesConfig()) 
      * replaced by another file at their path (seen by the file's identity, where the system says it). A store filed
      * under other category rules (an update of Atlas changed them) is attached as it was filed and filed anew in the
      * background, once; one that cannot be opened goes to [unreadableStores].
+     *
+     * A file moved aside ([FileMoves.moveIn]'s `<id>.db.old`) is found again first: beside its `<id>.db` it is the old
+     * one of a move that went in, and goes; beside none, a kill came between the move's two steps and the old one is the
+     * good one, so it is moved back and attached (the app maintainer, 30 November, round 1e's point 5). A move under
+     * way holds this lock ([replacingPlaceStore]), so no sync finds its `.old` halfway.
      */
     private fun syncPlaceStores(regions: Regions) = synchronized(openStores) {
+        for (aside in dirs.places.listFiles { f -> f.name.endsWith(".db.old") }.orEmpty()) {
+            val file = File(aside.path.removeSuffix(".old"))
+            if (file.exists()) aside.deleteRecursively() else if (aside.isFile) aside.renameTo(file)
+        }
         val files = dirs.places.listFiles { f -> f.isFile && f.name.endsWith(".db") }.orEmpty().toSet()
         // gone, or another file at the same path (one written over it outside [replacingPlaceStore]): the store held
         // reads the old, unlinked file until it is closed

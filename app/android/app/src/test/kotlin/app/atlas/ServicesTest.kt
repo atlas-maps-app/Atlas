@@ -411,6 +411,30 @@ class ServicesTest {
     }
 
     /**
+     * A store moved aside and not moved in after it (a kill between a move's two steps) is found again at the sync:
+     * beside none it is the good one, moved back and attached; beside its new file it goes (round 1e's point 5).
+     */
+    @Test
+    fun aStoreMovedAsideIsFoundAgain() = runBlocking {
+        val root = TempFiles.dir("atlas-stores")
+        val places = File(root, "places").apply { mkdirs() }
+        // beside none: the old one is the region's
+        pack(File(places, "lone.db.old"), 1L..3L, "Lone")
+        // beside its new file: the new one is
+        pack(File(places, "both.db"), 11L..13L, "New")
+        pack(File(places, "both.db.old"), 21L..23L, "Old")
+        val s = Services(RuntimeEnvironment.getApplication(), ServicesConfig(root = root, offline = true, mapEngine = false))
+        assertNotNull("moved back and attached", s.placeStores.get(OsmId(OsmType.NODE, 1)))
+        assertTrue(File(places, "lone.db").isFile)
+        assertFalse(File(places, "lone.db.old").exists())
+        assertNotNull(s.placeStores.get(OsmId(OsmType.NODE, 11)))
+        assertEquals("the old one of a move that went in is gone", null, s.placeStores.get(OsmId(OsmType.NODE, 21)))
+        assertFalse(File(places, "both.db.old").exists())
+        assertEquals(6, s.placeStores.size)
+        s.close()
+    }
+
+    /**
      * A key the system cannot say at a later sync is not another file (B4, its use): the store stays the one attached,
      * where d08526f7 detached it, closed it and opened the file again.
      */
