@@ -262,6 +262,10 @@ struct Index {
     bound: [Bound; 2],
     /// No trip's time in its service day passes this.
     max_time: i32,
+    /// The seconds of a service day between which the file's trips are under way: the earliest first departure
+    /// and the latest last arrival (of a route's trips its last ends last, as for `max_time`). What a service day
+    /// the file does not have is taken to run by ([`Answer::outside`]). Nothing where the file has no trip.
+    runs: Option<(i32, i32)>,
     /// Beside the file's pattern stops: the least seconds any trip takes from that stop of the pattern to the next.
     hop: Vec<u32>,
     /// The service days after which the next begins other than 86,400 s later (the clock changes): the day, and
@@ -705,6 +709,9 @@ impl Answer {
     /// No cap: the plan was told to stop ([`Planner::plan_while`]) and gave what it had. Never with `STEPS` or
     /// `CHEAPER`, whose steps it did not take.
     pub const STOPPED: u32 = 256;
+    /// No cap, and no bit of `cut_by`: the bit that stands for [`Answer::outside`] where an answer's caps and that
+    /// are written as one number (the C interface's `A_CUT_SHORT`). None of the caps' bits.
+    pub const OUTSIDE: u32 = 512;
     /// The most journeys an answer has for a query's `limits.options`, and the most legs one of them has for its
     /// `max_rides`: each number as the search holds it, whatever was asked; and a journey is its rides, a walk
     /// before the first where it begins on foot, one after the last where it ends so, and at most one between two
@@ -732,7 +739,8 @@ pub struct Answer {
     /// The options: none of them is beaten by another in departure, arrival, rides and cost together. By departure.
     pub journeys: Vec<Journey>,
     /// A cap of [`crate::Limits`] was met, or a place stood for more than 4,096 stops, so there may be options
-    /// missing (or, asked for one moment, one that leaves sooner than it need).
+    /// missing (or, asked for one moment, one that leaves sooner than it need); or the plan was told to stop. It
+    /// says what the search did with the file it has; what the file does not have is `outside`.
     pub cut_short: bool,
     /// Which: a bit for each cap that was met ([`Answer::STEPS`] and the others); 0 exactly where `cut_short` is
     /// false. For whoever sets the limits, and for the tool's `bench`; an app shows `cut_short`.
@@ -750,6 +758,16 @@ pub struct Answer {
     /// before the search for the latest of them. Up to 12 are tried one by one; more are stepped through (about
     /// their root apart, then one by one between two steps). 0 where no journey could leave later.
     pub later: u32,
+    /// The seconds the query asks about (its moment, window and horizon: [`crate::Query::followed`]) reach a
+    /// service day the file does not have, before its first or after its last, at a time of day at which the
+    /// file's trips are under way; or the asked day itself is none of the file's. What runs then is not in the
+    /// answer, and whoever reads the answer is told: a file asked about the day after its last answers with no
+    /// journeys and this, never whole and empty; the last evening of a file lacks the morning after; the first
+    /// early morning lacks the night buses of the evening before, where the file's trips run past midnight.
+    /// No cap and nothing the search did: every journey of the answer is good, and where it is not `cut_short`
+    /// it is all the file has. It goes by the query and the file alone, so with a horizon of a day (the
+    /// planner's own) every question of a file's last day has it, and every one arriving by a time of its first.
+    pub outside: bool,
 }
 
 /// The stops a journey can start at and end at, with the seconds on foot.
@@ -862,20 +880,26 @@ impl<'a> Planner<'a> {
             (r.to_stop, r.from_stop, *i)
         });
         let mut latest = 0u32;
+        let mut soonest = u32::MAX;
         for t in 0..tt.trips() {
             latest = latest.max(tt.trip(t).first_departure);
+            soonest = soonest.min(tt.trip(t).first_departure);
         }
         let mut longest = 0u32;
+        let mut over = 0u32;
         for r in 0..tt.routes() {
             let route = tt.route(r);
             if route.trips > 0 && route.stops > 0 {
                 // a route's trips never overtake, so its last trip ends last; a bound, not a promise
                 for t in [route.first_trip, route.first_trip + route.trips - 1] {
                     let times = tt.trip_times(t);
-                    longest = longest.max(tt.time(times, route.stops - 1).1.saturating_sub(times.0));
+                    let end = tt.time(times, route.stops - 1).1;
+                    longest = longest.max(end.saturating_sub(times.0));
+                    over = over.max(end);
                 }
             }
         }
+        let runs = (soonest <= over).then_some((soonest.min(2 * MAX_TIME) as i32, over.min(2 * MAX_TIME) as i32));
         // each pattern's fastest hops: over the profiles its trips use, each once a route
         for r in 0..tt.routes() {
             let route = tt.route(r);
@@ -925,7 +949,7 @@ impl<'a> Planner<'a> {
         }
         odd.sort_unstable();
         odd.shrink_to_fit();
-        Ok(Planner { tt, ix: Index { by_lat, back_first, back, rules_by_to, rule_from, rule_to, bound, max_time, hop, odd, own_change, waits, waits_at, waiting, wait_reach }, days: Vec::new(), work: Work::default(), given: (0, 0) })
+        Ok(Planner { tt, ix: Index { by_lat, back_first, back, rules_by_to, rule_from, rule_to, bound, max_time, runs, hop, odd, own_change, waits, waits_at, waiting, wait_reach }, days: Vec::new(), work: Work::default(), given: (0, 0) })
     }
 
     /// Gives back the memory a planner works with: the search's lists, which it keeps from one plan to the next so
@@ -1055,11 +1079,18 @@ impl<'a> Planner<'a> {
         let (earliest, latest) = q.followed();
         let (off_lo, off_hi, every_day) = self.offsets(earliest, latest);
         let day = q.day.clamp(-MAX_DAY, MAX_DAY);
-        // the lists of the days this search can touch; a day outside the file has no trips and needs none
+        // the lists of the days this search can touch; a day outside the file has no trips and needs none. But
+        // where trips of such a day would be under way in the seconds asked about (at the times of day the file's
+        // own are), the answer lacks them, and says so.
         let mut day_lists = [usize::MAX; MAX_OFFSETS];
+        let mut outside = day < 0 || day >= self.tt.days() as i32;
         for off in off_lo..=off_hi {
             let d = day + off;
             if d < 0 || d >= self.tt.days() as i32 {
+                if let Some((from, to)) = self.ix.runs {
+                    let zero = self.zero(day, off);
+                    outside |= zero + from <= latest && zero + to >= earliest;
+                }
                 continue;
             }
             if !self.days.iter().any(|l| l.day == d) {
@@ -1282,7 +1313,7 @@ impl<'a> Planner<'a> {
         }
         debug_assert_eq!(cut, why != 0);
         debug_assert!(keep.iter().all(|j| j.legs.len() <= Answer::most(q.limits.options, q.max_rides).1), "a journey of more legs than an answer has room for");
-        let answer = Answer { journeys: keep, cut_short: cut, cut_by: why, horizon: followed, searches, labels: s.w.labels.len() as u32, steps: s.steps.taken, later: s.later_most };
+        let answer = Answer { journeys: keep, cut_short: cut, cut_by: why, horizon: followed, searches, labels: s.w.labels.len() as u32, steps: s.steps.taken, later: s.later_most, outside };
         self.given = (s.max_labels, s.steps.most);
         answer
     }

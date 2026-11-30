@@ -6,8 +6,8 @@
 //! What it holds to:
 //! - **Nothing a caller passes can do harm.** A null pointer is an empty array or no timetable; a number out of
 //!   range names nothing; a query that cannot be read (a kind this library does not know, a wish cut off, an
-//!   amount below zero) is refused whole and answers nothing, rather than be planned without the part that was
-//!   not understood. What the caller owes is in the header, and is what C always owes: an array as long as it
+//!   amount below zero, a moment or a window past its most) is refused whole and answers nothing, rather than be
+//!   planned without the part that was not understood, or for another moment than was asked. What the caller owes is in the header, and is what C always owes: an array as long as it
 //!   says, the file's bytes left where they are until the timetable is closed.
 //! - **Every line of unsafe code is here,** each with its reason. The planner forbids it.
 //! - **No panic reachable from data,** as in the planner; here a panic aborts, as the core's asserts do.
@@ -350,6 +350,7 @@ pub const CUT_PLACE: i32 = Answer::PLACE as i32;
 pub const CUT_DAYS: i32 = Answer::DAYS as i32;
 pub const CUT_CHEAPER: i32 = Answer::CHEAPER as i32;
 pub const CUT_STOPPED: i32 = Answer::STOPPED as i32;
+pub const CUT_OUTSIDE: i32 = Answer::OUTSIDE as i32;
 pub const J_HEAD: usize = 6;
 pub const J_DEPART: usize = 0;
 pub const J_ARRIVE: usize = 1;
@@ -528,6 +529,7 @@ pub const NAMES: &[(&str, i64)] = &[
     ("CUT_DAYS", CUT_DAYS as i64),
     ("CUT_CHEAPER", CUT_CHEAPER as i64),
     ("CUT_STOPPED", CUT_STOPPED as i64),
+    ("CUT_OUTSIDE", CUT_OUTSIDE as i64),
     ("J_HEAD", J_HEAD as i64),
     ("J_DEPART", J_DEPART as i64),
     ("J_ARRIVE", J_ARRIVE as i64),
@@ -983,6 +985,12 @@ pub fn read(q: &[i32], from_walks: &[i32], to_walks: &[i32], wishes: &[i32]) -> 
     if q.len() < Q_NEEDED || q.len() > Q_LEN || q[Q_TIME] < 0 {
         return None;
     }
+    // The moment and its window are what is asked about, not what an answer may cost. The planner takes each as
+    // the nearest inside its bound, as it takes every number: for these two that is the answer to another question
+    // than was asked, so past their bounds a query is refused here, as one of too many numbers is.
+    if q[Q_TIME] as u32 > MAX_QUERY_TIME || given(q, Q_WINDOW).is_some_and(|window| window > MAX_WINDOW) {
+        return None;
+    }
     let place = |at: usize, walks: &[i32]| match q[at] {
         P_STOP => Some(Place::Stop(q[at + 1] as u32)),
         P_STATION => Some(Place::Station(q[at + 1] as u32)),
@@ -1067,7 +1075,7 @@ pub fn read(q: &[i32], from_walks: &[i32], to_walks: &[i32], wishes: &[i32]) -> 
 /// An answer as numbers: its head, then each journey's head and its legs.
 pub fn write(a: &Answer, v: &mut Vec<i32>) {
     let n = |x: u32| x.min(i32::MAX as u32) as i32;
-    let head = [n(a.journeys.len() as u32), n(a.cut_by), n(a.horizon), n(a.searches), n(a.labels), a.steps.div_ceil(1000).min(i32::MAX as u64) as i32, n(a.later), 0];
+    let head = [n(a.journeys.len() as u32), n(a.cut_by | if a.outside { Answer::OUTSIDE } else { 0 }), n(a.horizon), n(a.searches), n(a.labels), a.steps.div_ceil(1000).min(i32::MAX as u64) as i32, n(a.later), 0];
     v.extend(head);
     let spot = |s: Spot| match s {
         Spot::Origin => ORIGIN,

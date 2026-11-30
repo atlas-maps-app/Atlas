@@ -15,7 +15,7 @@ Wacht at 07:55, by the eight numbers a query needs: 1 journey(s)
     08:00 Wacht A ride to 08:10 Wacht B: trip W1a of line W1 to "WB"
     08:10 Wacht B walk to 08:12 Wacht C
     08:12 Wacht C ride to 08:30 Wacht Z: trip W2a of line W2 to "WZ"
-Wacht arriving by 08:29: 0 journey(s)
+Wacht arriving by 08:29: 0 journey(s), and the days asked about pass the file's
 Lijn at 07:55, the 08:11 avoided by forty minutes: 2 journey(s)
   08:00 to 08:25, 2 ride(s), 60 s on foot, cost 2400
     08:00 Lijn A ride to 08:10 Lijn B: trip N1a of line N1 to "NB"

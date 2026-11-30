@@ -190,11 +190,12 @@ size_t atlas_transit_answer_most(const int32_t *query, size_t query_len);
  *                                   ATLAS_TRANSIT_P_POINT    latitude, longitude: the stops within reach of it
  *                                   ATLAS_TRANSIT_P_WALKS    0, 0: the stops in `from_walks` (or `to_walks`)
  *   ATLAS_TRANSIT_Q_DAY           the service day
- *   ATLAS_TRANSIT_Q_TIME          seconds of that day: the earliest departure, or the latest arrival (below 0, the
- *                                 query is refused)
+ *   ATLAS_TRANSIT_Q_TIME          seconds of that day: the earliest departure, or the latest arrival (below 0, or
+ *                                 above ATLAS_TRANSIT_MAX_QUERY_TIME, the query is refused)
  * and, each of which may be left out (a shorter array) or be negative, and is then the planner's own, which its
  * brackets say:
- *   ATLAS_TRANSIT_Q_WINDOW        how far the moment may move, in seconds; 0 asks for the one moment (0)
+ *   ATLAS_TRANSIT_Q_WINDOW        how far the moment may move, in seconds; 0 asks for the one moment (0); above
+ *                                 ATLAS_TRANSIT_MAX_WINDOW the query is refused
  *   ATLAS_TRANSIT_Q_ARRIVE_BY     1: the time is the latest arrival
  *   ATLAS_TRANSIT_Q_MAX_RIDES     the most rides a journey may have (8)
  *   ATLAS_TRANSIT_Q_REACH_M       how far from a point a stop may be, in metres by the straight line (1000)
@@ -212,9 +213,11 @@ size_t atlas_transit_answer_most(const int32_t *query, size_t query_len);
  *   ATLAS_TRANSIT_Q_LABELS        the labels a plan may hold at once (2000000): its memory
  *   ATLAS_TRANSIT_Q_STEPS_K       the steps a plan may take, in thousands (100000): its time
  * An answer that met _Q_OPTIONS, _Q_DEPARTURES, _Q_BAG, _Q_LABELS or _Q_STEPS_K says that it was cut short, and by
- * which. No query is refused for a number too large or too small: each is held to a least and a most, and one
- * outside is taken as the nearest inside. ATLAS_TRANSIT_MAX_DAY and what follows it below are those bounds, with
- * what the largest cost.
+ * which. The moment and its window are what is asked about: a query whose _Q_TIME or _Q_WINDOW passes its bound is
+ * refused (ATLAS_TRANSIT_UNREADABLE), since taken as the nearest inside it would be answered for another moment
+ * than was asked. For no other number is a query refused as too large or too small: each is held to a least and a
+ * most, and one outside is taken as the nearest inside. ATLAS_TRANSIT_MAX_DAY and what follows it below are those
+ * bounds, with what the largest cost.
  *
  * `from_walks`, `to_walks`: for a place of kind ATLAS_TRANSIT_P_WALKS, pairs of a stop and the seconds on foot to
  * it (or from it), from whoever knows the streets. A pair of ATLAS_TRANSIT_MAX_WALK_S seconds or more, or of no
@@ -248,8 +251,17 @@ size_t atlas_transit_answer_most(const int32_t *query, size_t query_len);
  *                               (a place stood for more than ATLAS_TRANSIT_MAX_ENDS stops), _CUT_DAYS (more service
  *                               days could matter than a search reads), _CUT_CHEAPER (with _CUT_STEPS: they ran out
  *                               while a boarding read on for a cheaper trip). An app says "cut short" for any of
- *                               them. And _CUT_STOPPED, which is no cap: atlas_transit_stop ended the plan, and
- *                               nobody is shown its answer.
+ *                               them. And two that are no cap. _CUT_STOPPED: atlas_transit_stop ended the plan,
+ *                               and nobody is shown its answer. _CUT_OUTSIDE: the asked day is not one of the
+ *                               file's days, or the seconds asked about (the moment with its window and its
+ *                               horizon) reach a day the file does not have, before its first or after its last,
+ *                               at a time of day at which the file's trips are under way. What runs then is not
+ *                               in the answer, which is never whole and empty for a day the file does not have:
+ *                               an app says that the timetable ends (or begins) there, and a newer file knows
+ *                               more. The journeys given are good, and with no other bit they are all the file
+ *                               has. (It goes by the query and the file alone: with the planner's own horizon of
+ *                               a day, every question on a file's last day says it from the morning on, and
+ *                               every one arriving by a time of its first day.)
  *   ATLAS_TRANSIT_A_HORIZON     how long past the asked moment journeys were followed, in seconds
  *   ATLAS_TRANSIT_A_SEARCHES, _A_LABELS, _A_STEPS_K, _A_LATER   what the search did, for a timing overlay
  *   ATLAS_TRANSIT_A_SPARE       0; nothing yet
@@ -310,10 +322,12 @@ int32_t atlas_transit_trim(atlas_transit *t);
 #define ATLAS_TRANSIT_Q_STEPS_K 22
 #define ATLAS_TRANSIT_Q_LEN 23 /* and so many at most */
 
-/* What the planner holds a query's numbers to: one outside is taken as the nearest inside, and nothing says so. */
-#define ATLAS_TRANSIT_MAX_DAY 100000        /* _Q_DAY, and as far below 0; a day outside the file has no service */
-#define ATLAS_TRANSIT_MAX_QUERY_TIME 259200 /* _Q_TIME: three days */
-#define ATLAS_TRANSIT_MAX_WINDOW 86400      /* _Q_WINDOW: a day */
+/* What the planner holds a query's numbers to: one outside is taken as the nearest inside, and nothing says so;
+ * but for _Q_TIME and _Q_WINDOW, where a query past the bound is refused. */
+#define ATLAS_TRANSIT_MAX_DAY 100000        /* _Q_DAY, and as far below 0; a day outside the file has no service,
+                                               and the answer says _CUT_OUTSIDE */
+#define ATLAS_TRANSIT_MAX_QUERY_TIME 259200 /* _Q_TIME: three days; past it the query is refused */
+#define ATLAS_TRANSIT_MAX_WINDOW 86400      /* _Q_WINDOW: a day; past it the query is refused */
 #define ATLAS_TRANSIT_MAX_RIDES 16          /* _Q_MAX_RIDES, from 1 */
 #define ATLAS_TRANSIT_MAX_REACH_M 50000     /* _Q_REACH_M */
 #define ATLAS_TRANSIT_MIN_WALK_MM_S 100     /* _Q_WALK_MM_S, from this */
@@ -402,6 +416,7 @@ int32_t atlas_transit_trim(atlas_transit *t);
 #define ATLAS_TRANSIT_CUT_DAYS 64
 #define ATLAS_TRANSIT_CUT_CHEAPER 128
 #define ATLAS_TRANSIT_CUT_STOPPED 256
+#define ATLAS_TRANSIT_CUT_OUTSIDE 512
 #define ATLAS_TRANSIT_J_HEAD 6
 #define ATLAS_TRANSIT_J_DEPART 0
 #define ATLAS_TRANSIT_J_ARRIVE 1

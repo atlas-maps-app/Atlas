@@ -982,6 +982,97 @@ fn a_plan_is_given_its_caps_held_to_their_bounds() {
     assert_eq!((MIN_LABELS, MAX_LABELS, MIN_STEPS, MAX_STEPS), (1024, 16_000_000, 10_000, 10_000_000_000));
 }
 
+/// The seconds a query asks about (its moment, its window and its horizon) may reach a service day the file does
+/// not have. Then the answer says so, with a word of its own that is no cap's (`Answer::outside`; cut short by
+/// the search it is not): asked about a day after the file's last or before its first it never looks whole and
+/// empty, whatever the moment and however short the horizon; the file's last evening lacks the morning after, and
+/// its first small hours lack what was still under way from the evening before. To the second: a day the file does not have counts from the first departure to the
+/// last arrival that the file's own days have (read off the file here, trip by trip), so a question that ends a
+/// second before the next morning's first departure is whole, and one that begins a second after the last arrival
+/// of the evening before. A day in the file's middle is never said, with the longest window and horizon there are.
+/// On the feed written by hand (seven days, 08:00 to 24:10) and on Utrecht's two days. (The reviewer's finding 9 of
+/// 30 Nov: a file asked about the day after its last gave no journeys and said the answer was whole.)
+#[test]
+fn a_day_the_file_does_not_have_is_said() {
+    const DAY: i32 = 86_400;
+    // (where an answer's caps and this are written as one number, its bit is none of theirs)
+    assert!(Answer::CAPS.iter().all(|cap| cap.0 & Answer::OUTSIDE == 0) && Answer::OUTSIDE.is_power_of_two());
+    for (name, runs_on_paper) in [("tiny.tt", Some((8 * 3600, 24 * 3600 + 600))), ("utrecht-20261117.tt", None)] {
+        let b = bytes(name);
+        let tt = Timetable::open(&b).unwrap();
+        let mut p = Planner::new(tt).unwrap();
+        let stops = served(&tt);
+        let (from, to) = (stops[0], stops[stops.len() - 1]);
+        let days = tt.days() as i32;
+        // when the file's trips are under way: from the earliest first departure to the latest last arrival
+        let (mut first, mut last) = (i32::MAX, 0);
+        for t in 0..tt.trips() {
+            let (times, places) = (tt.trip_times(t), tt.route(tt.route_of_trip(t)).stops);
+            (first, last) = (first.min(tt.time(times, 0).1 as i32), last.max(tt.time(times, places - 1).0 as i32));
+        }
+        assert!(runs_on_paper.is_none_or(|paper| paper == (first, last)), "{name}: {first} to {last}");
+        // (past midnight, and the first departure late enough for a question to end before it: the cases below)
+        assert!(last > DAY && last < DAY + first && first > 3600, "{name}: {first} to {last}");
+        let mut said = |day: i32, time: i32, window: i32, horizon: i32, arrive_by: bool| {
+            let mut q = Query::new(Place::Stop(from), Place::Stop(to), day, time as u32);
+            (q.window, q.limits.horizon, q.arrive_by) = (window as u32, horizon as u32, arrive_by);
+            let got = p.plan(&q);
+            // (the days are no cap: the search did all it does with the file it has)
+            assert_eq!((got.cut_short, got.cut_by), (false, 0), "{name}: {q:?}");
+            for j in got.journeys.iter() {
+                assert_eq!(impossible(&p, &q, j), None, "{name}: {q:?}");
+            }
+            (got.outside, got.journeys.len())
+        };
+        // a day the file has, in the morning: nothing to say (and the day before it is under way no longer)
+        assert!(!said(0, first + 600, 0, 3600, false).0, "{name}");
+        // The asked day is not the file's: said, at every moment and with the shortest horizon there is, in the
+        // dead of night too; and no journey where the file's own days are out of reach.
+        for day in [days, days + 1, days + 5, -2, -7, 100_000, -100_000, i32::MAX, i32::MIN] {
+            for time in [0, 3 * 3600, first - 600, 12 * 3600, last] {
+                for arrive_by in [false, true] {
+                    assert_eq!(said(day, time, 0, 3600, arrive_by), (true, 0), "{name}: day {day} at {time}, arriving by: {arrive_by}");
+                }
+            }
+        }
+        // (the day before the first, asked at an hour that is the first day's morning: said, whatever it finds)
+        assert!(said(-1, DAY + first + 600, 0, 3600, false).0, "{name}");
+        // The file's last day, leaving: the day after it is reached when the question's last second is the next
+        // morning's first departure, and not a second sooner. With a window the same: it is part of the span.
+        let at = 9 * 3600;
+        let reach = DAY + first - at;
+        assert!((3600..=172_800).contains(&reach));
+        assert_eq!((said(days - 1, at, 0, reach, false).0, said(days - 1, at, 0, reach - 1, false).0), (true, false), "{name}");
+        assert_eq!((said(days - 1, at, 600, reach - 600, false).0, said(days - 1, at, 600, reach - 601, false).0), (true, false), "{name}");
+        // arriving by: the day after the last counts once the asked arrival is its first departure
+        assert_eq!((said(days - 1, DAY + first, 0, 3600, true).0, said(days - 1, DAY + first - 1, 0, 3600, true).0), (true, false), "{name}");
+        // The file's first day, leaving: the day before it is still under way until its last arrival, and not a
+        // second later; arriving by, where the question's first second is that arrival or sooner.
+        assert_eq!((said(0, last - DAY, 0, 3600, false).0, said(0, last - DAY + 1, 0, 3600, false).0), (true, false), "{name}");
+        let back = at - (last - DAY);
+        assert!((3600..=172_800).contains(&back));
+        assert_eq!((said(0, at, 0, back, true).0, said(0, at, 0, back - 1, true).0), (true, false), "{name}");
+        assert_eq!((said(0, at, 900, back - 900, true).0, said(0, at, 900, back - 901, true).0), (true, false), "{name}");
+        // A day with a day of the file on either side, and the most there is to ask: a window of a day and a
+        // horizon of two reach three days on, to where the fourth has not begun.
+        if days >= 7 {
+            assert!(!said(3, first, 86_400, 172_800, false).0, "{name}");
+            // (and a day later the same question reaches past the file's last day)
+            assert!(said(4, first, 86_400, 172_800, false).0, "{name}");
+            // Arriving by, the same three days back: from a second before the first departure they begin after the
+            // last arrival of the day before, on the file's last day and on its fourth; on its third, the day before
+            // the file's first is still under way in them.
+            assert!(!said(days - 1, first - 1, 86_400, 172_800, true).0, "{name}");
+            assert!(!said(3, first - 1, 86_400, 172_800, true).0, "{name}");
+            assert!(said(2, first - 1, 86_400, 172_800, true).0, "{name}");
+        } else {
+            // (two days: from the first, a day's horizon ends in the second)
+            assert!(!said(0, first, 0, 86_400, false).0, "{name}");
+            assert!(said(1, first, 0, 86_400, false).0, "{name}");
+        }
+    }
+}
+
 /// Whatever cap a search meets, and wherever in it, the answer says so: an answer that is not the whole one is
 /// marked as cut short. Each query is asked with its steps capped at every twentieth of what the whole search took,
 /// and with few labels: so the cap falls in the first search, in the count from the journey's end, between two

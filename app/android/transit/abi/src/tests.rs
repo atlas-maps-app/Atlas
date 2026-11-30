@@ -169,6 +169,15 @@ fn send(q: &Query) -> Sent {
     s
 }
 
+/// A fuzzed query as the interface reads one. The generator draws moments and windows past their most: the planner
+/// holds those to the bound, and the interface refuses them, since the answer would be to another question
+/// (`a_query_that_cannot_be_read_is_refused`, `an_answer_crosses_whole`). Here they are folded to inside their
+/// bounds, so that every other number stays as wild as it was drawn and the query is planned.
+fn in_bounds(mut q: Query) -> Query {
+    (q.time, q.window) = (q.time % (MAX_QUERY_TIME + 1), q.window % (MAX_WINDOW + 1));
+    q
+}
+
 /// A GTFS route_type of each kind of vehicle.
 fn route_type(m: Mode) -> i32 {
     let t = match m {
@@ -497,15 +506,20 @@ fn the_paper_answers_come_through() {
 
 /// An answer crosses whole. Queries at the edge of every field, written as numbers and planned through the
 /// interface, give what the planner gives when it is asked directly: every journey, every leg, whether it was cut
-/// short, and what the search did. Both planners are asked the same questions in the same order. And each answer
-/// has room in what was asked for it (`plan_on`), by what the room is worked out from: no more journeys than the
-/// options the planner holds the query to, no journey of more rides than it may have, and none of more legs than
-/// its rides, a walk between two of them and a walk at either end.
+/// short, whether its days pass the file's, and what the search did. Both planners are asked the same questions in
+/// the same order. And each answer has room in what was asked for it (`plan_on`), by what the room is worked out
+/// from: no more journeys than the options the planner holds the query to, no journey of more rides than it may
+/// have, and none of more legs than its rides, a walk between two of them and a walk at either end.
+///
+/// A moment or a window past its most is where the two part: the planner holds it to the bound, the interface
+/// gives no answer and says the query cannot be read. Each such query is held to that, and then asked with the
+/// two numbers folded to inside their bounds.
 #[test]
 fn an_answer_crosses_whole() {
     let mut seen = [0usize; 6];
+    let (mut refused, mut days) = (0usize, [0usize; 2]);
     let mut full = [0usize; 3];
-    let mut caps = [0usize; 8];
+    let mut caps = [0usize; Answer::CAPS.len()];
     for (name, queries) in [("edges.tt", 60_000), ("tiny.tt", 30_000), ("autumn.tt", 30_000), ("utrecht-20261117.tt", 1500)] {
         let b = bytes(name);
         let tt = Timetable::open(&b).unwrap();
@@ -524,6 +538,11 @@ fn an_answer_crosses_whole() {
                 let to = near[rng.below(near.len() as u64) as usize];
                 (q.from, q.to, q.day, q.time) = (Place::Stop(from), Place::Stop(to), 0, 6 * 3600 + rng.below(16 * 3600) as u32);
                 (q.max_rides, q.window) = (8, [0, 0, 1800][rng.below(3) as usize]);
+            }
+            if q.time > MAX_QUERY_TIME || q.window > MAX_WINDOW {
+                assert_eq!(t.asked(&send(&q)).err(), Some(UNREADABLE), "{name}, query {i}: {q:?}");
+                refused += 1;
+                q = in_bounds(q);
             }
             let sent = send(&q);
             let own = planner.plan(&q);
@@ -544,7 +563,10 @@ fn an_answer_crosses_whole() {
             // (what the queries were: enough of each kind for the check to mean something)
             seen[0] += !own.journeys.is_empty() as usize;
             seen[1] += own.cut_short as usize;
-            assert_eq!(own.cut_short, v[A_CUT_SHORT] != 0);
+            assert_eq!(own.cut_short || own.outside, v[A_CUT_SHORT] != 0);
+            // (the days are a bit of their own beside the caps', with journeys and without)
+            assert_eq!((own.outside, own.cut_short), (v[A_CUT_SHORT] & CUT_OUTSIDE != 0, v[A_CUT_SHORT] & !CUT_OUTSIDE != 0));
+            days[own.journeys.is_empty() as usize] += own.outside as usize;
             for (cap, n) in Answer::CAPS.iter().zip(caps.iter_mut()) {
                 *n += (v[A_CUT_SHORT] & cap.0 as i32 != 0) as usize;
             }
@@ -560,6 +582,8 @@ fn an_answer_crosses_whole() {
     // and some answers both, to the last number)
     assert!(full[0] >= 100 && full[1] >= 10 && full[2] >= 1, "{full:?}");
     assert!(seen[0] > 3000 && seen[1] > 300 && seen[2] > 50_000 && seen[3] > 10_000 && seen[4] > 6000 && seen[5] > 30_000, "{seen:?}");
+    println!("{refused} queries refused for a moment or a window past its most; {days:?}: answers whose days pass the file's, with journeys and with none");
+    assert!(refused > 5000 && days[0] > 500 && days[1] > 10_000, "{refused} {days:?}");
     // which cap an answer met crosses too, a bit each: the caps these queries meet, by how many answers
     println!("{:?}", Answer::CAPS.iter().zip(caps.iter()).map(|(cap, n)| (cap.1, *n)).collect::<Vec<_>>());
     assert!(caps.iter().filter(|n| **n > 0).count() >= 4, "{caps:?}");
@@ -567,7 +591,7 @@ fn an_answer_crosses_whole() {
 
 /// An answer's first numbers, as the header says them, from the planner's own answer.
 fn head_of(own: &Answer) -> [i32; A_HEAD] {
-    [own.journeys.len() as i32, own.cut_by as i32, own.horizon as i32, own.searches as i32, own.labels as i32, own.steps.div_ceil(1000) as i32, own.later as i32, 0]
+    [own.journeys.len() as i32, own.cut_by as i32 | if own.outside { CUT_OUTSIDE } else { 0 }, own.horizon as i32, own.searches as i32, own.labels as i32, own.steps.div_ceil(1000) as i32, own.later as i32, 0]
 }
 
 /// The labels a plan may hold and the steps it may take cross over their whole range, every number a caller can
@@ -704,6 +728,17 @@ fn a_query_that_cannot_be_read_is_refused() {
     assert!(!with(&|s| s.query[Q_FROM] = 4));
     assert!(!with(&|s| s.query[Q_TO] = -1));
     assert!(!with(&|s| s.query[Q_TIME] = -1));
+    // the moment and its window past their bounds: another question than the planner would answer (it takes each
+    // as the nearest inside), so none is answered. At the bound, and with the window left out or below zero, it is.
+    assert!(with(&|s| s.query[Q_TIME] = MAX_QUERY_TIME as i32));
+    assert!(!with(&|s| s.query[Q_TIME] = MAX_QUERY_TIME as i32 + 1));
+    assert!(!with(&|s| s.query[Q_TIME] = i32::MAX));
+    for (window, read) in [(MAX_WINDOW as i32, true), (MAX_WINDOW as i32 + 1, false), (i32::MAX, false), (0, true), (-1, true), (i32::MIN, true)] {
+        assert_eq!(with(&|s| {
+            s.query.resize(Q_LEN, -1);
+            s.query[Q_WINDOW] = window;
+        }), read, "a window of {window}");
+    }
     // (a stop that is none is a query like any other, with no journey)
     assert!(with(&|s| s.query[Q_FROM + 1] = NONE));
     assert!(with(&|s| s.query[Q_FROM + 1] = i32::MAX));
@@ -1091,7 +1126,7 @@ fn files_a_little_wrong_through_the_interface() {
             let t = Open::of(&b);
             opened += 1;
             for _ in 0..2 {
-                let v = t.plan(&send(&fuzz::query(&tt, &mut rng)));
+                let v = t.plan(&send(&in_bounds(fuzz::query(&tt, &mut rng))));
                 journeys += received(&v).0.len();
             }
             for id in (0..64).chain([u32::MAX, 1 << 20]) {
@@ -1145,7 +1180,7 @@ fn a_timetable_is_read_while_it_plans() {
             .collect();
         let mut journeys = 0;
         for _ in 0..60 {
-            journeys += received(&t.plan(&send(&fuzz::query(&tt, &mut rng)))).0.len();
+            journeys += received(&t.plan(&send(&in_bounds(fuzz::query(&tt, &mut rng))))).0.len();
         }
         assert!(journeys > 0);
         for r in readers {
@@ -1378,7 +1413,8 @@ fn a_plan_is_stopped_from_another_thread() {
 /// least labels, bag, options, moments and rides, the most options), and one further in for the rest (five thousand
 /// steps more, ten minutes of horizon, a fiftieth of the reach, twice or half the speed, a change of ten minutes):
 /// there the answer shows that the bound's number matters, not where the bound lies to the unit. No query is
-/// refused for a number too large or too small.
+/// refused for one of these numbers too large or too small; for two that are no such number it is, the moment and
+/// its window, which are what is asked about: past their bounds the query is refused, and at the bound answered.
 /// What no answer shows, and where it is held instead: the most labels and the most steps (an answer that tells
 /// them from fewer needs 512 MB, or minutes) by what a plan was given, in
 /// `the_labels_and_the_steps_cross_over_their_whole_range`; the most seconds of a caller's walk (twelve days,
@@ -1467,27 +1503,39 @@ fn a_number_outside_its_bounds_is_the_nearest_inside() {
     a_day.wishes[2] = MAX_PENALTY as i32;
     assert_eq!(at_most, t.plan(&a_day));
     assert!(received(&at_most).0.iter().any(|j| j.penalty >= MAX_PENALTY), "no journey of the answer rides a bus");
-    // the day, the time and the window, on the feed of seven days: a day too far has no service, a time past three
-    // days is the third midnight (the answer leaves before the time asked for), a window past a day is a day
+    // The day, the time and the window, on the feed of seven days. A day too far is the farthest day there is:
+    // it has no service, and the answer says that it is no day of the file's. The time and the window are what
+    // is asked about, so past their bounds the query is refused and not answered for another moment; at the
+    // bound it is answered: the third midnight for the time (the journeys leave on the fourth day), and a day's
+    // window has more journeys than three hours' and none that leaves after it.
     let b = bytes("tiny.tt");
     let tiny = Timetable::open(&b).unwrap();
     let t = Open::of(&b);
     let with = |base: &Sent, at: usize, v: i32| {
         let mut sent = base.clone();
         sent.query[at] = v;
-        t.plan(&sent)
+        t.asked(&sent)
     };
     let stop = |id: &str| (0..tiny.stops()).find(|s| tiny.stop_text(*s, StopText::Id) == id).unwrap();
     let week = send(&Query::new(Place::Stop(stop("A")), Place::Stop(stop("E")), 0, hm(6, 0)));
     for (at, outside, bound) in [(Q_DAY, i32::MAX, MAX_DAY as i32), (Q_DAY, i32::MIN, -MAX_DAY), (Q_TIME, i32::MAX, MAX_QUERY_TIME as i32), (Q_WINDOW, i32::MAX, MAX_WINDOW as i32)] {
-        let at_bound = with(&week, at, bound);
-        assert!(at_bound.len() >= A_HEAD);
-        assert_eq!(with(&week, at, outside), at_bound, "number {at}: {outside} is not taken as {bound}");
+        let at_bound = with(&week, at, bound).unwrap();
         let journeys = received(&at_bound).0;
         match at {
-            Q_DAY => assert!(journeys.is_empty()),
-            Q_TIME => assert!(journeys.iter().any(|j| j.depart >= bound && j.depart < bound + 86_400), "{journeys:?}"),
-            _ => assert!(journeys.len() > received(&with(&week, at, 3 * 3600)).0.len() && journeys.iter().all(|j| j.depart <= hm(6, 0) as i32 + bound), "{journeys:?}"),
+            Q_DAY => {
+                assert_eq!(with(&week, at, outside).as_ref(), Ok(&at_bound), "number {at}: {outside} is not taken as {bound}");
+                assert!(journeys.is_empty() && at_bound[A_CUT_SHORT] == CUT_OUTSIDE, "{:?}", &at_bound[..A_HEAD]);
+            }
+            _ => {
+                for past in [bound + 1, outside] {
+                    assert_eq!(with(&week, at, past), Err(UNREADABLE), "number {at}: {past} is past {bound}");
+                }
+                if at == Q_TIME {
+                    assert!(journeys.iter().any(|j| j.depart >= bound && j.depart < bound + 86_400), "{journeys:?}");
+                } else {
+                    assert!(journeys.len() > received(&with(&week, at, 3 * 3600).unwrap()).0.len() && journeys.iter().all(|j| j.depart <= hm(6, 0) as i32 + bound), "{journeys:?}");
+                }
+            }
         }
         tried += 1;
     }
@@ -1496,6 +1544,7 @@ fn a_number_outside_its_bounds_is_the_nearest_inside() {
     let mut sunday = Query::new(Place::Stop(stop("A")), Place::Stop(stop("E")), 6, hm(23, 0));
     (sunday.arrive_by, sunday.limits.patient) = (true, false);
     let sunday = send(&sunday);
+    let with = |base: &Sent, at: usize, v: i32| with(base, at, v).unwrap();
     let friday = received(&with(&sunday, Q_HORIZON, i32::MAX)).0;
     assert!(friday.len() == 1 && friday[0].depart == hm(23, 30) as i32 - 2 * 86_400, "{friday:?}");
     let mut later = sunday.clone();
