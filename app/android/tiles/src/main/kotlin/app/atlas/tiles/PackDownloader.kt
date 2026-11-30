@@ -43,7 +43,8 @@ class PackDownloader(client: OkHttpClient) {
 
     /**
      * Downloads [file] and returns [target]: the PMTiles or the unpacked store. Cancelling stops it at once. [moveIn] runs
-     * the last step, the whole file moved onto [target]'s path, so what holds the old file open can let it go first.
+     * the last step, the whole file moved onto [target]'s path ([FileMoves.moveIn]: the old file stays where the new one
+     * cannot go in), so what holds the old file open can let it go first.
      */
     suspend fun download(
         file: PackFile,
@@ -82,14 +83,14 @@ class PackDownloader(client: OkHttpClient) {
                     tmp.outputStream().buffered(BUFFER).use { out -> input.copyTo(out, BUFFER) }
                 }
                 file.rawBytes?.let { if (tmp.length() != it) throw IOException("${file.name} unpacked to ${tmp.length()} bytes, $it published") }
-                moveIn { replace(tmp, target) }
+                moveIn { FileMoves.moveIn(tmp, target) }
             } catch (e: Throwable) {
                 tmp.delete()
                 throw e
             }
             partial.delete()
         } else {
-            moveIn { replace(partial, target) }
+            moveIn { FileMoves.moveIn(partial, target) }
         }
         marker.delete()
         target
@@ -154,12 +155,6 @@ class PackDownloader(client: OkHttpClient) {
         } finally {
             watchdog.cancel()
         }
-    }
-
-    private fun replace(from: File, to: File) {
-        if (from.renameTo(to)) return
-        to.delete()
-        if (!from.renameTo(to)) throw IOException("cannot move $from to $to")
     }
 
     companion object {

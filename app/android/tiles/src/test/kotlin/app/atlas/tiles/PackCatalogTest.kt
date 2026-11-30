@@ -308,6 +308,24 @@ class PackCatalogTest {
         assertArrayEquals(atlas, target.readBytes())
     }
 
+    /**
+     * A pack whose part is gone at its move leaves the old file where it was (round 1e's point 4): the download moved
+     * it with a delete first, and threw with no file at the region's path, the state round 1d's point 3 named.
+     */
+    @Test
+    fun aPacksMoveWithItsPartGoneLeavesTheOldFile() = runBlocking {
+        val atlas = ByteArray(5000) { (it * 3).toByte() }
+        publish(atlas, ByteArray(10))
+        val lux = PackCatalog(gh.url("packs.json"), client = tilesClient).pack("luxembourg")!!
+        val target = File(dir, "kept.atlas").apply { writeText("the old map") }
+        val e = runCatching {
+            PackDownloader(client = tilesClient).download(lux.atlasFile!!, target, moveIn = { move -> File(target.path + ".download").delete(); move() })
+        }.exceptionOrNull()
+        assertTrue("$e", e is IOException)
+        assertEquals("the old map", target.readText())
+        assertTrue(!File(target.path + ".old").exists())
+    }
+
     @Test
     fun aPackNeverPassesThroughTheAppsHttpCache() = runBlocking {
         // the app hands the downloader its own client, which keeps answers in a 64 MB disk cache: a country's tiles are

@@ -448,24 +448,6 @@ class RegionEngineTest {
         assertNotNull(e.details.value.single().error)
     }
 
-    /** [RegionEngine.moveIn] itself: in over an old file; and where the move in fails, the old file back. */
-    @Test
-    fun aMoveInPutsTheOldFileBackWhereTheNewCannotGoIn() {
-        val dir = Files.createTempDirectory("atlas-move").toFile()
-        try {
-            val target = File(dir, "a.db").apply { writeText("old") }
-            val part = File(dir, "a.db.part").apply { writeText("new") }
-            RegionEngine.moveIn(part, target)
-            assertEquals("new", target.readText())
-            assertFalse(part.exists())
-            assertTrue(runCatching { RegionEngine.moveIn(File(dir, "gone.part"), target) }.exceptionOrNull() is IOException)
-            assertEquals("new", target.readText())
-            assertFalse(File(dir, "a.db.old").exists())
-        } finally {
-            dir.deleteRecursively()
-        }
-    }
-
     /** Where the phone can build the area (a town), the places of a pack it cannot read are imported, as where there is no pack. */
     @Test
     fun aTownWhosePacksPlacesCannotBeOpenedImportsThem() {
