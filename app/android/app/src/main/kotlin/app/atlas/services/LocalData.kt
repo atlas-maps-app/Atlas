@@ -458,8 +458,10 @@ class LocalData(
      * for, at most [windowWaitMs], and shown, and [ask] is asked after them where the box is still not whole, as before.
      * Where they cannot, [ask] is asked at once beside them: they are shown once they came or the wait is over, where
      * [ask] has not answered by then; where it [failed], its answer waits for those still coming, for what is left of the
-     * wait, so the phone's answer read after it holds them. So no answer comes later than on 38ddafa1, which waited for
-     * the windows before it asked. Null where [ask] was not asked (the windows made the box whole, or there is none).
+     * wait, and they are shown before it (the app maintainer, 23 November 2026, batch 7 point 3: they were not, so the
+     * answer held what the phone held as the caller read it again, by when another lookup could have let them go). So
+     * no answer comes later than on 38ddafa1, which waited for the windows before it asked. Null where [ask] was not
+     * asked (the windows made the box whole, or there is none).
      * Offline, where a region's store covers [at], where a pack covers the whole box, or with no windows: [ask] alone.
      * The windows are let go once they came or the wait is over, not when [ask] answers (the app maintainer, 19
      * November 2026, batch 6 B15: up to 40 s a server, so the lookups meanwhile had their windows go in theirs).
@@ -523,7 +525,7 @@ class LocalData(
                 // Overpass's answer first, where both are in
                 select {
                     asking.onAwait { got ->
-                        if (failed(got)) coming.await() else coming.cancel()
+                        if (failed(got)) coming.await()?.let { show(it) } else coming.cancel()
                         got
                     }
                     coming.onAwait { got ->
@@ -590,9 +592,10 @@ class LocalData(
      * the circle that the phone keeps no data for from Atlas's packs beside it, as [windowsBeside] runs them: [show] gets
      * [inPacks]' answer once they came (waited for first where they can make the circle whole, else at most until the
      * wait is over, where [ask] has not answered by then); where [ask] [failed], it waits for those still coming, for what
-     * is left of the wait, so [inPacks] read after it holds them. Null where [ask] was not asked: the windows made the
-     * circle whole, or there is no [ask]. For the screens that show the phone's part of a circle before Overpass's
-     * whole; [show] runs in the caller's coroutine, so a flow may emit in it.
+     * is left of the wait, and [show] gets them before it answers (the app maintainer, 23 November 2026, batch 7 point
+     * 3: [inPacks] read after it held them only while no other lookup had let them go). Null where [ask] was not asked:
+     * the windows made the circle whole, or there is no [ask]. For the screens that show the phone's part of a circle
+     * before Overpass's whole; [show] runs in the caller's coroutine, so a flow may emit in it.
      */
     suspend fun <T> beside(
         centre: LatLon,
