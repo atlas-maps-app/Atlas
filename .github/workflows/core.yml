@@ -148,7 +148,7 @@ jobs:
   # packs would pass without a word.
   tiles:
     needs: core-changes
-    if: ${{ !cancelled() && needs.core-changes.outputs.core != 'false' }}
+    if: false # gates2-fuzzprobe alone
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     outputs:
@@ -208,27 +208,7 @@ jobs:
       # (.github/scripts/nightly-alpha.sh: a Core run with a host-debug job tested the core).
       matrix:
         include:
-          - { task: host-debug, arch: x86_64, shard: 1, shards: 3 }
-          - { task: host-debug, arch: x86_64, shard: 2, shards: 3 }
-          - { task: host-debug, arch: x86_64, shard: 3, shards: 3 }
-          - { task: host-debug, arch: arm64, shard: 1, shards: 2 }
-          - { task: host-debug, arch: arm64, shard: 2, shards: 2 }
-          - { task: host-tsan, arch: x86_64, shard: 1, shards: 3 }
-          - { task: host-tsan, arch: x86_64, shard: 2, shards: 3 }
-          - { task: host-tsan, arch: x86_64, shard: 3, shards: 3 }
-          - { task: host-tsan, arch: arm64, shard: 1, shards: 2 }
-          - { task: host-tsan, arch: arm64, shard: 2, shards: 2 }
-          - { task: host-release, arch: x86_64, shard: 1, shards: 2 }
-          - { task: host-release, arch: x86_64, shard: 2, shards: 2 }
-          - { task: host-release, arch: arm64, shard: 1, shards: 2 }
-          - { task: host-release, arch: arm64, shard: 2, shards: 2 }
-          - { task: fuzz, arch: x86_64 }
-          - { task: tidy, arch: x86_64, shard: 1, shards: 2 }
-          - { task: tidy, arch: x86_64, shard: 2, shards: 2 }
-          - { task: tidy-android, arch: x86_64, shard: 1, shards: 2 }
-          - { task: tidy-android, arch: x86_64, shard: 2, shards: 2 }
-          - { task: canaries, arch: x86_64 }
-          - { task: android, arch: x86_64 }
+          - { task: fuzz, arch: x86_64 } # gates2-fuzzprobe alone, never landed: the fuzz job only
     env:
       TASK: ${{ matrix.task }}
       TOOLS: ${{ github.workspace }}/cache/atlas-tools
@@ -709,47 +689,45 @@ jobs:
         run: |
           ccache --zero-stats > /dev/null
           cmake --preset host-fuzz -DATLAS_TOOLS_DIR="$TOOLS"
-          cmake --build --preset host-fuzz -j 4
+          cmake --build --preset host-fuzz -j 4 --target fuzz_load fuzz_stage_t
           ccache --show-stats
       - name: Fuzz
         if: matrix.task == 'fuzz' && steps.fuzz_build.outcome == 'success'
         working-directory: ${{ env.CP }}
         run: |
-          targets=(build/host-fuzz/fuzz/fuzz_*)
-          jobs=$(nproc)
-          rounds=$(( (${#targets[@]} + jobs - 1) / jobs ))
-          if [ "${{ github.event_name }}" = schedule ]; then
-            seconds=$(( 7200 / rounds ))
-            if [ "$seconds" -gt 1800 ]; then seconds=1800; fi
-          else
-            seconds=60
-          fi
-          echo "${#targets[@]} targets, $jobs at a time, $seconds s each"
-          mkdir -p build/crashes build/fuzz-logs
-          # One target from a copy of its corpus (seeds and past crashes), which libFuzzer then grows; its log apart.
-          fuzz_one() {
-            local target=$1 name
-            name=$(basename "$target")
-            mkdir -p "build/corpus/$name"
-            if [ -d "fuzz/corpus/$name" ]; then cp -R "fuzz/corpus/$name/." "build/corpus/$name/"; fi
-            if "$target" -max_total_time="$FUZZ_SECONDS" -artifact_prefix="build/crashes/$name-" "build/corpus/$name" \
-              > "build/fuzz-logs/$name.log" 2>&1; then
-              echo "$name: no failure in $FUZZ_SECONDS s"
-            else
-              echo "::error::$name failed (its log and any crashing input are in the artifact core-fuzz-crashes)"
-              return 1
-            fi
+          # gates2-fuzzprobe alone, never landed: what the five real buildings' seeds (a7a22616) cost fuzz_load and
+          # fuzz_stage_t in 60 s, by corpus, four at once on this runner's four cores
+          set +e
+          mkdir -p build/probe
+          SEEDS="seed-balconies-unmeasured seed-ceramique-unsettled seed-groeneveen-unmeasured seed-orion-unmeasured seed-pontsteiger-unmeasured"
+          variant() { # <name> <target> <libFuzzer's flags, or -> <seeds left out...>
+            local name=$1 target=$2 flags=$3; shift 3
+            local dir="build/probe/$name"
+            rm -rf "$dir"; mkdir -p "$dir"; cp -R "fuzz/corpus/$target/." "$dir/"
+            for s in "$@"; do rm -f "$dir/$s"; done
+            local big; big=$(ls -S "$dir" | head -1)
+            echo "$name: $(ls "$dir" | wc -l) inputs, $(du -sb "$dir" | cut -f1) B, the largest $big, $(stat -c %s "$dir/$big") B"
+            if [ "$flags" = - ]; then flags=; fi
+            "build/host-fuzz/fuzz/$target" $flags -max_total_time=60 -print_final_stats=1 "$dir" > "build/probe/$name.log" 2>&1
+            echo "$name: exit $?"
           }
-          export -f fuzz_one
-          export FUZZ_SECONDS=$seconds
-          status=0
-          printf '%s\n' "${targets[@]}" | xargs -P "$jobs" -I '{}' bash -c 'fuzz_one "$1"' _ '{}' || status=1
-          for log in build/fuzz-logs/*.log; do
-            echo "::group::$(basename "$log" .log)"
-            tail -n 40 "$log"
-            echo "::endgroup::"
+          echo "nproc $(nproc)"
+          for round in 1 2; do
+            variant "load-all-$round" fuzz_load - &
+            variant "load-no-groeneveen-$round" fuzz_load - seed-groeneveen-unmeasured &
+            variant "load-no-ceramique-$round" fuzz_load - seed-ceramique-unsettled &
+            variant "load-none-$round" fuzz_load - $SEEDS &
+            wait
           done
-          exit "$status"
+          variant load-all-maxlen-16384 fuzz_load -max_len=16384 &
+          variant stage-all fuzz_stage_t - &
+          variant stage-no-groeneveen fuzz_stage_t - seed-groeneveen-unmeasured &
+          variant stage-none fuzz_stage_t - $SEEDS &
+          wait
+          for f in build/probe/*.log; do
+            echo "== $(basename "$f" .log)"
+            grep -E 'INFO: -max_len|INFO: seed corpus|INITED|Slowest unit|Done [0-9]+ runs|stat::|ERROR|SUMMARY' "$f" | head -24
+          done
       - name: Keep the fuzz crashes
         if: matrix.task == 'fuzz' && failure()
         uses: actions/upload-artifact@v7
@@ -1053,7 +1031,7 @@ jobs:
   # the shards drift apart) and a table of each shard's seconds, also in the run's summary.
   core-tests:
     needs: [core-changes, core]
-    if: ${{ !cancelled() && needs.core.result != 'skipped' }}
+    if: false # gates2-fuzzprobe alone
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
