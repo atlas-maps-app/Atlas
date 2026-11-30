@@ -779,6 +779,11 @@ private:
     gpu::Started started_;
     /// Declared after started_, which it holds: it goes first.
     std::unique_ptr<standin::Session> session_;
+#if defined(__ANDROID__)
+    /// Shut when the core closes: the map's wake posts nothing more. Declared before map_ so that it outlives it: the
+    /// map's workers call wake() until map_ is gone, and a late one locks the gate.
+    frame::WakeGate gate_;
+#endif
     /// The app's map (K11): the session draws it while map_on_ (the session's thread alone reads the flag).
     std::unique_ptr<frame::MapFrame> map_;
     bool map_on_ = false;
@@ -1035,7 +1040,6 @@ private:
     frame::Due due_;               // whether a vsync draws: a new camera, or the picture changed (ask_frame)
     int skipped_in_row_ = 0;       // frames the swapchain skipped since the last it showed
     bool drew_since_rest_ = false; // a frame went out since the frame loop last rested
-    frame::WakeGate gate_;         // shut when the core closes: the map's wake posts nothing more
     frame::Cadence cadence_;       // the display's period, and which vsyncs may draw (at most 60 a second)
     frame::Warmth warmth_;         // whether the phone runs warm, its headroom read at most once a second
     frame::Motion motion_;         // whether the map moves, for the window's frame rate (120, or 60 at rest)
