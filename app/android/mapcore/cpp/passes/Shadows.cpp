@@ -380,7 +380,9 @@ gpu::Result<void> Ground::make_soft_shadows(const frame::PassContext& context, P
     const gpu::Device& device = context.device;
     const vk::raii::Device& d = device.handle();
     auto s = std::make_unique<SoftShadows>();
+#if defined(ATLAS_TESTS)
     s->kept = keep_soft_;
+#endif
     // the mask's pass: the 4x samples cleared and drawn, resolved into the frame slot's mask, which is cleared as the
     // pass begins too, so a tiler that leaves a tile without geometry unresolved leaves it empty, not as a frame two
     // back drew it (ENGINE.md's blocks under an overcast sky on the user's PowerVR: 32 px squares, PowerVR's tiles);
@@ -494,15 +496,20 @@ gpu::Result<void> Ground::make_soft_targets(const frame::PassContext& context, P
     // each frame slot's mask (its framebuffer with the samples), grid (mapped: the CPU starts its box) and blur's
     // texels (readable where the tests keep them), the kept mask's copy, and the slot's set 3
     using B = vk::BufferUsageFlagBits;
+#if defined(ATLAS_TESTS)
     const gpu::MemoryUse look = s.kept ? gpu::MemoryUse::readback : gpu::MemoryUse::gpu;
     const gpu::MemoryUse mapped = s.kept ? gpu::MemoryUse::readback : gpu::MemoryUse::upload;
+    const vk::ImageUsageFlags copied = s.kept ? U::eTransferSrc : vk::ImageUsageFlags{};
+#else
+    const gpu::MemoryUse look = gpu::MemoryUse::gpu;
+    const gpu::MemoryUse mapped = gpu::MemoryUse::upload;
+    const vk::ImageUsageFlags copied{};
+#endif
     const vk::DeviceSize texels = vk::DeviceSize{s.stride} * 4 * s.extent.height;
     for (std::size_t slot = 0; slot < s.slots.size(); ++slot) {
         SoftShadowSlot& t = s.slots[slot];
-        ATLAS_GPU_LET(mask,
-                      image(vk::SampleCountFlagBits::e1,
-                            U::eColorAttachment | U::eSampled | (s.kept ? U::eTransferSrc : vk::ImageUsageFlags{}),
-                            gpu::MemoryUse::gpu));
+        ATLAS_GPU_LET(
+            mask, image(vk::SampleCountFlagBits::e1, U::eColorAttachment | U::eSampled | copied, gpu::MemoryUse::gpu));
         t.mask = std::move(mask);
         ATLAS_GPU_LET(mask_view, view_of(t.mask));
         t.mask_view = std::move(mask_view);
@@ -522,11 +529,13 @@ gpu::Result<void> Ground::make_soft_targets(const frame::PassContext& context, P
         t.blurred[0] = std::move(first);
         ATLAS_GPU_LET(second, device.memory().buffer(texels, B::eStorageBuffer, gpu::MemoryUse::gpu));
         t.blurred[1] = std::move(second);
+#if defined(ATLAS_TESTS)
         if (s.kept) {
             ATLAS_GPU_LET(copy, device.memory().buffer(vk::DeviceSize{s.extent.width} * s.extent.height,
                                                        B::eTransferDst, gpu::MemoryUse::readback));
             t.mask_copy = std::move(copy);
         }
+#endif
         gpu::SetWriter(*p.soft_sets[slot])
             .buffer(0, vk::DescriptorType::eStorageBuffer, t.grid.handle())
             .buffer(1, vk::DescriptorType::eStorageBuffer, t.blurred[0].handle())
@@ -560,7 +569,9 @@ void release_soft_targets(SoftShadows& s) noexcept {
         t.mask = {};
         t.grid = {};
         t.blurred = {};
+#if defined(ATLAS_TESTS)
         t.mask_copy = {};
+#endif
     }
     s.samples_view.clear();
     s.samples = {};
@@ -778,6 +789,7 @@ void Ground::record_shadow_mask(const frame::Recording& r) {
                                             .src_access = A::eShaderWrite,
                                             .dst_stage = S::eFragmentShader,
                                             .dst_access = A::eShaderRead});
+#if defined(ATLAS_TESTS)
     if (s.kept) {
         // the tests' look: the resolved mask, a row after another, and the grid and the blur readable by the host
         sync.barrier(cmd, gpu::ImageDependency{.image = mine.mask.handle(),
@@ -800,6 +812,7 @@ void Ground::record_shadow_mask(const frame::Recording& r) {
                                                 .dst_stage = S::eHost,
                                                 .dst_access = A::eHostRead});
     }
+#endif
     s.last = mask_entry_;
     s.result = true;
 #if defined(ATLAS_TESTS)
