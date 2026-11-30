@@ -102,6 +102,10 @@ data class ServicesConfig(
     val router: Router? = null,
     /** Nearby places by category in place of the phone's own ([Services.places]; tests: answers of their own). */
     val placeFinder: PlaceFinder? = null,
+    /** Overpass's servers in place of the public ones ([Services.overpass]; tests: a mock). */
+    val overpassEndpoints: List<String>? = null,
+    /** The network's state in place of the phone's ([Services.connectivity]; tests: online or on mobile data at will). */
+    val connectivity: Connectivity? = null,
 )
 
 /**
@@ -164,19 +168,33 @@ class Services(context: Context, val config: ServicesConfig = ServicesConfig()) 
         KeyStore(PreferenceDataStoreFactory.create(scope = CoroutineScope(scope.coroutineContext + Dispatchers.IO)) { dirs.keys }, scope)
     }
 
-    val connectivity: Connectivity by lazy { if (config.offline) FixedConnectivity(online = false) else SystemConnectivity(this.context) }
+    val connectivity: Connectivity by lazy {
+        config.connectivity ?: if (config.offline) FixedConnectivity(online = false) else SystemConnectivity(this.context)
+    }
 
     /**
      * The one HTTP client of the providers, and of the map's clients built on it: shared pool, disk cache, polite per-host
      * limits, and no request to a source the user switched off (Settings · Data).
      */
-    private val rootHttp: Http by lazy { Http(cacheDir = dirs.http, gate = { host, source -> SourcesModel.blockedBy(host, sourcesOff(), named = source) }) }
+    private val rootHttp: Http by lazy {
+        Http(
+            cacheDir = dirs.http, gate = { host, source -> SourcesModel.blockedBy(host, sourcesOff(), named = source) },
+            listed = { host, source -> SourcesModel.listedFor(host, source) }, asked = asked,
+        )
+    }
+
+    /**
+     * What the app asked since Atlas started (since this was made), per source: requests sent and refused, when last, and
+     * hosts beyond a source's list (the Privacy screen). In memory only; hosts and counts, never a path nor a query.
+     */
+    val asked: app.atlas.providers.Asked = app.atlas.providers.Asked { clock.millis() }
 
     private val views = java.util.concurrent.ConcurrentHashMap<String, Http>()
 
     /**
      * The one HTTP client's view for [source], a provider's id ([SourcesModel.ALL]): every request it sends names that
-     * source, so where no source lists the host (Panoramax's instances, a mirror) the source's own switch holds it back.
+     * source. A first request to a host no source lists (Panoramax's instances, a mirror) is held back by the source's own
+     * switch, where it has one; a redirect's hop to such a host goes, and a listed host is held by its own source.
      * The client without a name is not handed out.
      */
     fun http(source: String): Http = views.getOrPut(source) { rootHttp.of(source) }
@@ -187,6 +205,17 @@ class Services(context: Context, val config: ServicesConfig = ServicesConfig()) 
 
     /** The sources the user switched off, by id; the first ask waits for the settings, so nothing goes out before they are read. */
     fun sourcesOff(): Set<String> = sourcesOffNow.value ?: runBlocking { settings.flow(SettingsKeys.PROVIDERS_OFF, emptySet()).first() }
+
+    /**
+     * Whether [source] is switched off, for a caller that then makes no request rather than build one the gate would
+     * refuse: where it is, the request not made is counted as held back ([asked]), each time the caller goes to make it,
+     * as the gate counts each request it refuses (a retry or a fallback counts again). Ask it only where the request
+     * would otherwise be made now; a switch read to draw something is [sourcesOff].
+     * [wouldSend] says, where the caller cannot know it beforehand, whether asking now would send a request at all (a
+     * register whose copy on the phone answers sends none): counted only where it would.
+     */
+    fun heldBack(source: String, wouldSend: () -> Boolean = { true }): Boolean =
+        (source in sourcesOff()).also { off -> if (off && wouldSend()) asked.refused(source) }
 
     private val regionVersion = MutableStateFlow(0)
 
@@ -319,7 +348,7 @@ class Services(context: Context, val config: ServicesConfig = ServicesConfig()) 
      */
     val overpassServers: OverpassServers by lazy { OverpassServers(inUse = { url -> url.toHttpUrlOrNull()?.let { rootHttp.limiter.busy(it.host) } == true }) }
 
-    val overpass: Overpass by lazy { Overpass(http(Overpass.INFO.id), servers = overpassServers) }
+    val overpass: Overpass by lazy { Overpass(http(Overpass.INFO.id), endpoints = config.overpassEndpoints ?: Overpass.ENDPOINTS, servers = overpassServers) }
     val weather: Weather by lazy { Weather(http(Weather.ID), dirs.providers, keys, clock = { clock.instant() }) }
     /** Photon for the search box; for an address here, Nominatim too where Photon cannot answer (each unless switched off). */
     val geocoder: Geocoder by lazy { FailoverGeocoder(Photon(http(Photon.INFO.id)), Nominatim(http(Nominatim.INFO.id))) }
@@ -330,7 +359,10 @@ class Services(context: Context, val config: ServicesConfig = ServicesConfig()) 
 
     /** Open ratings for a search's places, from Mangrove's reviews of the area: one request for the whole list. */
     val areaRatings: app.atlas.services.AreaRatings by lazy {
-        app.atlas.services.AreaRatings(mangrove, clock) { !config.offline && connectivity.online.value && Mangrove.ID !in sourcesOff() }
+        app.atlas.services.AreaRatings(
+            mangrove, clock, online = { !config.offline && connectivity.online.value },
+            off = { Mangrove.ID in sourcesOff() }, heldBack = { asked.refused(Mangrove.ID) },
+        )
     }
 
     /** Ratings from Mangrove (open, no key) and the keyed providers the user enabled with a key. */
@@ -440,8 +472,12 @@ class Services(context: Context, val config: ServicesConfig = ServicesConfig()) 
     /** Charging stops for the EV planner, from every charger source that is ready and not switched off, merged. */
     val chargerSource: ChargerSource by lazy {
         ChargerSource { corridor, minKw, connectors ->
-            val off = sourcesOff()
-            val ready = chargers.filter { it.state() == ProviderState.READY && it.id !in off }
+            // one switched off is held back, and counted so where asking it now would have sent a request: online, and for
+            // a register only where the corridor reaches its country and a download is due (ChargerProvider.wouldSendAlong)
+            val online = !config.offline && connectivity.online.value
+            val ready = chargers.filter { p ->
+                p.state() == ProviderState.READY && !heldBack(p.id) { online && p.wouldSendAlong(corridor.line, corridor.bufferMetres) }
+            }
             // each source by its deadline, and none failing the plan: one source's bad answer (a parse error) failed it
             val found = ChargerMerge.gather(ready, CHARGERS_ALONG_DEADLINE) { p ->
                 p.along(corridor.line, corridor.bufferMetres, ChargerFilters(minKw = minKw, connectors = connectors))

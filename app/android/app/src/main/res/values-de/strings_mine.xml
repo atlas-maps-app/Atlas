@@ -194,6 +194,8 @@
     <string name="mine_sent_photo">der Ort, den du ansiehst, um dort ein Foto zu finden</string>
     <string name="mine_sent_prices">das Gebiet um dich, auf 100 m genau, und die Art des Produkts</string>
     <string name="mine_sent_nothing">nichts über dich: dieselbe Datei für alle</string>
+    <string name="mine_sent_article">der Titel des Artikels zu einem Ort, den du öffnest</string>
+    <string name="mine_sent_bathing">der Ort, um den du suchst, um Badestellen dort zu finden</string>
     <string name="mine_data_crumb">Einstellungen · Daten</string>
     <string name="mine_data_title">Woher jede Zahl kommt</string>
     <string name="mine_data_text">Offene Daten, das Ja eines Partners oder ein Link nach außen. Atlas gibt sich nie als Browser oder Person aus, um eine andere App zu kopieren, und nennt die Quelle jeder Zahl. %1$d Quellen sind jetzt an.</string>
@@ -943,5 +945,23 @@
     <plurals name="mine_look_changed">
         <item quantity="one">aus %2$s · %1$d Farbe geändert</item>
         <item quantity="other">aus %2$s · %1$d Farben geändert</item>
+    </plurals>
+    <plurals name="mine_asked">
+        <item quantity="one">%1$d-mal gefragt, zuletzt %2$s</item>
+        <item quantity="other">%1$d-mal gefragt, zuletzt %2$s</item>
+    </plurals>
+    <string name="mine_asked_none">nicht gefragt</string>
+    <string name="mine_asked_since">Gezählt seit dem Start von Atlas, %1$s. Nichts davon wird behalten.</string>
+    <string name="mine_asked_at">um %1$s</string>
+    <string name="mine_asked_on">am %1$s um %2$s</string>
+    <plurals name="mine_asked_refused">
+        <item quantity="one">%1$d-mal zurückgehalten, zuletzt %2$s</item>
+        <item quantity="other">%1$d-mal zurückgehalten, zuletzt %2$s</item>
+    </plurals>
+    <string name="mine_asked_hosts">auch bei %1$s</string>
+    <string name="mine_privacy_held">Jetzt nicht gefragt</string>
+    <plurals name="mine_asked_hosts_more">
+        <item quantity="one">auch bei %1$s und %2$d weiteren</item>
+        <item quantity="other">auch bei %1$s und %2$d weiteren</item>
     </plurals>
 </resources>

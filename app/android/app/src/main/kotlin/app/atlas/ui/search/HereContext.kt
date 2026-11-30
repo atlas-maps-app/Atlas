@@ -61,8 +61,12 @@ data class HereRegion(val country: String?, val subdivision: String? = null) {
  * 2 January in Scotland, St Patrick's Day in Northern Ireland.
  */
 object HereContext {
-    private const val LOOK_M = 2_000.0
-    private const val SAMPLE = 400
+    /**
+     * How far around a point the regions' places are asked what they name, and how many of them at most ([regionsSay]).
+     * Internal for the tests that hold that one read back ([app.atlas.ui.search] `SheetMovesTest`).
+     */
+    internal const val LOOK_M = 2_000.0
+    internal const val SAMPLE = 400
 
     /**
      * How many points' answers are kept ([said]): a list of saved places across a country is asked once, not at each

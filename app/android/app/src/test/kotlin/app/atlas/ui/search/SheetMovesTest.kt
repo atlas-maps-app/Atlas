@@ -53,15 +53,32 @@ class SheetMovesTest {
     private val atC1 = setOf(bakery, OsmId.parse("n8102")!!)
     private val atC2 = setOf(OsmId.parse("n8201")!!, OsmId.parse("n8202")!!)
 
-    /** A store whose read of the grid's circle around [at] waits off the main thread while [gate] is set, as on a slow phone. */
+    /**
+     * A store whose read of the grid's circle around [at] waits off the main thread while [gate] is set, as on a slow
+     * phone, and whose read of the places the region there is asked of ([HereContext.region]'s sample) waits while
+     * [regionGate] is, counted in [regionHeld].
+     *
+     * The second hold is what makes "not yet known" true (the app maintainer, 30 November 2026; the reviewer's finding 6
+     * of that day): `withContext(Dispatchers.IO)` does not suspend when its block has ended before the calling thread
+     * comes to wait for it, so on a loaded machine the region's read of four places ended first, the sheet settled the
+     * region inside `moveTo`, and the assert after it failed: alpha 41's release, lost to it, ran every module's tests
+     * at once. Nothing held the read back; now the test does.
+     */
     private class Gated(private val inner: PlaceSource, private val at: LatLon) : PlaceSource by inner {
         @Volatile var gate: CountDownLatch? = null
+        @Volatile var regionGate: CountDownLatch? = null
+        val regionHeld = AtomicInteger()
 
         override fun inBox(box: BBox, limit: Int): List<PlaceRecord> {
-            val g = gate
-            if (g != null && limit == PlaceSource.UNLIMITED && box == BBox.around(at, SearchSheetModel.POOL_RADIUS_M) &&
-                Looper.myLooper() != Looper.getMainLooper()
-            ) g.await(20, TimeUnit.SECONDS)
+            if (Looper.myLooper() != Looper.getMainLooper()) {
+                val g = gate
+                if (g != null && limit == PlaceSource.UNLIMITED && box == BBox.around(at, SearchSheetModel.POOL_RADIUS_M)) g.await(20, TimeUnit.SECONDS)
+                val r = regionGate
+                if (r != null && limit == HereContext.SAMPLE && box == BBox.around(at, HereContext.LOOK_M)) {
+                    regionHeld.incrementAndGet()
+                    r.await(20, TimeUnit.SECONDS)
+                }
+            }
             return inner.inBox(box, limit)
         }
     }
@@ -160,10 +177,14 @@ class SheetMovesTest {
         val gated = Gated(store(bakeryTags), c2)
         val s = testServices(clock = epiphany, stores = listOf(gated))
         val (m, before) = openedAtC1(s)
-        // 3.3 km north, the grid's circle there held back: the region there is settled first
+        // 3.3 km north, the grid's circle there held back: the region there is settled first, once its own read, held
+        // too, is let go
         val gate = CountDownLatch(1).also { gated.gate = it }
+        val region = CountDownLatch(1).also { gated.regionGate = it }
         m.moveTo(c2)
+        until("the region's read at c2 held") { gated.regionHeld.get() > 0 }
         assertFalse("Bavaria not yet known at c2", bavarianHoliday(m))
+        region.countDown()
         until("Bavaria settled at c2") { bavarianHoliday(m) }
         // all of it but the grid's read at c2, which the gate holds
         rest(m, "pool")
@@ -218,8 +239,11 @@ class SheetMovesTest {
         val (m, _) = openedAtC1(s)
         val gate = CountDownLatch(1).also { gated.gate = it }
         val trap = CountDownLatch(1).also { tags.trap = it }
+        val region = CountDownLatch(1).also { gated.regionGate = it }
         m.moveTo(c2)
+        until("the region's read at c2 held") { gated.regionHeld.get() > 0 }
         assertFalse("Bavaria not yet known at c2", bavarianHoliday(m))
+        region.countDown()
         until("Bavaria settled at c2") { bavarianHoliday(m) }
         // all of it but the grid's read at c2, which the gate holds, and a count of c1's places from c2 begun, which
         // the trap would hold: the region settled at c2 showing them, as before batch 5 A4
