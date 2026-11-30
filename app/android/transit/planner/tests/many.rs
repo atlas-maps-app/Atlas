@@ -61,6 +61,52 @@ fn with_rules(b: &[u8], more: impl Iterator<Item = [u32; 8]>) -> Vec<u8> {
     with_section(b, b"TRUL", &rules.concat(), rules.len() as u32)
 }
 
+/// A file whose rules are not in the order of their stops is not opened. A search finds the rules of a stop, and of
+/// a pair of stops, by halving their list: of a list out of order it finds some and misses others, and says
+/// nothing. Only `verify` held the order, which needs the standard library and which an app never calls (the
+/// reviewer's finding 10 of 30 November). What `open` holds is what the search needs: the stop changed from, then
+/// the stop changed to. Among the rules of one pair of stops any order opens (the packer's is by all eight numbers).
+#[test]
+fn a_file_whose_rules_are_out_of_order_is_not_opened() {
+    use atlas_transit::OpenError;
+    let b = bytes();
+    let rules: Vec<[u32; 8]> = section(&b, b"TRUL").chunks_exact(8).map(|r| r.try_into().unwrap()).collect();
+    let file = |rules: &[[u32; 8]]| with_section(&b, b"TRUL", &rules.concat(), rules.len() as u32);
+    let stops = |r: &[u32; 8]| (r[0], r[1]);
+    // as the packer wrote them, put anew: opened
+    assert!(Timetable::open(&file(&rules)).is_ok());
+    let (mut refused, mut opened) = (0, 0);
+    for i in 1..rules.len() {
+        // two neighbours the other way round
+        let mut swapped = rules.clone();
+        swapped.swap(i - 1, i);
+        let got = Timetable::open(&file(&swapped)).err();
+        if stops(&rules[i - 1]) == stops(&rules[i]) {
+            assert_eq!(got, None, "rules {} and {i} are of one pair of stops", i - 1);
+            opened += 1;
+        } else {
+            assert_eq!(got, Some(OpenError::Record(*b"TRUL", i as u32)), "rules {} and {i} the other way round", i - 1);
+            refused += 1;
+        }
+    }
+    // (the feed has both: neighbours of two pairs of stops, and of one)
+    assert!(refused >= 8 && opened >= 1, "{refused} refused, {opened} opened");
+    // the last rule put first, and the first put last: the record named is the first that lies before its neighbour
+    let mut turned = rules.clone();
+    turned.rotate_right(1);
+    assert_eq!(Timetable::open(&file(&turned)).err(), Some(OpenError::Record(*b"TRUL", 1)));
+    turned = rules.clone();
+    turned.rotate_left(1);
+    assert_eq!(Timetable::open(&file(&turned)).err(), Some(OpenError::Record(*b"TRUL", rules.len() as u32 - 1)));
+    // out of order by the second stop alone, under one first stop
+    let mut two = vec![rules[0], rules[0]];
+    two[0][1] = rules[0][1].max(1);
+    two[1][1] = two[0][1] - 1;
+    assert_eq!(Timetable::open(&file(&two)).err(), Some(OpenError::Record(*b"TRUL", 1)));
+    two.swap(0, 1);
+    assert!(Timetable::open(&file(&two)).is_ok());
+}
+
 /// The file with stops added that no line calls at and no walk leads to, far from every other.
 fn with_stops(b: &[u8], more: u32) -> Vec<u8> {
     with_stops_of(b, more, NONE)
