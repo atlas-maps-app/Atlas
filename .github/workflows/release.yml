@@ -135,6 +135,7 @@ jobs:
             "$(git tag -l --format='%(contents)' "$TAG")" "$KIND" "$SIGNED" > "$RUNNER_TEMP/notes.md"
           gh release create "$TAG" "$APK" --title "Atlas $TAG" --notes-file "$RUNNER_TEMP/notes.md" --verify-tag $PRE
       - name: An alpha's tests, after its APK is out
+        id: tests
         # Every module's tests at once, as this workflow ran them before it published (the Build step says why they
         # moved). They hold nothing back: a red here is a finding for the test's owner and a line for the release
         # keeper, with the APK already published. No key and no password is given to this step.
@@ -153,3 +154,15 @@ jobs:
             echo "::warning title=An alpha's tests failed after its release::The APK is published. The failing test is named in this step's log: a finding for its owner."
             exit 1
           fi
+      # What failed, with its output, as android.yml keeps it for the app's tests: alpha 41's two asserts were a line
+      # number with nothing beside it.
+      - name: Keep the reports of an alpha's tests that failed
+        if: always() && steps.tests.outcome == 'failure'
+        continue-on-error: true
+        uses: actions/upload-artifact@v7
+        with:
+          name: atlas-reports-alpha
+          path: |
+            app/android/**/build/reports/tests/
+            app/android/**/build/test-results/
+          if-no-files-found: ignore
