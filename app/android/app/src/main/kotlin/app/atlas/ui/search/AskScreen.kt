@@ -49,6 +49,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -98,7 +99,8 @@ data class AskState(
     val error: String? = null,
     /**
      * No region on the phone to plan in: counted with the plan, off the main thread, where the screen counted it, since
-     * a store's count waits on its lock while it is filed anew (the app maintainer, 19 November 2026, batch 6 B10).
+     * a store's count waits on its lock while it is filed anew (the app maintainer, 19 November 2026, batch 6 B10); and
+     * again as the screen comes back to the front ([AskViewModel.resumed]).
      */
     val noRegion: Boolean = false,
 )
@@ -111,6 +113,9 @@ class AskViewModel(private val services: Services, initial: String, private val 
     private val mutable = MutableStateFlow(AskState(text = initial))
     val state: StateFlow<AskState> = mutable.asStateFlow()
     private var job: Job? = null
+
+    /** The regions' count the plan shown was made with ([AskState.noRegion]'s, [resumed]); null before one was made. */
+    private var planned: Int? = null
 
     init {
         run()
@@ -127,6 +132,22 @@ class AskViewModel(private val services: Services, initial: String, private val 
         run()
     }
 
+    /**
+     * The screen is at the front again: where the regions on the phone hold another count than the plan shown was made
+     * with (a region downloaded by way of Ask's own chip, or one deleted meanwhile), the plan is made anew. Counts off
+     * the main thread, as the plan does (the app maintainer, 23 November 2026, batch 7 point 6: since B10 counted with
+     * the plan, "No region on this phone yet" stayed after the download the chip leads to, till the sentence changed;
+     * before B10 it went at the next recomposition, and the plan made over no region showed). The count's job, for a
+     * test to wait on; null where no plan was made yet, the one being made counting for itself.
+     */
+    fun resumed(): Job? {
+        if (planned == null) return null
+        return viewModelScope.launch {
+            val now = withContext(Dispatchers.Default) { services.placeStores.size }
+            if (now != planned) run()
+        }
+    }
+
     private fun run() {
         job?.cancel()
         val s = mutable.value
@@ -139,6 +160,8 @@ class AskViewModel(private val services: Services, initial: String, private val 
             try {
                 val started = System.nanoTime()
                 val r = withContext(Dispatchers.Default) {
+                    // the regions' count the plan is made with, off the main thread ([AskState.noRegion], [resumed])
+                    val regions = services.placeStores.size
                     val now = ZonedDateTime.now(services.clock)
                     val from = here()
                     val hours = HereContext.hours(services, from, now.zone)
@@ -148,11 +171,14 @@ class AskViewModel(private val services: Services, initial: String, private val 
                     val plan = if (parsed.steps.isEmpty()) null else AskPlanner.plan(parsed, from, now.toLocalDateTime(), hours, s.refine) { q, at ->
                         evaluator.run(q, EvalContext(location = at, now = now, lang = lang, limit = 20, hours = hours))
                     }
-                    // whether the phone holds no region to plan in, counted off the main thread ([AskState.noRegion])
-                    Triple(parsed, plan, plan != null && services.placeStores.size == 0)
+                    Triple(parsed, plan, regions)
                 }
+                planned = r.third
                 mutable.update {
-                    it.copy(parsed = r.first, plan = r.second, noRegion = r.third, micros = (System.nanoTime() - started) / 1000, running = false, error = null)
+                    it.copy(
+                        parsed = r.first, plan = r.second, noRegion = r.second != null && r.third == 0, micros = (System.nanoTime() - started) / 1000,
+                        running = false, error = null,
+                    )
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -188,6 +214,12 @@ fun AskScreen(args: Dest.Ask, nav: Navigator) {
     val lang = remember { Locale.getDefault().language }
     val here = rememberHere()
     val vm = viewModel(key = "ask") { AskViewModel(services, args.text, { here }, lang) }
+    // back at the front (from the download Ask's own chip leads to, or from anywhere), the plan is made anew where the
+    // regions on the phone are others ([AskViewModel.resumed])
+    LifecycleResumeEffect(vm) {
+        vm.resumed()
+        onPauseOrDispose {}
+    }
     val state by vm.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val mic = rememberSpeechInput(onText = vm::onText)

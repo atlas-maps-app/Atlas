@@ -23,7 +23,7 @@ class MangroveWriterTest {
 
     @Test
     fun draftsASignedReviewThatVerifies() {
-        val review = writer().draft(wester, 4.0, "Apple pie by the church.", Service.EATEN_THERE, nickname = "erika")
+        val review = writer().draft(wester, 4.0, "Apple pie by the church.", Service.EATEN_THERE, nickname = "sam")
         assertTrue(MangroveWriter.verify(review.jwt))
         val p = review.payload
         assertEquals("geo:52.3760284,4.8838771?q=Caf%C3%A9%20Wester&u=30", p.str("sub"))

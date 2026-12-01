@@ -30,6 +30,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -37,8 +38,10 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.atlas.R
+import app.atlas.providers.Asked
 import app.atlas.nav.Dest
 import app.atlas.nav.LocalServices
 import app.atlas.nav.Navigator
@@ -49,6 +52,8 @@ import app.atlas.ui.mine.offline.RegionEngine
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.time.Instant
+import java.time.ZoneId
 
 /**
  * On this phone, the privacy board: the promise, what is kept here with a switch or a button to forget each thing (where
@@ -69,7 +74,15 @@ fun PrivacyScreen(args: Dest.Privacy, nav: Navigator) {
     val home by services.go.store.home.collectAsStateWithLifecycle(null)
     val work by services.go.store.work.collectAsStateWithLifecycle(null)
     val osmUser by services.osmAccount.user.collectAsStateWithLifecycle()
+    val twelve by settings.flow(MineKeys.CLOCK_12, false).collectAsStateWithLifecycle(false)
+    // After a forget, what is kept is read again (the trail's file is read whole: at opening and then only so).
     var tick by remember { mutableStateOf(0) }
+    // Back at the front, what was asked is read again, and the time it is judged by; nothing else.
+    var back by remember { mutableStateOf(0) }
+    LifecycleResumeEffect(Unit) {
+        back++
+        onPauseOrDispose {}
+    }
     val trail = remember(trailOn, tick) { services.mine.trail.let { it.count() to it.bytes() } }
     val pressure = remember(pressureOn, tick) { services.mine.pressure.readings().size }
     val barometer = remember { Barometers.available(context) }
@@ -155,8 +168,13 @@ fun PrivacyScreen(args: Dest.Privacy, nav: Navigator) {
         BoardCard(padding = PaddingValues(start = 14.dp, end = 14.dp, top = 12.dp, bottom = 14.dp)) {
             CardLabel(stringResource(R.string.mine_privacy_online), Modifier.padding(bottom = 9.dp))
             val live = SourcesModel.asked(rows)
+            // what each was asked, as it stands when the screen is opened or comes back to the front; since when, once
+            val counts = remember(off, keys, back) { services.asked.all() }
+            val now = remember(back) { services.clock.instant() }
+            val zone = services.clock.zone
+            BText(stringResource(R.string.mine_asked_since, askedAt(services.asked.started, now, zone, twelve)), bt(11f, 400, 14f), SOFT, Modifier.padding(bottom = 9.dp), lines = 2)
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                for (r in live) OnlineRow(r.info.name, r.host, sentLine(r.info.id))
+                for (r in live) OnlineRow(r.info.name, r.host, sentLine(r.info.id), askedLine(counts[r.info.id], now, zone, twelve))
                 if (live.isEmpty()) BText(stringResource(R.string.mine_privacy_online_none), bt(12f, 400, 15.5f), SOFT, lines = 3)
             }
             // What a download you start asks of its server (these hosts see your address and what you asked for), where its
@@ -168,6 +186,15 @@ fun PrivacyScreen(args: Dest.Privacy, nav: Navigator) {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     if (packs) OnlineRow(stringResource(R.string.mine_offline_title), "github.com", stringResource(R.string.mine_sent_pack))
                     if (routing) OnlineRow(stringResource(R.string.mine_offline_layer_routes), "brouter.de", stringResource(R.string.mine_sent_routing))
+                }
+            }
+            // Sources not asked now (switched off on the way) that were asked or held back since the count began: what
+            // they were sent, and the count; none, and there is no heading.
+            val earlier = rows.filter { r -> live.none { it.info.id == r.info.id } && counts[r.info.id].let { it != null && (it.sent > 0 || it.refused > 0) } }
+            if (earlier.isNotEmpty()) {
+                CardLabel(stringResource(R.string.mine_privacy_held), Modifier.padding(top = 14.dp, bottom = 9.dp))
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    for (r in earlier) OnlineRow(r.info.name, r.host, sentLine(r.info.id), askedLine(counts[r.info.id], now, zone, twelve))
                 }
             }
         }
@@ -185,43 +212,97 @@ fun PrivacyScreen(args: Dest.Privacy, nav: Navigator) {
 
 /**
  * One host something is sent to, as the board's lines: a 6 px blue dot, the name (13, 800 on 17) and 8 px on what it is
- * told and the host (12 on 15.5, grey, wrapping beside the name).
+ * told and the host (12 on 15.5, grey, wrapping beside the name), and under it what was asked ([askedLine], 11 on
+ * 14, grey).
  */
 @Composable
-private fun OnlineRow(name: String, host: String?, line: String) {
+private fun OnlineRow(name: String, host: String?, line: String?, asked: String? = null) {
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Top) {
         Box(Modifier.padding(top = 5.dp).size(6.dp).bbox(0xFF2E7BFF, cr(3f)))
         BText(name, bt(13f, 800, 17f), INK, Modifier.widthIn(max = 170.dp), lines = 2)
-        BText(if (host != null) "$line · $host" else line, bt(12f, 400, 15.5f), SOFT, Modifier.weight(1f).padding(top = 1.dp), lines = 3)
+        Column(Modifier.weight(1f).padding(top = 1.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            BText(listOfNotNull(line, host).joinToString(" · "), bt(12f, 400, 15.5f), SOFT, lines = 3)
+            if (asked != null) BText(asked, bt(11f, 400, 14f), SOFT, lines = 3)
+        }
     }
 }
 
-/** What each source is sent, in a few plain words. */
+/**
+ * What a source was asked since Atlas started ([Services.asked], which the screen's head dates), each part only where it
+ * holds and in this order: how often it was asked and when last, how often it was held back and when last, and the hosts
+ * beyond its list its requests went to ([SHOWN_HOSTS] of them, then how many more). Neither asked nor held back: "not
+ * asked". A time as [askedAt] writes it, against [now], in 12 hours where [twelve].
+ */
 @Composable
-internal fun sentLine(id: String): String = stringResource(
-    when (id) {
-        "overpass" -> R.string.mine_sent_area
-        // the chargers around where the user looks, or along the route planned: not "nothing about you"
-        "osm-chargers", "ocm", "afdc" -> R.string.mine_sent_chargers
-        "ndw", "bnetza", "iss-orbit" -> R.string.mine_sent_nothing
-        "photon" -> R.string.mine_sent_words
-        "nominatim" -> R.string.mine_sent_reverse
-        "mangrove" -> R.string.mine_sent_mangrove
-        "foursquare", "yelp", "tripadvisor" -> R.string.mine_sent_ratings
-        "open-meteo", "met-norway" -> R.string.mine_sent_weather
-        "wikidata" -> R.string.mine_sent_wikidata
-        "commons" -> R.string.mine_sent_images
-        "osm-notes" -> R.string.mine_sent_notes
-        "osm-edits" -> R.string.mine_sent_edits
-        "atlas-packs" -> R.string.mine_sent_windows
-        "openaddresses" -> R.string.mine_sent_addresses
-        "brouter" -> R.string.mine_sent_brouter
-        "panoramax" -> R.string.mine_sent_photo
-        "open-prices" -> R.string.mine_sent_prices
-        "transitous" -> R.string.mine_sent_transit
-        "tankerkoenig" -> R.string.mine_sent_fuel
-        else -> R.string.mine_sent_area
-    },
+internal fun askedLine(c: Asked.Count?, now: Instant, zone: ZoneId, twelve: Boolean): String {
+    @Composable
+    fun at(ms: Long?) = ms?.let { askedAt(it, now, zone, twelve) }.orEmpty()
+    val sent = (c?.sent ?: 0L).toInt()
+    val refused = (c?.refused ?: 0L).toInt()
+    val hosts = c?.hosts.orEmpty().sorted()
+    val first = hosts.take(SHOWN_HOSTS).joinToString(", ")
+    return listOfNotNull(
+        if (sent > 0) pluralStringResource(R.plurals.mine_asked, sent, sent, at(c?.lastSent)) else null,
+        if (refused > 0) pluralStringResource(R.plurals.mine_asked_refused, refused, refused, at(c?.lastRefused)) else null,
+        when {
+            hosts.isEmpty() -> null
+            hosts.size <= SHOWN_HOSTS -> stringResource(R.string.mine_asked_hosts, first)
+            else -> (hosts.size - SHOWN_HOSTS).let { more -> pluralStringResource(R.plurals.mine_asked_hosts_more, more, first, more) }
+        },
+    ).ifEmpty { listOf(stringResource(R.string.mine_asked_none)) }.joinToString(" · ")
+}
+
+/** The hosts beyond its list a row names before it says how many more. */
+private const val SHOWN_HOSTS = 3
+
+/**
+ * When something was asked, [ms] in Unix ms: "at 14:05" today (by [now] in [zone]), else "on 12 Oct at 14:05". The time
+ * of day as the Mine screens beside this one write it, by Atlas's own setting (Settings, "24h / 12h": [twelve],
+ * [SettingsModel.clock]); the day and its month as the screen's language writes them ([SettingsModel.dayMonth]).
+ */
+@Composable
+internal fun askedAt(ms: Long, now: Instant, zone: ZoneId, twelve: Boolean): String {
+    val at = Instant.ofEpochMilli(ms).atZone(zone)
+    val time = SettingsModel.clock(at.hour, at.minute, twelve)
+    val day = at.toLocalDate()
+    return if (day == now.atZone(zone).toLocalDate()) stringResource(R.string.mine_asked_at, time)
+    else stringResource(R.string.mine_asked_on, SettingsModel.dayMonth(day, LocalConfiguration.current.locales[0]), time)
+}
+
+/**
+ * What each source is sent, in a few plain words: a line chosen for each source the screen can list ([SourcesModel.ALL]),
+ * and no line for one without ([SENT]; a test holds that every source has one, as it holds every host to a list).
+ */
+@Composable
+internal fun sentLine(id: String): String? = SENT[id]?.let { stringResource(it) }
+
+/** [sentLine]'s table: every source of [SourcesModel.ALL], by id, and nothing else. */
+internal val SENT: Map<String, Int> = mapOf(
+    "overpass" to R.string.mine_sent_area,
+    "nominatim" to R.string.mine_sent_reverse,
+    "photon" to R.string.mine_sent_words,
+    "mangrove" to R.string.mine_sent_mangrove,
+    "foursquare" to R.string.mine_sent_ratings, "yelp" to R.string.mine_sent_ratings, "tripadvisor" to R.string.mine_sent_ratings,
+    // the chargers around where the user looks, or along the route planned: not "nothing about you"
+    "ocm" to R.string.mine_sent_chargers, "osm-chargers" to R.string.mine_sent_chargers,
+    // a national register: the whole file, the same for everyone
+    "ndw" to R.string.mine_sent_nothing, "bnetza" to R.string.mine_sent_nothing,
+    "open-meteo" to R.string.mine_sent_weather, "met-norway" to R.string.mine_sent_weather,
+    "wikidata" to R.string.mine_sent_wikidata,
+    // the article of the place opened, by its title (Wikipedia.article): which place is read about, not an area
+    "wikipedia" to R.string.mine_sent_article,
+    "commons" to R.string.mine_sent_images,
+    "osm-notes" to R.string.mine_sent_notes,
+    "osm-edits" to R.string.mine_sent_edits,
+    // the search's centre to the metre and a radius (the EEA), a box around it (the Dutch register)
+    "bathing-water" to R.string.mine_sent_bathing,
+    "openaddresses" to R.string.mine_sent_addresses,
+    "atlas-packs" to R.string.mine_sent_windows,
+    "brouter" to R.string.mine_sent_brouter,
+    "panoramax" to R.string.mine_sent_photo,
+    "open-prices" to R.string.mine_sent_prices,
+    "iss-orbit" to R.string.mine_sent_nothing,
+    "tankerkoenig" to R.string.mine_sent_fuel,
 )
 
 /**

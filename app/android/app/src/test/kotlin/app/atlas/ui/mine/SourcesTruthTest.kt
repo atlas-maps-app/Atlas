@@ -46,20 +46,77 @@ class SourcesTruthTest {
      * own code, with what it is: a host wholly built (`https://$t`), or with a template in a later label
      * (`https://api.$region.example.net`). Any other such address fails. A host whose first label alone is built
      * (`https://$lang.wikipedia.org`) is no exception: it reads as `*.wikipedia.org`, and a listed pattern must hold it.
-     * Not read: a host joined at run time (`"https://" + x`), built by `HttpUrl.Builder().host(x)` or `String.format`, or
-     * held in a resource; from point 4 on the gate holds those by their view's source.
+     *
+     * What the scans read: an address written on one line with `http://` or `https://` in lower case and a host of two
+     * labels or more, or, for this table, a host with a template in it of any length (`https://$t`). What they do not: a
+     * host joined at run time (`"https://" + x`, `buildString`), built by `HttpUrl.Builder().host(x)`, `URI(scheme, host,
+     * …)`, `URL(proto, host, …)` or `String.format`, held in a resource, written across lines, with its scheme in capitals
+     * or from a template (`"$scheme://host"`), or a written host of one label.
+     * Nor, the largest class, the addresses that come from answers and files: Panoramax's `imageUrl`, Commons'
+     * `thumbUrl`, the `url` fields of world.json and terrain.json, the packs' addresses in their lists, a redirect's
+     * `Location`. The gate holds one of those by its view's source only where it is a first request, to a host no list
+     * names, through a view whose source has a switch of its own; a redirect's hop to such a host goes, a listed host is
+     * held by its own source, and a view of a source without a switch, or asked through another's, holds nothing.
      */
     private val builtHosts = mapOf(
         ("app/src/main/kotlin/app/atlas/ui/search/PlaceParts.kt" to "else -> \"https://\$t\"") to "a place's own website, opened in the browser",
         ("app/src/main/kotlin/app/atlas/ui/shop/ShopUi.kt" to "scheme == null -> \"https://\$t\"") to "a shop's own website, opened in the browser",
     )
 
+    /**
+     * The only shipped files that may make an HTTP client or open a connection of their own, each with why. Every
+     * other request is made on a view of `providers/Http.kt`'s one client, through its gate.
+     */
+    private val ownConnections = mapOf(
+        "providers/src/main/kotlin/app/atlas/providers/Http.kt" to "the one client, whose gate every request passes",
+        "render/src/main/kotlin/app/atlas/render/live/PackLibrary.kt" to
+            "the engine's `UrlGet`, a default the app never takes: MapData hands `PackLibrary` its gated client's `get`",
+        "render/src/main/kotlin/app/atlas/render/data/Overpass.kt" to
+            "the engine's `HttpUrlPost`, a default the app never takes: MapData hands `OverpassClient` its gated client's `post`; the packer's own",
+    )
+
+    /**
+     * Making a client or opening a connection, by the spellings this test knows ([theScanKnowsTheSpellingsItSaysItKnows]
+     * holds each): OkHttp's client and builder (`OkHttpClient .Builder(` too); the one client's own class, `Http(`, whose
+     * gate lets everything go unless it is handed one; the JDK's connections, streams, sockets and socket factories (TLS's
+     * too, and anything under `javax.net`), Java's own `HttpClient`, `URI(…).toURL()`, Kotlin's `URL(…).readText()`,
+     * `.readBytes()` and `.content`, brackets inside the brackets or not; Android's fetchers (`DownloadManager`,
+     * `WebView`, `MediaPlayer`, `HttpEngine`); and what sheds a view's gate from a client built on it: a
+     * [app.atlas.providers.SourceTag] set by hand, a lookup, a proxy, a proxy selector or a socket factory of its own, and
+     * interceptors cleared or added, with a dot before them or inside a builder's `apply { … }`, where there is none.
+     * It knows spellings, not every way to open a connection: a reference held in a variable (`val u = URL(x);
+     * u.readText()`, `val b = OkHttpClient.Builder; b()`), a call written across lines (but OkHttp's builder,
+     * [opensAcross]), a reflective call, a library that fetches by itself, or native code is not read.
+     */
+    private val opens = Regex(
+        """\bOkHttpClient\s*\(|\bOkHttpClient\s*\.\s*Builder\s*\(|(?<![\w])Http\s*\(|\.openConnection\s*\(|\.openStream\s*\(|URL::openConnection|""" +
+            """\bjava\.net\.(Socket|ServerSocket|DatagramSocket|http)\b|\bSocketChannel\b|\b(SSL)?SocketFactory\b|\bjavax\.net\.|""" +
+            """\bHttpClient\.new|\.toURL\s*\(|\bURL\s*\(.*\)\s*\.(read(Text|Bytes)\s*\(|content\b)|""" +
+            """\bSourceTag\s*\(|(?<![\w])(dns|proxy|proxySelector|socketFactory|sslSocketFactory)\s*\(|""" +
+            """\b(networkI|i)nterceptors\s*\(\s*\)|(?<![\w])add(Network)?Interceptor\s*\(|""" +
+            """\bDownloadManager\b|\bWebView\b|\bMediaPlayer\b|\bHttpEngine\b""",
+    )
+
+    /**
+     * The lines outside [ownConnections] that may hold one of [opens]' spellings, each by its file and the line's own
+     * code, with why: a source stamped by hand where a view would stamp another.
+     */
+    private val pinnedOpens = mapOf(
+        ("providers/src/main/kotlin/app/atlas/providers/Overpass.kt" to ".apply { if (source != null) tag(SourceTag::class.java, SourceTag(source)) }") to
+            "a query asked through Overpass's view for another source that Overpass's servers answer: the chargers' (OsmChargers)",
+        ("app/src/main/kotlin/app/atlas/Services.kt" to "Http(") to
+            "the one client itself (`rootHttp`), handed the gate, the lists and the count: every view is made of it",
+    )
+
+    /** OkHttp's builder written across two lines (`OkHttpClient` on one, `.Builder(` on the next), read in the whole text. */
+    private val opensAcross = Regex("""\bOkHttpClient\s*\n\s*\.\s*Builder\s*\(|\bOkHttpClient\s*\.\s*\n\s*Builder\s*\(""")
+
     /** The one request among Wikipedia's built addresses: the reader's API, which must be read as `*.wikipedia.org`. */
     private val wikipediaRequest = "providers/src/main/kotlin/app/atlas/providers/Wikipedia.kt" to "\"https://\$lang.wikipedia.org/w/api.php\""
 
     /** What in the app's wiring asks each listed source: a client built, or the address it fetches. */
     private val askedBy = mapOf(
-        "overpass" to "Overpass(http(Overpass.INFO.id), servers = overpassServers)", "nominatim" to "Nominatim(http(Nominatim.INFO.id))", "photon" to "Photon(http(Photon.INFO.id))", "mangrove" to "Mangrove(http(Mangrove.ID))",
+        "overpass" to "Overpass(http(Overpass.INFO.id), endpoints = config.overpassEndpoints ?: Overpass.ENDPOINTS, servers = overpassServers)", "nominatim" to "Nominatim(http(Nominatim.INFO.id))", "photon" to "Photon(http(Photon.INFO.id))", "mangrove" to "Mangrove(http(Mangrove.ID))",
         "foursquare" to "FoursquareRatings(http(FoursquareRatings.ID)", "yelp" to "YelpRatings(http(YelpRatings.ID)", "tripadvisor" to "TripAdvisorRatings(http(TripAdvisorRatings.ID)",
         "ocm" to "OpenChargeMap(http(OpenChargeMap.ID)", "osm-chargers" to "OsmChargers(overpass)", "ndw" to "NdwChargers(http(NdwChargers.ID)",
         "bnetza" to "BnetzaChargers(http(BnetzaChargers.ID)", "open-meteo" to "Weather(http(Weather.ID)",
@@ -73,6 +130,48 @@ class SourcesTruthTest {
     /** The written but unwired sources' clients, which the app must not build while no screen lists them. */
     private val unwiredClients = mapOf(
         "afdc" to "Afdc(", "chargemap" to "Chargemap(", "transitous" to "Transitous(",
+    )
+
+    /**
+     * Every view of the one client the shipped code asks for ([app.atlas.Services.http]), by its file and the source's
+     * id, as many times as it is asked for there. A view's name decides for a host no list names (Panoramax's instances)
+     * and is what the Privacy screen counts under, so a wrong id at a caller is a fault nothing else sees: a new call, or
+     * another id, fails until this table names it.
+     */
+    private val views = mapOf(
+        "app/src/main/kotlin/app/atlas/Services.kt" to listOf(
+            "overpass", "open-meteo", "photon", "nominatim", "mangrove", "openaddresses", "foursquare", "yelp", "tripadvisor",
+            "ocm", "ndw", "bnetza", "wikidata", "bathing-water", "wikipedia", "commons", "osm-notes", "osm-edits", "osm-edits",
+            "osm-edits", "brouter",
+        ),
+        "app/src/main/kotlin/app/atlas/services/MapData.kt" to listOf(
+            "overpass", "atlas-packs", "atlas-packs", "atlas-packs", "atlas-packs", "atlas-packs", "overpass", "atlas-packs",
+            "atlas-packs",
+        ),
+        "app/src/main/kotlin/app/atlas/ui/local/LocalHub.kt" to listOf("wikidata", "iss-orbit", "iss-orbit"),
+        "app/src/main/kotlin/app/atlas/ui/local/StreetPhotos.kt" to listOf("panoramax"),
+        "app/src/main/kotlin/app/atlas/ui/mine/ForecastScreen.kt" to listOf("open-meteo"),
+        "app/src/main/kotlin/app/atlas/ui/mine/MineHub.kt" to listOf("atlas-packs", "atlas-packs"),
+        "app/src/main/kotlin/app/atlas/ui/mine/pump/PumpScreen.kt" to listOf("tankerkoenig"),
+        "app/src/main/kotlin/app/atlas/ui/search/KeptImages.kt" to listOf("commons"),
+        "app/src/main/kotlin/app/atlas/ui/search/Reviews.kt" to listOf("mangrove", "mangrove"),
+        "app/src/main/kotlin/app/atlas/ui/shop/ShopRepository.kt" to listOf("open-prices"),
+    )
+
+    /** The id each way the shipped code writes one names, read from the classes themselves. */
+    private val viewIds: Map<String, String> = mapOf(
+        "Overpass.INFO.id" to app.atlas.providers.Overpass.INFO.id, "Weather.ID" to app.atlas.providers.Weather.ID,
+        "Photon.INFO.id" to app.atlas.providers.Photon.INFO.id, "Nominatim.INFO.id" to app.atlas.providers.Nominatim.INFO.id,
+        "Mangrove.ID" to app.atlas.providers.Mangrove.ID, "OpenAddresses.ID" to app.atlas.providers.OpenAddresses.ID,
+        "FoursquareRatings.ID" to app.atlas.providers.FoursquareRatings.ID, "YelpRatings.ID" to app.atlas.providers.YelpRatings.ID,
+        "TripAdvisorRatings.ID" to app.atlas.providers.TripAdvisorRatings.ID, "OpenChargeMap.ID" to app.atlas.providers.OpenChargeMap.ID,
+        "NdwChargers.ID" to app.atlas.providers.NdwChargers.ID, "BnetzaChargers.ID" to app.atlas.providers.BnetzaChargers.ID,
+        "Wikidata.ID" to app.atlas.providers.Wikidata.ID, "BathingWaters.ID" to app.atlas.providers.BathingWaters.ID,
+        "Wikipedia.ID" to app.atlas.providers.Wikipedia.ID, "Commons.INFO.id" to app.atlas.providers.Commons.INFO.id,
+        "OsmNotes.ID" to app.atlas.providers.OsmNotes.ID, "OsmEdits.ID" to app.atlas.providers.OsmEdits.ID,
+        "SourcesModel.ATLAS_PACKS.id" to SourcesModel.ATLAS_PACKS.id, "SourcesModel.BROUTER.id" to SourcesModel.BROUTER.id,
+        "SourcesModel.PANORAMAX.id" to SourcesModel.PANORAMAX.id, "SourcesModel.OPEN_PRICES.id" to SourcesModel.OPEN_PRICES.id,
+        "SourcesModel.ISS_ORBIT.id" to SourcesModel.ISS_ORBIT.id, "SourcesModel.TANKERKOENIG.id" to SourcesModel.TANKERKOENIG.id,
     )
 
     private fun sources(modules: List<String>): List<File> = modules.flatMap { m ->
@@ -304,6 +403,19 @@ class SourcesTruthTest {
     }
 
     @Test
+    fun aHostOnlyASourceWithoutASwitchListsGoesThroughAnyViewWhateverIsOff() {
+        // OpenStreetMap's sign-in, notes and edits: listed, so no view's name decides for them, even a view switched off
+        val switchable = SourcesModel.ALL.filter { it.switchable && it.via == null }
+        val allOff = switchable.map { it.id }.toSet()
+        val unswitched = SourcesModel.ALL.filter { !it.switchable }
+        assertTrue(unswitched.isNotEmpty())
+        for (s in unswitched) for (h in s.hosts) for (name in namesFor(h)) for (v in switchable) {
+            assertNull("${s.id}'s $name through ${v.id}'s view, off", SourcesModel.blockedBy(name, allOff, named = v.id))
+            assertNull("${s.id}'s $name through ${v.id}'s view, alone off", SourcesModel.blockedBy(name, setOf(v.id), named = v.id))
+        }
+    }
+
+    @Test
     fun aPatternHoldsItsNameAndEveryHostBelowIt() {
         val wiki = setOf("wikipedia")
         // Wikipedia's own hosts, as its reader asks them (one per language) and as its links name them
@@ -358,9 +470,8 @@ class SourcesTruthTest {
         // the charger sources said "the area you look at, nothing about you", and Tankerkönig "the area you look at",
         // though each is sent the spot the user looks around (Open Charge Map's and Tankerkönig's to about 100 m) or
         // the route planned
-        val privacy = File(android, "app/src/main/kotlin/app/atlas/ui/mine/PrivacyScreen.kt").readText()
-        assertTrue(privacy.contains("\"osm-chargers\", \"ocm\", \"afdc\" -> R.string.mine_sent_chargers"))
-        assertTrue(privacy.contains("\"tankerkoenig\" -> R.string.mine_sent_fuel"))
+        for (id in listOf("osm-chargers", "ocm")) assertEquals(id, app.atlas.R.string.mine_sent_chargers, SENT[id])
+        assertEquals(app.atlas.R.string.mine_sent_fuel, SENT["tankerkoenig"])
         for (lang in listOf("", "-de", "-fr", "-nl")) {
             val xml = File(android, "app/src/main/res/values$lang/strings_mine.xml").readText()
             fun line(name: String) = Regex("<string name=\"$name\">([^<]+)</string>").find(xml)?.groupValues?.get(1)
@@ -369,5 +480,96 @@ class SourcesTruthTest {
             assertTrue("values$lang: $chargers", chargers != null && chargers != line("mine_sent_area"))
             assertTrue("values$lang: $fuel", fuel != null && "100 m" in fuel)
         }
+    }
+
+    /**
+     * The views [line] asks for, each as the source's id where [viewIds] reads its argument, else as written: `http(` with
+     * any receiver, a space before its bracket or not, its argument up to the matching bracket. A reference
+     * (`services::http`) and a view's view (`http(A).of(B)`, which is B's though written as A's) are never read as an id,
+     * so they fail. A view held in a variable and then `.of(…)` is not seen.
+     */
+    internal fun viewsIn(line: String): List<String> {
+        val t = line.trim()
+        if (t.startsWith("//") || t.startsWith("*") || t.startsWith("/*")) return emptyList()
+        val out = ArrayList<String>()
+        for (m in Regex("""::http\b""").findAll(line)) out += "::http"
+        for (m in Regex("""(?<![\w:])http\s*\(""").findAll(line)) {
+            if (line.substring(0, m.range.first).trimEnd().endsWith("fun")) continue
+            var depth = 1
+            var j = m.range.last + 1
+            while (j < line.length && depth > 0) { if (line[j] == '(') depth++ else if (line[j] == ')') depth--; j++ }
+            val arg = line.substring(m.range.last + 1, j - 1).trim().removePrefix("app.atlas.providers.").removePrefix("app.atlas.ui.mine.")
+            out += if (Regex("""^\s*\.\s*of\s*\(""").containsMatchIn(line.substring(j))) "http($arg).of(" else viewIds[arg] ?: "http($arg)"
+        }
+        return out
+    }
+
+    @Test
+    fun everyViewTheShippedCodeAsksForIsNamedByItsSourcesIdAndPinned() {
+        val found = HashMap<String, MutableList<String>>()
+        val unread = ArrayList<String>()
+        val ids = SourcesModel.ALL.map { it.id }.toSet()
+        for (f in sources(listOf("app"))) {
+            val path = f.relativeTo(android).path
+            for ((i, line) in f.readLines().withIndex()) for (v in viewsIn(line)) {
+                if (v in viewIds.values) found.getOrPut(path) { ArrayList() } += v else unread += "$path:${i + 1} $v"
+            }
+        }
+        assertTrue("views asked for by a name this test does not read, or by none: $unread", unread.isEmpty())
+        assertEquals("ids in no list", emptyList<String>(), found.values.flatten().filter { it !in ids })
+        assertEquals("the views each file asks for", views.mapValues { it.value.sorted() }.toSortedMap(), found.mapValues { it.value.sorted() }.toSortedMap())
+    }
+
+    /**
+     * The scans' own spellings, each written here as a line the shipped code might hold: every one must be read, so a
+     * slip in a pattern fails; the honest lines after them must not be.
+     */
+    @Test
+    fun theScanKnowsTheSpellingsItSaysItKnows() {
+        val q = '"'
+        val opening = listOf(
+            "val c = OkHttpClient()", "OkHttpClient.Builder().build()", "OkHttpClient .Builder()", "app.atlas.providers.Http().text(TleStore.URL)",
+            "Http(cacheDir = dir)", "url.openConnection()", "URL(u).openStream()", "val f = URL::openConnection", "java.net.Socket(host, 80)",
+            "java.net.http.HttpClient.newHttpClient()", "SocketChannel.open()", "SSLSocketFactory.getDefault()", "SocketFactory.getDefault()",
+            "javax.net.ssl.HttpsURLConnection", "HttpClient.newBuilder()", "URI(x).toURL().readText()", "URL(${q}https://a.example/${q}).readText()",
+            "URL(${q}https://a.example/\${f(x)}${q}).readBytes()", "URL(u).content", "SourceTag(${q}x$q)",
+            "newBuilder().dns(Dns.SYSTEM)", "newBuilder().apply { dns(Dns.SYSTEM) }", ".apply { proxy(Proxy.NO_PROXY) }", ".apply { proxySelector(s) }",
+            ".apply { socketFactory(f) }", ".apply { sslSocketFactory(f, tm) }", ".apply { addInterceptor(i) }", ".apply { addNetworkInterceptor(i) }",
+            ".addInterceptor(i)", "interceptors().clear()", "networkInterceptors().clear()", "DownloadManager.Request(uri)", "WebView(context)",
+            "MediaPlayer.create(context, uri)", "android.net.http.HttpEngine.Builder(context)",
+        )
+        assertEquals("spellings the scan does not read", emptyList<String>(), opening.filterNot { opens.containsMatchIn(it) })
+        assertTrue(opensAcross.containsMatchIn("OkHttpClient\n    .Builder()") && opensAcross.containsMatchIn("OkHttpClient.\n    Builder()"))
+        val honest = listOf("services.http(Overpass.INFO.id).text(url)", "val dnsName = host", "rootHttp.of(source)", "OkHttp handles it", "fun http(source: String): Http")
+        assertEquals("honest lines read as opening", emptyList<String>(), honest.filter { opens.containsMatchIn(it) })
+        // the views' pin: a view by a name it reads, else as written, so a reference or a view's view fails
+        assertEquals(listOf("overpass"), viewsIn("val o = services.http(Overpass.INFO.id)"))
+        assertEquals(listOf("overpass"), viewsIn("val o = services.http (Overpass.INFO.id)"))
+        assertEquals(listOf("::http"), viewsIn("val views = listOf(a).map(services::http)"))
+        assertEquals(listOf("http(SourcesModel.ISS_ORBIT.id).of("), viewsIn("services.http(SourcesModel.ISS_ORBIT.id).of(Wikidata.ID)"))
+        assertEquals(listOf("http(id)"), viewsIn("services.http(id)"))
+        assertEquals(emptyList<String>(), viewsIn("    fun http(source: String): Http = views.getOrPut(source) { rootHttp.of(source) }"))
+    }
+
+    @Test
+    fun noShippedCodeMakesAClientOrOpensAConnectionButTheNamedFiles() {
+        val modules = shipped + "brouter"
+        val found = modules.flatMap { m ->
+            File(android, "$m/src/main").walkTopDown().filter { it.isFile && (it.name.endsWith(".kt") || it.name.endsWith(".java")) }
+                .flatMap { f ->
+                    val path = f.relativeTo(android).path
+                    val lines = f.readLines().map { l -> l.trim().let { t -> if (t.startsWith("//") || t.startsWith("*") || t.startsWith("/*")) "" else l } }
+                    val across = opensAcross.findAll(lines.joinToString("\n")).map { m -> path to lines.joinToString("\n").substring(0, m.range.first).count { it == '\n' } + 1 }
+                    lines.withIndex().filter { (_, l) -> opens.containsMatchIn(l) && pinnedOpens.keys.none { (file, code) -> file == path && code in l } }
+                        .map { (i, _) -> path to i + 1 } + across
+                }.toList()
+        }
+        assertTrue("the shipped sources at $android", found.isNotEmpty())
+        val elsewhere = found.filter { it.first !in ownConnections }.map { (f, l) -> "$f:$l" }
+        assertTrue("these make a client or open a connection outside the gate: $elsewhere", elsewhere.isEmpty())
+        val stale = ownConnections.keys.filter { k -> found.none { it.first == k } }
+        assertTrue("these are named as opening their own but no longer do: $stale", stale.isEmpty())
+        val stalePins = pinnedOpens.keys.filter { (file, code) -> File(android, file).readLines().count { code in it } != 1 }
+        assertTrue("these pinned lines are not in their files once: $stalePins", stalePins.isEmpty())
     }
 }

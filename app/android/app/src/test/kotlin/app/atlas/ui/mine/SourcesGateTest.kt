@@ -17,6 +17,7 @@ import okhttp3.Dns
 import okhttp3.EventListener
 import okhttp3.OkHttpClient
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -161,9 +162,8 @@ class SourcesGateTest {
             // Panoramax's picture from its instance's own host, which no list names: held by Panoramax's switch
             val refused = ask(services.http("panoramax").client.watched(), "nl.panoramax.xyz")
             assertTrue("$refused", refused is SwitchedOffException && refused.source == "panoramax" && refused.host == "nl.panoramax.xyz")
-            // the map's long-read Overpass client, built on the overpass view as MapData builds it, at a server in no list
-            val long = services.http("overpass").client.newBuilder().cache(null).callTimeout(0, java.util.concurrent.TimeUnit.SECONDS)
-                .readTimeout(330, java.util.concurrent.TimeUnit.SECONDS).build().watched()
+            // the map's own long-read Overpass client (MapDataClientsTest holds its settings), at a server in no list
+            val long = app.atlas.services.MapData(services).client.watched()
             assertEquals("overpass", (ask(long, "overpass.example.net") as? SwitchedOffException)?.source)
             // a pack's download from a host in no list (GitHub's storage under another name)
             assertEquals("atlas-packs", (ask(services.http("atlas-packs").client.watched(), "objects.githubusercontent.com") as? SwitchedOffException)?.source)
@@ -189,9 +189,14 @@ class SourcesGateTest {
 
     @Test
     fun servicesHandsOutNamedViewsOnly() {
-        // no public member of Services gives the client without a source's name
-        val unnamed = Services::class.java.methods.filter { Http::class.java.isAssignableFrom(it.returnType) && it.parameterCount == 0 }
+        // no public member of Services gives the client, ours or OkHttp's, without a source's name
+        val unnamed = Services::class.java.methods.filter { m ->
+            (Http::class.java.isAssignableFrom(m.returnType) || OkHttpClient::class.java.isAssignableFrom(m.returnType)) && m.parameterCount == 0
+        }
         assertEquals("$unnamed", emptyList<java.lang.reflect.Method>(), unnamed)
+        // nor a name by default (`http(source: String = "")`, whose default Kotlin keeps in a method of its own)
+        val defaults = Services::class.java.declaredMethods.filter { it.name.startsWith("http\$") }
+        assertEquals("$defaults", emptyList<java.lang.reflect.Method>(), defaults)
         val services = testServices()
         assertEquals("overpass", services.http("overpass").source)
         assertTrue("one view a source", services.http("overpass") === services.http("overpass"))
@@ -246,22 +251,54 @@ class SourcesGateTest {
         MockWebServer().use { server ->
             server.dispatcher = object : mockwebserver3.Dispatcher() {
                 override fun dispatch(request: mockwebserver3.RecordedRequest): MockResponse =
-                    if (request.headers["Host"]!!.startsWith("www.wikidata.org")) MockResponse.Builder().code(302).addHeader("Location", "http://upload.wikimedia.org:${server.port}/p.jpg").build()
+                    if (request.url.encodedPath == "/w") MockResponse.Builder().code(302).addHeader("Location", "http://upload.wikimedia.org:${server.port}/p.jpg").build()
                     else MockResponse.Builder().code(200).body("picture").build()
             }
             server.start(InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1)), 0)
+            // Services' own client, its name lookup gate and all; direct() leaves out the JVM's proxies and with them the
+            // gate's proxy selector, which HttpTest proves (aRefusedHopIsToldToNoProxyAndNeverConnected), not this test.
+            // The first hop is asked by the mock's address, which needs no name
             val watch = Watch { true }
-            val client = services.http("wikidata").client.newBuilder().direct().dns(watch.dns).eventListener(watch).build()
-            fun get() = client.newCall(okhttp3.Request.Builder().url("http://www.wikidata.org:${server.port}/w").build()).execute().use { it.body.string() }
-            // Wikidata on, Commons off: the first hop goes, the hop to Commons' host is refused before it is sent
+            val own = services.http("wikidata").client.newBuilder().direct().eventListener(watch).build()
+            fun get(client: OkHttpClient) = client.newCall(okhttp3.Request.Builder().url("http://127.0.0.1:${server.port}/w").build()).execute().use { it.body.string() }
+            // Wikidata on, Commons off: the first hop goes, the hop to Commons' host is refused before it is sent: by the
+            // gate in the name lookup, before the lookup (this machine knows no such name: a lookup would fail otherwise)
             services.switch(setOf("commons"))
-            val refused = runCatching { get() }.exceptionOrNull()
+            val refused = runCatching { get(own) }.exceptionOrNull()
             assertTrue("$refused", refused is SwitchedOffException && refused.source == "commons" && refused.host == "upload.wikimedia.org")
+            assertEquals("one connection, to the first hop: ${watch.connects}", 1, watch.connects.size)
             assertEquals(1, server.requestCount)
-            // both on: it goes
+            // both on: it goes (Commons' host by the test's own name for this machine)
             services.switch(emptySet())
-            assertEquals("picture", get())
+            assertEquals("picture", get(services.http("wikidata").client.newBuilder().direct().dns(watch.dns).build()))
             assertEquals(3, server.requestCount)
+        }
+        services.close()
+    }
+
+    @Test
+    fun whatTheAppAskedIsCountedBySourceAndShownOnThePrivacyScreen() = runBlocking {
+        val services = testServices()
+        MockWebServer().use { server ->
+            server.dispatcher = object : mockwebserver3.Dispatcher() {
+                override fun dispatch(request: mockwebserver3.RecordedRequest) = MockResponse.Builder().code(200).body("{}").build()
+            }
+            server.start(InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1)), 0)
+            val watch = Watch { true }
+            fun ask(source: String, host: String) = services.http(source).client.newBuilder().direct().dns(watch.dns).eventListener(watch).build()
+                .newCall(okhttp3.Request.Builder().url("http://$host:${server.port}/api/interpreter?data=Westerkerk").build()).execute().close()
+            services.switch(setOf("wikipedia"))
+            // Overpass twice at its own host; Panoramax once at an instance no list names; Wikipedia held back
+            repeat(2) { ask(app.atlas.providers.Overpass.INFO.id, "overpass-api.de") }
+            ask(SourcesModel.PANORAMAX.id, "nl.panoramax.xyz")
+            assertTrue(runCatching { ask(Wikipedia.ID, "en.wikipedia.org") }.exceptionOrNull() is SwitchedOffException)
+            assertEquals(3, server.requestCount)
+            val asked = services.asked
+            assertEquals(2, asked.of("overpass").sent)
+            assertEquals(setOf("nl.panoramax.xyz"), asked.of("panoramax").hosts)
+            assertEquals(1, asked.of("wikipedia").refused)
+            assertEquals(emptySet<String>(), asked.of("overpass").hosts)
+            assertFalse("no query kept", "Westerkerk" in asked.all().toString())
         }
         services.close()
     }

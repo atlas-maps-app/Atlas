@@ -10,8 +10,9 @@ import java.net.URI
 /**
  * Where Atlas's numbers come from, for Data sources & keys, the privacy list and the credits: every source the app asks,
  * the providers' ([Catalogue.ALL]) and those the app's own screens ask, each with the hosts it is asked at. A source the
- * user switches off is asked no more: [blockedBy] holds back every request to its hosts, and every request its named view
- * of the app's HTTP client sends to a host no source lists (the client asks it).
+ * user switches off is asked no more by name: [blockedBy] holds back every request to its hosts, and a first request its
+ * named view of the app's HTTP client sends to a host no source lists, where the source has a switch of its own (the
+ * client asks it). A redirect's hop to a host no source lists goes, and so does a host written as numbers.
  */
 object SourcesModel {
     /** Tankerkönig, the German fuel price API (the Pump screen reads it with the key entered here). */
@@ -94,6 +95,13 @@ object SourcesModel {
 
     /** Sources that take a key to work better (optional) or at all (required, partner). */
     fun keyed(rows: List<Row>): List<Row> = rows.filter { it.canTakeKey }
+
+    /**
+     * The source a request to [host] is counted under ([app.atlas.providers.Asked]): the request's own, [named], where it
+     * lists [host] (the chargers asked of Overpass's servers), else the first that lists it; null where none does.
+     */
+    fun listedFor(host: String, named: String?, all: List<ProviderInfo> = ALL): String? =
+        (all.firstOrNull { it.id == named && it.holds(host) } ?: all.firstOrNull { it.holds(host) })?.id
 
     /**
      * The source that holds back a request to [host] asked for the source [named] (a named view's, null where none): the
