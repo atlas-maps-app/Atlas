@@ -12,6 +12,7 @@
 
 use super::*;
 use atlas_transit::fuzz::{self, Rng};
+use atlas_transit::plan::{FOUND_BYTES, MAX_COULD, MAX_FOUND, REMEMBERED, RIDING_BYTES};
 use atlas_transit::{Journey, Leg};
 use std::mem::size_of;
 use std::ptr::{null, null_mut};
@@ -320,7 +321,20 @@ fn the_header_names_the_same_numbers() {
             (4 * 591_858) as f64 / 1e6
         ),
         format!("({:.1} MB a place had it every stop of the Netherlands in reach", (65_221 * 8) as f64 / 1e6),
-        format!("{} bytes a journey and {} a leg. A search holds 4,096 found at the most ({:.1} MB were they of four legs each", size_of::<Journey>(), size_of::<Leg>(), (4096 * (size_of::<Journey>() + 4 * size_of::<Leg>())) as f64 / 1e6),
+        format!(
+            "{} bytes a journey and {} a leg. A search holds {} found at the most ({:.1} MB were they of four legs each)",
+            size_of::<Journey>(),
+            size_of::<Leg>(),
+            thousands(MAX_FOUND),
+            (MAX_FOUND * (size_of::<Journey>() + 4 * size_of::<Leg>())) as f64 / 1e6
+        ),
+        // (what a search found and keeps from plan to plan, the trips it rides along a route and what an arrival's
+        // rules have named: each by the planner's own size and cap)
+        format!("is {FOUND_BYTES} bytes a journey's end: {} at the most ({} KB; a search that finds more is cut short, ATLAS_TRANSIT_CUT_OPTIONS)", thousands(MAX_FOUND), (MAX_FOUND * FOUND_BYTES + 500) / 1000),
+        format!("are {RIDING_BYTES} bytes each, one more than _Q_BAG at the most, with {MAX_COULD} beside them that ride no further"),
+        format!("is {} bytes each, {} at the most. All of these keep their room", size_of::<((u32, u32, u32), u8)>(), thousands(REMEMBERED)),
+        format!("the {} stops a place may stand for list some 460,000 for a day, {:.1} MB", thousands(MAX_ENDS), 460_000.0 * 8.0 / 1e6),
+        "_Q_STEPS_K bounds the list and nothing else does: 8 bytes a step".to_string(),
         format!("and {} bytes a wish beside", size_of::<Wish>()),
         // (and the stops still open in the count from a journey's end, 8 bytes each)
         format!("({:.1} MB for the Netherlands' 274,474 stops along routes and 263,264 walks", ((274_474 + 263_264) * 8) as f64 / 1e6),

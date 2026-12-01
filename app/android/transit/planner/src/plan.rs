@@ -153,6 +153,15 @@ pub const LABEL_BYTES: usize = 32;
 pub const CELL_BYTES: usize = 16;
 const _: () = assert!(size_of::<Label>() == LABEL_BYTES && size_of::<Cell>() == CELL_BYTES);
 
+/// The most journeys' ends one search keeps as found, before the best are chosen: a search that finds more is cut
+/// short ([`Answer::OPTIONS`]). And the most boardings kept along a route that ride no further
+/// (`Search::could_too`). With what one found end and one trip being ridden take in memory: the interface's header
+/// says the four to whoever counts what a search holds beside its labels, and its test reads them here.
+pub const MAX_FOUND: usize = 4096;
+pub const MAX_COULD: usize = 64;
+pub const FOUND_BYTES: usize = size_of::<Found>();
+pub const RIDING_BYTES: usize = size_of::<Riding>();
+
 /// A trip being ridden along a route, in a round.
 #[derive(Clone, Copy)]
 struct Riding {
@@ -627,7 +636,7 @@ struct Work {
     riding: Vec<Riding>,
     /// Along the route being ridden: boardings that ride no further, each beaten by one in `riding` that is here
     /// no later and no dearer, kept because the riders of that one could not have boarded this one's trip, or the
-    /// later trips this one's riders could (`Search::join`, `Search::later_arrivals`). 64 at most.
+    /// later trips this one's riders could (`Search::join`, `Search::later_arrivals`). [`MAX_COULD`] at most.
     could: Vec<Riding>,
     fresh: Vec<u32>,
     /// The rides that ended this round by a trip the feed has a rule for at that stop. And those nobody rode: a
@@ -2899,7 +2908,7 @@ impl<'s> Search<'s, '_> {
                 for best in self.w.weighed_best[round.min(MAX_RIDES as usize)..].iter_mut() {
                     *best = (*best).min(weighed);
                 }
-                if self.w.found.len() < 4096 {
+                if self.w.found.len() < MAX_FOUND {
                     self.w.found.push(f);
                 } else {
                     self.why |= Answer::OPTIONS;
@@ -3312,7 +3321,7 @@ impl<'s> Search<'s, '_> {
 
     /// Keeps a boarding that rides no further (one in `riding` is here no later and no dearer) for the trips of
     /// the route that its riders could have boarded, its own and the later ones: unless the riders of one kept
-    /// already, no later and no dearer, could board all of those. Of more than 64 the newest is let go, and the
+    /// already, no later and no dearer, could board all of those. Of more than [`MAX_COULD`] the newest is let go, and the
     /// answer says a bag was full.
     fn could_too(&mut self, riding: &[Riding], new: Riding, pos: u32) {
         let time = self.board_time(new.times, pos, new.off);
@@ -3320,7 +3329,7 @@ impl<'s> Search<'s, '_> {
         if riding.iter().chain(self.w.could.iter()).any(|e| ahead(self, e)) {
             return;
         }
-        if self.w.could.len() < 64 {
+        if self.w.could.len() < MAX_COULD {
             self.w.could.push(new);
         } else {
             self.dropped = true;
