@@ -15,7 +15,7 @@
     <string name="home_need_food">Essen</string>
     <string name="home_need_toilet">Toilette</string>
     <string name="home_location_title">Wo bist du?</string>
-    <string name="home_location_text">Dein Standort bleibt auf diesem Telefon. Er zeigt dich auf der Karte und gibt Gehzeiten.</string>
+    <string name="home_location_text">Dein Standort zeigt dich auf der Karte und gibt Gehzeiten. Er geht nur an die Quellen, die ihn brauchen, etwa die Vorhersage.</string>
     <string name="home_location_allow">Erlauben</string>
     <string name="home_location_later">Nicht jetzt</string>
     <string name="home_moment_rain">Regen um %1$s</string>

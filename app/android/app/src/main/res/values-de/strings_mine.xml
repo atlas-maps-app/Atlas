@@ -597,7 +597,7 @@
     <string name="mine_welcome_loc_text">Atlas bestimmt auf diesem Telefon, wo du bist. Deine Position geht nur an die Quellen, die sie brauchen, etwa die Vorhersage: Unter Datenschutz stehen sie alle, und unter Datenquellen &amp; Schlüssel kannst du jede ausschalten. Der Standortdienst deines Telefons kann WLAN und Mobilfunknetze nutzen, um dich zu finden.</string>
     <string name="mine_welcome_loc_p1">Orte und Routen beginnen dort, wo du stehst</string>
     <string name="mine_welcome_loc_p2">Die Wegbeschreibung folgt dir unterwegs</string>
-    <string name="mine_welcome_loc_p3">Alles bleibt auf diesem Telefon</string>
+    <string name="mine_welcome_loc_p3">Es funktioniert ohne Empfang</string>
     <string name="mine_welcome_loc_allow">Standort erlauben</string>
     <string name="mine_welcome_loc_settings">Einstellungen öffnen</string>
     <string name="mine_welcome_loc_on">Standort ist an</string>

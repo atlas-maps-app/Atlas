@@ -597,7 +597,7 @@
     <string name="mine_welcome_loc_text">Atlas bepaalt op deze telefoon waar je bent. Je positie gaat alleen naar bronnen waarvoor dat nodig is, zoals de voorspelling: ze staan allemaal in Privacy, en je kunt elke bron uitzetten in Gegevensbronnen &amp; sleutels. De locatiedienst van je telefoon kan wifi en mobiele netwerken gebruiken om je te vinden.</string>
     <string name="mine_welcome_loc_p1">Plekken en routes beginnen waar je staat</string>
     <string name="mine_welcome_loc_p2">De route volgt je terwijl je beweegt</string>
-    <string name="mine_welcome_loc_p3">Alles blijft op deze telefoon</string>
+    <string name="mine_welcome_loc_p3">Het werkt zonder bereik</string>
     <string name="mine_welcome_loc_allow">Locatie toestaan</string>
     <string name="mine_welcome_loc_settings">Instellingen openen</string>
     <string name="mine_welcome_loc_on">Locatie staat aan</string>
