@@ -505,13 +505,14 @@ fn plan(tt: &Timetable, args: &[String]) -> Result<(), String> {
         print_journey(tt, j);
     }
     println!(
-        "{} option{} in {took:.2} ms ({} searches, {} labels, {} steps{}); the planner was ready in {ready:.1} ms",
+        "{} option{} in {took:.2} ms ({} searches, {} labels, {} steps{}{}); the planner was ready in {ready:.1} ms",
         a.journeys.len(),
         if a.journeys.len() == 1 { "" } else { "s" },
         a.searches,
         a.labels,
         a.steps,
-        if a.cut_short { format!("; CUT SHORT by a cap: {}", caps(a.cut_by)) } else { String::new() }
+        if a.cut_short { format!("; CUT SHORT by a cap: {}", caps(a.cut_by)) } else { String::new() },
+        if a.outside { "; THE DAYS ASKED ABOUT PASS THE FILE'S" } else { "" }
     );
     if args.iter().any(|a| a == "--scan") {
         let t0 = Instant::now();

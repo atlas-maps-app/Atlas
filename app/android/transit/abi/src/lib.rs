@@ -6,17 +6,18 @@
 //! What it holds to:
 //! - **Nothing a caller passes can do harm.** A null pointer is an empty array or no timetable; a number out of
 //!   range names nothing; a query that cannot be read (a kind this library does not know, a wish cut off, an
-//!   amount below zero) is refused whole and answers nothing, rather than be planned without the part that was
-//!   not understood. What the caller owes is in the header, and is what C always owes: an array as long as it
+//!   amount below zero, a moment or a window past its most) is refused whole and answers nothing, rather than be
+//!   planned without the part that was not understood, or for another moment than was asked. What the caller owes is in the header, and is what C always owes: an array as long as it
 //!   says, the file's bytes left where they are until the timetable is closed.
 //! - **Every line of unsafe code is here,** each with its reason. The planner forbids it.
 //! - **No panic reachable from data,** as in the planner; here a panic aborts, as the core's asserts do.
 //!
 //! One timetable may be read from any thread at any time (its numbers and names: the file is never written). A
-//! plan uses the planner's working memory and leaves its answer with the timetable: one plan at a time, and the
-//! answer read before the next. The handle holds to that itself (`doing`): a plan, or a reading of the answer,
-//! that meets a plan under way is refused and touches nothing. What it cannot hold is the close: that comes when
-//! every other call has returned, and it is the caller's to see to.
+//! plan uses the planner's working memory: one plan at a time. The handle holds to that itself (`doing`): a plan
+//! that meets a plan under way is refused as busy and touches nothing. And a plan leaves nothing with the timetable:
+//! its answer is written to the caller's own array before the call returns, so no call can be given the answer to
+//! another's question. What the handle cannot hold is the close: that comes when every other call has returned,
+//! and it is the caller's to see to.
 
 #![deny(unsafe_op_in_unsafe_fn)]
 // The core and alloc alone, so that none of the standard library's panic and backtrace machinery is linked into the
@@ -40,8 +41,10 @@ use atlas_transit::{Answer, Area, How, Leg, Limits, Mode, OpenError, Place, Plan
 #[cfg(test)]
 mod tests;
 
-#[cfg(not(test))]
-mod runtime {
+/// The library's memory: the C library's. (Apart from `runtime`, which the tests cannot have, so that they can
+/// ask it for memory themselves: no type of the planner or of this library is aligned past 16 bytes, so nothing
+/// an app or the C program calls ever takes the other branch.)
+mod memory {
     use core::alloc::{GlobalAlloc, Layout};
     use core::ffi::c_void;
 
@@ -50,25 +53,44 @@ mod runtime {
         fn free(p: *mut c_void);
         fn realloc(p: *mut c_void, size: usize) -> *mut c_void;
         fn posix_memalign(out: *mut *mut c_void, align: usize, size: usize) -> i32;
-        fn write(fd: i32, buf: *const u8, n: usize) -> isize;
-        fn abort() -> !;
     }
 
     /// The C library's allocator; posix_memalign where an alignment is past malloc's 16 bytes.
-    struct Malloc;
+    pub(crate) struct Malloc;
+
+    /// For the test that asks it directly, which alone uses it in a test's build: the pieces it holds now, and how
+    /// many bytes it last copied from a piece it moved. A piece never given back, and a copy that reads past the
+    /// piece it leaves, are seen by these and by nothing else that is sure.
+    #[cfg(test)]
+    pub(crate) static HELD: core::sync::atomic::AtomicIsize = core::sync::atomic::AtomicIsize::new(0);
+    #[cfg(test)]
+    pub(crate) static COPIED: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(usize::MAX);
+
+    /// One piece more or fewer held (the tests' count; nothing in a library).
+    #[inline(always)]
+    fn count(_pieces: isize) {
+        #[cfg(test)]
+        HELD.fetch_add(_pieces, core::sync::atomic::Ordering::Relaxed);
+    }
 
     // SAFETY: the C library's allocator gives memory of the size and alignment asked for, or null
     unsafe impl GlobalAlloc for Malloc {
         unsafe fn alloc(&self, l: Layout) -> *mut u8 {
+            let mut p = core::ptr::null_mut();
             if l.align() <= 16 {
                 // SAFETY: the C library's malloc
-                return unsafe { malloc(l.size()) }.cast();
+                p = unsafe { malloc(l.size()) };
+            } else {
+                // SAFETY: an alignment of a power of two past 16, a multiple of the pointer's size
+                if unsafe { posix_memalign(&mut p, l.align(), l.size()) } != 0 {
+                    p = core::ptr::null_mut();
+                }
             }
-            let mut p = core::ptr::null_mut();
-            // SAFETY: an alignment of a power of two past 16, a multiple of the pointer's size
-            if unsafe { posix_memalign(&mut p, l.align(), l.size()) } == 0 { p.cast() } else { core::ptr::null_mut() }
+            count(if p.is_null() { 0 } else { 1 });
+            p.cast()
         }
         unsafe fn dealloc(&self, p: *mut u8, _: Layout) {
+            count(-1);
             // SAFETY: p came from alloc
             unsafe { free(p.cast()) }
         }
@@ -80,17 +102,33 @@ mod runtime {
             // SAFETY: the layout of the new size, its alignment the old one's
             let q = unsafe { self.alloc(Layout::from_size_align_unchecked(size, l.align())) };
             if !q.is_null() {
+                let both = l.size().min(size);
+                #[cfg(test)]
+                COPIED.store(both, core::sync::atomic::Ordering::Relaxed);
                 // SAFETY: both hold at least the lesser size, and do not overlap
-                unsafe { core::ptr::copy_nonoverlapping(p, q, l.size().min(size)) };
+                unsafe { core::ptr::copy_nonoverlapping(p, q, both) };
                 // SAFETY: p came from alloc
                 unsafe { self.dealloc(p, l) };
             }
             q
         }
     }
+}
+
+#[cfg(not(test))]
+mod runtime {
+    unsafe extern "C" {
+        fn write(fd: i32, buf: *const u8, n: usize) -> isize;
+        fn abort() -> !;
+        /// Bionic's own (the NDK's `<android/set_abort_message.h>`, in its C library, so "the C library alone"
+        /// holds): it copies the text for the crash's record, where `abort()` alone leaves none. (With the feature
+        /// `probe` it is asked for on every machine, and check.sh's C program gives one that prints what it got.)
+        #[cfg(any(target_os = "android", feature = "probe"))]
+        fn android_set_abort_message(text: *const core::ffi::c_char);
+    }
 
     #[global_allocator]
-    static ALLOCATOR: Malloc = Malloc;
+    static ALLOCATOR: super::memory::Malloc = super::memory::Malloc;
 
     /// The unwinder's personality the prebuilt core and alloc name (they were built to unwind); never called, as a
     /// panic aborts.
@@ -105,35 +143,78 @@ mod runtime {
 
     #[panic_handler]
     fn panic(info: &core::panic::PanicInfo) -> ! {
-        // where, without the formatting machinery: `atlas_transit: panic at <file>:<line>`
-        say(b"atlas_transit: panic at ");
-        if let Some(at) = info.location() {
-            say(at.file().as_bytes());
-            let mut digits = [0u8; 10];
-            let mut n = at.line();
-            let mut k = digits.len();
-            loop {
-                k -= 1;
-                digits[k] = b'0' + (n % 10) as u8;
-                n /= 10;
-                if n == 0 || k == 0 {
-                    break;
-                }
-            }
-            say(b":");
-            say(&digits[k..]);
-        }
+        // where, without the formatting machinery and without memory of its own: one line on the stack
+        let mut line = [0u8; super::PANIC_LINE];
+        let n = super::panic_line(info.location().map(|at| (at.file(), at.line())), &mut line);
+        say(&line[..n]);
         say(b"\n");
+        // An Android app has no standard error: there the line goes into the crash's record as well (the
+        // tombstone's and logcat's "Abort message").
+        // SAFETY: a C string, the 0 after the line being `panic_line`'s to write; bionic copies it
+        #[cfg(any(target_os = "android", feature = "probe"))]
+        unsafe {
+            android_set_abort_message(line.as_ptr().cast())
+        };
         // SAFETY: the C library's abort
         unsafe { abort() }
     }
+
+    /// A panic to call, so that what the handler above does is seen and not only read: check.sh builds a second
+    /// library with the feature `probe`, calls this from C and holds the standard error and the abort message to
+    /// the line, and the end to an abort. No app's build names the feature, the header does not have the function,
+    /// and check.sh holds that the library as it is built for an app does not give it.
+    #[cfg(feature = "probe")]
+    #[unsafe(no_mangle)]
+    pub extern "C" fn atlas_transit_probe_panic() {
+        panic!("the probe's");
+    }
+}
+
+/// The most a panic's line takes, the 0 after it counted.
+pub(crate) const PANIC_LINE: usize = 160;
+
+/// What a panic says, written into `buf` with a 0 after it (C's end of a string): `atlas_transit: panic at
+/// <file>:<line>`, or `atlas_transit: panic` where the place is not known. A file's name too long for the line
+/// keeps its end, cut where a letter begins. Gives the line's length, the 0 not counted. (Outside `runtime`, which
+/// the tests do not build, so that a test can read it.)
+pub(crate) fn panic_line(at: Option<(&str, u32)>, buf: &mut [u8; PANIC_LINE]) -> usize {
+    let mut n = 0;
+    let mut put = |bytes: &[u8]| {
+        buf[n..n + bytes.len()].copy_from_slice(bytes);
+        n += bytes.len();
+    };
+    put(b"atlas_transit: panic");
+    if let Some((file, line)) = at {
+        let mut digits = [0u8; 10];
+        let (mut left, mut k) = (line, digits.len());
+        loop {
+            k -= 1;
+            digits[k] = b'0' + (left % 10) as u8;
+            left /= 10;
+            if left == 0 {
+                break;
+            }
+        }
+        // what is left for the name: the line less " at ", the colon, the digits and the 0
+        let room = PANIC_LINE - 20 - 4 - 1 - (digits.len() - k) - 1;
+        let mut from = file.len().saturating_sub(room);
+        while !file.is_char_boundary(from) {
+            from += 1;
+        }
+        put(b" at ");
+        put(&file.as_bytes()[from..]);
+        put(b":");
+        put(&digits[k..]);
+    }
+    buf[n] = 0;
+    n
 }
 
 // Every number the two sides share. The header has each as ATLAS_TRANSIT_<name>, and a test holds the two lists
 // equal ([`NAMES`]).
 
 /// The interface's version: a number that changes with any change to what crosses it.
-pub const ABI: u32 = 2;
+pub const ABI: u32 = 3;
 /// Nothing: no stop, no station, no colour.
 pub const NONE: i32 = -1;
 /// No day: not a date.
@@ -147,6 +228,17 @@ pub const BAD_SECTION: i32 = 3;
 pub const BAD_RECORD: i32 = 4;
 pub const BAD_DAYS: i32 = 5;
 pub const INDEX_TOO_LARGE: i32 = 6;
+
+// Why a plan gave no answer (`atlas_transit_plan` below zero), and why no memory was given back (`atlas_transit_trim`
+// the same): each a value of its own, and none of them 0.
+/// A plan on this timetable is under way: nothing was touched.
+pub const BUSY: i32 = -1;
+/// The query cannot be read: nothing was planned.
+pub const UNREADABLE: i32 = -2;
+/// The caller's array has no room for every answer this query can have, or cannot be written: nothing was planned.
+pub const NO_ROOM: i32 = -3;
+/// No timetable.
+pub const NO_TIMETABLE: i32 = -4;
 
 // A timetable's numbers.
 pub const N_FIRST_DAY: u32 = 0;
@@ -259,6 +351,19 @@ pub const H_PREFER: i32 = 2;
 /// As many wishes as the planner reads.
 pub const MAX_WISHES: usize = 64;
 
+// What the planner holds a query's numbers to, by the planner's own names (`atlas_transit::query`); the steps in
+// thousands, as they cross. And what a label and a stop's round take in memory.
+pub use atlas_transit::plan::{CELL_BYTES, LABEL_BYTES};
+pub use atlas_transit::query::{
+    MAX_BAG, MAX_CHANGE_S, MAX_DAY, MAX_DEPARTURES, MAX_HORIZON, MAX_LABELS, MAX_OPTIONS, MAX_PENALTY, MAX_QUERY_TIME, MAX_REACH_M, MAX_RIDES, MAX_WALK_MM_S, MAX_WINDOW, MIN_HORIZON, MIN_LABELS, MIN_WALK_MM_S,
+};
+pub const MIN_STEPS_K: u32 = (atlas_transit::query::MIN_STEPS / 1000) as u32;
+pub const MAX_STEPS_K: u32 = (atlas_transit::query::MAX_STEPS / 1000) as u32;
+/// A walk of a caller's own ([`P_WALKS`]) takes fewer seconds than this, or its stop is left out.
+pub const MAX_WALK_S: u32 = atlas_transit::file::MAX_TIME;
+/// The stops a place may stand for: of more, the nearest stay, and the answer says `CUT_PLACE`.
+pub const MAX_ENDS: usize = atlas_transit::plan::MAX_ENDS;
+
 // An answer's numbers: its head, then each journey's head and legs.
 pub const A_HEAD: usize = 8;
 pub const A_JOURNEYS: usize = 0;
@@ -280,6 +385,7 @@ pub const CUT_PLACE: i32 = Answer::PLACE as i32;
 pub const CUT_DAYS: i32 = Answer::DAYS as i32;
 pub const CUT_CHEAPER: i32 = Answer::CHEAPER as i32;
 pub const CUT_STOPPED: i32 = Answer::STOPPED as i32;
+pub const CUT_OUTSIDE: i32 = Answer::OUTSIDE as i32;
 pub const J_HEAD: usize = 6;
 pub const J_DEPART: usize = 0;
 pub const J_ARRIVE: usize = 1;
@@ -316,6 +422,10 @@ pub const NAMES: &[(&str, i64)] = &[
     ("BAD_RECORD", BAD_RECORD as i64),
     ("BAD_DAYS", BAD_DAYS as i64),
     ("INDEX_TOO_LARGE", INDEX_TOO_LARGE as i64),
+    ("BUSY", BUSY as i64),
+    ("UNREADABLE", UNREADABLE as i64),
+    ("NO_ROOM", NO_ROOM as i64),
+    ("NO_TIMETABLE", NO_TIMETABLE as i64),
     ("N_FIRST_DAY", N_FIRST_DAY as i64),
     ("N_DAYS", N_DAYS as i64),
     ("N_STOPS", N_STOPS as i64),
@@ -414,6 +524,28 @@ pub const NAMES: &[(&str, i64)] = &[
     ("H_AVOID", H_AVOID as i64),
     ("H_PREFER", H_PREFER as i64),
     ("MAX_WISHES", MAX_WISHES as i64),
+    ("MAX_DAY", MAX_DAY as i64),
+    ("MAX_QUERY_TIME", MAX_QUERY_TIME as i64),
+    ("MAX_WINDOW", MAX_WINDOW as i64),
+    ("MAX_RIDES", MAX_RIDES as i64),
+    ("MAX_REACH_M", MAX_REACH_M as i64),
+    ("MIN_WALK_MM_S", MIN_WALK_MM_S as i64),
+    ("MAX_WALK_MM_S", MAX_WALK_MM_S as i64),
+    ("MAX_CHANGE_S", MAX_CHANGE_S as i64),
+    ("MAX_WALK_S", MAX_WALK_S as i64),
+    ("MAX_ENDS", MAX_ENDS as i64),
+    ("MAX_PENALTY", MAX_PENALTY as i64),
+    ("MAX_OPTIONS", MAX_OPTIONS as i64),
+    ("MAX_DEPARTURES", MAX_DEPARTURES as i64),
+    ("MIN_HORIZON", MIN_HORIZON as i64),
+    ("MAX_HORIZON", MAX_HORIZON as i64),
+    ("MAX_BAG", MAX_BAG as i64),
+    ("MIN_LABELS", MIN_LABELS as i64),
+    ("MAX_LABELS", MAX_LABELS as i64),
+    ("MIN_STEPS_K", MIN_STEPS_K as i64),
+    ("MAX_STEPS_K", MAX_STEPS_K as i64),
+    ("LABEL_BYTES", LABEL_BYTES as i64),
+    ("CELL_BYTES", CELL_BYTES as i64),
     ("A_HEAD", A_HEAD as i64),
     ("A_JOURNEYS", A_JOURNEYS as i64),
     ("A_CUT_SHORT", A_CUT_SHORT as i64),
@@ -432,6 +564,7 @@ pub const NAMES: &[(&str, i64)] = &[
     ("CUT_DAYS", CUT_DAYS as i64),
     ("CUT_CHEAPER", CUT_CHEAPER as i64),
     ("CUT_STOPPED", CUT_STOPPED as i64),
+    ("CUT_OUTSIDE", CUT_OUTSIDE as i64),
     ("J_HEAD", J_HEAD as i64),
     ("J_DEPART", J_DEPART as i64),
     ("J_ARRIVE", J_ARRIVE as i64),
@@ -456,25 +589,23 @@ pub const NAMES: &[(&str, i64)] = &[
     ("DESTINATION", DESTINATION as i64),
 ];
 
-/// An open timetable: the file as it is read, the planner over it with its working memory, and the last answer.
-/// The first is read by any thread; the other two by one call at a time, which `doing` says. So no function here
-/// makes a reference to the whole of it: each takes the part it uses.
+/// An open timetable: the file as it is read, and the planner over it with its working memory. The first is read
+/// by any thread; the second by one call at a time, which `doing` says. So no function here makes a reference to
+/// the whole of it: each takes the part it uses. (No answer is kept here: a plan writes its own to its caller.)
 pub struct AtlasTransit {
     tt: Timetable<'static>,
     planner: Planner<'static>,
-    answer: Vec<i32>,
-    /// Who has the planner and the answer now: nobody (`IDLE`), a plan (`PLANNING`; `STOPPING` once it was told
-    /// to stop), or a call that reads the answer (`READING`).
+    /// Who has the planner now: nobody (`IDLE`), a plan (`PLANNING`; `STOPPING` once it was told to stop), or a
+    /// call that gives its working memory back (`TRIMMING`).
     doing: AtomicU8,
 }
 
 const IDLE: u8 = 0;
 const PLANNING: u8 = 1;
 const STOPPING: u8 = 2;
-const READING: u8 = 3;
-const TRIMMING: u8 = 4;
+const TRIMMING: u8 = 3;
 
-/// An open timetable's planner and answer, taken for one call: given back when this goes.
+/// An open timetable's planner, taken for one call: given back when this goes.
 struct Taken<'t>(&'t AtomicU8);
 
 impl Drop for Taken<'_> {
@@ -483,8 +614,8 @@ impl Drop for Taken<'_> {
     }
 }
 
-/// Takes an open timetable's planner and answer for a call that is `doing` this, or nothing where another call
-/// has them: a plan under way, a reading, the working memory being given back.
+/// Takes an open timetable's planner for a call that is `doing` this, or nothing where another call has it: a
+/// plan under way, the working memory being given back.
 ///
 /// # Safety
 /// `t` is an open timetable.
@@ -525,9 +656,11 @@ pub extern "C" fn atlas_transit_abi() -> u32 {
 }
 
 /// Opens a timetable that lies in memory. Null where the bytes are no timetable this library reads, or where the
-/// planner's index for it would take more than `index_most` bytes of memory (0 or less: the library's own bound,
+/// planner's index for it, the lists a plan's search sizes by the file and the fewest labels a plan may be held
+/// to would take more than `index_most` bytes of memory (0 or less: the library's own bound,
 /// `Limits::default().index`), which is found before any of that memory is asked for; `why`, where it is not
-/// null, gets the reason, or `OPENED`.
+/// null, gets the reason, or `OPENED`. Every plan's labels are held to what `index_most` leaves
+/// (`Planner::within`).
 ///
 /// # Safety
 /// `bytes` points to `len` bytes that stay where they are, unchanged, until the timetable is closed; `why` is null
@@ -560,7 +693,7 @@ pub unsafe extern "C" fn atlas_transit_open(bytes: *const u8, len: usize, index_
         unsafe { why.write(opened.as_ref().err().copied().unwrap_or(OPENED)) };
     }
     match opened {
-        Ok((tt, planner)) => Box::into_raw(Box::new(AtlasTransit { tt, planner, answer: Vec::new(), doing: AtomicU8::new(IDLE) })),
+        Ok((tt, planner)) => Box::into_raw(Box::new(AtlasTransit { tt, planner, doing: AtomicU8::new(IDLE) })),
         Err(_) => core::ptr::null_mut(),
     }
 }
@@ -751,15 +884,38 @@ pub unsafe extern "C" fn atlas_transit_meta(t: *const AtlasTransit, key: *const 
     unsafe { give(value, len) }
 }
 
-/// Plans. `query` is the query's numbers (`Q_*`; `Q_NEEDED` at least), `from_walks` and `to_walks` the stops of a
-/// place of kind `P_WALKS` as pairs of a stop and the seconds on foot, `wishes` the wishes one after another
-/// (`W_*`). Gives how many numbers the answer has; it stays with the timetable until the next plan, and
-/// `atlas_transit_answer` reads it. 0: the query could not be read and nothing was planned; an array that has
-/// numbers and cannot be read (`numbers`) is such a query, whichever of the four it is. 0 too, with nothing
-/// touched, where another plan on this timetable is under way or its answer is being read.
+/// The most numbers an answer to this query has: the room `atlas_transit_plan` asks of its caller. From the query's
+/// own numbers alone, as the planner will hold them (`most`); 0 for an array that has numbers and cannot be read
+/// (`numbers`), which no plan takes.
 ///
 /// # Safety
-/// `t` is null or an open timetable; each array is null or as long as its length says.
+/// `query` is null or as long as its length says.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn atlas_transit_answer_most(query: *const i32, query_len: usize) -> usize {
+    // SAFETY: the caller's array, as long as it says
+    unsafe { numbers(query, query_len) }.map_or(0, most)
+}
+
+/// Plans, and writes the answer's numbers to `out`. `query` is the query's numbers (`Q_*`; `Q_NEEDED` at least),
+/// `from_walks` and `to_walks` the stops of a place of kind `P_WALKS` as pairs of a stop and the seconds on foot,
+/// `wishes` the wishes one after another (`W_*`); `out` has room for `cap` numbers. Gives how many numbers the
+/// answer has (`A_HEAD` at least, and never more than `atlas_transit_answer_most` says for the query), or, below
+/// zero, why there is none, the first of these that holds:
+/// - `NO_TIMETABLE`;
+/// - `UNREADABLE`: the query could not be read; an array that has numbers and cannot be read (`numbers`) is such a
+///   query, whichever of the four it is;
+/// - `NO_ROOM`: `cap` is below what `atlas_transit_answer_most` says for this query, or `out` is null or no
+///   number's place;
+/// - `BUSY`: another plan on this timetable is under way, or its working memory is being given back.
+///
+/// In each of the four nothing was planned, nothing was written to `out`, and the timetable was not touched: what
+/// a call's own arguments say is told before another call's plan is looked at, so the same call gives the same
+/// refusal whatever else runs. The answer is the caller's when this returns, and nothing of it stays here: a plan
+/// from another thread cannot change it.
+///
+/// # Safety
+/// `t` is null or an open timetable; each array is null or as long as its length says; `out` is null or has room
+/// for `cap` numbers, which no other thread reads or writes meanwhile.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn atlas_transit_plan(
     t: *mut AtlasTransit,
@@ -771,28 +927,42 @@ pub unsafe extern "C" fn atlas_transit_plan(
     to_walks_len: usize,
     wishes: *const i32,
     wishes_len: usize,
-) -> usize {
+    out: *mut i32,
+    cap: usize,
+) -> i32 {
     if t.is_null() {
-        return 0;
+        return NO_TIMETABLE;
+    }
+    // SAFETY: the caller's arrays, each as long as it says
+    let arrays = unsafe { (numbers(query, query_len), numbers(from_walks, from_walks_len), numbers(to_walks, to_walks_len), numbers(wishes, wishes_len)) };
+    let (Some(q), Some(from), Some(to), Some(wishes)) = arrays else {
+        return UNREADABLE;
+    };
+    let Some(query) = read(q, from, to, wishes) else {
+        return UNREADABLE;
+    };
+    if out.is_null() || !out.is_aligned() || cap < most(q) {
+        return NO_ROOM;
     }
     // SAFETY: an open timetable
     let Some(taken) = (unsafe { take(t, PLANNING) }) else {
-        return 0;
+        return BUSY;
     };
-    // SAFETY: the caller's arrays, each as long as it says
-    let arrays = unsafe { (numbers(query, query_len), numbers(from_walks, from_walks_len), numbers(to_walks, to_walks_len), numbers(wishes, wishes_len)) };
-    // SAFETY: an open timetable, whose planner and answer are this call's alone for as long as it has taken them;
-    // the file beside them is not touched through these two
-    let (planner, answer) = unsafe { (&mut (*t).planner, &mut (*t).answer) };
-    answer.clear();
-    let (Some(q), Some(from), Some(to), Some(wishes)) = arrays else {
-        return 0;
-    };
-    let Some(query) = read(q, from, to, wishes) else {
-        return 0;
-    };
-    write(&planner.plan_while(&query, &|| taken.0.load(Ordering::Relaxed) != STOPPING), answer);
-    answer.len()
+    // SAFETY: an open timetable, whose planner is this call's alone for as long as it has taken it; the file beside
+    // it is not touched through this
+    let planner = unsafe { &mut (*t).planner };
+    let mut answer = Vec::new();
+    write(&planner.plan_while(&query, &|| taken.0.load(Ordering::Relaxed) != STOPPING), &mut answer);
+    // (the room was asked for the longest answer the query can have, so this holds; were the planner ever to give
+    // a longer one, the caller's memory would still not be written past its end, and no part of an answer given)
+    if answer.len() > cap {
+        return NO_ROOM;
+    }
+    // SAFETY: room for `cap` numbers by the caller's word, of which no more than that are written; the answer is
+    // this library's own memory and cannot overlap the caller's
+    unsafe { core::ptr::copy_nonoverlapping(answer.as_ptr(), out, answer.len()) };
+    // (no more than `most` gives at its most, 344,072 numbers: far below what 32 bits hold)
+    answer.len() as i32
 }
 
 /// Tells the plan under way on this timetable to stop, from any thread: it ends where it next looks (every
@@ -812,53 +982,50 @@ pub unsafe extern "C" fn atlas_transit_stop(t: *const AtlasTransit) {
 }
 
 /// Gives a timetable's working memory back to the C library: the search's lists and the days' lists, which the next
-/// plan makes again. The index, made at open, and the last answer stay. 1 when it was given back; 0, with nothing
-/// done, for no timetable, and while a plan on this one is under way or its answer is being read: ask again then.
+/// plan makes again. The index, made at open, stays. 1 when it was given back; with nothing done, `NO_TIMETABLE`
+/// for none, and `BUSY` while a plan on this one is under way: ask again then.
 ///
 /// # Safety
 /// `t` is null or an open timetable.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn atlas_transit_trim(t: *mut AtlasTransit) -> i32 {
     if t.is_null() {
-        return 0;
+        return NO_TIMETABLE;
     }
     // SAFETY: an open timetable
     let Some(_taken) = (unsafe { take(t, TRIMMING) }) else {
-        return 0;
+        return BUSY;
     };
     // SAFETY: an open timetable, whose planner no other call touches for as long as this one has taken it
     unsafe { (*t).planner.trim() };
     1
 }
 
-/// Copies the last answer's numbers into `out`, `cap` of them at most, and gives how many the answer has. 0, with
-/// nothing copied, while a plan on this timetable is under way: its answer is not there yet.
-///
-/// # Safety
-/// `t` is null or an open timetable; `out` is null or has room for `cap` numbers.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn atlas_transit_answer(t: *const AtlasTransit, out: *mut i32, cap: usize) -> usize {
-    if t.is_null() {
-        return 0;
-    }
-    // SAFETY: an open timetable
-    let Some(_taken) = (unsafe { take(t, READING) }) else {
-        return 0;
-    };
-    // SAFETY: an open timetable, whose answer no plan writes for as long as this call has taken it
-    let answer = unsafe { &(*t).answer };
-    if !out.is_null() && out.is_aligned() {
-        // SAFETY: room for `cap` numbers by the caller's word, of which no more than the answer has are written;
-        // the answer is this library's own memory and cannot overlap the caller's
-        unsafe { core::ptr::copy_nonoverlapping(answer.as_ptr(), out, answer.len().min(cap)) };
-    }
-    answer.len()
+/// A number of a query that may be left out: what was sent, or nothing where the array is shorter or the number
+/// below zero, which leaves the planner's own.
+fn given(q: &[i32], at: usize) -> Option<u32> {
+    q.get(at).copied().filter(|v| *v >= 0).map(|v| v as u32)
+}
+
+/// The most numbers an answer to a query of these numbers has: its head, and for each journey it may give a head
+/// and the most legs a journey may have (`Answer::most`, by the options and the rides as `read` takes them: what
+/// was sent, or the planner's own). For numbers that are no query, a number all the same; the plan refuses them.
+pub fn most(q: &[i32]) -> usize {
+    let own = Query::new(Place::Stop(0), Place::Stop(0), 0, 0);
+    let (journeys, legs) = Answer::most(given(q, Q_OPTIONS).unwrap_or(own.limits.options), given(q, Q_MAX_RIDES).unwrap_or(own.max_rides));
+    A_HEAD + journeys * (J_HEAD + legs * L_LEN)
 }
 
 /// The query a caller's numbers say, or nothing where they say none.
 pub fn read(q: &[i32], from_walks: &[i32], to_walks: &[i32], wishes: &[i32]) -> Option<Query> {
     // (more numbers than a query has: the caller reads another header than this library was built with)
     if q.len() < Q_NEEDED || q.len() > Q_LEN || q[Q_TIME] < 0 {
+        return None;
+    }
+    // The moment and its window are what is asked about, not what an answer may cost. The planner takes each as
+    // the nearest inside its bound, as it takes every number: for these two that is the answer to another question
+    // than was asked, so past their bounds a query is refused here, as one of too many numbers is.
+    if q[Q_TIME] as u32 > MAX_QUERY_TIME || given(q, Q_WINDOW).is_some_and(|window| window > MAX_WINDOW) {
         return None;
     }
     let place = |at: usize, walks: &[i32]| match q[at] {
@@ -871,7 +1038,7 @@ pub fn read(q: &[i32], from_walks: &[i32], to_walks: &[i32], wishes: &[i32]) -> 
     };
     let mut query = Query::new(place(Q_FROM, from_walks)?, place(Q_TO, to_walks)?, q[Q_DAY], q[Q_TIME] as u32);
     // a number left out, or below zero, leaves the planner's own
-    let given = |at: usize| q.get(at).copied().filter(|v| *v >= 0).map(|v| v as u32);
+    let given = |at: usize| given(q, at);
     let set = |at: usize, field: &mut u32| {
         if let Some(v) = given(at) {
             *field = v;
@@ -945,7 +1112,7 @@ pub fn read(q: &[i32], from_walks: &[i32], to_walks: &[i32], wishes: &[i32]) -> 
 /// An answer as numbers: its head, then each journey's head and its legs.
 pub fn write(a: &Answer, v: &mut Vec<i32>) {
     let n = |x: u32| x.min(i32::MAX as u32) as i32;
-    let head = [n(a.journeys.len() as u32), n(a.cut_by), n(a.horizon), n(a.searches), n(a.labels), a.steps.div_ceil(1000).min(i32::MAX as u64) as i32, n(a.later), 0];
+    let head = [n(a.journeys.len() as u32), n(a.cut_by | if a.outside { Answer::OUTSIDE } else { 0 }), n(a.horizon), n(a.searches), n(a.labels), a.steps.div_ceil(1000).min(i32::MAX as u64) as i32, n(a.later), 0];
     v.extend(head);
     let spot = |s: Spot| match s {
         Spot::Origin => ORIGIN,

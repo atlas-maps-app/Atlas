@@ -52,27 +52,41 @@ static const char *spot(int32_t s) {
     return name(ATLAS_TRANSIT_T_STOP_NAME, (uint32_t)s, 0);
 }
 
-/* Plans, reads the answer into a buffer of its own length, and prints it. */
+/* Plans into room for the longest answer the query can have, and prints the answer. */
 static void plan(atlas_transit *t, const char *what, const int32_t *query, size_t query_len, const int32_t *wishes, size_t wishes_len) {
     /* (a word to stop before a plan begins is for no plan: this one runs whole) */
     atlas_transit_stop(t);
     /* (and every plan here begins with the working memory given back: it makes its lists anew, and answers the same) */
-    if (atlas_transit_trim(t) != 1 || atlas_transit_trim(NULL) != 0) {
+    if (atlas_transit_trim(t) != 1 || atlas_transit_trim(NULL) != ATLAS_TRANSIT_NO_TIMETABLE) {
         printf("%s: the working memory was not given back\n", what);
         exit(1);
     }
-    size_t n = atlas_transit_plan(t, query, query_len, NULL, 0, NULL, 0, wishes, wishes_len);
-    printf("%s: ", what);
-    if (n == 0) {
-        printf("refused\n");
-        return;
-    }
-    int32_t *a = malloc(n * sizeof *a);
-    if (a == NULL || atlas_transit_answer(t, a, n) != n) {
-        printf("no answer\n");
+    size_t room = atlas_transit_answer_most(query, query_len);
+    int32_t *a = malloc(room * sizeof *a);
+    if (a == NULL || room < ATLAS_TRANSIT_A_HEAD) {
+        printf("%s: no room for an answer\n", what);
         exit(1);
     }
-    printf("%d journey(s)%s\n", (int)a[ATLAS_TRANSIT_A_JOURNEYS], a[ATLAS_TRANSIT_A_CUT_SHORT] ? ", cut short" : "");
+    /* (a number short of that room is no room, whatever the answer would have been; a query that cannot be read
+     * is said first; and with no timetable there is none, whatever the query) */
+    int32_t tight = atlas_transit_plan(t, query, query_len, NULL, 0, NULL, 0, wishes, wishes_len, a, room - 1);
+    int32_t nowhere = atlas_transit_plan(NULL, query, query_len, NULL, 0, NULL, 0, wishes, wishes_len, a, room);
+    int32_t n = atlas_transit_plan(t, query, query_len, NULL, 0, NULL, 0, wishes, wishes_len, a, room);
+    printf("%s: ", what);
+    int32_t short_of_room = n == ATLAS_TRANSIT_UNREADABLE ? ATLAS_TRANSIT_UNREADABLE : ATLAS_TRANSIT_NO_ROOM;
+    if (nowhere != ATLAS_TRANSIT_NO_TIMETABLE || tight != short_of_room || n == 0 || (size_t)(n < 0 ? 0 : n) > room) {
+        printf("a plan gave %d, with a number less of room %d, with no timetable %d\n", (int)n, (int)tight, (int)nowhere);
+        exit(1);
+    }
+    if (n < 0) {
+        printf("no answer: %s\n", n == ATLAS_TRANSIT_UNREADABLE ? "the query cannot be read" : n == ATLAS_TRANSIT_BUSY ? "busy" : "no room");
+        free(a);
+        return;
+    }
+    /* (the days are a bit of their own beside the caps': no cap was met for it, and nothing was cut) */
+    int32_t cut = a[ATLAS_TRANSIT_A_CUT_SHORT];
+    printf("%d journey(s)%s%s\n", (int)a[ATLAS_TRANSIT_A_JOURNEYS], cut & ~ATLAS_TRANSIT_CUT_OUTSIDE ? ", cut short" : "",
+           cut & ATLAS_TRANSIT_CUT_OUTSIDE ? ", and the days asked about pass the file's" : "");
     const int32_t *j = a + ATLAS_TRANSIT_A_HEAD;
     for (int32_t i = 0; i < a[ATLAS_TRANSIT_A_JOURNEYS]; i++) {
         printf("  %s to %s, %d ride(s), %d s on foot, cost %d\n", clock_of(j[ATLAS_TRANSIT_J_DEPART]), clock_of(j[ATLAS_TRANSIT_J_ARRIVE]),
@@ -92,8 +106,8 @@ static void plan(atlas_transit *t, const char *what, const int32_t *query, size_
         }
         j = l;
     }
-    if ((size_t)(j - a) != n) {
-        printf("an answer of %zu numbers, read as %zu\n", n, (size_t)(j - a));
+    if ((size_t)(j - a) != (size_t)n) {
+        printf("an answer of %d numbers, read as %zu\n", (int)n, (size_t)(j - a));
         exit(1);
     }
     free(a);
