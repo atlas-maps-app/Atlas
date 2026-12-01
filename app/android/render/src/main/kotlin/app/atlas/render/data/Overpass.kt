@@ -19,7 +19,10 @@ import java.util.zip.GZIPInputStream
 
 /** Posts a form and hands back the response body. The phone may supply OkHttp; [HttpUrlPost] needs nothing. */
 fun interface HttpPost {
-    /** Throws [IOException] for a response that is not a 200. The caller closes the stream. */
+    /**
+     * Throws [IOException] for a response that is not a 200: an [HttpCodeException], so its code is kept (an IOException
+     * without it reads as [OverpassEnd.OTHER]). The caller closes the stream.
+     */
     fun post(url: String, form: Map<String, String>, userAgent: String): InputStream
 }
 
@@ -68,7 +71,7 @@ class HttpUrlPost(private val readTimeoutMs: Int = 330_000) : HttpPost {
         if (code != 200) {
             val msg = runCatching { c.errorStream?.readBytes()?.toString(Charsets.UTF_8)?.take(200) }.getOrNull()
             c.disconnect()
-            throw IOException("$url answered $code${if (msg.isNullOrBlank()) "" else ": $msg"}")
+            throw HttpCodeException(url, code, "$url answered $code${if (msg.isNullOrBlank()) "" else ": $msg"}")
         }
         val stream = c.inputStream
         return if (c.contentEncoding.equals("gzip", ignoreCase = true)) GZIPInputStream(stream, 1 shl 16) else stream
@@ -125,7 +128,7 @@ class OverpassClient(
         val awake = all.filter { servers.restUntil(it) <= now }
         if (awake.isEmpty()) {
             val next = all.minOf { servers.restUntil(it) }
-            throw IOException("every Overpass server failed lately; the first is asked again in ${(next - now + 999) / 1000} s")
+            throw OverpassFailure(emptyList(), next - now, "every Overpass server failed lately; the first is asked again in ${(next - now + 999) / 1000} s")
         }
         val late = synchronized(behind) { behind.toSet() }
         return awake.sortedBy { h -> if (h in late) 3 else if (servers.busy(h)) 2 else if (servers.isFirst(h)) 0 else 1 }
@@ -174,26 +177,35 @@ class OverpassClient(
      * [freshAfter] on, each host not resting tried once in turn, without a pause (a query that timed out part-way
      * answers 200 with a remark, and is tried again elsewhere; an answer without the data's date is not Overpass's
      * JSON). A host whose data is older is passed over while another may answer (on 22 October 2026 one of them answered
-     * with data from June); where none does, the newest answer that came is taken. Throws where none came.
+     * with data from June); where none does, the newest answer that came is taken. Throws where none came: an
+     * [OverpassFailure], each host's end typed ([OverpassEnd]).
      */
     fun window(b: BBox, into: File, freshAfter: Instant? = null) {
         var lastError: Exception? = null
         val failures = ArrayList<String>()
+        val ends = ArrayList<HostEnd>()
         val older = File(into.path + ".older")
         var olderDate: Instant? = null
         older.delete()
         try {
             for (host in windowHosts()) {
+                var came = false // the answer's bytes began to come: a break from then on is a lost answer
                 val date = try {
                     http.post("$host/api/interpreter", mapOf("data" to windowQuery(b)), userAgent).use { input ->
+                        came = true
                         into.outputStream().buffered(1 shl 16).use { input.copyTo(it, 1 shl 16) }
                     }
                     val tail = String(tailOf(into, 4096), Charsets.UTF_8)
-                    if (tail.contains("\"remark\"") && tail.contains("runtime error", ignoreCase = true)) throw IOException("Overpass ran out of time or memory")
-                    dataDate(headOf(into, 2048)) ?: throw IOException("an answer without the data's date: ${String(headOf(into, 120), Charsets.UTF_8).trim()}")
+                    if (tail.contains("\"remark\"") && tail.contains("runtime error", ignoreCase = true)) {
+                        throw Ended(OverpassEnd.GAVE_UP, "Overpass ran out of time or memory")
+                    }
+                    dataDate(headOf(into, 2048))
+                        ?: throw Ended(OverpassEnd.NOT_AN_ANSWER, "an answer without the data's date: ${String(headOf(into, 120), Charsets.UTF_8).trim()}")
                 } catch (e: IOException) {
                     lastError = e
-                    failures += "$host: ${e.message ?: e.javaClass.simpleName}"
+                    val message = e.message ?: e.javaClass.simpleName
+                    ends += HostEnd(host, (e as? Ended)?.end ?: OverpassFailure.endOf(e, came), (e as? HttpCodeException)?.code, message)
+                    failures += "$host: $message"
                     failed(host)
                     log("retry after $host: ${e.message}")
                     continue
@@ -208,7 +220,7 @@ class OverpassClient(
                 }
             }
             if (olderDate != null && older.renameTo(into)) return
-            throw IOException("Overpass failed for the window $b: ${failures.joinToString("; ")}", lastError)
+            throw OverpassFailure(ends, null, "Overpass failed for the window $b: ${failures.joinToString("; ")}", lastError)
         } finally {
             older.delete()
         }
@@ -407,3 +419,6 @@ class OverpassClient(
         }
     }
 }
+
+/** A host's answer that came whole but is not the window's data: why, typed ([OverpassClient.window]). */
+private class Ended(val end: OverpassEnd, message: String) : IOException(message)

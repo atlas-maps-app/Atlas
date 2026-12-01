@@ -39,7 +39,10 @@ class OverpassHostsTest {
     @After
     fun stop() = servers.forEach { it.close() }
 
-    /** MapData's post: OkHttp, every status but 2xx an IOException; a short wait for the answer, for the tests. */
+    /**
+     * MapData's post: OkHttp, every status but 2xx an IOException that keeps its code ([HttpCodeException]); a short wait
+     * for the answer, for the tests.
+     */
     private val okhttp = OkHttpClient.Builder().readTimeout(500, TimeUnit.MILLISECONDS).build()
     private val post = HttpPost { url, form, agent ->
         val b = FormBody.Builder()
@@ -48,7 +51,7 @@ class OverpassHostsTest {
         if (!res.isSuccessful) {
             val msg = runCatching { res.body.string().take(200) }.getOrDefault("")
             res.close()
-            throw IOException("$url answered ${res.code} $msg")
+            throw HttpCodeException(url, res.code, "$url answered ${res.code} $msg")
         }
         res.body.byteStream()
     }
@@ -66,6 +69,25 @@ class OverpassHostsTest {
         .body("""<html><body><p><strong style="color:#FF0000">Error</strong>: runtime error: the server is at capacity</p></body></html>""").build()
 
     private fun stalled() = MockResponse.Builder().onResponseStart(SocketEffect.Stall).build()
+
+    /** An answer whose connection breaks while its bytes come. */
+    private fun cut() = MockResponse.Builder().code(200).body(
+        """{"version":0.6,"generator":"Overpass API","osm3s":{"timestamp_osm_base":"2026-10-30T02:00:00Z","copyright":"ODbL"},""" +
+            """"elements":[""" + List(2_000) { """{"type":"node","id":$it,"lat":52.375,"lon":4.885,"tags":{"amenity":"cafe"}}""" }.joinToString(",") + "]}",
+    ).onResponseBody(SocketEffect.ShutdownConnection).build()
+
+    /** An answer whose query ran out of time: the server's remark at its end. */
+    private fun remark() = MockResponse.Builder().code(200).body(
+        """{"version":0.6,"generator":"Overpass API","osm3s":{"timestamp_osm_base":"2026-10-30T02:00:00Z","copyright":"ODbL"},""" +
+            """"elements":[],"remark": "runtime error: Query timed out in \"query\" at line 1 after 240 seconds."}""",
+    ).build()
+
+    /** A window that fails, and how. */
+    private fun failure(c: OverpassClient): OverpassFailure {
+        val e = runCatching { window(c) }.exceptionOrNull()
+        assertTrue("$e", e is OverpassFailure)
+        return e as OverpassFailure
+    }
 
     private fun diff(time: String, body: String = "") = MockResponse.Builder().code(200).body(
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<osm version=\"0.6\" generator=\"Overpass API\">\n<meta osm_base=\"$time\"/>\n$body\n</osm>\n",
@@ -85,6 +107,42 @@ class OverpassHostsTest {
         f.deleteOnExit()
         c.window(box, f, freshAfter = fresh)
         return f
+    }
+
+    @Test
+    fun eachServersEndIsTypedTheLastOneTheCauseAndWhereEveryServerRestsTheWindowSaysWhenOneIsAskedAgain() {
+        always(0) { status(502) }
+        always(1) { stalled() }
+        always(2) { cut() }
+        val c = client()
+        val f = failure(c)
+        assertEquals(listOf(host(0), host(1), host(2)), f.ends.map { it.host })
+        assertEquals(listOf(OverpassEnd.BUSY, OverpassEnd.NO_ANSWER, OverpassEnd.LOST), f.ends.map { it.end })
+        assertEquals(listOf(502, null, null), f.ends.map { it.code })
+        assertEquals(OverpassEnd.LOST, f.end)
+        assertEquals(null, f.restsMs)
+        // every server rests now: the next window asks none, and says when the first is asked again
+        val resting = failure(c)
+        assertEquals(OverpassEnd.RESTING, resting.end)
+        assertTrue(resting.ends.isEmpty())
+        assertEquals(OverpassClient.REST_MS, resting.restsMs)
+        assertEquals(listOf(1, 1, 1), asked())
+    }
+
+    @Test
+    fun aRemarkAnAnswerWithoutADateAnotherCodeAndAFailureWithoutACodeAreToldApart() {
+        always(0) { remark() }
+        always(1) { MockResponse.Builder().code(200).body("<html><body><form>Sign in to this network</form></body></html>").build() }
+        always(2) { status(418) }
+        val f = failure(client())
+        assertEquals(listOf(OverpassEnd.GAVE_UP, OverpassEnd.NOT_AN_ANSWER, OverpassEnd.OTHER), f.ends.map { it.end })
+        assertEquals(listOf(null, null, 418), f.ends.map { it.code })
+        // a post that throws an IOException without its code (MapData's, until it throws HttpCodeException): another end,
+        // its message kept for the log
+        val plain = OverpassClient(http = { url, _, _ -> throw IOException("$url answered 503") }, hosts = listOf(host(0)), clock = { now })
+        val g = failure(plain)
+        assertEquals(OverpassEnd.OTHER, g.end)
+        assertTrue(g.ends.single().message, g.ends.single().message.contains("answered 503"))
     }
 
     @Test
