@@ -701,7 +701,8 @@ jobs:
           if-no-files-found: ignore
 
       # ---- fuzz: every fuzz/fuzz_*.cpp under libFuzzer, ASan and UBSan, as many at once as the runner has cores; 60 s
-      # each on a push, and nightly up to 30 minutes each within 120 minutes in all.
+      # each on a push, and nightly up to 30 minutes each within 120 minutes in all. A minute's run starts from its
+      # corpus less the inputs over 32 KiB, the nightly's from all of it; CTest replays all of it on every host build.
       - name: Fuzz targets
         id: fuzz_build
         if: matrix.task == 'fuzz'
@@ -721,8 +722,12 @@ jobs:
           if [ "${{ github.event_name }}" = schedule ]; then
             seconds=$(( 7200 / rounds ))
             if [ "$seconds" -gt 1800 ]; then seconds=1800; fi
+            most_kib=0
           else
             seconds=60
+            # A minute is too short for the biggest inputs: Groeneveen's 252 KB seed cut fuzz_load's runs in a minute
+            # to a third (gates2, 1 Dec 2026), and no smaller seed reaches its code. The nightly fuzzes it.
+            most_kib=32
           fi
           echo "${#targets[@]} targets, $jobs at a time, $seconds s each"
           mkdir -p build/crashes build/fuzz-logs
@@ -732,6 +737,10 @@ jobs:
             name=$(basename "$target")
             mkdir -p "build/corpus/$name"
             if [ -d "fuzz/corpus/$name" ]; then cp -R "fuzz/corpus/$name/." "build/corpus/$name/"; fi
+            if [ "$FUZZ_MOST_KIB" -gt 0 ]; then
+              find "build/corpus/$name" -type f -size +"${FUZZ_MOST_KIB}k" -print -delete |
+                sed "s|^build/corpus/|left out of this run, over $FUZZ_MOST_KIB KiB: |"
+            fi
             if "$target" -max_total_time="$FUZZ_SECONDS" -artifact_prefix="build/crashes/$name-" "build/corpus/$name" \
               > "build/fuzz-logs/$name.log" 2>&1; then
               echo "$name: no failure in $FUZZ_SECONDS s"
@@ -741,7 +750,7 @@ jobs:
             fi
           }
           export -f fuzz_one
-          export FUZZ_SECONDS=$seconds
+          export FUZZ_SECONDS=$seconds FUZZ_MOST_KIB=$most_kib
           status=0
           printf '%s\n' "${targets[@]}" | xargs -P "$jobs" -I '{}' bash -c 'fuzz_one "$1"' _ '{}' || status=1
           for log in build/fuzz-logs/*.log; do
