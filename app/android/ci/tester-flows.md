@@ -55,7 +55,9 @@ emulator, an install that failed, or Atlas's crash and ANR counts that could not
 end (then the run cannot say that Atlas did not crash, and the summary says from which step). At its end the run
 waits 10 s and reads the counts once more, since an ANR is written seconds after the input that hung: a crash or an
 ANR that only the end finds is a row of its own, `end`, with the steps it may have been in (the last, or those whose
-counts could not be read).
+counts could not be read). A step whose counts could not be read is itself `failed`, so an `or stop` line stops there.
+The counts are read through two files the runner writes to `/data/local/tmp` and removes: the device must let adb's
+shell write there, as every emulator does.
 
 ## The lines
 

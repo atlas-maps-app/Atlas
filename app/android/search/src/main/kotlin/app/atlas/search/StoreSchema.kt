@@ -23,7 +23,9 @@ internal object StoreSchema {
     /**
      * What a store of each version holds, by StoreBytesTest's fixed places: the SHA-256 of every table's rows (the
      * reviewer, 18 November 2026, finding 7). A change of what the writer puts in a store changes it, and then asks for a
-     * new [VERSION], pinned here beside the old ones; an old one is never changed.
+     * new [VERSION], pinned here beside the old ones; an old one is never changed with the writer. Only a change of
+     * StoreBytesTest's dump alone (what it reads of the rows, not what the writer writes) moves the newest one, in a
+     * commit that touches nothing else under search/src/main than this map (round 1e).
      */
     val BYTES: Map<Int, String> = mapOf(
         5 to "c8c51dde3a59d1e6f459395b42247583b4a9d43ad2d079a35f645b1cf9d5721e",
