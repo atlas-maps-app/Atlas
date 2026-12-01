@@ -506,6 +506,61 @@ class MapLookScreenTest {
         soon { row("Mine copy").performScrollTo().assertIsSelected() }
     }
 
+    /** That the line under the presets says [name]: the one text of it that is no row's. */
+    private fun lineSays(name: String) {
+        assertEquals("the line says $name", 1, compose.onAllNodes(hasText(name) and !isSelectable()).fetchSemanticsNodes().size)
+    }
+
+    /** Colour the map from the Map look: a change, Save, the name offered, saved under it; then back on the Map look. */
+    private fun saveFromColourTheMap(nav: BackStackNavigator, offered: String) {
+        compose.runOnUiThread { nav.go(Dest.ColourMap) }
+        compose.settle(30_000)
+        change()
+        compose.onNodeWithText("Save").performClick()
+        compose.settle()
+        val name = compose.onNode(hasContentDescription("Name of the palette")).fetchSemanticsNode().config[SemanticsProperties.EditableText].text
+        assertEquals("the name offered", offered, name)
+        compose.onNode(hasTestTag("save-sheet")).performClick()
+        compose.settle()
+        soon { assertEquals(Dest.MapLook(), nav.stack.last()) }
+    }
+
+    /**
+     * Renaming the palette the look came from carries the look's source with it (round 1e's C11): two palettes on one
+     * code, the look from "Mine copy", renamed "Evening" in its sheet. "Evening" is ringed and named in the line, and
+     * Colour the map's Save replaces "Evening", "Mine" as it was.
+     */
+    @Test
+    fun renamingThePaletteTheLookCameFromCarriesTheLook() {
+        val s = phone(palettes = false)
+        val mine = SavedPalette("Mine", PaletteCode.write(Palette(Preset.INK)))
+        val copy = SavedPalette("Mine copy", mine.code)
+        s.edit {
+            it[SettingsKeys.MAP_PALETTES] = MapLookModel.textOf(listOf(mine, copy))!!
+            MapLookWrites.take(it, copy.palette!!, copy)
+        }
+        val nav = show(Dest.MapLook(), s)
+        fun row(name: String) = compose.onNode(hasText(name) and isSelectable())
+        compose.onNode(hasContentDescription("Share Mine copy")).performScrollTo().performClick()
+        compose.settle()
+        val field = compose.onNode(hasContentDescription("Name of the palette"))
+        field.performTextReplacement("Evening")
+        field.performImeAction()
+        compose.settle()
+        soon { assertEquals(listOf("Mine", "Evening"), s.saved().map { it.name }) }
+        assertEquals("Evening", s.prefs()[SettingsKeys.MAP_LOOK_FROM_NAME])
+        compose.onAllNodes(hasContentDescription("Close")).onLast().performClick()
+        compose.settle()
+        soon { row("Evening").assertIsSelected() }
+        row("Mine").assertIsNotSelected()
+        soon { lineSays("Evening") }
+        saveFromColourTheMap(nav, offered = "Evening")
+        val after = s.saved()
+        assertEquals(listOf("Mine", "Evening"), after.map { it.name })
+        assertEquals("Mine is as it was", mine, after[0])
+        assertNotEquals("Evening is replaced", mine.code, after[1].code)
+    }
+
     /**
      * A save that landed though the screen was made again before it went back is not saved again (the app maintainer,
      * 23 November, round 1d's point 10): Save under the same name makes no "Brighter 2". The settings' write cannot be
