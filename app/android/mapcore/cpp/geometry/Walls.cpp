@@ -690,14 +690,11 @@ bool walls(Builder& b, const Building& bl, std::uint16_t variant) {
         const bool windows = bays_along > 0 && bays_along <= tl::building::most_window_cols;
         const bool glazing = shop && elen > 2.4;
         // a church's own windows (`if church and d < 520 ...: church_windows(...)`, whatever its levels), at its
-        // windows' slots
-        std::size_t bays = 0;
-        std::size_t transoms = 0;
-        if (church && !b.lean) {
-            const std::vector<ChurchWindow> arched = church_windows(a, bb, y0, wall_top, {nrm.x, nrm.z});
-            bays = arched.size();
-            transoms = arched.empty() ? 0 : arched.front().lead.size() - 1;
-        }
+        // windows' slots: their counts alone, none made (at most what its record holds: church_window_counts)
+        const ChurchWindowCounts arched =
+            church && !b.lean ? church_window_counts(a, bb, y0, wall_top) : ChurchWindowCounts{};
+        const std::uint32_t bays = arched.bays;
+        const std::uint32_t transoms = arched.transoms;
         const Material faced = elen > 2.0 ? material : Material::none;
         if (windows || glazing || facade_flags != 0 || bays > 0 || faced != Material::none) {
             const int cols = windows ? bays_along : 0;
