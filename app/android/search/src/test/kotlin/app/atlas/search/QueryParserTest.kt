@@ -642,7 +642,8 @@ class QueryParserTest {
 
     /**
      * The sun in the afternoon, in the morning or with a terrace is the sun, as "terrace with afternoon sun" is, not
-     * Sunday; "terras met zon" too (Search's W10). A "sun" by an opening stays Sunday.
+     * Sunday; "terras met zon" too (Search's W10). A "sun" by an opening stays Sunday. And the lines of S1's deleted
+     * `theSunIsNotSunday` that W10 did not take, with a terrace's sun and its amount (Search's X1).
      */
     @Test
     fun theSunIsTheSunAndSundayStaysSunday() {
@@ -652,10 +653,13 @@ class QueryParserTest {
         assertFalse(sunday("terrace with afternoon sun"))
         for ((t, l) in listOf(
             "terrace in the afternoon sun" to "en", "cafe in the morning sun" to "en", "terrace with sun" to "en", "terras met zon" to "nl",
+            "cafe in the sun" to "en", "bench in the evening sun" to "en", "terrace sun" to "en", "terrace with lots of sun" to "en",
         )) {
             assertTrue("$t: the sun", sun(t, l))
             assertFalse("$t: not Sunday", sunday(t, l))
         }
+        // a terrace's sun keeps the terrace, and so the places that have one: as "terrace with sun" reads
+        assertEquals(parse("terrace with sun").query, parse("terrace sun").query)
         for (t in listOf("bkery opn sun", "open sun afternoon", "cafes open sun morning")) assertTrue("$t: Sunday", sunday(t))
     }
 

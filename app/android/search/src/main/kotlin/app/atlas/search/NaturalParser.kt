@@ -1391,16 +1391,25 @@ internal class NaturalParser(
                             lastWasRowNoun = false
                         }
                         is Meaning.Day -> {
+                            // "terrace sun": a terrace's sun is the sun, not Sunday, and the terrace stays, as in "terrace
+                            // with sun" (Search's X1)
+                            val sun = SUN?.takeIf {
+                                m.day == DayOfWeek.SUNDAY && Words.fold(item.raw) == "sun" && ((prev as? Item.M)?.meaning as? Meaning.Attribute)?.id == TERRACE
+                            }
                             recognised++
-                            endWith()
-                            if (negateNext) { negateNext = false; closedNext = true }
-                            openPart(i, { o ->
-                                when {
-                                    m.weekend -> o.weekend = true
-                                    m.day != null -> o.day = m.day
-                                    else -> o.dayOffset = m.offset
-                                }
-                            }, item.said)
+                            if (sun != null) {
+                                attribute(sun, item.said)
+                            } else {
+                                endWith()
+                                if (negateNext) { negateNext = false; closedNext = true }
+                                openPart(i, { o ->
+                                    when {
+                                        m.weekend -> o.weekend = true
+                                        m.day != null -> o.day = m.day
+                                        else -> o.dayOffset = m.offset
+                                    }
+                                }, item.said)
+                            }
                             lastWasRowNoun = false
                         }
                         is Meaning.Sort -> {
@@ -2374,6 +2383,12 @@ internal class NaturalParser(
          */
         val AFTER_MIDNIGHT = setOf("after midnight", "na middernacht", "nach mitternacht", "apres minuit")
         val AFTER_MIDNIGHT_AT: LocalTime = LocalTime.of(0, 1)
+
+        /** The terrace, whose "sun" after it is the sun ("terrace sun", Search's X1), and the sun as the lexicon says it. */
+        const val TERRACE = "terrace"
+        val SUN: Meaning.Attribute? by lazy {
+            Lexicon.lookup(listOf("sunny"), 0, "en").firstNotNullOfOrNull { (it.meaning as? Meaning.Attribute)?.takeIf { a -> a.id == "sun" } }
+        }
 
         /** The Dutch words after which "dicht" is nearness, not closed (Search's M5). */
         val DICHT_NEAR = setOf("aan", "op")
