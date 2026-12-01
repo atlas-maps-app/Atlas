@@ -41,6 +41,7 @@
 #include <memory>
 #include <numbers>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <unistd.h>
@@ -329,6 +330,34 @@ struct DunesPack {
     return dunes;
 }
 
+/// The dunes' level 12 tile with a level 13 raster for each of its four quarters, of the same surface: a view over the
+/// tile's middle draws four rasters, and none of a coarser level under them (the level 12 raster is not baked).
+[[nodiscard]] DunesPack quarters_pack(const fs::path& dir) {
+    const std::array<double, 2> at12 = pyramid_of(52.40, 4.58, 12);
+    DunesPack dunes{.path = dir / "quarters-terrain.atlas",
+                    .x12 = static_cast<std::uint32_t>(at12[0]),
+                    .y12 = static_cast<std::uint32_t>(at12[1])};
+    namespace terrain = test::terrain;
+    terrain::Raster coarse =
+        terrain::raster_of(257, 8, [](std::int64_t r, std::int64_t c) { return hills(2 * r, 2 * c); });
+    coarse.step = 0.25;
+    std::vector<test::TileBytes> tiles;
+    tiles.push_back(terrain::terrain_tile(12, dunes.x12, dunes.y12, coarse));
+    for (std::uint32_t q = 0; q < 4; ++q) {
+        const std::int64_t east = (q & 1U) != 0 ? 256 : 0;
+        const std::int64_t south = (q >> 1U) != 0 ? 256 : 0;
+        terrain::Raster fine = terrain::raster_of(
+            257, 8, [east, south](std::int64_t r, std::int64_t c) { return hills(r + south, c + east); });
+        fine.step = 0.25;
+        tiles.push_back(terrain::terrain_tile(13, (dunes.x12 * 2) + (q & 1U), (dunes.y12 * 2) + (q >> 1U), fine));
+    }
+    constexpr std::array<std::uint8_t, 2> levels{13, 12};
+    const std::vector<std::byte> pack = terrain::terrain_pack(std::move(tiles), levels);
+    std::ofstream out(dunes.path, std::ios::binary);
+    for (const std::byte b : pack) out.put(static_cast<char>(b));
+    return dunes;
+}
+
 } // namespace
 
 TEST_CASE("the app's map lights the ground by its terrain pack's heights: each pixel the flat frame's times the twin's "
@@ -584,6 +613,81 @@ TEST_CASE("the relief lets the map rest where a raster can have no layer whateve
         CHECK(pass->uploads() == 2);
         CHECK_FALSE(pass->fading());
     }
+    session.close();
+}
+
+TEST_CASE("the relief at rest where a view draws more rasters than there are layers: it asks for no frame, sends no "
+          "raster up again and draws the same picture; a camera step that changes its rasters asks for its frame and "
+          "sends one up") {
+    if (!test::open_session()) return; // no Vulkan here
+    const Folder folder("full");
+    const fs::path& dir = folder.path();
+    if (!can_start(dir)) return;
+    const DunesPack quarters = quarters_pack(dir);
+
+    auto started = gpu::start_guarded(start_in(dir));
+    ATLAS_REQUIRE(started.has_value(), started.error().reason);
+    frame::MapFrame map(2, nullptr, {.cache_dir = dir});
+    standin::Session session(*started, {.cache_file = dir / "pipelines.bin", .spirv = 42});
+    map.set_screen(false, false, false);
+    CHECK(session.map(&map).empty());
+    auto window = std::make_unique<KeptWindow>();
+    KeptWindow* kept = window.get();
+    std::string why;
+    ATLAS_REQUIRE(session.attach(std::move(window), size, why), why);
+    map.set_theme(moment(false));
+    map.set_terrain(true);
+    const style::CameraState camera = quarters.camera();
+    ATLAS_REQUIRE(draw_lit(session, map, *kept, camera).has_value(), "no frame was read back");
+    passes::Relief* pass = relief_pass(map);
+    ATLAS_REQUIRE(pass != nullptr, "no relief pass");
+
+    // two layers for the view's four rasters: the two nearest go up in the first frame that draws them; the other two
+    // wait their turn, then find every layer drawn, in that frame and in each after it at the same view
+    pass->hold_layers_to(2);
+    CHECK(map.set_packs(quarters.listed()) == "terrain/test/9/0/0 opened\n");
+    const std::optional<gpu::Pixels> first = draw_lit(session, map, *kept, camera, 30.0);
+    CHECK(first.has_value());
+    scene::ReliefTiles* tiles = map.world() != nullptr ? map.world()->relief_tiles() : nullptr;
+    ATLAS_REQUIRE(tiles != nullptr, "no relief tiles");
+    std::set<std::uint64_t> rasters;
+    for (const scene::ReliefDraw& d : tiles->frame().draws) {
+        rasters.insert(d.part.tile->serial);
+        CHECK(d.under.tile == nullptr);
+    }
+    CHECK(rasters.size() == 4);
+    CHECK(tiles->frame().wanted == 0);
+    CHECK(pass->uploads() == 2);
+    CHECK_FALSE(pass->fading());
+
+    // at rest: frame after frame, no raster goes up, nothing asks for another frame, and the picture is the same
+    for (int i = 0; i < 5; ++i) {
+        const standin::Drawn d = session.draw(camera, {});
+        if (d.stale) session.remake();
+        tiles->wait_idle();
+        CHECK(pass->uploads() == 2);
+        CHECK_FALSE(pass->fading());
+        CHECK_FALSE(map.animating());
+    }
+    const std::optional<gpu::Pixels> again = draw_lit(session, map, *kept, camera, 30.0);
+    REQUIRE(first.has_value());
+    REQUIRE(again.has_value());
+    CHECK(again->rgba == first->rgba);
+    CHECK(pass->uploads() == 2);
+
+    // a rest, not an end: from over the north-east quarter (left unlit, the farthest from the first camera), its
+    // raster takes the layer of one no longer drawn (the south-west quarter's, behind the camera), goes up and fades
+    // in, and the map rests again
+    const double ne_lon = ((((quarters.x12 * 2.0) + 1.5) / 8192.0) * 360.0) - 180.0;
+    const double ne_lat = latitude_of((quarters.y12 * 2.0) + 0.5, 13);
+    const style::CameraState over_ne = camera_at(ne_lat, ne_lon, 40.0, 48.0, 1'000.0);
+    const standin::Drawn stepped = session.draw(over_ne, {});
+    if (stepped.stale) session.remake();
+    CHECK(pass->uploads() > 2);
+    CHECK(pass->fading());
+    CHECK(map.animating());
+    CHECK(draw_lit(session, map, *kept, over_ne, 30.0).has_value());
+    CHECK_FALSE(pass->fading());
     session.close();
 }
 
