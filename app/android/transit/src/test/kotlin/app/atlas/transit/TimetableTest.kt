@@ -262,6 +262,60 @@ class TimetableTest {
     }
 
     /**
+     * Nothing is thrown where memory is short. Asked for the answer's array or a name's bytes with its heap full,
+     * the JVM throws an OutOfMemoryError, and so may this side as it makes the query's numbers or the answer's
+     * lists: a plan then has no answer and says why ([NoAnswer.NO_MEMORY]), a name is empty, and the timetable
+     * goes on. The next plan and the next name are whole, and a word to stop finds no plan left to wait for. And an
+     * answer whose count of journeys its numbers could not hold is no answer, said before a list is made for
+     * that many.
+     */
+    @Test
+    fun noMemoryIsSaidAndNothingIsThrown() {
+        Host.open(Host.data("edges")).use { t ->
+            with(Host) {
+                val wacht = Query(Place.Stop(t.stopById("WA")), Place.Stop(t.stopById("WZ")), day = 0, time = hm(7, 55))
+                val whole = t.plan(wacht).answered!!
+                assertTrue(whole.journeys.isNotEmpty())
+                t.beforeTheCall = {
+                    t.beforeTheCall = null
+                    throw OutOfMemoryError("Java heap space")
+                }
+                val refused = t.plan(wacht)
+                assertNull(t.beforeTheCall)
+                assertEquals(NoAnswer.NO_MEMORY, (refused as Planned.Refused).why)
+                assertEquals("reason ${Native.NO_MEMORY_TO_PLAN}", refused.said)
+                t.stop()
+                assertEquals(whole.journeys, t.plan(wacht).answered!!.journeys)
+                // this side's own memory, as it reads the query's wishes to make their numbers
+                val wishes = object : AbstractList<Wish>() {
+                    override val size: Int get() = throw OutOfMemoryError("Java heap space")
+                    override fun get(index: Int): Wish = throw OutOfMemoryError("Java heap space")
+                }
+                val unmade = t.plan(wacht.copy(wishes = wishes)) as Planned.Refused
+                assertEquals(NoAnswer.NO_MEMORY to "no memory: Java heap space", unmade.why to unmade.said)
+                assertEquals(whole.journeys, t.plan(wacht).answered!!.journeys)
+                // a name and a line of the file's description: empty, and whole the next time
+                val wa = t.stopById("WA")
+                val (name, zone) = t.text(Wire.T_STOP_NAME, wa) to t.meta("timezone")
+                assertTrue("$name, $zone", name.isNotEmpty() && zone.isNotEmpty())
+                for (read in listOf({ t.text(Wire.T_STOP_NAME, wa) }, { t.meta("timezone") })) {
+                    val whole = read()
+                    t.beforeAName = {
+                        t.beforeAName = null
+                        throw OutOfMemoryError("Java heap space")
+                    }
+                    assertEquals("", read())
+                    assertNull(t.beforeAName)
+                    assertEquals(whole, read())
+                }
+                assertEquals(name to zone, t.text(Wire.T_STOP_NAME, wa) to t.meta("timezone"))
+            }
+        }
+        assertNull(Answer.of(IntArray(8).also { it[0] = Int.MAX_VALUE }))
+        assertNull(Answer.of(IntArray(Wire.A_HEAD + Wire.J_HEAD).also { it[Wire.A_JOURNEYS] = 2 }))
+    }
+
+    /**
      * A question that cannot be read is refused as that and nothing is planned; a question that finds nothing
      * has an answer, with no journey; and one that asks past the file's days says so.
      */

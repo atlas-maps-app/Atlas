@@ -50,6 +50,8 @@ class Answer internal constructor(
          */
         fun of(a: IntArray): Answer? {
             if (a.size < Wire.A_HEAD || a[Wire.A_JOURNEYS] < 0) return null
+            // (a count that these numbers could not hold is no answer, said before a list is made for that many)
+            if ((a.size - Wire.A_HEAD) / Wire.J_HEAD < a[Wire.A_JOURNEYS]) return null
             val journeys = ArrayList<Journey>(a[Wire.A_JOURNEYS])
             var at = Wire.A_HEAD
             repeat(a[Wire.A_JOURNEYS]) {

@@ -82,7 +82,10 @@ enum class NoAnswer {
     /** Another plan on the timetable was under way. [Timetable] lets no plan meet another, so this is a fault to write down. */
     BUSY,
 
-    /** No memory for the query's numbers or the answer's. */
+    /**
+     * No memory for the query's numbers or the answer's: the library's, this side's, or the JVM's own (its
+     * OutOfMemoryError is not thrown on: it is this).
+     */
     NO_MEMORY,
 
     /** A reason this side has no name for, or an answer whose numbers do not read: the two sides are not of one build. */
@@ -170,10 +173,32 @@ class Timetable private constructor(private var handle: Long, val bounds: Bounds
      */
     @Volatile
     internal var beforeTheCall: (() -> Unit)? = null
+
+    /** For this module's tests: run before a name or a line of the file's description is read. */
+    @Volatile
+    internal var beforeAName: (() -> Unit)? = null
     internal val wordsSaid = AtomicInteger()
     internal val waiting: Boolean get() = planning.hasQueuedThreads()
 
     private inline fun <T> read(nothing: T, call: (Long) -> T): T = life.read { if (handle == 0L) nothing else call(handle) }
+
+    /**
+     * A name's bytes as text. Where the JVM has no memory for them it throws an OutOfMemoryError, in the library's
+     * call or here: nothing is thrown on, and the name is empty.
+     */
+    private inline fun named(bytes: (Long) -> ByteArray?): String = try {
+        beforeAName?.invoke()
+        read(null, bytes).decoded()
+    } catch (e: OutOfMemoryError) {
+        ""
+    }
+
+    /** A plan's answer or why there is none; where memory ran out on the way (an OutOfMemoryError), that. */
+    private inline fun orNoMemory(plan: () -> Planned): Planned = try {
+        plan()
+    } catch (e: OutOfMemoryError) {
+        Planned.Refused(NoAnswer.NO_MEMORY, "no memory: ${e.message}")
+    }
 
     /**
      * A number of the timetable: [what] says which ([Wire.N_STOPS] and its neighbours), [id] is the stop, line,
@@ -183,11 +208,17 @@ class Timetable private constructor(private var handle: Long, val bounds: Bounds
     fun number(what: Int, id: Int = 0, at: Int = 0): Int =
         read(if (what == Wire.N_DAY_OF) Wire.NO_DAY else Wire.NONE) { Native.number(it, what, id, at) }
 
-    /** A name of the timetable ([Wire.T_STOP_NAME] and its neighbours); empty where there is none. */
-    fun text(what: Int, id: Int = 0, at: Int = 0): String = read(null) { Native.text(it, what, id, at) }.decoded()
+    /**
+     * A name of the timetable ([Wire.T_STOP_NAME] and its neighbours); empty where there is none, and where there
+     * was no memory to read it (nothing is thrown).
+     */
+    fun text(what: Int, id: Int = 0, at: Int = 0): String = named { Native.text(it, what, id, at) }
 
-    /** A line of the file's description of itself, by its key ("feed_version", "timezone"); empty where it has none. */
-    fun meta(key: String): String = read(null) { Native.meta(it, key.toByteArray(Charsets.UTF_8)) }.decoded()
+    /**
+     * A line of the file's description of itself, by its key ("feed_version", "timezone"); empty where it has none,
+     * and where there was no memory to read it.
+     */
+    fun meta(key: String): String = named { Native.meta(it, key.toByteArray(Charsets.UTF_8)) }
 
     /** How many stops, lines, routes and trips: each is named by a number below its count. */
     val stops: Int get() = number(Wire.N_STOPS)
@@ -207,9 +238,10 @@ class Timetable private constructor(private var handle: Long, val bounds: Bounds
      * closing, the query could not be read), and then nothing was planned: never an answer to part of the
      * question. An answer that a cap cut short, that [stop] ended, or that asks past the file's days says so
      * ([Answer.cutBy], [Answer.stopped], [Answer.outside]). A query with an outline of more corners than
-     * [What.Outline.MOST_CORNERS] is not handed to the planner: it could not be read.
+     * [What.Outline.MOST_CORNERS] is not handed to the planner: it could not be read. Nothing is thrown, where
+     * memory is short neither: [NoAnswer.NO_MEMORY] then, and the timetable goes on.
      */
-    fun plan(query: Query): Planned {
+    fun plan(query: Query): Planned = orNoMemory {
         for (wish in query.wishes) {
             val corners = (wish.what as? What.Outline)?.corners?.size ?: continue
             if (corners > What.Outline.MOST_CORNERS) {
@@ -217,20 +249,21 @@ class Timetable private constructor(private var handle: Long, val bounds: Bounds
             }
         }
         val numbers = query.numbers(bounds)
-        return planned(numbers.query, numbers.fromWalks, numbers.toWalks, numbers.wishes)
+        planned(numbers.query, numbers.fromWalks, numbers.toWalks, numbers.wishes)
     }
 
     /** The same by the numbers that cross (the header's arrays), for whoever holds this side to the library's. */
-    internal fun planned(query: IntArray, fromWalks: IntArray?, toWalks: IntArray?, wishes: IntArray?): Planned {
+    internal fun planned(query: IntArray, fromWalks: IntArray?, toWalks: IntArray?, wishes: IntArray?): Planned = orNoMemory {
         val why = IntArray(1)
         val answer = plan(query, fromWalks, toWalks, wishes, why) ?: return Planned.Refused(NoAnswer.of(why[0]), "reason ${why[0]}")
         val read = Answer.of(answer) ?: return Planned.Refused(NoAnswer.UNKNOWN, "an answer of ${answer.size} numbers that does not read")
-        return Planned.Answered(read)
+        Planned.Answered(read)
     }
 
     /**
      * The answer's numbers as they cross, or null with the reason in `why[0]`: the library's, [Wire.NO_TIMETABLE]
-     * for a timetable that is closed or closing, or [Native.NO_MEMORY_TO_PLAN].
+     * for a timetable that is closed or closing, or [Native.NO_MEMORY_TO_PLAN], which is also said where the JVM had
+     * no memory for the answer's array (its OutOfMemoryError ends here).
      */
     internal fun plan(query: IntArray, fromWalks: IntArray?, toWalks: IntArray?, wishes: IntArray?, why: IntArray = IntArray(1)): IntArray? {
         why[0] = Wire.NO_TIMETABLE
@@ -245,6 +278,9 @@ class Timetable private constructor(private var handle: Long, val bounds: Bounds
                 try {
                     beforeTheCall?.invoke()
                     Native.plan(it, query, fromWalks, toWalks, wishes, why)
+                } catch (e: OutOfMemoryError) {
+                    why[0] = Native.NO_MEMORY_TO_PLAN
+                    null
                 } finally {
                     gate.withLock {
                         under = NO_PLAN
