@@ -38,9 +38,11 @@ import java.security.MessageDigest
  *   names add (`kind_names.tsv`, the presets' translated names, the cuisines' names) is taken out.
  *
  * So a change of `kinds.tsv`, `symbols.json`, `kind_names.tsv`, the presets' names or `categories.json` alone never
- * reaches this test. And a version's hash changes only in a commit that touches nothing else under `search/src/main`
- * than [StoreSchema.BYTES]: a commit that changes the writer and the hash of an old version both makes every phone's
- * store answer by rules it was not written with.
+ * reaches this test. And the hash's rule ([StoreSchema.BYTES] says the same): a change of the writer brings a new
+ * [StoreSchema.VERSION] and its hash in the writer's own commit, and touches no older version's line; a version's hash
+ * that is already pinned changes only where this dump itself changed, in a commit that touches nothing else under
+ * `search/src/main`. A commit that changes the writer and an old version's hash both makes every phone's store answer
+ * by rules it was not written with.
  *
  * The rows, not the file: SQLite's pages and FTS5's segments may differ between two SQLite builds with the same rows.
  */
@@ -199,7 +201,8 @@ class StoreBytesTest {
         assertEquals("the newest pinned version is this Atlas's", StoreSchema.VERSION, StoreSchema.BYTES.keys.max())
         assertEquals(
             "what a store holds has changed. Where the writer's rows changed on purpose, give StoreSchema a new VERSION and " +
-                "pin this hash under it (never change an old one), in a commit that touches nothing else under search/src/main. " +
+                "pin this hash under it in the writer's own commit, touching no older version's line. Where only this test's dump " +
+                "changed, pin it anew in a commit that touches nothing else under search/src/main. " +
                 "A change of kinds.tsv, symbols.json, kind_names.tsv, the presets' names or categories.json alone must not reach " +
                 "this test: the reader takes a kind's symbol from the tables of the day, a store is filed anew when categories.json " +
                 "changes, and nothing repairs the rest. Where one does reach it, the dump takes in what it must leave out. " +
