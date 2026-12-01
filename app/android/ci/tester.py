@@ -984,7 +984,9 @@ class Runner:
             r = self.adb.shell(f"cmd location set-location-enabled {'true' if a['enabled'] else 'false'}")
             way = "on" if a["enabled"] else "off"
             return (True, f"location {way}") if r.rc == 0 else (False, f"could not turn the location {way}: {said(r)[:200] or f'exit {r.rc}'}")
-        self.adb.shell("cmd location set-location-enabled true")
+        r = self.adb.shell("cmd location set-location-enabled true")
+        if r.rc != 0:
+            return False, f"could not turn the location on: {said(r)[:200] or f'exit {r.rc}'}"
         r = self.adb.run("emu", "geo", "fix", f"{a['lon']}", f"{a['lat']}")
         ok = r.rc == 0 and "KO" not in r.out
         where = a.get("name", f"{a['lat']}, {a['lon']}")

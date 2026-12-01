@@ -692,6 +692,14 @@ class Looks(unittest.TestCase):
         self.assertIn("Error: no such display", rows[-2][5])
         self.assertEqual("could not turn the location off: Unknown command", rows[-1][5])
 
+    def test_a_place_where_the_location_could_not_be_turned_on_fails(self):
+        # the place's step turns the location on first: where that fails, the phone is not there for Atlas (C8)
+        self.config({"location": {"out": "Unknown command", "rc": 255}})
+        code, calls, rows, out = self.run_flow("location amsterdam\n")
+        self.assertEqual("failed", rows[-1][4], rows)
+        self.assertEqual("could not turn the location on: Unknown command", rows[-1][5])
+        self.assertNotIn(["emu", "geo", "fix", "4.88377", "52.37452"], calls)
+
     def counts_line(self, script, shell=("/bin/sh", "-c"), line=None):
         """The line the runner sends, run by a shell over a logcat of [script]'s, its files in a folder of the test's."""
         bin_ = self.dir / "bin"
