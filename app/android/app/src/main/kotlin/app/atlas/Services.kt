@@ -320,13 +320,16 @@ class Services(context: Context, val config: ServicesConfig = ServicesConfig()) 
             // a country takes a while: its places answer as they were filed meanwhile, then what is built from them again
             val refile = store.needsRefile
             // a download from before its country's national parks came with it takes them once the phone is online, once
-            // a run of the app, after any filing anew (one writer at a time)
+            // a run of the app, after any filing anew (one writer at a time), and tells the change where it kept any,
+            // as the filing anew does (the app maintainer, 1 December 2026, batch 8 M4: nothing was told, so Ask,
+            // which plans again only at a change told, and what else is built from the regions went on without them)
             val parks = !config.offline && store.meta(NationalParks.KEPT) == null
             if (refile || parks) scope.launch(Dispatchers.IO) {
                 if (refile && runCatching { store.refile() }.isSuccess) regionVersion.update { it + 1 }
                 if (parks) {
                     connectivity.online.first { it }
-                    store.bounds?.center?.let { at -> runCatching { NationalParks(overpass).keep(at, store) } }
+                    val kept = store.bounds?.center?.let { at -> runCatching { NationalParks(overpass).keep(at, store) }.getOrNull() } ?: 0
+                    if (kept > 0) regionVersion.update { it + 1 }
                 }
             }
         }
