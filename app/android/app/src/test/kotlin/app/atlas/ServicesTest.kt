@@ -117,7 +117,9 @@ class ServicesTest {
      * it was told as the sync began on IO, so whoever counted the regions as it was told could find the stores as they
      * were (Ask counts at it, the Map home and Eat rebuild at it). Here the real sync is held at its lock (the lock's
      * field, read by reflection, is the test's one seam) for as long as the test likes: nothing is told while it is
-     * held, and the first value a collector sees finds the store the sync attached.
+     * held, and the first value a collector sees finds the store the sync attached. Nothing is asked of the value till
+     * the sync's thread is blocked at the lock (batch 8 M5: asked at once, before IO had begun the sync, a version that
+     * told the change as the sync began passed most runs).
      */
     @Test
     fun theRegionsChangeIsToldOnceTheStoresAreSynced() = runBlocking {
@@ -137,6 +139,9 @@ class ServicesTest {
             val lock = Services::class.java.getDeclaredField("openStores").apply { isAccessible = true }.get(s)!!
             synchronized(lock) {
                 s.reloadRegions()
+                val end = System.currentTimeMillis() + 10_000
+                while (!syncWaits() && System.currentTimeMillis() < end) Thread.sleep(5)
+                assertTrue("the sync waits at its lock", syncWaits())
                 assertEquals("not told while the sync waits at its lock", told, s.regionsChanged.value)
             }
             withTimeout(10_000) { s.regionsChanged.first { it > told } }
@@ -148,6 +153,10 @@ class ServicesTest {
             s.close()
         }
     }
+
+    /** Whether a thread is blocked in the stores' sync, waiting for its lock. */
+    private fun syncWaits() =
+        Thread.getAllStackTraces().any { (t, stack) -> t.state == Thread.State.BLOCKED && stack.any { it.methodName == "syncPlaceStores" } }
 
     /**
      * The national parks a region keeps once the phone is online are told as a change of the regions (the app
