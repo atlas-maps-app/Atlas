@@ -1953,7 +1953,9 @@ fn the_caps_bits_are_one_number_and_the_other_two_are_none_of_them() {
 /// number, and gives it back before it returns: so what the answer takes beside the caller's own array is that
 /// and no more, as the header says. (A list left to grow as the answer is written would be asked for again and
 /// again, each time at twice the size, the old held beside the new while it is copied: up to more than twice what
-/// the header says.) Held on a question whose room is no power of two, with a long answer and with none.
+/// the header says.) Held on a question whose room is no power of two, with a long answer and with none, and each
+/// in an array of the caller's that is as long as the room and in one that is longer: a plan that asked by the
+/// caller's room would take 16 MB beside an array of 16 MB, for an answer the header gives 1.4 MB at the most.
 #[test]
 fn a_plan_asks_for_its_answers_room_once() {
     let b = bytes("utrecht-20261117.tt");
@@ -1974,6 +1976,13 @@ fn a_plan_asks_for_its_answers_room_once() {
         assert!(n as usize >= A_HEAD && n as usize <= room, "{n}");
         let (pieces, held) = counted::pieces_of(room * 4, || assert_eq!(plan(&mut out), n));
         assert_eq!((pieces, held), (1, 0), "options {options}, rides {rides}: an answer of {n} numbers in room for {room}");
+        // A caller's array longer than the query's answer can be (one array kept for every question, say): the
+        // piece is still by what the answer can take, and none is asked for by what the caller has room for.
+        let mut wide = vec![0i32; room + 1000];
+        assert_eq!((plan(&mut wide), &wide[..n as usize]), (n, &out[..n as usize]));
+        let (pieces, held) = counted::pieces_of(room * 4, || assert_eq!(plan(&mut wide), n));
+        assert_eq!((pieces, held), (1, 0), "options {options}, rides {rides}: in room for {} numbers", wide.len());
+        assert_eq!(counted::pieces_of(wide.len() * 4, || assert_eq!(plan(&mut wide), n)), (0, 0), "a piece as long as the caller's array");
     }
     // a query the plan refuses asks for no room
     let sent = send(&long);
