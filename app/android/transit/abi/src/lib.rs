@@ -959,7 +959,9 @@ pub unsafe extern "C" fn atlas_transit_plan(
     // SAFETY: an open timetable, whose planner is this call's alone for as long as it has taken it; the file beside
     // it is not touched through this
     let planner = unsafe { &mut (*t).planner };
-    let mut answer = Vec::new();
+    // (the answer's own list is asked for once, at the room the query's answer can take, and never grows: what it
+    // takes beside the caller's array is that and no more, which the header says in bytes)
+    let mut answer = Vec::with_capacity(most(q));
     write(&planner.plan_while(&query, &|| taken.0.load(Ordering::Relaxed) != STOPPING), &mut answer);
     // (the room was asked for the longest answer the query can have, so this holds; were the planner ever to give
     // a longer one, the caller's memory would still not be written past its end, and no part of an answer given)

@@ -12,7 +12,8 @@
 
 use super::*;
 use atlas_transit::fuzz::{self, Rng};
-use atlas_transit::Journey;
+use atlas_transit::{Journey, Leg};
+use std::mem::size_of;
 use std::ptr::{null, null_mut};
 
 fn bytes(name: &str) -> Vec<u8> {
@@ -309,7 +310,20 @@ fn the_header_names_the_same_numbers() {
         "measured once (November 2026, on the Netherlands' timetable of 16 November, 28 days) and no test holds them".to_string(),
         // (the room an answer may take: with the query's options and rides left out, and at the most of both)
         format!("{} numbers with both left out, {} at ATLAS_TRANSIT_MAX_OPTIONS and ATLAS_TRANSIT_MAX_RIDES", thousands(most(&[])), thousands(most(&at_most))),
-        format!("({:.1} MB at the most, atlas_transit_answer_most)", (most(&at_most) * 4) as f64 / 1e6),
+        format!("atlas_transit_answer_most says, asked for once ({:.1} MB at the most)", (most(&at_most) * 4) as f64 / 1e6),
+        // (what a plan holds beside its search, for the counts the header names: the wishes' lists were every one
+        // made, 4 bytes a trip, a route, a line and twice a stop, and a bit a trip, a line and twice a stop, each
+        // bit list in words of 64; a point's stops; 4,096 journeys of four legs; a wish as it is read)
+        format!(
+            "{:.1} MB for the Netherlands were all of them made, {:.1} MB of it for its 591,858 trips",
+            (4 * (591_858 + 17_099 + 2_507 + 2 * 65_221) + 8 * (591_858usize.div_ceil(64) + 2_507usize.div_ceil(64) + 2 * 65_221usize.div_ceil(64))) as f64 / 1e6,
+            (4 * 591_858) as f64 / 1e6
+        ),
+        format!("({:.1} MB a place had it every stop of the Netherlands in reach", (65_221 * 8) as f64 / 1e6),
+        format!("{} bytes a journey and {} a leg. A search holds 4,096 found at the most ({:.1} MB were they of four legs each", size_of::<Journey>(), size_of::<Leg>(), (4096 * (size_of::<Journey>() + 4 * size_of::<Leg>())) as f64 / 1e6),
+        format!("and {} bytes a wish beside", size_of::<Wish>()),
+        // (and the stops still open in the count from a journey's end, 8 bytes each)
+        format!("({:.1} MB for the Netherlands' 274,474 stops along routes and 263,264 walks", ((274_474 + 263_264) * 8) as f64 / 1e6),
         "a place stood for more than ATLAS_TRANSIT_MAX_ENDS stops".to_string(),
         "the planner's own 100,000,000 is seconds".to_string(),
     ] {
@@ -1697,6 +1711,9 @@ mod counted {
     /// Where a count begins, so that bytes given back that were taken before it began pull nothing below zero.
     const START: usize = 1 << 48;
     static LIVE: AtomicUsize = AtomicUsize::new(START);
+    /// A size in bytes, and how many pieces of just that size were asked for while counting (`pieces_of`).
+    static WATCHED: AtomicUsize = AtomicUsize::new(0);
+    static PIECES: AtomicUsize = AtomicUsize::new(0);
 
     thread_local! {
         static ON: Cell<bool> = const { Cell::new(false) };
@@ -1713,6 +1730,9 @@ mod counted {
         unsafe fn alloc(&self, l: Layout) -> *mut u8 {
             if on() {
                 LIVE.fetch_add(l.size(), Relaxed);
+                if l.size() == WATCHED.load(Relaxed) {
+                    PIECES.fetch_add(1, Relaxed);
+                }
             }
             unsafe { System.alloc(l) }
         }
@@ -1726,6 +1746,9 @@ mod counted {
             if on() {
                 LIVE.fetch_add(new, Relaxed);
                 LIVE.fetch_sub(l.size(), Relaxed);
+                if new == WATCHED.load(Relaxed) {
+                    PIECES.fetch_add(1, Relaxed);
+                }
             }
             unsafe { System.realloc(p, l, new) }
         }
@@ -1743,6 +1766,17 @@ mod counted {
         f();
         ON.with(|c| c.set(false));
         LIVE.load(Relaxed) as isize - START as isize
+    }
+
+    /// How many pieces of just `bytes` this thread asks for in `f`, new or grown to that, and how many bytes
+    /// more it holds after `f` than before.
+    pub fn pieces_of(bytes: usize, f: impl FnOnce()) -> (usize, isize) {
+        // (set before the count is on, and by this test alone: `held_by` takes the tests one at a time)
+        WATCHED.store(bytes, Relaxed);
+        PIECES.store(0, Relaxed);
+        let held = held_by(f);
+        WATCHED.store(0, Relaxed);
+        (PIECES.load(Relaxed), held)
     }
 }
 
@@ -1777,6 +1811,40 @@ fn a_timetable_gives_its_working_memory_back() {
     out.fill(0);
     assert_eq!(counted::held_by(|| assert_eq!(plan(&mut out), n)), back);
     assert_eq!(out[..n as usize], whole);
+}
+
+/// A plan asks for the room of its answer once, at what `atlas_transit_answer_most` says of the query, 4 bytes a
+/// number, and gives it back before it returns: so what the answer takes beside the caller's own array is that
+/// and no more, as the header says. (A list left to grow as the answer is written would be asked for again and
+/// again, each time at twice the size, the old held beside the new while it is copied: up to more than twice what
+/// the header says.) Held on a question whose room is no power of two, with a long answer and with none.
+#[test]
+fn a_plan_asks_for_its_answers_room_once() {
+    let b = bytes("utrecht-20261117.tt");
+    let tt = Timetable::open(&b).unwrap();
+    let t = Open::of(&b);
+    let mut long = a_long_question(&tt);
+    for (options, rides) in [(37, 5), (1000, 16), (1, 1)] {
+        (long.limits.options, long.max_rides) = (options, rides);
+        let sent = send(&long);
+        // SAFETY (here and below): an open timetable; four arrays with their lengths; room for the answer
+        let room = unsafe { atlas_transit_answer_most(sent.query.as_ptr(), sent.query.len()) };
+        assert_eq!(room, A_HEAD + options as usize * (J_HEAD + (2 * rides as usize + 1) * L_LEN));
+        assert!(!(room * 4).is_power_of_two());
+        let mut out = vec![0i32; room];
+        let plan = |out: &mut Vec<i32>| unsafe { atlas_transit_plan(t.0, sent.query.as_ptr(), sent.query.len(), sent.from.as_ptr(), sent.from.len(), sent.to.as_ptr(), sent.to.len(), sent.wishes.as_ptr(), sent.wishes.len(), out.as_mut_ptr(), out.len()) };
+        // (once before anything is counted: the working memory is the timetable's from then on)
+        let n = plan(&mut out);
+        assert!(n as usize >= A_HEAD && n as usize <= room, "{n}");
+        let (pieces, held) = counted::pieces_of(room * 4, || assert_eq!(plan(&mut out), n));
+        assert_eq!((pieces, held), (1, 0), "options {options}, rides {rides}: an answer of {n} numbers in room for {room}");
+    }
+    // a query the plan refuses asks for no room
+    let sent = send(&long);
+    let room = unsafe { atlas_transit_answer_most(sent.query.as_ptr(), sent.query.len()) };
+    let mut out = vec![0i32; room];
+    let refused = |out: &mut Vec<i32>| unsafe { atlas_transit_plan(t.0, sent.query.as_ptr(), sent.query.len(), sent.from.as_ptr(), sent.from.len(), sent.to.as_ptr(), sent.to.len(), sent.wishes.as_ptr(), sent.wishes.len(), out.as_mut_ptr(), out.len() - 1) };
+    assert_eq!(counted::pieces_of(room * 4, || assert_eq!(refused(&mut out), NO_ROOM)), (0, 0));
 }
 
 /// What a panic says is one line with a 0 after it, as C ends a string: `atlas_transit: panic at <file>:<line>`.

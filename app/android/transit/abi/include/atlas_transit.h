@@ -85,8 +85,11 @@ uint32_t atlas_transit_abi(void);
  *   more than the bound leaves beside the first two.
  * It does not count, and no number of a query bounds them either:
  * - the lists of the days asked about lately;
- * - the lists that grow as a search goes.
- * "What they cost" says how large those two were found.
+ * - the lists that grow as a search goes;
+ * - what a plan holds beside its search and gives back as it returns: the query as it is read, the lists of
+ *   its wishes, the stops its two places stand for, the journeys as they are found, and the answer once more
+ *   beside the caller's array.
+ * "What they cost" says the most each can take, as read off the code, and how large they were found.
  *
  * How many bytes the index and the lists sized by the file take is known from the file before any is asked for.
  * Where they and the fewest labels would pass `memory_most`, the file is not opened (ATLAS_TRANSIT_TOO_LARGE), so
@@ -401,14 +404,31 @@ int32_t atlas_transit_trim(atlas_transit *t);
  *   beside) and its two lists of what it held already (16 bytes each) take 65,536 entries a round at the most
  *   each: 62 MB at ATLAS_TRANSIT_MAX_RIDES if every round filled all three, 3.7 MB a round. The numbers of the
  *   labels a round made, in three lists, are 4 bytes a label at the most in each. The stops a search touched,
- *   each round's marks and the routes to walk are 4 bytes a stop, a stop a round and a route. A list that grows
- *   may have room for twice what is in it. These are bounds read off the code and held by no test; what was
+ *   each round's marks and the routes to walk are 4 bytes a stop, a stop a round and a route. The stops still
+ *   open while the least time from a journey's end is counted are 8 bytes each, one for every time a stop is
+ *   found nearer the end: at the most once for each stop along a route, for each walk, for each pair of stops
+ *   between which a vehicle waits and for each stop the end stands for (4.3 MB for the Netherlands' 274,474
+ *   stops along routes and 263,264 walks, were every one found so in one count). A list that grows may have
+ *   room for twice what is in it. These are bounds read off the code and held by no test; what was
  *   measured counts every byte, these lists among them, and they were small beside the others: on the tests'
  *   two days of Utrecht a question over an hour at the most rides kept 0.69 MB in all, 0.21 MB of it the lists
  *   by the file, 0.26 MB the labels' list, and 0.22 MB the days' lists and these together (the planner's
  *   tests/memory.rs prints them);
- * - while a plan writes its answer: the answer once more beside the caller's own array, 4 bytes a number
- *   (1.4 MB at the most, atlas_transit_answer_most), given back before the plan returns.
+ * - what a plan holds beside its search, which `memory_most` does not count and the plan gives back as it
+ *   returns. The query as it is read: what the caller's arrays take, and 40 bytes a wish beside. The lists of its
+ *   wishes, each sized by the file and made where a wish needs it: 4 bytes a trip for wishes that cost by the
+ *   trip (a trip, a kind, a wheelchair, a bicycle) and 4 a route beside them, 4 bytes a stop for those that
+ *   cost at a stop and 4 more for those that cost through one, 4 bytes a line, and for what is closed a bit a
+ *   stop twice, a bit a line and a bit a trip: 3.1 MB for the Netherlands were all of them made, 2.4 MB of it
+ *   for its 591,858 trips. The stops its two places stand for: 8 bytes for each stop in reach of a point while
+ *   they are found (0.5 MB a place had it every stop of the Netherlands in reach; twice that where the list
+ *   has room for twice), of which the nearest 4,096 stay; a station's stops, or a caller's own list, are no
+ *   more than the file or the query holds. The journeys as they are found, before the best are chosen:
+ *   48 bytes a journey and 40 a leg. A search holds 4,096 found at the most (0.9 MB were they of four legs
+ *   each; a plan that finds more is cut short, ATLAS_TRANSIT_CUT_OPTIONS), and a plan gathers those of its
+ *   few passes: the search with nothing weighed, the one that weighs, the one for fewer rides. And while the
+ *   answer is written, the answer once more beside the caller's own array: 4 bytes a number at the room
+ *   atlas_transit_answer_most says, asked for once (1.4 MB at the most).
  * Memory that malloc refuses ends the process, and a phone's system ends the app long before: _Q_LABELS is the
  * number to set by the memory there is.
  *
