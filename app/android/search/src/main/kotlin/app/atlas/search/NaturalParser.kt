@@ -1709,6 +1709,15 @@ internal class NaturalParser(
             }
         }
 
+        // "hoe laat de bibliotheek opent", "when does the library open": a question for the time asks the place's hours,
+        // open or closed, and no "open now" (Search's M4); a day or an hour it names stays
+        if (ask == Ask.HOURS) for (s in steps) s.subject.open.let { o ->
+            if (o.word == OpenTime.Now) {
+                o.word = null
+                if (o.isEmpty) o.clear()
+            }
+        }
+
         // ---------------------------------------------------------------------------- what a kind left unsaid means
         for (s in steps) {
             val subject = s.subject

@@ -454,6 +454,20 @@ class QueryParserTest {
             find<Query.Not>(monday.query).any { n -> find<Query.OpenAt>(n.part).any(openMonday) })
     }
 
+    /**
+     * A question for the time asks no "open now" (Search's M4): "hoe laat", "wann" and "when does" ask the library's hours,
+     * and find it closed as well as open.
+     */
+    @Test
+    fun aQuestionForTheTimeAsksNoOpenNow() {
+        for ((line, lang) in listOf("hoe laat de bibliotheek opent" to "nl", "wann die Bibliothek öffnet" to "de", "when does the library open" to "en")) {
+            val p = parse(line, lang)
+            assertEquals("$line: asks the hours", Ask.HOURS, p.ask)
+            assertEquals("$line: the library", listOf("amenity=library"), filters(p.query))
+            assertTrue("$line: not open now: ${p.query}", find<Query.OpenAt>(p.query).isEmpty())
+        }
+    }
+
     /** The reviewer's W5: two times are no way's ends. */
     @Test
     fun twoTimesAreNoWaysEnds() {
