@@ -11,7 +11,8 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeUp
 import app.atlas.Services
 import app.atlas.geo.LatLon
 import app.atlas.mapview.Marker
@@ -258,8 +259,9 @@ class SignEverywhereTest {
         val names = shops.map { it.tags["name"]!! }
         fun row(n: String) = hasText(n) and hasClickAction() and !hasText("At this spot", substring = true, ignoreCase = true)
         compose.waitUntil(20_000) { names.all { compose.onAllNodes(row(it)).fetchSemanticsNodes().isNotEmpty() } }
-        // the sheet up to the farthest of them, Jumbo's, so that the picture shows the four
-        compose.onNode(row("Jumbo")).performScrollTo()
+        // the sheet up to its full stop, as SearchScreensTest raises a place's, so that the picture shows the four
+        compose.onRoot().performTouchInput { swipeUp(startY = bottom * 0.75f, endY = top + 10f) }
+        compose.waitForIdle()
         capture("sign_nearest")
         val tiles = names.associateWith { compose.onAllNodes(row(it)).fetchSemanticsNodes().single().config.getOrNull(TileMark) }
         assertEquals(
