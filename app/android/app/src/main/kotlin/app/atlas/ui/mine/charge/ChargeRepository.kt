@@ -32,6 +32,9 @@ class ChargeRepository(private val services: Services) {
         var failure: String? = null
         val ready = services.chargers.filter { it.state() == ProviderState.READY && it.id !in off && "${it.id}-chargers" !in off }
         if (online) {
+            // the sources switched off are asked nothing: held back, as the gate would count them, where asking would have
+            // sent a request (a register: only in its country, a download due)
+            for (p in services.chargers) if (p.state() == ProviderState.READY && p.id in off && p.wouldSend(centre, radiusM)) services.asked.refused(p.id)
             try {
                 // each source by its deadline: the OSM chargers queue behind the app's other Overpass queries, and the
                 // screen spun while the Dutch register's answer was ready (ChargerMerge.gather)

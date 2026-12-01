@@ -23,26 +23,16 @@ import app.atlas.nav.AtlasRoot
 import app.atlas.nav.BackStackNavigator
 import app.atlas.nav.Dest
 
-import app.atlas.services.PlaceOrigin
-import app.atlas.providers.Freshness
 import app.atlas.search.MemoryPlaces
 import app.atlas.testing.settle
 import app.atlas.testing.shotsDir
 import app.atlas.testing.testServices
-import app.atlas.ui.eat.AreaRatings
-import app.atlas.ui.eat.EatArea
-import app.atlas.ui.eat.EatMapModel
-import app.atlas.ui.eat.EatMapView
-import app.atlas.ui.eat.EatPlace
-import app.atlas.ui.eat.EatTab
-import app.atlas.ui.eat.eatPins
 import app.atlas.ui.home.openedPin
 import app.atlas.ui.kit.BrandSigns
 import app.atlas.ui.kit.markOf
 import app.atlas.ui.kit.signOf
 import com.github.takahirom.roborazzi.captureRoboImage
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -52,8 +42,6 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import java.io.File
-import java.time.LocalDateTime
-import java.time.ZoneId
 import androidx.compose.ui.semantics.SemanticsProperties
 import app.atlas.ui.home.HomeHighlights
 import app.atlas.ui.home.Highlight
@@ -63,9 +51,9 @@ import app.atlas.places.Brands
 /**
  * One rule wherever a place is pinned or tiled by itself: a chain with a colour of its own on its sign ([signOf]), any
  * other place on its kind's mark ([markOf]), as among the search's pins. The place's page pins it so on its own map, the
- * Map home its opened place, What's here the spot's tile, Eat's map each chain. A chain with a logo (Albert Heijn, at
- * Eat McDonald's) and one with a colour and no logo (Jumbo, at Eat New York Pizza) wear their sign; a chain whose colour
- * is not known (Ekoplaza, at Eat Bram Ladage) and a place of no chain wear what they wore before.
+ * Map home its opened place, What's here the spot's tile. A chain with a logo (Albert Heijn) and one with a colour and
+ * no logo (Jumbo) wear their sign; a chain whose colour is not known (Ekoplaza) and a place of no chain wear what they
+ * wore before. Eat's map keeps its own pins, which say the kind of food and the hours.
  */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -86,12 +74,6 @@ class SignEverywhereTest {
     private val eko = place(3, 0.0008, 0.0012, mapOf("shop" to "supermarket", "name" to "Ekoplaza", "brand" to "Ekoplaza", "brand:wikidata" to "Q47017915"))
     private val buurt = place(4, -0.0008, 0.0006, mapOf("shop" to "supermarket", "name" to "Buurtsuper", "opening_hours" to hours))
     private val shops = listOf(ah, jumbo, eko, buurt)
-
-    private val mcd = place(11, 0.0008, -0.0012, mapOf("amenity" to "fast_food", "cuisine" to "burger", "name" to "McDonald's", "brand" to "McDonald's", "brand:wikidata" to "Q38076", "opening_hours" to "Mo-Su 07:00-23:00"))
-    private val nyp = place(12, 0.0012, 0.0, mapOf("amenity" to "fast_food", "cuisine" to "pizza", "name" to "New York Pizza", "brand" to "New York Pizza", "brand:wikidata" to "Q2639128", "opening_hours" to "Mo-Su 16:00-23:00"))
-    private val bram = place(13, 0.0008, 0.0012, mapOf("amenity" to "fast_food", "name" to "Bram Ladage", "brand" to "Bram Ladage", "brand:wikidata" to "Q2216467", "opening_hours" to "Mo-Su 10:00-21:00"))
-    private val ali = place(14, -0.0008, 0.0006, mapOf("amenity" to "fast_food", "cuisine" to "kebab", "name" to "Snackbar Ali", "opening_hours" to "Mo-Su 12:00-02:00"))
-    private val eateries = listOf(mcd, nyp, bram, ali)
 
     private val bench = place(99, -0.003, 0.0, mapOf("amenity" to "bench"))
 
@@ -148,30 +130,6 @@ class SignEverywhereTest {
             assertEquals(symbol, look.symbol)
             assertEquals(colour, look.colour)
         }
-    }
-
-    @Test
-    fun eatsPinsWearTheRule() {
-        val zone = ZoneId.of("Europe/Amsterdam")
-        val area = EatArea(here, EatArea.RADIUS_M, eateries.map { EatPlace.of(it, here, "en")!! }.sortedBy { it.distanceM }, PlaceOrigin.STORE, loading = false, local = PlaceLocale(nl, zone))
-        val at = LocalDateTime.of(2026, 10, 13, 19, 30)
-        val view = EatMapView(EatTab.TRENDING, area.places, ranked = true, filterCounts = emptyMap(), fresh = mapOf(ali.key to Freshness(Freshness.Kind.NEW, null, ali.key)))
-        val ratings = AreaRatings(emptyMap(), AreaRatings.State.OFFLINE)
-        val pins = eatPins(area.places, nyp.key, view, at, area, ratings).associateBy { it.id }
-        for ((i, e) in area.places.withIndex()) {
-            val m = pins.getValue(e.key)
-            val name = e.place.tags["name"]!!
-            val chosen = e.key == nyp.key
-            assertKept(name, m, e.place, chosen, area.places.size - i + if (chosen) 1_000 else 0)
-            assertEquals("$name: ring", EatMapModel.ring(e, at, area), m.ring)
-        }
-        assertEquals("Snackbar Ali: its sparkle", "ui-sparkles", pins.getValue(ali.key).badge)
-        assertNotNull("New York Pizza: its ring", pins.getValue(nyp.key).ring)
-        assertSign("McDonald's", pins.getValue(mcd.key), mcd, "mcdonalds-d35a75")
-        assertSign("New York Pizza", pins.getValue(nyp.key), nyp, "newyorkpizza-29392a")
-        // the board's dark pin, as before
-        assertMark("Bram Ladage", pins.getValue(bram.key), bram, 0xFF14161B)
-        assertMark("Snackbar Ali", pins.getValue(ali.key), ali, 0xFF14161B)
     }
 
     /**
@@ -339,14 +297,4 @@ class SignEverywhereTest {
             assertTrue("$n: no letter said: $said", said.none { it.length == 1 })
         }
     }
-
-    private fun eat(name: String, dark: Boolean = false) {
-        show(Dest.Eat("map"), places = eateries, dark = dark)
-        compose.waitUntil(20_000) { compose.onAllNodes(hasText("Trending")).fetchSemanticsNodes().isNotEmpty() }
-        compose.waitUntil(20_000) { compose.onAllNodes(hasText("Snackbar Ali", substring = true)).fetchSemanticsNodes().isNotEmpty() }
-        capture("sign_eat_$name")
-    }
-
-    @Test fun eatsMap() = eat("map")
-    @Test fun eatsMapAtNight() = eat("map_dark", dark = true)
 }
