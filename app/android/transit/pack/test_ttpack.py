@@ -9,6 +9,7 @@
 - the cosine table is the planner's (planner/src/geo.rs), number for number, so both measure alike;
 - a table or a column the packer does not read is said, and with --strict refused with nothing written;
 - the rules that name a trip or a line and give a least time under what holds without them are counted in the summary;
+- so are the rules by which a vehicle waits where a rule of the same two rides bars the change;
 - ttlist.py writes the list of published files, and says when only a changed feed is wanted.
 
 Python 3's standard library only.
@@ -77,19 +78,19 @@ class Packer(unittest.TestCase):
             self.assertIn("47 trips, 0 walks, 1 transfer rules", self.said)
 
     def test_the_keten_feed_packs_to_the_kept_bytes(self):
-        # (planner/tests/chains.rs: five islands on which one rule of the feed leads to the next)
+        # (planner/tests/chains.rs: nine islands on which one rule of the feed meets another)
         with open(os.path.join(DATA, "keten.tt"), "rb") as f:
             kept = f.read()
         with tempfile.TemporaryDirectory() as tmp:
             self.assertEqual(self.pack(os.path.join(tmp, "a.tt"), "keten"), kept, "keten.tt is stale: pack planner/tests/data/keten again")
             self.assertEqual(self.pack(os.path.join(tmp, "b.tt"), "keten"), kept)
-            self.assertIn("30 trips, 18 walks, 11 transfer rules", self.said)
+            self.assertIn("52 trips, 27 walks, 21 transfer rules", self.said)
 
     def test_the_summary_says_what_a_planners_index_takes(self):
         # (the planner says the same five numbers of the same five files, and holds what it asks for to them:
         # planner/tests/memory.rs, an_index_takes_what_was_said_before_it_was_made)
         with tempfile.TemporaryDirectory() as tmp:
-            for feed, takes in (("tiny", 352), ("edges", 1704), ("autumn", 152), ("waits", 160), ("keten", 1432)):
+            for feed, takes in (("tiny", 352), ("edges", 1704), ("autumn", 152), ("waits", 160), ("keten", 2660)):
                 self.pack(os.path.join(tmp, feed + ".tt"), feed)
                 self.assertIn("a planner's index: %d bytes\n" % takes, self.said, feed)
         # by hand, of a file with 100 stops, 7 walks, 30 stops along patterns, 5 profiles and a day the clock changes:
@@ -168,6 +169,58 @@ class Packer(unittest.TestCase):
                 self.pack(os.path.join(tmp, "a.tt"), feed)
                 self.assertIn(ttpack.UNDER + ": 0\n", self.said)
                 self.assertIn(ttpack.NOT_OFFERED + ": 0\n", self.said)
+
+    def test_a_vehicle_that_waits_under_a_bar_is_counted(self):
+        # Where a rule says a vehicle waits and a rule that names a ride says no change is possible, of the same two
+        # rides, the planner lets the bar hold. GTFS has the more specific of the two count, so where the bar is
+        # the less specific that is a departure, and where the two are as specific the feed contradicts itself: the
+        # summary counts the waiting rules of each kind, 0 too. The keten feed has neither; here it gets nine rules
+        # more, by which three of its waiting rules are under a bar and two beside one.
+        import shutil
+
+        more = [
+            "QA,QB,Q1,Q2,,,3,",  # line to line, over the wait from Q1a to Q2a: under
+            "TA,TB,,,T1a,,3,",  # one trip, over the wait from T1a to T2a: under
+            "TS,TT,T2,,,T3a,3,",  # a line and a trip, over the wait from T2b (of line T2) to T3a: under
+            "QC,QD,,,Q2b,Q3a,3,",  # both trips, as the wait from Q2b to Q3a: beside
+            "WX,WX,,,W6a,W2b,4,",  # one stays seated from W6a to W2b, where the feed has a bar of the same two: beside
+            "VC,VD,,,V2a,V3a,3,",  # both trips, where line V3 waits for line V2: the bar is the more specific, GTFS's way
+            "WA,WB,W4,W2,,,3,",  # from line W4, which W1a is not of: another ride than the wait from W1a to W2a
+            "WS,WT,,,,,3,",  # between the stops for everyone: no bar to the vehicle that waits there
+            "RC,RD,R1,,,,3,",  # from line R1, where the wait is from R2b
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            feed = os.path.join(tmp, "keten")
+            shutil.copytree(os.path.join(DATA, "keten"), feed)
+            with open(os.path.join(feed, "transfers.txt"), "a") as f:
+                f.write("\n".join(more) + "\n")
+            r = subprocess.run([sys.executable, "-I", os.path.join(HERE, "ttpack.py"), feed, os.path.join(tmp, "out.tt")], check=True, capture_output=True, text=True)
+            self.assertIn("30 transfer rules", r.stdout)
+            self.assertIn(ttpack.BAR_OVER_WAIT + ": 3\n", r.stdout)
+            self.assertIn(ttpack.BAR_AND_WAIT + ": 2\n", r.stdout)
+        # every feed written by hand says 0 of each
+        for feed in ("tiny", "edges", "autumn", "waits", "keten"):
+            with tempfile.TemporaryDirectory() as tmp:
+                self.pack(os.path.join(tmp, "a.tt"), feed)
+                self.assertIn(ttpack.BAR_OVER_WAIT + ": 0\n", self.said)
+                self.assertIn(ttpack.BAR_AND_WAIT + ": 0\n", self.said)
+        # and the ranks by themselves: a bar counts once for a rule, however many fit it
+        none = ttpack.NONE
+        line_of = {"a": "L", "b": "L", "x": "M"}
+        wait = lambda *names: ("A", "B") + names + (1, none)  # noqa: E731
+        bar = lambda *names: ("A", "B") + names + (3, none)  # noqa: E731
+        for rules, said in [
+            ([wait("L", "M", none, none), bar("L", none, none, none), bar(none, "M", none, none)], (1, 0)),
+            ([wait("L", "M", none, none), bar("L", "M", none, none)], (0, 1)),
+            ([wait(none, none, "a", none), bar("L", "M", none, none), bar("L", none, none, none)], (1, 0)),
+            ([wait(none, "M", "a", none), bar(none, none, "a", none)], (1, 0)),
+            ([wait(none, "M", "a", none), bar("L", none, none, "x")], (0, 1)),
+            ([wait(none, none, "a", "x"), bar(none, none, "b", "x")], (0, 0)),
+            ([wait("L", none, none, none), bar(none, none, "x", none)], (0, 0)),
+            ([wait(none, none, none, none), bar("L", "M", none, none)], (0, 0)),
+            ([("A", "B", "L", "M", none, none, 4, none), ("A", "C", "L", "M", none, none, 3, none), ("A", "B", "L", "M", none, none, 2, 60)], (0, 0)),
+        ]:
+            self.assertEqual(ttpack.bars_and_waits(rules, line_of), said, rules)
 
     def test_the_days_the_clock_changes(self):
         day = datetime.date
