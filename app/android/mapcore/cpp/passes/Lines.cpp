@@ -249,7 +249,7 @@ void Ground::write_lines(const frame::FrameState& state, std::vector<std::uint32
             for (; piece.segments > 0 && run < max_runs;
                  piece = e.post ? LinePiece{} : next_line_piece(piece, n, most)) {
                 words.push_back(d.tile);
-                words.push_back(at + (3 * (e.first + piece.from)));
+                words.push_back(at + (3 * e.first)); // PLANT (2): every piece from the stretch's first point
                 words.push_back(piece.points);
                 words.push_back(std::bit_cast<std::uint32_t>(static_cast<float>(g.polylines[polyline].y)));
                 words.push_back(std::bit_cast<std::uint32_t>(static_cast<float>(e.width)));
@@ -319,7 +319,8 @@ void Ground::write_lines(const frame::FrameState& state, std::vector<std::uint32
                                   : LinePiece{.from = 0, .points = pl.count, .first = 0, .segments = n};
             for (; piece.segments > 0 && run < max_runs; piece = cut ? next_line_piece(piece, n, most) : LinePiece{}) {
                 words.push_back(d.tile);
-                words.push_back(base + g.polyline_words[p] + (2 * piece.from));
+                // PLANT (4): a line in its metres read a point on in every piece after its first
+                words.push_back(base + g.polyline_words[p] + (2 * piece.from) + (metres && piece.from > 0 ? 2U : 0U));
                 words.push_back(piece.points);
                 words.push_back(std::bit_cast<std::uint32_t>(static_cast<float>(pl.y)));
                 words.push_back(std::bit_cast<std::uint32_t>(width));
@@ -331,8 +332,10 @@ void Ground::write_lines(const frame::FrameState& state, std::vector<std::uint32
                         // the dash and the period, then its points' places
                         tables.insert(tables.end(), whole.begin(), whole.begin() + 2);
                         const auto from = static_cast<std::ptrdiff_t>(piece.from) + 2;
+                        // PLANT (3): the slice ends at its last segment's start, the places of its end and the point
+                        // after left out
                         tables.insert(tables.end(), whole.begin() + from,
-                                      whole.begin() + from + static_cast<std::ptrdiff_t>(piece.points));
+                                      whole.begin() + from + static_cast<std::ptrdiff_t>(piece.first + piece.segments));
                     } else {
                         dash_table(*placer, tile, std::span(g.points).subspan(pl.first, pl.count), pl.y, s.dash,
                                    tables);
