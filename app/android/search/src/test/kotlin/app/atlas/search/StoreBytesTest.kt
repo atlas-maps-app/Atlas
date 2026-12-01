@@ -256,10 +256,16 @@ class StoreBytesTest {
         /** A leaf of the test's own: [Category]'s constructor is the places module's, so it is called as the JVM sees it. */
         private fun category(id: String): Category = synchronized(made) {
             made.getOrPut(id) {
-                val make = Category::class.java.declaredConstructors.single { it.parameterCount == 13 }
+                val make = Category::class.java.declaredConstructors.singleOrNull { it.parameterCount == 13 }
+                    ?: error("Category's constructor changed: give category() its parameters")
                 make.isAccessible = true
                 make.newInstance(id, false, null, "pinned", "pinned.none", 0, null, null, emptyMap<String, String>(), emptySet<String>(),
                     emptyList<String>(), emptyList<String>(), null) as Category
+            }.also { c ->
+                // two strings swapped in the constructor fail here, not as a changed hash that asks for a new VERSION
+                check(c.id == id && c.symbol == "pinned.none" && c.family == "pinned") {
+                    "Category's constructor changed: category() made ${c.id}, ${c.symbol}, ${c.family}"
+                }
             }
         }
 
