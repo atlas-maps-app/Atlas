@@ -448,14 +448,21 @@ class RegionEngineTest {
         assertNotNull(e.details.value.single().error)
     }
 
-    /** Deleting a region deletes what a download or a move left beside its files: a part, an old file moved aside (round 1e's point 5). */
+    /**
+     * Deleting a region deletes what a download, a build, an import or a move left beside its files, for each of the
+     * four (round 1e's point 5 and C4), and no other region's.
+     */
     @Test
     fun aDeletedRegionTakesWhatWasLeftBesideItsFiles() {
         val id = "left-over"
-        val beside = listOf(files.places(id), files.atlas(id)).flatMap { listOf(File(it.path + ".old"), File(it.path + ".part")) }
-        for (f in beside) { f.parentFile.mkdirs(); f.writeText("left") }
+        val own = listOf(files.atlas(id), files.places(id), files.tiles(id), files.tilesIndex(id))
+        val beside = own.flatMap { f -> listOf(".download", ".download.id", ".part", ".part.part", ".old", ".unpacking").map { File(f.path + it) } } +
+            listOf("-wal", "-shm", "-journal", ".part-wal", ".part-shm", ".part-journal").map { File(files.places(id).path + it) }
+        val other = File(files.places("left-over-too").path + ".part")
+        for (f in beside + own + other) { f.parentFile.mkdirs(); f.writeText("left") }
         files.deleteOwn(id)
-        for (f in beside) assertFalse(f.path, f.exists())
+        for (f in beside + own) assertFalse(f.path, f.exists())
+        assertTrue(other.path, other.exists())
     }
 
     /** Where the phone can build the area (a town), the places of a pack it cannot read are imported, as where there is no pack. */
