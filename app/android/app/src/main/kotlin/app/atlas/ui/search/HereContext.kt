@@ -370,11 +370,17 @@ object PlaceZone {
      * Of [zones], the one whose standard offset [at] is nearest the sun's hour at [p]; of several at that offset, the
      * table's for the point ([Countries.timezone]) where it is one of them, else the first (the app maintainer, 19
      * November 2026, batch 6 B13: ICU lists them by name, so Toronto, Montréal and Ottawa read Atikokan's clock, which
-     * keeps no summer time, and Honolulu Adak's, which does); none of none.
+     * keeps no summer time, and Honolulu Adak's, which does); none of none. The hours wrap at the date line: an offset
+     * reaches +14 and the sun's hour −12, so their gap is the shorter way round the day (1 December 2026, batch 8 M8,
+     * reader Q's F7: Chukotka east of 180° read Russia's smallest offset, the Aleutians west of it the largest of the
+     * United States).
      */
     private fun nearestSun(zones: List<ZoneId>, country: String, p: LatLon, at: Instant): ZoneId? {
         val sun = p.lon / 15.0
-        fun gap(z: ZoneId) = abs(z.rules.getStandardOffset(at).totalSeconds / 3600.0 - sun)
+        fun gap(z: ZoneId): Double {
+            val d = abs(z.rules.getStandardOffset(at).totalSeconds / 3600.0 - sun) % 24.0
+            return minOf(d, 24.0 - d)
+        }
         val least = zones.minOfOrNull(::gap) ?: return null
         val ties = zones.filter { gap(it) == least }
         val table = Countries.timezone(country, p)
@@ -394,23 +400,25 @@ object PlaceZone {
 
     /** The clock of the part of [country] at [p] far off its country's own ([ISLANDS]); null off them. */
     private fun islands(country: String?, p: LatLon): String? =
-        ISLANDS.firstOrNull { it.country == country && p.lon < it.westOf }?.zone
+        ISLANDS.firstOrNull { it.country == country && p.lon >= it.eastOf && p.lon < it.westOf }?.zone
 
-    /** A part of [country] west of [westOf]° E whose clock, [zone], is far off its country's own. */
-    private class Island(val country: String, val westOf: Double, val zone: String)
+    /** A part of [country] from [eastOf]° E to [westOf]° E whose clock, [zone], is far off its country's own. */
+    private class Island(val country: String, val westOf: Double, val zone: String, val eastOf: Double = -180.0)
 
     /**
-     * The parts far off their country's own clock, each west of a meridian, islands but one: the Canaries west of
+     * The parts far off their country's own clock, islands but one, each west of a meridian: the Canaries west of
      * 12° W, the Azores west of 20° W, Easter Island west of 100° W (Chile's, two hours behind Santiago: batch 5 A8,
-     * right on 38ddafa1), and Kaliningrad's oblast, Russia west of 23° E, an hour behind Moscow all year (the app
-     * maintainer, 30 November 2026, batch 8 point 5: from Lithuania in July it read Moscow's; no other Russian ground
-     * lies west of 27° E).
+     * right on 38ddafa1), and Kaliningrad's oblast, Russia from 19.5° E to 23° E, an hour behind Moscow all year (the
+     * app maintainer, 30 November 2026, batch 8 point 5: from Lithuania in July it read Moscow's; no other Russian
+     * ground lies between 19.5° E and 27° E). Its row is bounded on both sides (1 December 2026, batch 8 M8, reader Q's
+     * F7): west of 23° E alone is Chukotka east of the date line too, and Uelen, Lavrentiya, Provideniya and Egvekinot
+     * read +2 where they keep Anadyr's +12.
      */
     private val ISLANDS = listOf(
         Island("ES", -12.0, "Atlantic/Canary"),
         Island("PT", -20.0, "Atlantic/Azores"),
         Island("CL", -100.0, "Pacific/Easter"),
-        Island("RU", 23.0, "Europe/Kaliningrad"),
+        Island("RU", 23.0, "Europe/Kaliningrad", eastOf = 19.5),
     )
 
     /**

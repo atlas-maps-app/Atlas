@@ -365,7 +365,11 @@ class FindReviewTest {
             "Tauragė" to Triple(LatLon(55.2522, 22.2897), "Europe/Vilnius", "LT"),
             "Gdańsk" to Triple(LatLon(54.3520, 18.6466), "Europe/Warsaw", "PL"),
         )
-        val oblast = listOf("Kaliningrad" to LatLon(54.7104, 20.4522), "Sovetsk" to LatLon(55.0817, 21.8886))
+        // Nesterov and Baltiysk near the oblast's two sides, its row's bounds (batch 8 M8)
+        val oblast = listOf(
+            "Kaliningrad" to LatLon(54.7104, 20.4522), "Sovetsk" to LatLon(55.0817, 21.8886),
+            "Nesterov" to LatLon(54.63, 22.57), "Baltiysk" to LatLon(54.65, 19.91),
+        )
         val over = listOf(
             "Tartu" to Triple(LatLon(58.3780, 26.7290), "Europe/Tallinn", "EE"),
             "Võru" to Triple(LatLon(57.8339, 27.0194), "Europe/Tallinn", "EE"),
@@ -404,6 +408,30 @@ class FindReviewTest {
             }
         } finally {
             far.close()
+        }
+    }
+
+    /**
+     * Chukotka east of the date line keeps Anadyr's clock, +12, read from far (the app maintainer, 1 December 2026,
+     * batch 8 M8, reader Q's F7): Kaliningrad's row, Russia west of 23° E, took in Uelen, Lavrentiya, Provideniya and
+     * Egvekinot too, so they read +2; bounded at 19.5° E alone, they would have read Moscow's, since the sun's hour was
+     * taken without the day's wrap and so Russia's smallest offset won. The row is bounded on both sides now (Nesterov
+     * and Baltiysk, near its sides, are [kaliningradKeepsItsOwnClockAndWesternRussiaMoscows]'s), and the hour wraps.
+     */
+    @Test
+    fun chukotkaEastOfTheDateLineKeepsAnadyrsClock() {
+        val s = testServices()
+        try {
+            var n = 9_900L
+            for (now in listOf(java.time.Instant.parse("2026-01-15T11:00:00Z"), java.time.Instant.parse("2026-07-15T11:00:00Z"))) {
+                for ((name, at) in listOf("Provideniya" to LatLon(64.42, -173.23), "Uelen" to LatLon(66.16, -169.81))) {
+                    val place = Place(OsmId(OsmType.NODE, n++), at, mapOf("name" to "X", "addr:country" to "RU"))
+                    val seen = HereContext.localeOf(s, place, LatLon(52.37, 4.89), ZoneId.of("Europe/Amsterdam")).zone
+                    assertEquals("$name from Amsterdam at $now: ${seen.id}", ZoneId.of("Asia/Anadyr").rules.getOffset(now), seen.rules.getOffset(now))
+                }
+            }
+        } finally {
+            s.close()
         }
     }
 
