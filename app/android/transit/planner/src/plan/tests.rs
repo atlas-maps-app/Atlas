@@ -339,3 +339,24 @@ fn reading_on_goes_over_a_days_turn_to_trips_within_the_limit() {
     std::println!("the same searching back: {need} steps, rows of caps that say reading on: {runs:?}");
     assert_eq!(runs.iter().max(), Some(&2), "{runs:?}");
 }
+
+/// The same of a vehicle that waits, over a day's turn. Searching back, a vehicle waits for every arrival since
+/// the one before it left, and the days' arrivals are read day by day from the earliest. In tests/data/weeks the
+/// 00:50 of X2 waits at Nacht C for what X1 brings to Nacht B after the 00:20 has left: the day before's 24:30 (in
+/// at 00:40) and the day's own 00:35 (in at 00:45). With the day before's avoided, it is boarded; that day's bus
+/// before it was in a day earlier and ends the day's reading; and the day's own, which costs nothing, is still to
+/// read. Three caps: two as the costly arrival is boarded (the trip, and the feed's one rule for that arrival),
+/// and the one that ends the search as the bus of a day earlier is read, with the next day's cheaper arrival unread.
+#[test]
+fn reading_on_for_what_a_vehicle_waits_for_goes_over_a_days_turn() {
+    let b = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/weeks.tt")).unwrap();
+    let tt = Timetable::open(&b).unwrap();
+    let mut p = Planner::new(tt).unwrap();
+    let mut q = Query::new(Place::Stop(stop(&tt, "XA")), Place::Stop(stop(&tt, "XZ")), 30, hm(1, 0));
+    (q.weigh, q.max_rides, q.limits.options, q.limits.bag, q.arrive_by) = (false, 16, 1024, 16, true);
+    q.wishes = avoid_ids(&tt, &["X1b"]);
+    let (said, need) = at_every_cap(&mut p, &q);
+    let runs = reading_on(&said);
+    std::println!("a costly arrival of the day before, and the day's own within the wait: {need} steps, rows of caps that say reading on: {runs:?}");
+    assert_eq!(runs.iter().max(), Some(&3), "{runs:?}");
+}

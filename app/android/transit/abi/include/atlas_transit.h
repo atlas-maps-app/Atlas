@@ -281,10 +281,13 @@ size_t atlas_transit_answer_most(const int32_t *query, size_t query_len);
  *                               feed's rules keep riders apart, with wishes or without), _CUT_OPTIONS, _CUT_PLACE
  *                               (a place stood for more than ATLAS_TRANSIT_MAX_ENDS stops), _CUT_DAYS (more service
  *                               days could matter than a search reads), _CUT_CHEAPER (with _CUT_STEPS: they ran out
- *                               while a boarding read on for a cheaper trip). An app says "cut short" for any of
- *                               them, `cut & ATLAS_TRANSIT_CUT_CAPS`, and for no other bit. The two that are
- *                               no cap. _CUT_STOPPED: atlas_transit_stop ended the plan, and nobody is shown
- *                               its answer. _CUT_OUTSIDE: the asked day is not one of the
+ *                               while a boarding read on for a cheaper trip, of its service day or of the next
+ *                               where one of that day's can still be boarded; said too where the one vehicle
+ *                               that waits for an arrival was boarded at a cost and the trip after it was not
+ *                               read, which could be cheaper only if it left in that very second). An app says
+ *                               "cut short" for any of them, `cut & ATLAS_TRANSIT_CUT_CAPS`, and for no other
+ *                               bit. The two that are no cap. _CUT_STOPPED: atlas_transit_stop ended the plan, and
+ *                               nobody is shown its answer. _CUT_OUTSIDE: the asked day is not one of the
  *                               file's days, or the seconds asked about (the moment with its window and its
  *                               horizon) reach a day the file does not have, before its first or after its last,
  *                               at a time of day at which the file's trips are under way. The bit is about the

@@ -715,7 +715,11 @@ impl Answer {
     /// boarded there that costs more than the route's least, and the steps ended the reading of the trips after
     /// it. Not where they ran out before any trip was boarded, nor where the reading ended by itself in that very
     /// step: at a trip of the least cost, at the search's limit, or where a vehicle no longer waits. (The least
-    /// is that of the trips a wish leaves open: nobody reads on for a trip that may not be ridden.)
+    /// is that of the trips a wish leaves open: nobody reads on for a trip that may not be ridden.) A reading
+    /// goes on over a service day's end where a trip of the next day can still be boarded, and not where none
+    /// of that day's can lie within the limit, or within the wait. What the word does not tell apart: searching
+    /// forward a vehicle waits at one moment, so the trip left unread after it could be cheaper only if it left
+    /// in that very second, and the word is said there all the same.
     pub const CHEAPER: u32 = 128;
     /// No cap: the plan was told to stop ([`Planner::plan_while`]) and gave what it had. Never with `STEPS` or
     /// `CHEAPER`, whose steps it did not take.
@@ -3082,6 +3086,10 @@ impl<'s> Search<'s, '_> {
         // other route the reading ends with the others' wait, at the first trip past it.
         let own_here = h.own.0 != NONE && h.own.0 >= route.first_trip && h.own.0 < route.first_trip.saturating_add(route.trips);
         let until = if own_here { h.last.max(h.own_last) } else { h.last }.min(self.limit);
+        // Whether the reading is on for a cheaper trip, as in `board`, and over a day's end as there: what waits
+        // may be of more than one service day (back, every arrival within the wait; forward, where two days have
+        // a trip at the wait's own second), and a day none of whose trips can lie within the wait is not read.
+        let mut on = false;
         for off in self.off_lo..=self.off_hi {
             let last = |trip: u32| if (trip, off) == h.own { h.own_last } else { h.last }.min(until);
             if named {
@@ -3107,11 +3115,10 @@ impl<'s> Search<'s, '_> {
             let mut rank = self.first_rank(&run, pos, off, lab.time);
             let mut cheapest = u32::MAX;
             while (rank as usize) < run.trips.len() {
-                // (the steps ran out with a trip of this day boarded and the reading on for a cheaper one
-                // unfinished: what was boarded costs more than the route's least, or the reading had ended with
-                // it. Each day's reading is its own here: forward, one that ends at the wait's end ends them all)
+                // (the steps ran out with a trip boarded and the reading on for a cheaper one unfinished: what
+                // was boarded costs more than the route's least, or the reading had ended with it)
                 if self.steps.over() {
-                    if cheapest != u32::MAX {
+                    if on {
                         self.why |= Answer::CHEAPER;
                     }
                     break;
@@ -3141,8 +3148,10 @@ impl<'s> Search<'s, '_> {
                     self.join(riding, Riding { trip, times, off, cost: base.saturating_add(c), from: h.label, pos, how }, pos);
                 }
                 if !trip_costs || c <= least {
+                    on = false;
                     break;
                 }
+                on = true;
             }
         }
     }
