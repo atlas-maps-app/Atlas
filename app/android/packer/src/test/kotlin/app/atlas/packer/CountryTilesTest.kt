@@ -405,8 +405,8 @@ class CountryTilesTest {
         assertEquals("pairs 2, unsettled 1, unpaired 1", b.uneasy)
         assertNull(c.uneasy)
         // a tile can pass what a frame draws past 1048576 windows, not at it
-        assertEquals(0L, CountryTiles.Buildings.of(words(5, 0, 0, 0, 0, 0, 0, 0, 5, 1_048_576), 7, 8)!!.past)
-        assertEquals(1L, CountryTiles.Buildings.of(words(5, 0, 0, 0, 0, 0, 0, 0, 5, 1_048_577), 7, 8)!!.past)
+        assertEquals(0L, CountryTiles.Buildings.of(words(5, 0, 0, 0, 0, 0, 0, 0, 5, 1_048_576, 0, 0, 0), 7, 8)!!.past)
+        assertEquals(1L, CountryTiles.Buildings.of(words(5, 0, 0, 0, 0, 0, 0, 0, 5, 1_048_577, 0, 0, 0), 7, 8)!!.past)
         assertEquals(
             "  the buildings: 45 footprints in the windows' scenes, each with the 200 m about its window (33 in the tiles), 2 overlapping pairs, " +
                 "1 outlines uncovered, 1 unsettled, 0 unmeasured, 5 flat roofs, 2 hidden, 1 doubles; at most 1100000 windows in a tile (14/3/4), " +
