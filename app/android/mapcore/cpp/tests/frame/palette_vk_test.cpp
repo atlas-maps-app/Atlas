@@ -42,6 +42,7 @@
 #include <filesystem>
 #include <format>
 #include <fstream>
+#include <functional>
 #include <limits>
 #include <map>
 #include <memory>
@@ -449,6 +450,129 @@ private:
     return static_cast<std::size_t>(std::ranges::count(v, true));
 }
 
+// ---- DRIFT PROBE (branch drift-probe, never lands): what changes between a view's first frame and its last ----
+
+/// The map's state just after a frame: the sun's work so far, its lanes, the resident tiles, the cover's tiles with
+/// their bits, and how many of them are drawn by day while their pack's lane holds bits for them.
+struct Snap {
+    std::uint64_t frame = 0;
+    double seconds = 0;
+    scene::SunStats stats;
+    std::string lanes;
+    std::set<std::string> resident;
+    std::set<std::string> cover;
+    std::size_t day_with_bits = 0;
+};
+
+[[nodiscard]] std::string key_of(const tiles::TileKey& k) { return std::format("{}/{}/{}", k.z, k.x, k.y); }
+
+[[nodiscard]] Snap snap(frame::MapFrame& map) {
+    Snap s;
+    s.seconds = map.seconds();
+    if (map.builder() != nullptr) s.frame = map.builder()->state().number;
+    scene::World* world = map.world();
+    if (world == nullptr) return s;
+    scene::SunGlobals* sun = world->sun();
+    if (sun != nullptr) {
+        s.stats = sun->stats();
+        s.lanes = sun->probe();
+    }
+    for (const std::shared_ptr<const scene::ResidentTile>& r : world->residency().resident()) {
+        s.resident.insert(std::format("{} {} L{} h{}", r->pack, key_of(r->key), r->level, r->handle));
+    }
+    const scene::Cover* cover = world->cover();
+    if (cover == nullptr) return s;
+    for (const scene::CoverTile& t : cover->with_under()) {
+        if (t.drawn == nullptr) {
+            s.cover.insert(std::format("(none) for {} cells {:x}", key_of(t.key), t.cells));
+            continue;
+        }
+        const sun::BitTiles* bits = sun != nullptr ? sun->bits_of(t.drawn->pack) : nullptr;
+        const std::optional<sun::TileView> held =
+            bits != nullptr ? bits->view(t.drawn->key, map.seconds()) : std::nullopt;
+        if (!t.sun && held) ++s.day_with_bits;
+        const std::string drawn_bits =
+            t.sun ? std::format("{} came {:.3f} w {:.2f}", static_cast<const void*>(t.sun->now.get()), t.sun->came,
+                                t.sun->weight)
+                  : std::string("day");
+        const std::string lane_bits = held ? std::format("{}", static_cast<const void*>(held->now.get()))
+                                           : std::string(bits != nullptr ? "none" : "no lane");
+        s.cover.insert(std::format("{} {} for {} h{} L{} cells {:x} fade {:.2f}{} | sun {} | lane {}", t.drawn->pack,
+                                   key_of(t.drawn->key), key_of(t.key), t.drawn->handle, t.drawn->level, t.cells,
+                                   t.fade, t.under ? " under" : "", drawn_bits, lane_bits));
+    }
+    return s;
+}
+
+/// One line of a view's timeline: a snap's frame, the sun's work so far and the counts.
+[[nodiscard]] std::string line_of(std::string_view label, const Snap& s) {
+    return std::format(
+        "  {} frame {} at {:.3f}: scenes {} wholes {} runs {} failed {} cached {}; resident {}, cover {}, "
+        "by day with bits {}, lanes {:016x}\n",
+        label, s.frame, s.seconds, s.stats.scenes, s.stats.wholes, s.stats.runs, s.stats.failed, s.stats.cached,
+        s.resident.size(), s.cover.size(), s.day_with_bits, std::hash<std::string>{}(s.lanes));
+}
+
+/// What differs between two snaps of one view.
+void report(std::string_view view, std::string_view what, const Snap& a, const Snap& b) {
+    const auto indent = [](std::string_view text) {
+        std::string out;
+        std::size_t at = 0;
+        while (at < text.size()) {
+            const std::size_t end = std::min(text.find('\n', at), text.size());
+            out += "    ";
+            out += text.substr(at, end - at);
+            out += '\n';
+            at = end + 1;
+        }
+        return out;
+    };
+    std::string out = std::format("PROBE {} {}: frames {} to {}, seconds {:.3f} to {:.3f}\n", view, what, a.frame,
+                                  b.frame, a.seconds, b.seconds);
+    out +=
+        std::format("  sun: scenes {} to {}, wholes {} to {}, runs {} to {}, failed {} to {}, cached {} to {}; by "
+                    "day with bits held {} to {}\n",
+                    a.stats.scenes, b.stats.scenes, a.stats.wholes, b.stats.wholes, a.stats.runs, b.stats.runs,
+                    a.stats.failed, b.stats.failed, a.stats.cached, b.stats.cached, a.day_with_bits, b.day_with_bits);
+    if (a.lanes == b.lanes) {
+        out += "  lanes, the same:\n" + indent(a.lanes);
+    } else {
+        out += "  lanes then:\n" + indent(a.lanes) + "  lanes now:\n" + indent(b.lanes);
+    }
+    std::size_t listed = 0;
+    for (const std::string& r : a.resident) {
+        if (!b.resident.contains(r) && ++listed <= 60) out += "  resident - " + r + "\n";
+    }
+    for (const std::string& r : b.resident) {
+        if (!a.resident.contains(r) && ++listed <= 60) out += "  resident + " + r + "\n";
+    }
+    out += std::format("  resident {} to {} ({} changed)\n", a.resident.size(), b.resident.size(), listed);
+    listed = 0;
+    for (const std::string& c : a.cover) {
+        if (!b.cover.contains(c) && ++listed <= 60) out += "  cover - " + c + "\n";
+    }
+    for (const std::string& c : b.cover) {
+        if (!a.cover.contains(c) && ++listed <= 60) out += "  cover + " + c + "\n";
+    }
+    out += std::format("  cover {} to {} ({} changed)\n", a.cover.size(), b.cover.size(), listed);
+    MESSAGE(out);
+}
+
+/// The pixels that differ between two frames of one view (at most 40), each then and now.
+void report_pixels(std::string_view view, std::string_view what, const gpu::Pixels& a, const gpu::Pixels& b) {
+    const std::vector<bool> c = changed(a, b);
+    std::string out = std::format("PROBE {} {}: the pixels that differ (x, y: then, now)", view, what);
+    std::size_t n = 0;
+    for (std::size_t i = 0; i < c.size() && n < 40; ++i) {
+        if (!c[i]) continue;
+        ++n;
+        out += std::format("\n  ({}, {}): {:02x}{:02x}{:02x} {:02x}{:02x}{:02x}", i % a.width, i / a.width,
+                           a.rgba[4 * i], a.rgba[(4 * i) + 1], a.rgba[(4 * i) + 2], b.rgba[4 * i], b.rgba[(4 * i) + 1],
+                           b.rgba[(4 * i) + 2]);
+    }
+    MESSAGE(out);
+}
+
 /// The colours of the mirrored trees the map's ground pass decided for its last frame.
 [[nodiscard]] std::vector<std::uint32_t> mirrored_trees(const frame::MapFrame& map) {
     std::vector<std::uint32_t> out;
@@ -506,13 +630,21 @@ void measure(standin::Session& session, frame::MapFrame& map, KeptWindow& window
         map.set_palette(today);
         map.set_theme(v.theme);
         ATLAS_REQUIRE(draw_still(session, map, v.camera), std::string(v.name) + " never complete");
+        std::string timeline; // PROBE
+        const Snap still = snap(map);
+        timeline += line_of("still", still);
         const gpu::Pixels base = settled(session, map, window, v.camera, v.theme);
+        const Snap at_base = snap(map);
+        timeline += line_of("base", at_base);
         const std::size_t noise = count(changed(base, settled(session, map, window, v.camera, v.theme)));
+        timeline += line_of("noise", snap(map));
         out.noise.emplace_back(v.name, noise);
         // at rest the frame stays: work that lands after a frame was called still (the sun's, 18 November) shows here
         CHECK_MESSAGE(noise == 0, v.name);
         map.set_palette(greys);
         const gpu::Pixels base_greys = settled(session, map, window, v.camera, v.theme);
+        const Snap at_greys = snap(map);
+        timeline += line_of("greys", at_greys);
         const std::vector<std::uint64_t> tiles = drawn_tiles(map);
         std::vector<std::pair<std::uint32_t, gpu::Pixels>> moved;
         moved.reserve(slots.size());
@@ -523,6 +655,7 @@ void measure(standin::Session& session, frame::MapFrame& map, KeptWindow& window
             map.set_palette(p);
             map.set_theme(theme);
             moved.emplace_back(s.code, settled(session, map, window, v.camera, theme));
+            timeline += line_of(s.name, snap(map));
         }
         // nothing built again for a palette: the same tiles drawn
         CHECK_MESSAGE(drawn_tiles(map) == tiles, v.name);
@@ -530,8 +663,20 @@ void measure(standin::Session& session, frame::MapFrame& map, KeptWindow& window
         map.set_palette(greys);
         map.set_theme(v.theme);
         const gpu::Pixels again_greys = settled(session, map, window, v.camera, v.theme);
+        const Snap at_again_greys = snap(map);
+        timeline += line_of("again greys", at_again_greys);
         map.set_palette(today);
         const gpu::Pixels again = settled(session, map, window, v.camera, v.theme);
+        const Snap at_again = snap(map);
+        timeline += line_of("again", at_again);
+        MESSAGE("PROBE " << v.name << " timeline:\n" << timeline);
+        report(v.name, "still to base", still, at_base);
+        report(v.name, "base to again", at_base, at_again);
+        if (count(changed(base, again)) > 0) report_pixels(v.name, "base to again", base, again);
+        if (count(changed(base_greys, again_greys)) > 0) {
+            report(v.name, "greys to again greys", at_greys, at_again_greys);
+            report_pixels(v.name, "greys to again greys", base_greys, again_greys);
+        }
         // (a frame taken before the sun's late work drifted here: 12 and 16 pixels over the canal, 3 at night, until
         // the settling waited for the sun, 18 November)
         const std::size_t drift = count(changed(base, again));
@@ -699,6 +844,55 @@ TEST_CASE("the map's palette: each slot changed alone moves a frame that shows i
     CHECK(in(style::palette_slot::lit_windows, "globe") > 0);
     // and the canal ring's lit shops at night with the lit windows
     CHECK(in(style::palette_slot::lit_windows, "night") > 0);
+    FAIL_CHECK("DRIFT PROBE: this case fails on drift-probe to print the probe's lines");
+}
+
+#if defined(__SANITIZE_THREAD__)
+#define DRIFT_PROBE_TSAN 1
+#elif defined(__has_feature)
+#if __has_feature(thread_sanitizer)
+#define DRIFT_PROBE_TSAN 1
+#endif
+#endif
+
+TEST_CASE("DRIFT PROBE: the home view, then the canal view, in two maps of their own") {
+#if defined(DRIFT_PROBE_TSAN)
+    MESSAGE("DRIFT PROBE: not under TSan, whose job is near its time limit with the palette's case alone");
+    return;
+#endif
+    const std::string tiles_dir = environment("ATLAS_TILES_DIR");
+    if (tiles_dir.empty()) return;
+    if (!test::open_session()) return; // no Vulkan here
+    for (int rep = 0; rep < 2; ++rep) {
+        const Folder folder(std::format("probe{}", rep));
+        const fs::path& dir = folder.path();
+        std::optional<gpu::Started> started = start(dir);
+        if (!started) return;
+        write_globe(dir);
+        Moves moves;
+        frame::MapFrame map(2, [] {}, {.cache_dir = dir});
+        standin::Session session(*started, {.cache_file = dir / "pipelines.bin", .spirv = 42});
+        (void)map.set_packs(ring_packs(tiles_dir, dir));
+        CHECK(session.map(&map).empty());
+        auto window = std::make_unique<KeptWindow>();
+        KeptWindow* kept = window.get();
+        std::string why;
+        ATLAS_REQUIRE(session.attach(std::move(window), size, why), why);
+        map.set_theme(sunny());
+        map.set_screen(true, false, false);
+        const double kx = 111320 * pymath::cos(pymath::radians(52.3746));
+        const std::array<View, 2> views{{
+            {.name = "home",
+             .camera = camera_at(52.3746 + (30.0 / 110540.0), 4.8840 - (10.0 / kx), 52.0, 52.0, 430.0, 1),
+             .theme = sunny()},
+            {.name = "canal",
+             .camera = camera_at(52.3756, 4.8846 + (40.0 / kx), 213.5, 70.0, 260.0, 1),
+             .theme = sunny()},
+        }};
+        MESSAGE("PROBE repetition " << rep);
+        measure(session, map, *kept, views, moves);
+    }
+    FAIL_CHECK("DRIFT PROBE: this case fails on drift-probe to print the probe's lines");
 }
 
 TEST_CASE("the reflections under the map's palette: the walls' and the leaves' changes move pixels that the "

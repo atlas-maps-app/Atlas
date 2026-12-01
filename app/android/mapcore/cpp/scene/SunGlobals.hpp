@@ -65,6 +65,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <unordered_map>
 #include <utility>
@@ -172,6 +173,9 @@ public:
     /// The tests' switch: every scene built whole, no tile's part taken from the scene before (the base its kept parts
     /// are held to).
     void keep_parts(bool keep) noexcept { keep_parts_.store(keep, std::memory_order_relaxed); }
+    /// DRIFT PROBE (branch drift-probe, never lands): each lane in a line, and pack `id`'s lane's bits (none: no lane).
+    [[nodiscard]] std::string probe() const;
+    [[nodiscard]] const sun::BitTiles* bits_of(std::string_view id) const;
 #endif
     /// A lane's role this frame: the active pack's, the coarser pack's, a neighbour's.
     enum class LaneOf : std::uint8_t { active = 0, coarser = 1, neighbour = 2 };

@@ -15,9 +15,12 @@
 #include <cmath>
 #include <cstddef>
 #include <cstring>
+#include <format>
 #include <memory>
 #include <optional>
 #include <span>
+#include <string>
+#include <string_view>
 #include <tuple>
 #include <unordered_map>
 #include <vector>
@@ -1008,5 +1011,76 @@ SunStats SunGlobals::stats() const {
     s.on = on_.load();
     return s;
 }
+
+#if defined(ATLAS_TESTS)
+namespace {
+
+/// FNV-1a over values, to tell two lists apart in a line (the drift probe).
+struct Fnv {
+    std::uint64_t h = 1469598103934665603ULL;
+    void add(std::uint64_t v) {
+        for (unsigned i = 0; i < 8; ++i) {
+            h ^= (v >> (8U * i)) & 0xFFU;
+            h *= 1099511628211ULL;
+        }
+    }
+    void add(std::string_view text) {
+        for (const char c : text) {
+            h ^= static_cast<std::uint8_t>(c);
+            h *= 1099511628211ULL;
+        }
+    }
+};
+
+} // namespace
+
+std::string SunGlobals::probe() const {
+    const auto asked = [](const std::vector<Asked>& v) {
+        Fnv f;
+        for (const Asked& a : v) {
+            f.add(a.key);
+            f.add(a.level);
+            f.add(a.live);
+        }
+        return std::format("{} ({:016x})", v.size(), f.h);
+    };
+    const auto others = [](const std::vector<Other>& v) {
+        Fnv f;
+        for (const Other& o : v) {
+            f.add(o.pack ? std::string_view(o.pack->id) : std::string_view("?"));
+            f.add(o.key.packed());
+            f.add(o.level);
+            for (const std::byte b : o.chunk) f.add(std::to_integer<std::uint64_t>(b));
+        }
+        return std::format("{} ({:016x})", v.size(), f.h);
+    };
+    const auto keys = [](const std::vector<std::uint64_t>& v) {
+        Fnv f;
+        for (const std::uint64_t k : v) f.add(k);
+        return std::format("{} ({:016x})", v.size(), f.h);
+    };
+    std::string out;
+    const std::scoped_lock lock(mutex_);
+    for (std::size_t k = 0; k < lanes_.size(); ++k) {
+        const Lane& l = lanes_.at(k);
+        if (l.pack_id.empty() && !l.scene) continue;
+        out += std::format(
+            "lane {}: {} role {} fine {} level {} bucket {}{} | asked {} wanted {} held {} levels {}/{}/{} others {} "
+            "asked_others {} | next {} building {} scene {} built {} built_others {} built_pack {} | bits {}\n",
+            k, l.pack_id, static_cast<int>(l.role), l.fine, l.level, l.bucket, l.have_bucket ? "" : " (none)",
+            asked(l.asked), keys(l.wanted), l.held.size(), l.levels.tiles.size(), l.levels.taken.size(),
+            l.levels.resident.size(), others(l.others), others(l.asked_others), l.next.has_value(), l.building,
+            l.scene ? l.scene->tiles().size() : 0, asked(l.built), others(l.built_others), l.built_pack, l.bits.size());
+    }
+    return out;
+}
+
+const sun::BitTiles* SunGlobals::bits_of(std::string_view id) const {
+    for (const Lane& l : lanes_) {
+        if (!l.pack_id.empty() && l.pack_id == id) return &l.bits;
+    }
+    return nullptr;
+}
+#endif
 
 } // namespace atlas::scene
