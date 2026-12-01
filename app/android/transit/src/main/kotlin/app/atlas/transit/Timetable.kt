@@ -15,7 +15,7 @@ enum class Why {
     /** The path is empty, too long, or no file is there that may be read. */
     NO_FILE,
 
-    /** Not a regular file, an empty one, or the system would not map it. */
+    /** Not a regular file (a folder, a pipe: said without a wait), an empty one, or the system would not map it. */
     NOT_MAPPED,
     NO_MEMORY,
 
@@ -124,7 +124,9 @@ sealed interface Planned {
  * meanwhile. So a timetable is never rewritten where it lies: a new one is written beside the old, under another
  * name, held to its size and hash, and renamed over it; and the old timetable is closed before that rename, the new
  * one opened after it. (A mapped file rewritten in place changes under the planner; cut short, reading it is a
- * fault that ends the app.) [open] checks the file's form, not who made it.
+ * fault that ends the app.) The same fault ends the app where the storage the file lies on goes away while the
+ * timetable is open, a card taken out: a timetable is kept on storage that stays, or closed before it goes.
+ * [open] checks the file's form, not who made it.
  *
  * **Threads.** Every function may be called from any thread. Numbers and names are read at any time, during a plan
  * too. One plan runs at a time on a timetable: a second waits until none runs, and of several that wait any may be
@@ -144,7 +146,9 @@ sealed interface Planned {
  * **Memory.** A timetable keeps its working memory from one plan to the next, as large as the largest plan so far
  * made it and no larger than its [bounds] allow: [trim] gives it back when the screen is left or the system asks
  * for memory, and the next plan makes it again. An answer's numbers are the call's own: nothing of an answer stays
- * with the timetable.
+ * with the timetable. All of it is native memory, which the collector neither counts nor frees: a timetable let go
+ * without [close] keeps its file mapped and its index and working memory for as long as the process lives.
+ * Whoever opens one closes it.
  */
 class Timetable private constructor(private var handle: Long, val bounds: Bounds) : AutoCloseable {
     /** Held shared by every call into the library, and alone by the close: no call meets it. */

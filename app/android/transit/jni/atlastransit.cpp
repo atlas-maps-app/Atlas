@@ -7,7 +7,8 @@
 //   mapping; close() closes the planner first and unmaps after. No byte of a timetable is ever a Java array's
 //   element, which the collector may move. (Whoever replaces a timetable writes the new file beside the old one
 //   and renames it: a mapped file rewritten in place changes under the planner, and cut short it is a fault of
-//   the bus. Timetable.kt says so where an app reads it.)
+//   the bus, as it is where the storage it lies on goes away. Timetable.kt says so where an app reads it.) A path
+//   that names no regular file is refused without a wait, a pipe too.
 // - **An array is copied out before a plan begins,** by Get<Type>ArrayRegion into memory of malloc's: nothing of the
 //   JVM is held while a plan runs, which may be seconds. Where memory is short nothing is planned (null): never a
 //   query without its wishes.
@@ -117,7 +118,9 @@ jlong open_file(JNIEnv *env, jclass, jbyteArray path, jint memory_most, jintArra
         say(env, why, kNoPath);
         return 0;
     }
-    int fd = open(name, O_RDONLY | O_CLOEXEC);
+    // (without waiting: what the path names is asked below, of what is open, and a pipe opened as a file is waits
+    // for its writer before that, for good where none comes; a terminal's line is not made this process's)
+    int fd = open(name, O_RDONLY | O_CLOEXEC | O_NONBLOCK | O_NOCTTY);
     if (fd < 0) {
         say(env, why, kNoFile);
         return 0;

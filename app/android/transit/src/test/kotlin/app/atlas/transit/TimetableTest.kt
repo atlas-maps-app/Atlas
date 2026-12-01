@@ -1,6 +1,7 @@
 package app.atlas.transit
 
 import java.io.File
+import java.io.RandomAccessFile
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.util.concurrent.ConcurrentLinkedQueue
@@ -8,6 +9,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.concurrent.thread
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -260,6 +262,29 @@ class TimetableTest {
             Host.data("tiny").copyTo(named)
             Host.open(named).use { assertTrue(it.stops > 0) }
         }
+    }
+
+    /**
+     * A path that names a pipe is no timetable, and opening it does not wait. Opened as a file is, a pipe that
+     * nobody writes to keeps the call for good (the system waits for a writer before it lets anyone ask what the
+     * path names), and with the call the thread that opens.
+     */
+    @Test
+    fun aPipeIsNoTimetableAndOpeningItDoesNotWait() {
+        Host.library()
+        val pipe = File(Host.scratch("pipe"), "a-pipe.tt")
+        pipe.delete()
+        assertEquals("mkfifo", 0, ProcessBuilder("mkfifo", pipe.path).inheritIO().start().waitFor())
+        val why = AtomicReference<Why?>()
+        val opening = Thread { why.set((Timetable.open(pipe.path, Bounds.PLANNERS_OWN) as? Opened.Refused)?.why) }
+        opening.isDaemon = true
+        opening.start()
+        val back = came(10) { !opening.isAlive }
+        // (a writer lets an open that waits return: no thread of this test stays in the system's call)
+        if (!back) RandomAccessFile(pipe, "rw").use { opening.join(10_000) }
+        pipe.delete()
+        assertTrue("the open of a pipe had not returned after ten seconds", back)
+        assertEquals(Why.NOT_MAPPED, why.get())
     }
 
     /**
