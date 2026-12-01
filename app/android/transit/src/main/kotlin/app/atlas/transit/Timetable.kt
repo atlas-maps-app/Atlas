@@ -127,11 +127,19 @@ sealed interface Planned {
  * fault that ends the app.) [open] checks the file's form, not who made it.
  *
  * **Threads.** Every function may be called from any thread. Numbers and names are read at any time, during a plan
- * too. One plan runs at a time on a timetable: a second waits for the first. [stop] ends the plan under way from
- * another thread and keeps those that wait from beginning, and [close] does so by itself and waits until the plan
- * has ended; after [close] every function answers
- * as for nothing: no answer, no names, [Wire.NONE]. Open and the first plans on a day take a moment and memory
- * for a country's file: not on the thread that draws.
+ * too. One plan runs at a time on a timetable: a second waits until none runs, and of several that wait any may be
+ * the next (no order is promised, the order of their calls neither). [stop] ends the plan under way from another
+ * thread and keeps those that wait from beginning, and [close] does so by itself and waits until no call is in
+ * the library; after [close] every function answers as for nothing: no answer, no names, [Wire.NONE].
+ *
+ * **What waits, and what ends a wait.** [plan] keeps its thread until it returns: while it waits its turn, and
+ * while it plans. [stop] and [close] end both, and nothing else does: interrupting the thread does not, and
+ * cancelling a coroutine that called [plan] does not. A cancelled coroutine's plan waits its turn, runs whole and
+ * gives its answer to nobody, with its thread and the timetable's turn kept all the while: whoever cancels says
+ * [stop]. And [stop] is the timetable's, not a caller's: it is for every plan whose call was made before it,
+ * whoever asked for that plan, so a plan another screen asked of the same timetable ends with it. [stop] and
+ * [close] wait until the plan under way has returned, and [open] and the first plans on a day take a moment and
+ * memory for a country's file: none of them on the thread that draws.
  *
  * **Memory.** A timetable keeps its working memory from one plan to the next, as large as the largest plan so far
  * made it and no larger than its [bounds] allow: [trim] gives it back when the screen is left or the system asks
@@ -267,6 +275,10 @@ class Timetable private constructor(private var handle: Long, val bounds: Bounds
      * [What.Outline.MOST_CORNERS], or with more than [Wire.MAX_WISHES] wishes, is not handed to the planner: it
      * could not be read. Nothing is thrown, where
      * memory is short neither: [NoAnswer.NO_MEMORY] then, and the timetable goes on.
+     *
+     * It keeps its thread until it returns, while it waits its turn (in no promised order) and while it plans.
+     * [stop] and [close] end both; an interrupt of the thread ends neither and is kept for the caller, and a
+     * coroutine's cancel ends neither.
      */
     fun plan(query: Query): Planned {
         // the call is made: a word to stop said from here on is for this plan, while its numbers are made too
@@ -333,12 +345,14 @@ class Timetable private constructor(private var handle: Long, val bounds: Bounds
     }
 
     /**
-     * Stops every plan whose call to [plan] was made before this one to [stop], from any thread: for whoever no
-     * longer waits (a new destination was typed, the screen was left). The word is never lost. A plan that waits its
+     * Stops every plan whose call to [plan] was made before this one to [stop], from any thread and whoever made
+     * that call: the word is the timetable's, and a plan another screen asked of the same timetable ends with it.
+     * It is for whoever no longer waits (a new destination was typed, the screen was left, the coroutine that
+     * called [plan] was cancelled, which by itself ends nothing). The word is never lost. A plan that waits its
      * turn does not begin; the plan under way ends within milliseconds; each gives an answer that says
-     * [Answer.stopped] (unless it had ended already), and nobody is shown it. This returns once the plan that was
-     * under way has returned: those milliseconds. A plan whose call is made afterwards runs whole, and with no
-     * plan's call made this does nothing.
+     * [Answer.stopped] (unless it had ended already), and nobody is shown it. This waits: it returns once the plan
+     * that was under way has returned, those milliseconds, and so it is not for the thread that draws. A plan
+     * whose call is made afterwards runs whole, and with no plan's call made this does nothing.
      */
     fun stop() {
         read(Unit) { open ->
@@ -384,8 +398,10 @@ class Timetable private constructor(private var handle: Long, val bounds: Bounds
     }
 
     /**
-     * Closes the timetable and lets its file go. The plan under way is told to stop, and this returns once it and
-     * every other call has returned: after it the file may be replaced. A second close does nothing. (The word to
+     * Closes the timetable and lets its file go. The plan under way is told to stop, and this waits (not on the
+     * thread that draws) and returns once no call is in the library: after it the file may be replaced. A call that
+     * had not reached the library by then returns after the close, as from a closed timetable: a plan that waited
+     * its turn says [NoAnswer.CLOSED] and has planned nothing. A second close does nothing. (The word to
      * stop is said again every 20 ms until the plan has ended. Said once it would miss a plan that had just begun,
      * which would then run whole with this close waiting for it: that costs time alone, the close is the same
      * close, and no test sees the difference.)
