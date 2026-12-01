@@ -99,8 +99,8 @@ data class AskState(
     /**
      * No region on the phone to plan in: counted with the plan, off the main thread, where the screen counted it, since
      * a store's count waits on its lock while it is filed anew (the app maintainer, 19 November 2026, batch 6 B10); and
-     * again whenever the regions on the phone are told changed, Ask at the front or behind another screen
-     * ([AskViewModel]'s watch of [app.atlas.Services.regionsChanged]).
+     * so again whenever the regions on the phone are told changed, Ask at the front or behind another screen, since a
+     * plan is made anew then ([AskViewModel]'s watch of [app.atlas.Services.regionsChanged]).
      */
     val noRegion: Boolean = false,
 )
@@ -114,18 +114,18 @@ class AskViewModel(private val services: Services, initial: String, private val 
     val state: StateFlow<AskState> = mutable.asStateFlow()
     private var job: Job? = null
 
-    /**
-     * How many places and addresses the regions on the phone held, over every store, when the plan shown was made: not
-     * a number of regions (0 is none, [AskState.noRegion]; a store refiled, or its country's national parks kept into
-     * it, counts another); null before a plan was made.
-     */
-    private var planned: Int? = null
-
     init {
-        run()
-        // the regions on the phone told changed (a region downloaded, by way of Ask's own chip or not, updated or
-        // deleted), Ask at the front or behind another screen: the view model's scope lives while it is behind
-        viewModelScope.launch { services.regionsChanged.collect { regionsChanged() } }
+        // The plan, made anew at each change of the regions on the phone told (a region downloaded, by way of Ask's own
+        // chip or not, updated or deleted, its country's parks kept), Ask at the front or behind another screen: the
+        // view model's scope lives while Ask is open. The flow hands its value over as the watch begins: that is the
+        // first plan, so there is one as Ask opens; each later value plans again, and [run] cancels the plan in flight,
+        // so the plan shown at rest is made with the stores as they are after the last change told, whichever thread
+        // told it (a change is told once the stores are synced). A plan the sentence began just after a change whose
+        // telling is still on its way is begun again; nobody sees it. (The app maintainer, 1 December 2026, batch 8 M2,
+        // Search's design: the watch counted the regions and planned again only where the count was another, so it
+        // missed what a change is told for, as an update with as many places or a first plan that failed, and a store
+        // closed as it counted ended the app; batch 7 point 6 counted only as Ask came back to the front.)
+        viewModelScope.launch { services.regionsChanged.collect { run() } }
     }
 
     fun onText(t: String) {
@@ -137,24 +137,6 @@ class AskViewModel(private val services: Services, initial: String, private val 
     fun toggle(r: Refine) {
         mutable.update { it.copy(refine = if (r in it.refine) it.refine - r else it.refine + r) }
         run()
-    }
-
-    /**
-     * The regions on the phone were told changed: the plan being made is waited for, the regions are counted off the
-     * main thread, and the plan is made anew where they hold another count than the plan shown was made with (the app
-     * maintainer, 30 November 2026, batch 8 point 1b; batch 7 point 6 counted again only as Ask came back to the front,
-     * and the picker Ask's chip opens goes back to Ask as its download begins, so the download ended with Ask in front
-     * and "No region on this phone yet" stayed till the sentence changed). So the plan shown at rest is one made with
-     * the stores as they are after the last change told: a plan that counted before the change is waited for, then made
-     * anew; one that counted after it is kept; a change told meanwhile is taken once this one is done, since the
-     * collector runs one at a time and the flow keeps the latest; a plan the sentence started meanwhile counts for
-     * itself. Nothing where no plan was made yet (the sentence blank, or the first plan failed).
-     */
-    private suspend fun regionsChanged() {
-        job?.join()
-        val now = withContext(Dispatchers.Default) { services.placeStores.size }
-        if (planned == null) return
-        if (now != planned) run()
     }
 
     private fun run() {
@@ -183,7 +165,6 @@ class AskViewModel(private val services: Services, initial: String, private val 
                     }
                     Triple(parsed, plan, regions)
                 }
-                planned = r.third
                 mutable.update {
                     it.copy(
                         parsed = r.first, plan = r.second, noRegion = r.second != null && r.third == 0, micros = (System.nanoTime() - started) / 1000,
