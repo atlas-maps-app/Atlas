@@ -24,9 +24,13 @@ struct Open(*mut AtlasTransit);
 
 impl Open {
     fn of(b: &[u8]) -> Open {
+        Open::within(b, 0)
+    }
+    /// Opened within so many bytes for its index, a plan's lists and a plan's labels (0: the library's own bound).
+    fn within(b: &[u8], index_most: i32) -> Open {
         let mut why = -7;
         // SAFETY: the bytes outlive every Open made of them here, which the tests see to
-        let t = unsafe { atlas_transit_open(b.as_ptr(), b.len(), 0, &mut why) };
+        let t = unsafe { atlas_transit_open(b.as_ptr(), b.len(), index_most, &mut why) };
         assert!(!t.is_null() && why == OPENED, "why {why}");
         Open(t)
     }
@@ -298,6 +302,10 @@ fn the_header_names_the_same_numbers() {
             own.max_rides,
             (65_221 * CELL_BYTES * (MAX_RIDES as usize + 1)) as f64 / 1e6
         ),
+        // (and the search's other lists: 18 bytes a stop, 8 a route, 4 a pattern, for the counts the header names)
+        format!("Beside them 18 bytes a stop, 8 a route and 4 a pattern: {:.1} MB for its 17,099 routes and 15,501 patterns", (65_221 * 18 + 17_099 * 8 + 15_501 * 4) as f64 / 1e6),
+        format!("Together, at the most rides, {:.1} MB", (65_221 * (CELL_BYTES * (MAX_RIDES as usize + 1) + 18) + 17_099 * 8 + 15_501 * 4) as f64 / 1e6),
+        format!("(see \"What they cost\" below: {:.1} MB for the Netherlands)", (65_221 * (CELL_BYTES * (MAX_RIDES as usize + 1) + 18) + 17_099 * 8 + 15_501 * 4) as f64 / 1e6),
         "measured once (November 2026, on the Netherlands' timetable of 16 November, 28 days) and no test holds them".to_string(),
         // (the room an answer may take: with the query's options and rides left out, and at the most of both)
         format!("{} numbers with both left out, {} at ATLAS_TRANSIT_MAX_OPTIONS and ATLAS_TRANSIT_MAX_RIDES", thousands(most(&[])), thousands(most(&at_most))),
@@ -308,6 +316,11 @@ fn the_header_names_the_same_numbers() {
         assert!(said.contains(&words), "the header no longer says: {words}");
     }
     assert_eq!((own.limits.labels, own.limits.steps), (2_000_000, 100_000_000));
+    // (those bytes a stop, a route and a pattern are what the planner counts for a file: on Utrecht's day)
+    let b = bytes("utrecht-20261117.tt");
+    let tt = Timetable::open(&b).unwrap();
+    let (stops, routes, patterns) = (tt.stops() as u64, tt.routes() as u64, tt.patterns() as u64);
+    assert_eq!(Planner::work_bytes(&tt), stops * (CELL_BYTES as u64 * (MAX_RIDES as u64 + 1) + 18) + routes * 8 + patterns * 4);
     // and each function the library gives is declared there
     for function in ["abi", "open", "close", "number", "text", "meta", "answer_most", "plan", "stop", "trim"] {
         assert!(header.contains(&format!("atlas_transit_{function}(")), "{function}");
@@ -611,7 +624,9 @@ fn the_labels_and_the_steps_cross_over_their_whole_range() {
     let b = bytes("utrecht-20261117.tt");
     let tt = Timetable::open(&b).unwrap();
     let mut planner = Planner::new(tt).unwrap();
-    let t = Open::of(&b);
+    // (within the most a caller can allow, two gigabytes: room for the most labels a query may ask. The library's
+    // own bound leaves fewer, which is held at the end.)
+    let t = Open::within(&b, i32::MAX);
     let mut q = a_long_question(&tt);
     // (an hour's window: 182 thousand steps and 7,422 labels when this was written)
     q.window = 3600;
@@ -678,6 +693,21 @@ fn the_labels_and_the_steps_cross_over_their_whole_range() {
         println!("{name}: {cut} numbers cut the question short and {whole} left it whole; it needs {need}; {at_least} were taken as the least and {at_most} as the most");
         assert!(cut >= 40 && whole >= 300 && past_32_bits >= 100, "{name}: {cut}, {whole}, {past_32_bits}");
         assert!(at_least >= 20 && at_most >= 20, "{name}: {at_least} at the least, {at_most} at the most");
+    }
+    // Within a bound a plan's labels are held to what it leaves beside the index and a search's lists, whatever is
+    // sent: the library's own 256 MB leave fewer than the most, and a bound with room for 3,000 labels gives 3,000.
+    let fixed = Planner::index_bytes(&tt) + Planner::work_bytes(&tt);
+    let own_room = ((256u64 << 20) - fixed) / LABEL_BYTES as u64;
+    assert!(own_room > 2_000_000 && own_room < MAX_LABELS as u64, "{own_room}");
+    for (index_most, room) in [(0, own_room), ((fixed + 3000 * LABEL_BYTES as u64) as i32, 3000), ((fixed + 3001 * LABEL_BYTES as u64 - 1) as i32, 3000)] {
+        let t = Open::within(&b, index_most);
+        for v in [-1, 0, 1, 2999, 3000, 3001, 2_000_000, MAX_LABELS as i32, i32::MAX] {
+            let mut sent = send(&q);
+            sent.query[Q_LABELS] = v;
+            t.plan(&sent);
+            let asked = if v < 0 { 2_000_000 } else { (v as u64).clamp(MIN_LABELS as u64, MAX_LABELS as u64) };
+            assert_eq!(t.given().0 as u64, asked.min(room), "held to {index_most} bytes, {v} labels sent");
+        }
     }
 }
 
@@ -1092,16 +1122,26 @@ fn a_file_that_is_no_timetable_says_why() {
     }
 }
 
-/// A timetable whose index would take more memory than the caller allows is not opened, and the reason is its
-/// own: to the byte what the planner says the index takes, and nothing or less than nothing is the library's own
-/// bound.
+/// A timetable that would take more memory than the caller allows is not opened, and the reason is its own: to
+/// the byte what the planner says its index takes, the lists a plan's search sizes by the file, and the fewest
+/// labels a plan may be held to (`Planner::least_bytes`); nothing or less than nothing is the library's own bound.
+/// (A bound with room for the index alone opened the file before, and its first plan then asked for the lists and
+/// for as many labels as it liked: the reviewer's finding 10 of 30 November.) Opened at the bound exactly, a plan
+/// is given the fewest labels, whatever it asks.
 #[test]
-fn a_file_whose_index_would_pass_the_bound_is_not_opened() {
+fn a_file_that_would_pass_the_bound_is_not_opened() {
     for name in ["tiny.tt", "edges.tt", "waits.tt", "utrecht-20261117.tt"] {
         let b = bytes(name);
-        let takes = Planner::index_bytes(&Timetable::open(&b).unwrap());
-        assert!(takes > 100 && takes < i32::MAX as u64, "{name}: {takes}");
-        for (most, opens) in [(takes as i32, true), (takes as i32 - 1, false), (1, false), (0, true), (-1, true), (i32::MIN, true), (i32::MAX, true)] {
+        let tt = Timetable::open(&b).unwrap();
+        let (index, takes) = (Planner::index_bytes(&tt), Planner::least_bytes(&tt));
+        assert_eq!(takes, index + Planner::work_bytes(&tt) + MIN_LABELS as u64 * LABEL_BYTES as u64, "{name}");
+        assert!(index > 100 && takes < i32::MAX as u64, "{name}: {takes}");
+        let at_the_bound = Open::within(&b, takes as i32);
+        let mut sent = send(&Query::new(Place::Stop(0), Place::Stop(tt.stops() - 1), 0, hm(8, 0)));
+        sent.query[Q_LABELS] = 2_000_000;
+        at_the_bound.plan(&sent);
+        assert_eq!(at_the_bound.given().0, MIN_LABELS as usize, "{name}");
+        for (most, opens) in [(takes as i32, true), (takes as i32 - 1, false), (index as i32, false), (1, false), (0, true), (-1, true), (i32::MIN, true), (i32::MAX, true)] {
             let mut why = -7;
             // SAFETY: the bytes with their length, and a number to write to
             let t = unsafe { atlas_transit_open(b.as_ptr(), b.len(), most, &mut why) };

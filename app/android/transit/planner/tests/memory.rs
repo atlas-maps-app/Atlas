@@ -8,6 +8,7 @@
 //! `ATLAS_TRANSIT_FILE=<file> cargo test --test memory -- --ignored --nocapture`.
 
 use atlas_transit::plan::{CELL_BYTES, LABEL_BYTES};
+use atlas_transit::query::{MAX_LABELS, MAX_RIDES, MIN_LABELS};
 use atlas_transit::{Answer, How, IndexTooLarge, Limits, Mode, Place, Planner, Query, Timetable, What, Wish};
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
@@ -24,6 +25,9 @@ static LIVE: AtomicUsize = AtomicUsize::new(START);
 static MOST: AtomicUsize = AtomicUsize::new(START);
 /// The largest single piece of memory asked for.
 static LARGEST: AtomicUsize = AtomicUsize::new(0);
+/// Every piece asked for, by its size, in the order asked (the first `PIECES.len()` of a count), and how many.
+static PIECES: [AtomicUsize; 4096] = [const { AtomicUsize::new(0) }; 4096];
+static ASKED: AtomicUsize = AtomicUsize::new(0);
 static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
 
 /// One test at a time, whatever became of the one before.
@@ -50,7 +54,17 @@ fn more(bytes: usize) {
 fn piece(bytes: usize) {
     if counted() {
         LARGEST.fetch_max(bytes, Relaxed);
+        if let Some(slot) = PIECES.get(ASKED.fetch_add(1, Relaxed)) {
+            slot.store(bytes, Relaxed);
+        }
     }
+}
+
+/// The sizes of the pieces the last count asked for, in the order asked.
+fn pieces() -> Vec<usize> {
+    let n = ASKED.load(Relaxed);
+    assert!(n <= PIECES.len(), "{n} pieces were asked for, more than are kept");
+    PIECES[..n].iter().map(|p| p.load(Relaxed)).collect()
 }
 
 fn fewer(bytes: usize) {
@@ -97,6 +111,7 @@ fn taken<T>(f: impl FnOnce() -> T) -> (T, usize, usize) {
     LIVE.store(START, Relaxed);
     MOST.store(START, Relaxed);
     LARGEST.store(0, Relaxed);
+    ASKED.store(0, Relaxed);
     COUNTED.with(|c| c.set(true));
     let out = f();
     COUNTED.with(|c| c.set(false));
@@ -227,6 +242,17 @@ fn a_file_takes_what_the_readme_says() {
     assert!((20.0..40.0).contains(&each), "{each}");
 }
 
+/// A question on Utrecht's day whose searches make many labels (more than 12,000): two hours between two points,
+/// with wishes that cost and every option asked for.
+fn many_labels(tt: &Timetable) -> Query {
+    let stops: Vec<u32> = (0..tt.stops()).filter(|s| tt.stop(*s).kind == 0 && tt.routes_at(*s).0 != tt.routes_at(*s).1).collect();
+    let (a, z) = (tt.stop(stops[stops.len() / 7]), tt.stop(stops[stops.len() * 5 / 7]));
+    let mut q = Query::new(Place::Point { lat: a.lat + 2500, lon: a.lon - 1500 }, Place::Point { lat: z.lat - 1500, lon: z.lon + 2500 }, 0, 7 * 3600);
+    (q.window, q.weigh, q.limits.options, q.limits.bag) = (7200, false, 1024, 16);
+    q.wishes = vec![Wish { what: What::Mode(Mode::Bus), how: How::Avoid(240) }, Wish { what: What::Stop { stop: stops[stops.len() / 2], through: true }, how: How::Avoid(300) }];
+    q
+}
+
 /// What the labels' cap costs is what the cap says. A label is `LABEL_BYTES`, and the list of a search's labels has
 /// room for as many as the cap and never more: it grows by doubling as far as the cap, not past it, so a cap that
 /// is no power of two is not paid for as the next one. Whoever sets the cap by a phone's memory multiplies, as the
@@ -237,12 +263,7 @@ fn the_labels_take_what_their_cap_says() {
     let _one = alone();
     let bytes = read("utrecht-20261117.tt");
     let tt = Timetable::open(&bytes).unwrap();
-    // two hours between two points, with wishes that cost and every option asked for: searches with many labels
-    let stops: Vec<u32> = (0..tt.stops()).filter(|s| tt.stop(*s).kind == 0 && tt.routes_at(*s).0 != tt.routes_at(*s).1).collect();
-    let (a, z) = (tt.stop(stops[stops.len() / 7]), tt.stop(stops[stops.len() * 5 / 7]));
-    let mut q = Query::new(Place::Point { lat: a.lat + 2500, lon: a.lon - 1500 }, Place::Point { lat: z.lat - 1500, lon: z.lon + 2500 }, 0, 7 * 3600);
-    (q.window, q.weigh, q.limits.options, q.limits.bag) = (7200, false, 1024, 16);
-    q.wishes = vec![Wish { what: What::Mode(Mode::Bus), how: How::Avoid(240) }, Wish { what: What::Stop { stop: stops[stops.len() / 2], through: true }, how: How::Avoid(300) }];
+    let mut q = many_labels(&tt);
     let mut kept_at = Vec::new();
     for (cap, rides) in [(5000u32, 8u32), (9000, 8), (12_000, 8), (12_000, 16)] {
         let mut planner = Planner::new(tt).unwrap();
@@ -320,25 +341,138 @@ fn an_index_takes_what_was_said_before_it_was_made() {
     assert!(kept * 2 < most, "rules alike are kept once: {kept} of {most}");
 }
 
-/// Over what it may take no planner is made, and not a byte was asked for; at it one is. The library's own bound
-/// is far from any timetable.
+/// Over what it may take no planner is made, and not a byte was asked for; at it one is. What it takes at the least
+/// is its index, the lists a plan's search sizes by the file, and the fewest labels a plan may be held to
+/// (`Planner::least_bytes`): a bound with room for the index alone made a planner before, whose first plan then
+/// asked for the lists and for as many labels as its query said, with no bound on either (the reviewer's finding 10
+/// of 30 November). At the bound a planner's plans hold the fewest labels, whatever they ask. The library's own
+/// bound is far from any timetable.
 #[test]
-fn an_index_over_what_it_may_take_is_refused_before_any_memory_is_asked_for() {
+fn what_would_pass_the_bound_is_refused_before_any_memory_is_asked_for() {
     let _one = alone();
     for name in ["tiny.tt", "edges.tt", "waits.tt", "utrecht-20261117.tt"] {
         let bytes = read(name);
         let tt = Timetable::open(&bytes).unwrap();
-        let says = Planner::index_bytes(&tt);
-        for limit in [says - 1, says / 2, 0] {
+        let (index, work, least) = (Planner::index_bytes(&tt), Planner::work_bytes(&tt), Planner::least_bytes(&tt));
+        assert_eq!(least, index + work + MIN_LABELS as u64 * LABEL_BYTES as u64, "{name}");
+        for limit in [least - 1, index + work, index, least / 2, 0] {
             let limits = Limits { index: limit, ..Limits::default() };
             let (refused, kept, most) = taken(|| Planner::within(tt, &limits).err());
-            assert_eq!(refused, Some(IndexTooLarge { bytes: says, limit }), "{name}");
+            assert_eq!(refused, Some(IndexTooLarge { bytes: least, limit }), "{name}");
             assert_eq!((kept, most), (0, 0), "{name}: memory was asked for all the same");
         }
-        assert!(Planner::within(tt, &Limits { index: says, ..Limits::default() }).is_ok(), "{name}");
-        assert!(says * 100 < Limits::default().index, "{name}");
+        let mut planner = Planner::within(tt, &Limits { index: least, ..Limits::default() }).unwrap();
+        let mut q = Query::new(Place::Stop(0), Place::Stop(tt.stops() - 1), 0, 8 * 3600);
+        for asked in [0, MIN_LABELS, 2_000_000, u32::MAX] {
+            q.limits.labels = asked;
+            planner.plan(&q);
+            assert_eq!(planner.given().0, MIN_LABELS as usize, "{name}: {asked} labels asked for");
+        }
+        assert!(least * 100 < Limits::default().index, "{name}");
     }
     assert_eq!(Limits::default().index, 256 << 20);
+}
+
+/// What a plan's search holds that the file sizes is known before any of it is asked for, to the byte
+/// (`Planner::work_bytes`, for the most rides a query may ask): each list it counts is a piece the first plan asks
+/// for, of just that size (but the one by pattern, which is asked for by the first plan that counts rides from a
+/// journey's end: on Utrecht's day this one, which looks for a way with fewer rides). Asked again, a plan asks
+/// for none of them anew. The lists made for one count of rides go before those for another are asked for, so
+/// what the most rides take is the most there is, whatever was asked before. What a plan holds beside these and
+/// its labels no bound holds, and it is said here for what it is: the lists of the days it reads, and the lists
+/// that grow as a search goes.
+#[test]
+fn a_plans_lists_take_what_was_said_before_they_were_made() {
+    let _one = alone();
+    for name in ["tiny.tt", "edges.tt", "waits.tt", "keten.tt", "utrecht-20261117.tt"] {
+        let bytes = read(name);
+        let tt = Timetable::open(&bytes).unwrap();
+        let (stops, routes, patterns) = (tt.stops() as usize, tt.routes() as usize, tt.patterns() as usize);
+        let says = Planner::work_bytes(&tt) as usize;
+        // the lists it counts: a cell a stop for every ride and one more, six lists by stop, two by route, one by
+        // pattern
+        let lists = [stops * (MAX_RIDES as usize + 1) * CELL_BYTES, stops, stops * 4, stops * 4, stops, stops * 4, stops * 4, routes * 4, routes * 4];
+        assert_eq!(lists.iter().sum::<usize>() + patterns * 4, says, "{name}");
+        let served: Vec<u32> = (0..tt.stops()).filter(|s| tt.stop(*s).kind == 0 && tt.routes_at(*s).0 != tt.routes_at(*s).1).collect();
+        let mut q = Query::new(Place::Stop(served[served.len() / 8]), Place::Stop(served[served.len() * 5 / 8]), 0, 8 * 3600);
+        (q.window, q.max_rides) = (3600, MAX_RIDES);
+        let mut planner = Planner::new(tt).unwrap();
+        let (answer, kept, most) = taken(|| planner.plan(&q));
+        let asked = pieces();
+        for size in lists {
+            let (counted, made) = (lists.iter().filter(|l| **l == size).count(), asked.iter().filter(|a| **a == size).count());
+            assert!(made >= counted, "{name}: {counted} lists of {size} bytes are counted, and {made} pieces of that size were asked for");
+        }
+        println!("{name}: a search's lists were said to take {says} bytes; the first plan ({} labels made) kept {kept} and held {most} at the most, in {} pieces", answer.labels, asked.len());
+        assert!(kept >= says - patterns * 4, "{name}");
+        if name.starts_with("utrecht") {
+            // Beside the counted lists and the labels (their list grows by doubling from room for 1,024, and is
+            // the largest piece of that kind): the two days' lists and what grows as a search goes.
+            let labels = asked.iter().copied().filter(|a| a % (1024 * LABEL_BYTES) == 0).max().unwrap_or(0);
+            // (this plan asked for the list by pattern too: one piece of its size more than the lists above have)
+            let of_its_size = |pieces: &[usize]| pieces.iter().filter(|a| **a == patterns * 4).count();
+            assert_eq!(of_its_size(&asked), of_its_size(&lists) + 1, "{name}: {patterns} patterns");
+            assert!(kept >= says, "{name}");
+            let neither = kept - says - labels;
+            println!("{name}: of the {kept} bytes kept, {says} are the counted lists and {labels} the labels' list; {neither} are neither");
+            assert!(labels >= answer.labels as usize * LABEL_BYTES && neither < 2 * says, "{name}");
+            // asked again, the plan asks for none of the counted lists anew
+            taken(|| planner.plan(&q));
+            let again = pieces();
+            assert!(lists.iter().chain([&(patterns * 4)]).all(|size| !again.contains(size)), "{name}");
+            // Fewer rides, then the most again: nothing is held twice. One ride fewer gives a cell a stop back
+            // before anything is asked for, and the plan holds no more at once than it kept before; back at the
+            // most it asks for that one cell a stop more. (Made before the old were given back, either would hold
+            // the cells twice: sixteen and seventeen a stop more.)
+            let cell = stops * CELL_BYTES;
+            q.max_rides = MAX_RIDES - 1;
+            let (_, _, fewer) = taken(|| planner.plan(&q));
+            q.max_rides = MAX_RIDES;
+            let (_, _, again) = taken(|| planner.plan(&q));
+            println!("{name}: one ride fewer held {fewer} bytes more at once than were kept, the most rides again {again}; a cell a stop is {cell}");
+            assert!(fewer < cell && again >= cell && again < 3 * cell, "{fewer} and {again} bytes, a cell a stop being {cell}");
+        }
+    }
+}
+
+/// A plan's labels are held to what the planner's bound leaves beside its index and its search's lists, whatever
+/// the query asks: so many labels at `LABEL_BYTES` each, the bytes short of one more left over. A plan that would
+/// make more is cut short there and says that the labels did it, as at a cap of its own; one that asks for fewer
+/// than the bound leaves is given what it asks. Under the library's own bound that is what 256 MB leave, which is
+/// fewer than the most a query may ask.
+#[test]
+fn a_plans_labels_are_held_to_what_the_bound_leaves() {
+    let _one = alone();
+    let bytes = read("utrecht-20261117.tt");
+    let tt = Timetable::open(&bytes).unwrap();
+    let mut q = many_labels(&tt);
+    let fixed = Planner::index_bytes(&tt) + Planner::work_bytes(&tt);
+    for (room, asked, given) in [(1024u32, 1_000_000u32, 1024u32), (5000, 1_000_000, 5000), (9000, u32::MAX, 9000), (12_000, 12_001, 12_000), (12_000, 12_000, 12_000), (9000, 6000, 6000), (9000, 0, 1024)] {
+        // (31 bytes more than the labels take: not one label more)
+        let limits = Limits { index: fixed + room as u64 * LABEL_BYTES as u64 + LABEL_BYTES as u64 - 1, ..Limits::default() };
+        let mut planner = Planner::within(tt, &limits).unwrap();
+        q.limits.labels = asked;
+        let (answer, _, _) = taken(|| planner.plan(&q));
+        let (largest, made) = (LARGEST.load(Relaxed), pieces());
+        assert_eq!(planner.given().0, given as usize, "room for {room} labels, {asked} asked for");
+        // the question makes more than any of these, so each is met, and the labels take what was given to the
+        // byte: a piece of that size was asked for, and none larger but the cells where those are (a stop's cells
+        // for the query's eight rides and one more)
+        assert!(answer.cut_by & Answer::LABELS != 0 && answer.labels == given, "room for {room} labels, {asked} asked for: {} made", answer.labels);
+        let (labels, cells) = (given as usize * LABEL_BYTES, tt.stops() as usize * 9 * CELL_BYTES);
+        assert!(made.contains(&labels) && largest == labels.max(cells), "room for {room} labels, {asked} asked for: the largest piece {largest}");
+    }
+    // the library's own bound: what 256 MB leave, for a query that asks the most
+    let mut planner = Planner::new(tt).unwrap();
+    q.limits.labels = MAX_LABELS;
+    planner.plan(&q);
+    let left = ((256u64 << 20) - fixed) / LABEL_BYTES as u64;
+    assert!(left > 2_000_000 && left < MAX_LABELS as u64, "{left}");
+    assert_eq!(planner.given().0 as u64, left);
+    // and a bound with room for them all: the most
+    let mut planner = Planner::within(tt, &Limits { index: 1 << 30, ..Limits::default() }).unwrap();
+    planner.plan(&q);
+    assert_eq!(planner.given().0, MAX_LABELS as usize);
 }
 
 /// A planner that has answered gives its working memory back when asked: all of it, to the byte, so that what it

@@ -621,9 +621,11 @@ pub extern "C" fn atlas_transit_abi() -> u32 {
 }
 
 /// Opens a timetable that lies in memory. Null where the bytes are no timetable this library reads, or where the
-/// planner's index for it would take more than `index_most` bytes of memory (0 or less: the library's own bound,
+/// planner's index for it, the lists a plan's search sizes by the file and the fewest labels a plan may be held
+/// to would take more than `index_most` bytes of memory (0 or less: the library's own bound,
 /// `Limits::default().index`), which is found before any of that memory is asked for; `why`, where it is not
-/// null, gets the reason, or `OPENED`.
+/// null, gets the reason, or `OPENED`. Every plan's labels are held to what `index_most` leaves
+/// (`Planner::within`).
 ///
 /// # Safety
 /// `bytes` points to `len` bytes that stay where they are, unchanged, until the timetable is closed; `why` is null

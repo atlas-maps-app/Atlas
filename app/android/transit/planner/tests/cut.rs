@@ -927,12 +927,14 @@ fn a_search_stops_at_its_caps() {
 /// The labels a plan may hold and the steps it may take are held to their bounds at both ends, and inside them a
 /// plan is given the number asked for: what the search itself was given says so (`Planner::given`). No answer could:
 /// a plan that tells the most labels from fewer would hold 512 MB of them, and the most steps are minutes.
+/// (The planner is made within a gigabyte, which has room for the most labels: within the library's own 256 MB a
+/// plan's labels are held to what that leaves, as `tests/memory.rs` holds.)
 #[test]
 fn a_plan_is_given_its_caps_held_to_their_bounds() {
     use atlas_transit::query::{MAX_LABELS, MAX_STEPS, MIN_LABELS, MIN_STEPS};
     let b = bytes("tiny.tt");
     let tt = Timetable::open(&b).unwrap();
-    let mut p = Planner::new(tt).unwrap();
+    let mut p = Planner::within(tt, &atlas_transit::Limits { index: 1 << 30, ..Default::default() }).unwrap();
     assert_eq!(p.given(), (0, 0));
     let mut q = Query::new(Place::Stop(0), Place::Stop(1), 0, 8 * 3600);
     p.plan(&q);

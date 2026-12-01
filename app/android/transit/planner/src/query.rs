@@ -194,9 +194,13 @@ pub struct Limits {
     /// wishes that cost and every option asked for ([`Query::weigh`] off) a search is never patient: the option
     /// that follows them best may be the slowest.
     pub patient: bool,
-    /// The most bytes a planner's index may take ([`crate::Planner::index_bytes`] says what a file's takes). Read
-    /// once, where a planner is made ([`crate::Planner::within`]), and by no search. The default lets every
-    /// timetable through that is one (a country's takes 4 to 6 MB) and refuses only the absurd.
+    /// The most bytes a planner may take for a timetable's index, for the lists a plan's search sizes by the file,
+    /// and for a plan's labels ([`crate::Planner::index_bytes`] and [`crate::Planner::work_bytes`] say what a
+    /// file's first two take). Read once, where a planner is made ([`crate::Planner::within`]): a file whose index
+    /// and lists leave no room for the fewest labels gets no planner, and every plan's labels are held to what
+    /// the bound leaves, whatever `labels` says. The default lets every timetable through that is one (a
+    /// country's index takes 4 to 6 MB, its lists 19) with room for some seven million labels, and refuses only
+    /// the absurd.
     pub index: u64,
 }
 

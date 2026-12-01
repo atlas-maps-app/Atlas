@@ -516,12 +516,13 @@ impl Room {
     }
 }
 
-/// Why no planner was made of a timetable: its index would take more memory than it may.
+/// Why no planner was made of a timetable: its index and what a plan needs beside it would take more memory than
+/// they may.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct IndexTooLarge {
-    /// What the index would take, in bytes ([`Planner::index_bytes`]).
+    /// What they would take at the least, in bytes ([`Planner::least_bytes`]).
     pub bytes: u64,
-    /// What it may take ([`Limits::index`]).
+    /// What they may take ([`Limits::index`]).
     pub limit: u64,
 }
 
@@ -679,6 +680,9 @@ pub struct Planner<'a> {
     /// The lists of the days asked about lately.
     days: Vec<DayTrips>,
     work: Work,
+    /// The labels a plan may hold whatever its query asks: what the bound this planner was made within leaves
+    /// beside the index and the search's lists ([`Planner::within`]).
+    labels_most: usize,
     /// What the last plan's search was given ([`Planner::given`]).
     given: (usize, u64),
 }
@@ -793,15 +797,44 @@ impl<'a> Planner<'a> {
         Room::of(tt).bytes(tt)
     }
 
-    /// A planner for a timetable whose index takes no more than `limits.index` bytes. Over that none is made, and
-    /// no memory was asked for: a file that asks for more than there is must not end the process, as an
-    /// allocation that fails does. The timetable itself is open all the same.
+    /// The bytes of the lists a search sizes by the file, which the first plan asks for at once and a planner
+    /// keeps until it is trimmed: worked out from the file's counts without asking for any, to the byte, for the
+    /// most rides a query may ask ([`MAX_RIDES`]; a query of fewer takes [`CELL_BYTES`] a stop less for each).
+    /// A cell a stop for every ride and one more, six small lists by stop, two by route and one by pattern.
+    /// Not in it: the labels (their cap times [`LABEL_BYTES`], which [`Planner::within`] holds to its bound), the
+    /// lists of the days asked about, and the lists that grow as a search goes (the stops it touched, the marks
+    /// of a round): the last two no bound holds, and README.md says what they were measured to take.
+    pub fn work_bytes(tt: &Timetable) -> u64 {
+        const WORD: u64 = size_of::<u32>() as u64;
+        let (stops, routes, patterns) = (tt.stops() as u64, tt.routes() as u64, tt.patterns() as u64);
+        CELL_BYTES as u64 * stops * (MAX_RIDES as u64 + 1) // cells
+            + stops * (1 + WORD + WORD + 1 + WORD + WORD) // is_touched, last, least, fewest, held_rounds, mark_stamp
+            + routes * 2 * WORD // route_from, route_stamp
+            + patterns * WORD // along
+    }
+
+    /// The least memory a planner needs for a timetable: its index ([`Planner::index_bytes`]), a search's lists
+    /// ([`Planner::work_bytes`]) and the fewest labels a plan may be held to ([`MIN_LABELS`]). What
+    /// [`Planner::within`] holds its bound to.
+    pub fn least_bytes(tt: &Timetable) -> u64 {
+        Planner::index_bytes(tt) + Planner::work_bytes(tt) + MIN_LABELS as u64 * LABEL_BYTES as u64
+    }
+
+    /// A planner for a timetable that takes no more than `limits.index` bytes for its index, for the lists a
+    /// plan's search sizes by the file, and for a plan's labels. Where the first two and the fewest labels a plan
+    /// may be held to pass that ([`Planner::least_bytes`]) none is made, and no memory was asked for: a file that
+    /// asks for more than there is must not end the process, as an allocation that fails does, at open or at
+    /// its first plan. The timetable itself is open all the same. And no plan of this planner holds more labels
+    /// than the bound leaves beside the index and the lists, whatever its query asks ([`Planner::given`]): it is
+    /// cut short there as at any cap of labels, and says so.
     pub fn within(tt: Timetable<'a>, limits: &Limits) -> Result<Planner<'a>, IndexTooLarge> {
         let room = Room::of(&tt);
-        let bytes = room.bytes(&tt);
+        let fixed = room.bytes(&tt) + Planner::work_bytes(&tt);
+        let bytes = fixed + MIN_LABELS as u64 * LABEL_BYTES as u64;
         if bytes > limits.index || bytes > isize::MAX as u64 {
             return Err(IndexTooLarge { bytes, limit: limits.index });
         }
+        let labels_most = ((limits.index - fixed) / LABEL_BYTES as u64).min(MAX_LABELS as u64) as usize;
         // Every list is asked for here, at the room counted for it, before anything is put in: so the most held
         // at once is `bytes`, whatever the rules are, and nothing below asks for more. (tests/memory.rs counts.)
         let stops = tt.stops();
@@ -949,7 +982,7 @@ impl<'a> Planner<'a> {
         }
         odd.sort_unstable();
         odd.shrink_to_fit();
-        Ok(Planner { tt, ix: Index { by_lat, back_first, back, rules_by_to, rule_from, rule_to, bound, max_time, runs, hop, odd, own_change, waits, waits_at, waiting, wait_reach }, days: Vec::new(), work: Work::default(), given: (0, 0) })
+        Ok(Planner { tt, ix: Index { by_lat, back_first, back, rules_by_to, rule_from, rule_to, bound, max_time, runs, hop, odd, own_change, waits, waits_at, waiting, wait_reach }, days: Vec::new(), work: Work::default(), labels_most, given: (0, 0) })
     }
 
     /// Gives back the memory a planner works with: the search's lists, which it keeps from one plan to the next so
@@ -1133,7 +1166,7 @@ impl<'a> Planner<'a> {
             rules: q.rules && !self.ix.rules_by_to.is_empty(),
             max_rides,
             bag: if prefs.soft() { q.limits.bag.clamp(1, MAX_BAG) as usize } else { 1 },
-            max_labels: q.limits.labels.clamp(MIN_LABELS, MAX_LABELS) as usize,
+            max_labels: (q.limits.labels.clamp(MIN_LABELS, MAX_LABELS) as usize).min(self.labels_most),
             steps: Steps::new(q.limits.steps.clamp(LEAST_STEPS, MAX_STEPS), go_on),
             aimed: false,
             lazy: false,
@@ -1701,6 +1734,10 @@ impl<'s> Search<'s, '_> {
         let w = &mut *self.w;
         let size = self.stops * rounds;
         if w.rounds != rounds || w.cells.len() != size {
+            // (the lists made for another count of rides go before these are asked for, so the two are never held
+            // at once: what a search's lists take is what `Planner::work_bytes` says, whatever was asked before)
+            (w.cells, w.is_touched, w.last, w.least, w.fewest) = Default::default();
+            (w.held_rounds, w.mark_stamp, w.route_from, w.route_stamp) = Default::default();
             w.rounds = rounds;
             w.cells = vec![EMPTY; size];
             w.is_touched = vec![false; self.stops];

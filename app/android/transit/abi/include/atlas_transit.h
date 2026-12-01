@@ -66,16 +66,26 @@ uint32_t atlas_transit_abi(void);
 #define ATLAS_TRANSIT_BAD_SECTION 3     /* a section missing, there twice, outside the file, or of the wrong length */
 #define ATLAS_TRANSIT_BAD_RECORD 4      /* a number that points outside what it names, or passes a bound */
 #define ATLAS_TRANSIT_BAD_DAYS 5        /* the file does not say which days it covers */
-#define ATLAS_TRANSIT_INDEX_TOO_LARGE 6 /* a timetable, but what the planner works out of it would pass index_most */
+#define ATLAS_TRANSIT_INDEX_TOO_LARGE 6 /* a timetable, but its index and what a plan needs beside it pass index_most */
 
 /* Opens the timetable in `len` bytes at `bytes` (a file read or mapped whole): its checks are made, and what the
  * planner needs of it is worked out once (a moment, and memory, for a country's file: not on the thread that
- * draws). That memory, the planner's index, takes 4 to 6 MB for a country; how many bytes it takes is known from
- * the file before any is asked for, and over `index_most` bytes (0 or less: the library's own bound, 256 MB, which
- * no timetable comes near) the file is not opened, so that a file that asks for more than the phone has cannot
- * end the process. Null where the bytes are no timetable this library reads, or over that bound; `why`, unless
- * null, gets the reason, or ATLAS_TRANSIT_OPENED. The checks hold a file to its own form, not to its maker: a
- * fetched file is held to its size and hash before it comes here. */
+ * draws). That memory, the planner's index, takes 4 to 6 MB for a country.
+ *
+ * `index_most` bounds the index together with what a plan then takes: the lists a plan's search sizes by the file
+ * (see "What they cost" below: 19.1 MB for the Netherlands), which the first plan asks for at once, and a plan's
+ * labels. How many bytes the index and those lists take is known from the file before any is asked for. Where
+ * they and the fewest labels a plan may be held to (ATLAS_TRANSIT_MIN_LABELS) would pass `index_most` bytes (0 or
+ * less: the library's own bound, 256 MB, which no timetable comes near), the file is not opened, so that a file
+ * that asks for more than the phone has cannot end the process, at open or at its first plan. And no plan of the
+ * timetable holds more labels than `index_most` leaves beside the index and the lists, whatever its _Q_LABELS
+ * says: it is cut short there, and says _CUT_LABELS. (The library's own bound leaves the Netherlands some 7.6
+ * million.) Two things it does not bound, which no number of a query bounds either: the lists of the days asked
+ * about, and the lists that grow as a search goes; "What they cost" says how large they were found.
+ *
+ * Null where the bytes are no timetable this library reads, or over that bound; `why`, unless null, gets the
+ * reason, or ATLAS_TRANSIT_OPENED. The checks hold a file to its own form, not to its maker: a fetched file is
+ * held to its size and hash before it comes here. */
 atlas_transit *atlas_transit_open(const uint8_t *bytes, size_t len, int32_t index_most, int32_t *why);
 
 /* Closes it; the bytes are the caller's again. Null closes nothing. After every other call on it has returned (see
@@ -348,14 +358,22 @@ int32_t atlas_transit_trim(atlas_transit *t);
 
 /* What they cost, for whoever sets them for a phone. A timetable keeps its working memory from one plan to the
  * next, as large as the largest plan so far made it, until atlas_transit_trim or atlas_transit_close:
- * - the labels, ATLAS_TRANSIT_LABEL_BYTES each, and never room for more of them than _Q_LABELS: 64 MB at the
- *   planner's own 2,000,000, 512 MB at ATLAS_TRANSIT_MAX_LABELS. Their list grows by doubling, as far as the cap and
- *   not past it, and each time the C library may hold the old list beside the new while it copies: for that moment
- *   up to twice as much. A plan takes what it needs, not what it may: the cap is what the worst question can cost;
- * - ATLAS_TRANSIT_CELL_BYTES a stop for each ride a journey may have, and for one more: for the 65,221 stops of the
- *   Netherlands 9.4 MB at the planner's own 8 rides and 17.7 MB at ATLAS_TRANSIT_MAX_RIDES;
- * - the lists of the days asked about lately, which no number of a query bounds: sixteen days at most, 25 to 27 MB
- *   for the Netherlands once questions have gone over three weeks;
+ * - the labels, ATLAS_TRANSIT_LABEL_BYTES each, and never room for more of them than _Q_LABELS, nor than
+ *   atlas_transit_open's `index_most` leaves: 64 MB at the planner's own 2,000,000, 512 MB at
+ *   ATLAS_TRANSIT_MAX_LABELS (which a timetable opened within the library's own 256 MB is never given). Their list
+ *   grows by doubling, as far as the cap and not past it, and each time the C library may hold the old list beside
+ *   the new while it copies: for that moment up to twice as much. A plan takes what it needs, not what it may: the
+ *   cap is what the worst question can cost;
+ * - the lists a plan's search sizes by the file. ATLAS_TRANSIT_CELL_BYTES a stop for each ride a journey may have,
+ *   and for one more: for the 65,221 stops of the Netherlands 9.4 MB at the planner's own 8 rides and 17.7 MB at
+ *   ATLAS_TRANSIT_MAX_RIDES. Beside them 18 bytes a stop, 8 a route and 4 a pattern: 1.4 MB for its 17,099 routes
+ *   and 15,501 patterns. Together, at the most rides, 19.1 MB: what `index_most` counts for them, whatever a
+ *   query's rides (the lists for one count of rides are given back before those for another are asked for);
+ * - the lists of the days asked about lately, which no number of a query bounds and `index_most` does not count:
+ *   sixteen days at most, 25 to 27 MB for the Netherlands once questions have gone over three weeks;
+ * - the lists that grow as a search goes (the stops it touched, each round's marks, what it holds apart under the
+ *   feed's rules), which nothing bounds but the file's stops and a query's rides, and `index_most` does not
+ *   count: found small beside the others;
  * - while a plan writes its answer: the answer once more beside the caller's own array, 4 bytes a number
  *   (1.4 MB at the most, atlas_transit_answer_most), given back before the plan returns.
  * Memory that malloc refuses ends the process, and a phone's system ends the app long before: _Q_LABELS is the
@@ -366,10 +384,11 @@ int32_t atlas_transit_trim(atlas_transit *t);
  * planner's own 100,000,000 is seconds and ATLAS_TRANSIT_MAX_STEPS_K is minutes: atlas_transit_stop is how a plan
  * that nobody waits for is ended.
  *
- * Of these figures, the labels' megabytes and the stops' are arithmetic on the numbers below, and the interface's
- * test works them out. The days' lists, the steps a second and the slowest question's steps were measured once
- * (November 2026, on the Netherlands' timetable of 16 November, 28 days) and no test holds them: they say how
- * large, not how much exactly. */
+ * Of these figures, the labels' megabytes and those of the lists by stop, route and pattern are arithmetic on the
+ * numbers below and on the Netherlands' counts, and the interface's test works them out. The days' lists, the
+ * index's megabytes (and with them the labels a bound leaves), the steps a second and the slowest question's steps
+ * were measured once (November 2026, on the Netherlands' timetable of 16 November, 28 days) and no test holds them:
+ * they say how large, not how much exactly. */
 #define ATLAS_TRANSIT_LABEL_BYTES 32
 #define ATLAS_TRANSIT_CELL_BYTES 16
 
