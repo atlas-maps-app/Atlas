@@ -148,7 +148,7 @@ jobs:
   # packs would pass without a word.
   tiles:
     needs: core-changes
-    if: ${{ !cancelled() && needs.core-changes.outputs.core != 'false' }}
+    if: false # gates2-seedprobe alone
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     outputs:
@@ -194,7 +194,7 @@ jobs:
     # and its two runs of the tests), but a build that finds no cache compiles everything, and tidy without its cache
     # (the nightly, or a change to the checks) checks every file: 42 minutes for the host's database on 29 October.
     # The nightly fuzz runs every target for up to 30 minutes, at most 120 minutes in all (see its step).
-    timeout-minutes: ${{ (matrix.task == 'fuzz' && github.event_name == 'schedule') && 150 || 90 }}
+    timeout-minutes: 150 # gates2-seedprobe alone: the reduction takes 80 minutes
     permissions:
       contents: read
       packages: read # the arm64 lavapipe image on GHCR
@@ -208,27 +208,7 @@ jobs:
       # (.github/scripts/nightly-alpha.sh: a Core run with a host-debug job tested the core).
       matrix:
         include:
-          - { task: host-debug, arch: x86_64, shard: 1, shards: 3 }
-          - { task: host-debug, arch: x86_64, shard: 2, shards: 3 }
-          - { task: host-debug, arch: x86_64, shard: 3, shards: 3 }
-          - { task: host-debug, arch: arm64, shard: 1, shards: 2 }
-          - { task: host-debug, arch: arm64, shard: 2, shards: 2 }
-          - { task: host-tsan, arch: x86_64, shard: 1, shards: 3 }
-          - { task: host-tsan, arch: x86_64, shard: 2, shards: 3 }
-          - { task: host-tsan, arch: x86_64, shard: 3, shards: 3 }
-          - { task: host-tsan, arch: arm64, shard: 1, shards: 2 }
-          - { task: host-tsan, arch: arm64, shard: 2, shards: 2 }
-          - { task: host-release, arch: x86_64, shard: 1, shards: 2 }
-          - { task: host-release, arch: x86_64, shard: 2, shards: 2 }
-          - { task: host-release, arch: arm64, shard: 1, shards: 2 }
-          - { task: host-release, arch: arm64, shard: 2, shards: 2 }
-          - { task: fuzz, arch: x86_64 }
-          - { task: tidy, arch: x86_64, shard: 1, shards: 2 }
-          - { task: tidy, arch: x86_64, shard: 2, shards: 2 }
-          - { task: tidy-android, arch: x86_64, shard: 1, shards: 2 }
-          - { task: tidy-android, arch: x86_64, shard: 2, shards: 2 }
-          - { task: canaries, arch: x86_64 }
-          - { task: android, arch: x86_64 }
+          - { task: fuzz, arch: x86_64 } # gates2-seedprobe alone, never landed: the fuzz job only
     env:
       TASK: ${{ matrix.task }}
       TOOLS: ${{ github.workspace }}/cache/atlas-tools
@@ -709,47 +689,63 @@ jobs:
         run: |
           ccache --zero-stats > /dev/null
           cmake --preset host-fuzz -DATLAS_TOOLS_DIR="$TOOLS"
-          cmake --build --preset host-fuzz -j 4
+          cmake --build --preset host-fuzz -j 4 --target fuzz_load fuzz_stage_t
           ccache --show-stats
       - name: Fuzz
         if: matrix.task == 'fuzz' && steps.fuzz_build.outcome == 'success'
         working-directory: ${{ env.CP }}
         run: |
-          targets=(build/host-fuzz/fuzz/fuzz_*)
-          jobs=$(nproc)
-          rounds=$(( (${#targets[@]} + jobs - 1) / jobs ))
-          if [ "${{ github.event_name }}" = schedule ]; then
-            seconds=$(( 7200 / rounds ))
-            if [ "$seconds" -gt 1800 ]; then seconds=1800; fi
-          else
-            seconds=60
-          fi
-          echo "${#targets[@]} targets, $jobs at a time, $seconds s each"
-          mkdir -p build/crashes build/fuzz-logs
-          # One target from a copy of its corpus (seeds and past crashes), which libFuzzer then grows; its log apart.
-          fuzz_one() {
-            local target=$1 name
-            name=$(basename "$target")
-            mkdir -p "build/corpus/$name"
-            if [ -d "fuzz/corpus/$name" ]; then cp -R "fuzz/corpus/$name/." "build/corpus/$name/"; fi
-            if "$target" -max_total_time="$FUZZ_SECONDS" -artifact_prefix="build/crashes/$name-" "build/corpus/$name" \
-              > "build/fuzz-logs/$name.log" 2>&1; then
-              echo "$name: no failure in $FUZZ_SECONDS s"
-            else
-              echo "::error::$name failed (its log and any crashing input are in the artifact core-fuzz-crashes)"
-              return 1
-            fi
-          }
-          export -f fuzz_one
-          export FUZZ_SECONDS=$seconds
-          status=0
-          printf '%s\n' "${targets[@]}" | xargs -P "$jobs" -I '{}' bash -c 'fuzz_one "$1"' _ '{}' || status=1
-          for log in build/fuzz-logs/*.log; do
-            echo "::group::$(basename "$log" .log)"
-            tail -n 40 "$log"
-            echo "::endgroup::"
+          # gates2-seedprobe alone, never landed: the Groeneveen seed made smaller where fuzz_load and fuzz_stage_t
+          # still reach the same code (.github/probe/reduce_seed.py), then what each corpus costs them in 60 s
+          set +e
+          echo "nproc $(nproc); $ASAN_OPTIONS"
+          G=seed-groeneveen-unmeasured
+          P=build/probe
+          R="$GITHUB_WORKSPACE/.github/probe/reduce_seed.py"
+          rm -rf "$P"; mkdir -p "$P"
+          for t in fuzz_load fuzz_stage_t; do
+            cp -R "fuzz/corpus/$t" "$P/base-$t"; rm "$P/base-$t/$G"
+            mkdir -p "$P/whole-$t"; cp "fuzz/corpus/$t/$G" "$P/whole-$t/"
           done
-          exit "$status"
+          python3 "$R" reduce "fuzz/corpus/fuzz_load/$G" "$P/out" \
+            --target fuzz_load build/host-fuzz/fuzz/fuzz_load "$P/base-fuzz_load" \
+            --target fuzz_stage_t build/host-fuzz/fuzz/fuzz_stage_t "$P/base-fuzz_stage_t" \
+            --minutes 80 --jobs "$(nproc)"
+          echo "reduce: exit $?"
+          [ -f "$P/out/$G" ] || exit 1
+          for t in fuzz_load fuzz_stage_t; do mkdir -p "$P/small-$t"; cp "$P/out/$G" "$P/small-$t/"; done
+          # what each corpus covers, three times
+          for t in fuzz_load fuzz_stage_t; do
+            for v in whole small; do
+              for i in 1 2 3; do
+                echo "$t $v $i: $("build/host-fuzz/fuzz/$t" -runs=0 "$P/base-$t" "$P/$v-$t" 2>&1 | grep -o 'INITED cov: [0-9]* ft: [0-9]*')"
+              done
+            done
+          done
+          # 60 s from each corpus, four at once (this runner's cores), twice
+          variant() { # <name> <target> <whole|small|without>
+            local name=$1 target=$2 seed=$3 dir="$P/run-$1"
+            rm -rf "$dir"; cp -R "$P/base-$target" "$dir"
+            if [ "$seed" != without ]; then cp "$P/$seed-$target/$G" "$dir/"; fi
+            "build/host-fuzz/fuzz/$target" -max_total_time=60 -print_final_stats=1 "$dir" > "$P/run-$name.log" 2>&1
+            echo "$name: exit $?"
+          }
+          variant load-small-1 fuzz_load small & variant load-without-1 fuzz_load without &
+          variant stage-small-1 fuzz_stage_t small & variant stage-without-1 fuzz_stage_t without &
+          wait
+          variant load-small-2 fuzz_load small & variant load-whole-2 fuzz_load whole &
+          variant stage-small-2 fuzz_stage_t small & variant stage-whole-2 fuzz_stage_t whole &
+          wait
+          for f in "$P"/run-*.log; do
+            echo "== $(basename "$f" .log)"
+            grep -E 'INFO: -max_len|INITED|Slowest unit|Done [0-9]+ runs|stat::number_of_executed_units|stat::average_exec_per_sec|stat::peak_rss|ERROR|SUMMARY' "$f" | head -12
+          done
+          # what the small seed's corpus covers less than the whole one's, by function and line
+          for t in fuzz_load fuzz_stage_t; do
+            python3 "$R" diff "build/host-fuzz/fuzz/$t" "$P/base-$t" "$P/whole-$t" "$P/small-$t"
+          done
+          ls "$P/out/crashes" 2>/dev/null && echo "the candidates above crashed a target"
+          true
       - name: Keep the fuzz crashes
         if: matrix.task == 'fuzz' && failure()
         uses: actions/upload-artifact@v7
@@ -1053,7 +1049,7 @@ jobs:
   # the shards drift apart) and a table of each shard's seconds, also in the run's summary.
   core-tests:
     needs: [core-changes, core]
-    if: ${{ !cancelled() && needs.core.result != 'skipped' }}
+    if: false # gates2-seedprobe alone
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
