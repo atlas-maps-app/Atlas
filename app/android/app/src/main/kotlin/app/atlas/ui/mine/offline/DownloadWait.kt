@@ -10,6 +10,7 @@ import app.atlas.R
 import app.atlas.ui.kit.Failure
 import app.atlas.ui.kit.Problem
 import app.atlas.ui.kit.SizeWords
+import app.atlas.ui.kit.TimeLeft
 import app.atlas.ui.mine.SettingsModel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -268,6 +269,18 @@ object DownloadWords {
     /** "Download now · 640 MB", "Download now · at least 12 MB": the size on the button (M5), none where unknown. */
     fun downloadNow(res: Resources, w: DownloadWait.WaitingForWifi): String =
         w.bytes?.let { res.getString(R.string.mine_wait_download_now, SizeWords.of(res, it, w.guess)) } ?: res.getString(R.string.mine_wait_download_now_bare)
+
+    /**
+     * The one figure under the bar while it runs (M6), on the card and in the notification, which says the card's line:
+     * the size left ("120 MB left", "at least 12 MB left" where the size is a guess) until the time left can be trusted
+     * ([secondsLeft], from the kit's [TimeLeft] fed with the bytes done), then the time left ("about 2 min left"). No
+     * percentage. Null where nothing is left to count.
+     */
+    fun figure(res: Resources, secondsLeft: Long?, bytesLeft: Long?, guess: Boolean = false): String? = when {
+        secondsLeft != null -> TimeLeft.words(res, secondsLeft)
+        bytesLeft != null && bytesLeft > 0 -> res.getString(R.string.mine_wait_left, SizeWords.of(res, bytesLeft, guess))
+        else -> null
+    }
 }
 
 /**

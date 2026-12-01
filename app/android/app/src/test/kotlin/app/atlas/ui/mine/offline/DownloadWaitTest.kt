@@ -187,6 +187,20 @@ class DownloadWaitTest {
         KitWords.assertInFourLanguages("strings_mine_waits.xml")
     }
 
+    /** M6: the size left until the time left can be trusted, then the time left; no percentage, nothing at the end. */
+    @Test
+    fun theCardsOneFigureIsTheSizeLeftThenTheTimeLeft() {
+        val en = KitWords.res("en")
+        assertEquals("120\u00A0MB left", DownloadWords.figure(en, null, 120_000_000))
+        assertEquals("at least 12\u00A0MB left", DownloadWords.figure(en, null, 12_000_000, guess = true))
+        assertEquals("the time, once it can be trusted", "about 2\u00A0min left", DownloadWords.figure(en, 125, 120_000_000))
+        assertNull("nothing left to count", DownloadWords.figure(en, null, 0))
+        assertNull(DownloadWords.figure(en, null, null))
+        assertEquals("nog 120\u00A0MB", DownloadWords.figure(KitWords.res("nl"), null, 120_000_000))
+        assertEquals("noch mindestens 1,3\u00A0GB", DownloadWords.figure(KitWords.res("de"), null, 1_300_000_000, guess = true))
+        assertEquals("encore environ 2\u00A0min", DownloadWords.figure(KitWords.res("fr"), 125, null))
+    }
+
     @Test
     fun tryAgainOnlyWhereNothingIsQueuedToRunItAndEachActionNamedForWhatItDoes() {
         val all = listOf(
