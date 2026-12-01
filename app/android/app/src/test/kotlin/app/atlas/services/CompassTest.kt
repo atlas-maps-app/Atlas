@@ -21,8 +21,9 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
+import org.robolectric.shadows.SensorBuilder
 import org.robolectric.shadows.SensorEventBuilder
-import org.robolectric.shadows.ShadowSensor
+import java.io.File
 import java.time.Clock
 import java.time.Instant
 import java.time.ZoneOffset
@@ -125,13 +126,13 @@ class CompassTest {
 
     private val sm: SensorManager = RuntimeEnvironment.getApplication().getSystemService(SensorManager::class.java)
 
-    private fun add(type: Int): Sensor = ShadowSensor.newInstance(type).also { shadowOf(sm).addSensor(it) }
+    private fun add(type: Int): Sensor = SensorBuilder.newBuilder().setType(type).build().also { shadowOf(sm).addSensor(it) }
 
     /** A rotation-vector reading of a phone lying flat towards [deg] from magnetic north (a turn about the up axis). */
     private fun send(sensor: Sensor, deg: Double) {
         val half = Math.toRadians(-deg) / 2
         val values = floatArrayOf(0f, 0f, sin(half).toFloat(), cos(half).toFloat(), 0f)
-        shadowOf(sm).sendSensorEventToListeners(SensorEventBuilder.newBuilder().setSensor(sensor).setValues(values).setTimestamp(1L).build())
+        shadowOf(sm).sendSensorEventToListeners(SensorEventBuilder.newBuilder(sensor, values).setTimestamp(1L).build())
     }
 
     private fun compass() = Compass.flow(RuntimeEnvironment.getApplication(), { amsterdam }, clock)
@@ -193,5 +194,17 @@ class CompassTest {
         assertEquals(30.0, out.last()!!, 0.0)
         assertTrue(out.all { it == Math.rint(it!!) })
         assertEquals(out.size, out.zipWithNext().count { (a, b) -> a != b } + 1)
+    }
+
+    @Test
+    fun theAppHasOneCompass() {
+        // Only Compass.kt reads a compass sensor: no second one with its own north (CompassHeadings read the azimuth
+        // from getOrientation, with no declination, and swung with the phone upright).
+        val main = File(System.getProperty("atlas.repo") ?: "../..", "app/android/app/src/main/kotlin/app/atlas")
+        val readers = main.walk().filter { it.isFile && it.extension == "kt" }.filter { f ->
+            val text = f.readText()
+            listOf("TYPE_ROTATION_VECTOR", "TYPE_GEOMAGNETIC_ROTATION_VECTOR", "TYPE_MAGNETIC_FIELD", "getOrientation(").any { it in text }
+        }.map { it.relativeTo(main).path }.sorted().toList()
+        assertEquals(listOf("services/Compass.kt"), readers)
     }
 }
