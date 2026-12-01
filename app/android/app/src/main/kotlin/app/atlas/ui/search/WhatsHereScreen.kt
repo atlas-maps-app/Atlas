@@ -62,6 +62,7 @@ import app.atlas.mapview.MarkerStyle
 import app.atlas.mapview.UserLocation
 import app.atlas.model.OsmId
 import app.atlas.model.Place
+import app.atlas.places.Brand
 import app.atlas.nav.Dest
 import app.atlas.nav.LocalServices
 import app.atlas.nav.Navigator
@@ -91,6 +92,7 @@ import app.atlas.ui.kit.rememberSheetState
 import app.atlas.ui.kit.shortDistance
 import app.atlas.ui.kit.walkMinutes
 import app.atlas.ui.kit.markOf
+import app.atlas.ui.kit.signOf
 import java.time.ZonedDateTime
 import java.util.Locale
 import kotlinx.coroutines.CancellationException
@@ -351,12 +353,12 @@ private fun Header(title: String, facts: HereFacts?, p: LatLon, here: LatLon) {
 @Composable
 private fun SpotCard(place: Place, facts: List<Fact>, lang: String, country: String?, onOpen: () -> Unit) {
     val c = Atlas.colors
-    val (symbol, colour) = remember(place, country) { markOf(place, country) }
+    val look = remember(place, country) { spotLookOf(place, country) }
     val building = remember(place) { buildingLines(place.tags) }
     Card(padding = PaddingValues(16.dp), elevation = 0.dp, colour = c.cardMuted, onClick = onOpen, onClickLabel = stringResource(R.string.whatshere_open_place)) {
         Kicker(stringResource(R.string.whatshere_at_spot))
         Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-            SymbolTile(symbol, Color(colour), size = 48.dp)
+            SpotTile(look)
             Column(Modifier.weight(1f)) {
                 Text(Localise.name(place.tags, lang) ?: kindTitleOf(place, lang) ?: "", style = Atlas.type.name, color = c.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 kindOf(place, lang)?.takeIf { Localise.name(place.tags, lang) != null }?.let { Text(it, style = Atlas.type.caption, color = c.inkSoft, maxLines = 1) }
@@ -494,3 +496,23 @@ private fun NoteDialog(onNext: (String) -> Unit, onDismiss: () -> Unit) {
 
 /** The share of the screen the sheet takes at its half stop. */
 private const val HALF = 0.55f
+
+/** What the spot's tile wears: [sign], its chain's sign, or else its mark, [symbol] on [colour]. */
+internal class SpotLook(val sign: Brand?, val symbol: String, val colour: Int)
+
+/** The spot's tile for [place]: its chain's sign ([signOf]), else its mark ([markOf]). */
+internal fun spotLookOf(place: Place, country: String?): SpotLook {
+    val (symbol, colour) = markOf(place, country)
+    return SpotLook(signOf(place, country), symbol, colour)
+}
+
+/**
+ * The spot's 48 dp tile: its chain's sign rounded as the kit's [SymbolTile] is (12 of 42), with no status light, else
+ * that [SymbolTile].
+ */
+@Composable
+private fun SpotTile(look: SpotLook) {
+    val sign = look.sign
+    if (sign != null) SignTile(sign, tone = null, size = 48.dp, corner = 48.dp * (12f / 42f))
+    else SymbolTile(look.symbol, Color(look.colour), size = 48.dp)
+}
