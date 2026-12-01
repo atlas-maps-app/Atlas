@@ -21,43 +21,9 @@ import app.atlas.Services
 import app.atlas.geo.Geo
 import app.atlas.geo.LatLon
 import app.atlas.nav.LocalServices
+import app.atlas.services.HeadingFilter
 import kotlin.math.abs
-import kotlin.math.atan2
-import kotlin.math.cos
 import kotlin.math.roundToInt
-import kotlin.math.sin
-
-/**
- * Which way the phone faces, in degrees clockwise from north, smoothed. A phone held flat points along its top edge; held
- * upright (the way people hold it to look for something) it points along the back camera: [fromRotation] picks by the tilt.
- */
-internal class HeadingFilter(private val gain: Double = 0.18) {
-    private var x = 0.0
-    private var y = 0.0
-    private var has = false
-
-    /** Feeds one reading (degrees); returns the smoothed heading. */
-    fun add(deg: Double): Double {
-        val r = Math.toRadians(deg)
-        if (!has) {
-            x = cos(r); y = sin(r); has = true
-        } else {
-            x += gain * (cos(r) - x)
-            y += gain * (sin(r) - y)
-        }
-        return Geo.normalize(Math.toDegrees(atan2(y, x)))
-    }
-
-    companion object {
-        /** The heading from a 3×3 rotation matrix `r` (device to world: east, north, up), row-major as Android gives it. */
-        fun fromRotation(r: FloatArray): Double {
-            val flat = abs(r[8]) > 0.7f
-            val east = if (flat) r[1] else -r[2]
-            val north = if (flat) r[4] else -r[5]
-            return Geo.normalize(Math.toDegrees(atan2(east.toDouble(), north.toDouble())))
-        }
-    }
-}
 
 /**
  * The phone's heading from the rotation-vector sensor (the compass of a phone without a magnetometer reading of its own),
