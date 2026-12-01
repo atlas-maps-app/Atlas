@@ -369,6 +369,7 @@ TEST_CASE("the location's puck drawn: the dot, its ring, the heading's cone and 
         CHECK(overlays->location(0).flags[0] == 0U);
         renderer->reset();
     }
+    CHECK_MESSAGE(false, "oldpuck-picture: fails on purpose, so ctest prints this test's messages");
     const auto messages = session->take_messages();
     for (const auto& m : messages) MESSAGE("validation: " << m);
     CHECK(messages.empty());
