@@ -189,7 +189,9 @@ struct RunEnd {
 /// - Once `stop` (null: never) is set, no piece begins: the tiles not done by then are never handed on.
 /// - Once `wind_up` (null: never) is set, no tile begins: the tiles begun by then are finished and handed on, the
 ///   others never are. So its threads begin at most P - 1 pieces more, P a tile's pieces (the rest of the tile being
-///   taken), and one each (the next tile's first, taken as they are told), dropped.
+///   taken), and one each (the next tile's first, taken as they are told), dropped. Set before any piece is taken,
+///   the first tile is still made whole and handed on, so that a run made stale at once still makes one tile (a stream
+///   of requests, each making the run before it stale, goes on a tile a run).
 RunEnd run(const Scene& scene, const Bucket& bucket, std::span<const TileJob> jobs, unsigned threads,
            const std::function<void(std::uint32_t tile, TileBits bits)>& done, const std::atomic<bool>* stop = nullptr,
            const std::atomic<bool>* wind_up = nullptr);

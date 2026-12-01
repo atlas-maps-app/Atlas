@@ -270,9 +270,10 @@ RunEnd run(const Scene& scene, const Bucket& bucket, std::span<const TileJob> jo
     }
     std::atomic<std::size_t> next{0};
     // No piece from `until` on is evaluated. Wound up, it falls to the end of the tile of the last piece taken (a
-    // tile's pieces are taken in order), so that every tile begun is finished and no other begins. It never rises, so
-    // a tile it leaves in is evaluated whole; a piece taken just as it falls, the next tile's first, may be evaluated
-    // still, its words dropped with that tile's.
+    // tile's pieces are taken in order), so that every tile begun is finished and no other begins; wound up before any
+    // piece was taken, to the end of the first tile, so that the run still makes one. It never rises, so a tile it
+    // leaves in is evaluated whole; a piece taken just as it falls, the next tile's first, may be evaluated still, its
+    // words dropped with that tile's.
     std::atomic<std::size_t> until{pieces.size()};
     std::atomic<std::uint64_t> late{0};
     const auto work = [&] {
@@ -282,7 +283,7 @@ RunEnd run(const Scene& scene, const Bucket& bucket, std::span<const TileJob> jo
             if (wind_up != nullptr && wind_up->load(std::memory_order_relaxed)) {
                 told = true;
                 const std::size_t taken = std::min(next.load(std::memory_order_relaxed), pieces.size());
-                const std::size_t cut = taken == 0 ? 0 : after[pieces[taken - 1].job];
+                const std::size_t cut = pieces.empty() ? 0 : after[pieces[taken == 0 ? 0 : taken - 1].job];
                 std::size_t u = until.load(std::memory_order_relaxed);
                 while (cut < u && !until.compare_exchange_weak(u, cut, std::memory_order_relaxed)) {
                 }

@@ -457,6 +457,35 @@ TEST_CASE("sun: a run stops before its next piece once told, and a cancelled wor
     std::filesystem::remove_all(dir);
 }
 
+TEST_CASE("sun: a run told to wind up before its first piece still makes its first tile whole and hands it on, and no "
+          "other") {
+    // 6 tiles of 3 pieces each on 2 threads, the wind-up set before the run begins (a run made stale at once, as a
+    // stream of requests at a frame's cadence makes each), the last tile asked for first.
+    const auto scene = drawn_scene(6, 9000, true);
+    const Bucket b = bucket_of(sun_vector(200.0, 6.0), false);
+    const std::vector<TileBits> want = run_all(*scene, b, 2, true);
+    std::vector<TileJob> jobs;
+    for (std::uint32_t t = 6; t-- > 0;) jobs.push_back({t, true});
+    const std::size_t first_pieces =
+        (std::size_t{scene->tiles()[jobs[0].tile].samples.size()} + piece_samples - 1) / piece_samples;
+    REQUIRE(first_pieces == 3);
+    const std::atomic<bool> told{true};
+    std::mutex m;
+    std::vector<std::pair<std::uint32_t, TileBits>> handed;
+    const RunEnd end = run(
+        *scene, b, jobs, 2,
+        [&](std::uint32_t t, TileBits bits) {
+            const std::lock_guard lock(m);
+            handed.emplace_back(t, std::move(bits));
+        },
+        nullptr, &told);
+    REQUIRE(handed.size() == 1);
+    CHECK(handed[0].first == jobs[0].tile);
+    CHECK(handed[0].second.words == want[jobs[0].tile].words); // whole, as a whole run makes it
+    CHECK(end.late == first_pieces);                           // its own pieces, each begun once told
+    CHECK(end.dropped == 0);
+}
+
 TEST_CASE("sun: a run a newer request makes stale finishes the tiles it began and begins no other, within the time of "
           "a tile on its threads; it publishes them, the newer run leaves them out, and the newer scene's bits are a "
           "whole run's, word for word") {
