@@ -183,11 +183,27 @@ internal object PowerParser {
      * English "the" before a name is dropped ("of the Rijksmuseum"; other languages' articles begin names: "De Pijp",
      * "Le Marais"). Anything else is a name ([Query.Name]: "Jordaan", "Schiphol Terminal 2"), which the engine
      * resolves; a bare word is no tag key here, as it finds nothing so. With the distance's chip, on a row of its own as
-     * a "near" is.
+     * a "near" is. "The" is dropped only where the name with it names nothing: "The Hague" is the area the lexicon
+     * names so (Den Haag); and what is left of a name is never read as a kind ("Hague" is no "bague", Search's M9).
      */
     private fun nearTarget(text: String, d: Double, lang: String, now: ZonedDateTime?, chips: MutableList<Chip>, unknown: MutableList<String>, row: Int): Query {
-        val bare = text.split(' ').filter { it.isNotEmpty() }.let { w -> if (w.size > 1 && w[0].equals("the", true)) w.drop(1) else w }.joinToString(" ")
+        val all = text.split(' ').filter { it.isNotEmpty() }
+        val article = all.size > 1 && all[0].equals("the", true)
+        val bare = (if (article) all.drop(1) else all).joinToString(" ")
         chips += Chip(ChipKind.DISTANCE, "ui-ruler", format(d), d.roundToInt().toString(), row)
+        if (article && !looksLikePower(text)) {
+            val whole = NaturalParser(lang, now).parse(all.joinToString(" "))
+            val area = (whole.query as? Query.InArea)?.name?.takeIf { whole.steps.size == 1 && whole.unknown.isEmpty() && !it.startsWith("@") }
+            if (area != null) {
+                chips += Chip(ChipKind.NAME, "ui-map-pin", all.joinToString(" "), area, row)
+                return Query.Name(area)
+            }
+            // read whole and sure ("the park"), it says what it says; else the name without its article, as it stands
+            if (whole.steps.isEmpty() || whole.unknown.isNotEmpty() || whole.confidence < 1.0) {
+                chips += Chip(ChipKind.NAME, "ui-map-pin", bare, bare, row)
+                return Query.Name(bare)
+            }
+        }
         val words = if (looksLikePower(bare)) null else NaturalParser(lang, now).parse(bare)
         if (words == null || words.steps.isNotEmpty() && words.unknown.isEmpty() && words.query !is Query.Name) {
             filterOrWords(bare, lang, now, chips, unknown, row)?.let { return it }

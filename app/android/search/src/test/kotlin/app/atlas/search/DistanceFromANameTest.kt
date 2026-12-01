@@ -70,6 +70,11 @@ class DistanceFromANameTest {
         bakery("H1", 52.389, 4.63),
         at(52.395, 4.70, "highway" to "residential", "name" to "Haarlemmerweg"),
         bakery("H2", 52.3954, 4.70),
+        // The Hague (Den Haag) with its box and a bakery in it; far from it a jeweller with a bakery 100 m away
+        at(52.08, 4.31, "place" to "city", "name" to "Den Haag", bbox = BBox(4.22, 52.02, 4.40, 52.13)),
+        bakery("D1", 52.08, 4.31),
+        at(51.90, 4.60, "shop" to "jewelry", "name" to "Juwelier"),
+        bakery("G1", 51.9009, 4.60),
     )
 
     private val store = MemoryPlaces(world, country = null)
@@ -181,6 +186,20 @@ class DistanceFromANameTest {
         assertEquals(setOf("B1"), names("shop=bakery within 2km of Rijksmuseum"))
         assertEquals(setOf("B1"), names("shop=bakery within 2km of the Rijksmuseum"))
         assertEquals(setOf("B1"), names("shop=bakery around Rijksmuseum 2km"))
+    }
+
+    /**
+     * D3's article (Search's M9): "the" is dropped only where the name with it names nothing, and what is left of a name
+     * is never read as a kind. "Of The Hague" is the town, the lexicon's Den Haag, not "Hague" read as "bague" (rings:
+     * jewellers, watch shops, department stores); "of the Rijksmuseum" holds.
+     */
+    @Test
+    fun theArticleIsDroppedOnlyWhereTheNameWithItNamesNothing() {
+        val q = QueryParser.parse("shop=bakery within 2km of The Hague", now = Fixtures.saturday).query
+        assertEquals("$q", Query.Name("Den Haag"), (q as Query.Near).other)
+        assertEquals(setOf("D1"), names("shop=bakery within 2km of The Hague"))
+        assertEquals(Query.Name("Rijksmuseum"), (QueryParser.parse("shop=bakery within 2km of the Rijksmuseum", now = Fixtures.saturday).query as Query.Near).other)
+        assertEquals(setOf("B1"), names("shop=bakery within 2km of the Rijksmuseum"))
     }
 
     @Test
