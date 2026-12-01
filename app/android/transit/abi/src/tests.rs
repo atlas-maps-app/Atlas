@@ -1467,6 +1467,17 @@ std::thread_local! {
     static AT_READING: std::cell::RefCell<Option<Box<dyn Fn()>>> = const { std::cell::RefCell::new(None) };
 }
 
+std::thread_local! {
+    /// How many readings this thread's calls have made: each of a caller's arrays (`numbers`) and each query made
+    /// of them (`read`). For the one test that holds a call's take to come before them.
+    static READINGS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
+/// Called by `numbers` and by `read`, in a test's build alone.
+pub(crate) fn read_one() {
+    READINGS.with(|n| n.set(n.get() + 1));
+}
+
 /// Called by `atlas_transit_plan` where it begins to read its arrays, in a test's build alone.
 pub(crate) fn reading() {
     AT_READING.with(|then| {
@@ -1480,9 +1491,15 @@ pub(crate) fn reading() {
 /// of a million corners is read for a while): the timetable is the call's from its first line. The call is held
 /// here where it begins to read (`reading`), the stop is said, and the call let go: its plan ends at its first
 /// look, which is as it begins (not a step taken), stopped, with nothing found, where it once ran whole because
-/// nobody had the planner yet when the word came. Meanwhile the timetable is busy for another plan and for its memory, and a call refused for its own
-/// arguments is refused for them first, as ever, and leaves the timetable to whoever has it. After it the next
-/// plan is whole; and a call that had the timetable and is refused for its own arguments gives it back.
+/// nobody had the planner yet when the word came. Meanwhile the timetable is busy for another plan and for its
+/// memory, and a call refused for its own arguments is refused for them first, as ever, and leaves the timetable
+/// to whoever has it. After it the next plan is whole; and a call that had the timetable and is refused for its
+/// own arguments gives it back.
+///
+/// And the take is before the reading, all of it: held where the timetable has just become the call's, the call
+/// has read none of its arrays yet, and it reads its four and makes the query of them after. (Nothing held that:
+/// with the take, and the pause beside it, moved to after the query is made, every check here passed, and a stop
+/// said while an outline of a million corners is collected was lost again.)
 #[test]
 fn a_stop_said_while_a_call_reads_its_arrays_is_that_calls() {
     use std::sync::mpsc::channel;
@@ -1500,20 +1517,20 @@ fn a_stop_said_while_a_call_reads_its_arrays_is_that_calls() {
         let got = std::thread::scope(|scope| {
             // (the two ends this thread holds are the scope's own: where a check below fails, they go with it, and
             // the call held is let go, which a panic through the interface could not be)
-            let ((there, is_there), (go, may_go)) = (channel::<()>(), channel::<()>());
+            let ((there, is_there), (go, may_go)) = (channel::<u32>(), channel::<()>());
             let (shared, sent) = (&shared, &sent);
             let planning = scope.spawn(move || {
                 AT_READING.with(|then| {
                     *then.borrow_mut() = Some(Box::new(move || {
-                        let _ = there.send(());
+                        let _ = there.send(READINGS.with(|n| n.get()));
                         let _ = may_go.recv();
                     }))
                 });
                 let got = plan_on(shared.0, sent);
                 AT_READING.with(|then| *then.borrow_mut() = None);
-                got
+                (got, READINGS.with(|n| n.get()))
             });
-            is_there.recv().unwrap();
+            let read_before = is_there.recv().unwrap();
             // the call is under way and reads: the timetable is its own
             // SAFETY (here and below): an open timetable; the flag is read by any thread, as an atomic is
             assert_eq!(unsafe { &(*shared.0).doing }.load(Ordering::Acquire), PLANNING, "round {round}");
@@ -1525,7 +1542,11 @@ fn a_stop_said_while_a_call_reads_its_arrays_is_that_calls() {
             assert_eq!(unsafe { &(*shared.0).doing }.load(Ordering::Acquire), PLANNING, "round {round}");
             unsafe { atlas_transit_stop(shared.0) };
             go.send(()).unwrap();
-            planning.join().unwrap().unwrap()
+            let (got, read) = planning.join().unwrap();
+            // the timetable was the call's before it read anything: its four arrays and the query made of them
+            // come after
+            assert_eq!(read - read_before, 5, "round {round}: of the call's five readings, {} came after its take", read - read_before);
+            got.unwrap()
         });
         assert_eq!((got[A_CUT_SHORT], got[A_JOURNEYS], got.len()), (CUT_STOPPED, 0, A_HEAD), "round {round}: {:?}", &got[..A_HEAD]);
         // (its first look is as it begins, before a wish is read: the word was there before the plan began)

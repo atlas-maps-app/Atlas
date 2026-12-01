@@ -637,6 +637,8 @@ unsafe fn take<'t>(t: *const AtlasTransit, doing: u8) -> Option<Taken<'t>> {
 /// # Safety
 /// `p`, where it is not null, points to `len` numbers that nothing writes while the slice is used.
 unsafe fn numbers<'a>(p: *const i32, len: usize) -> Option<&'a [i32]> {
+    #[cfg(test)]
+    tests::read_one();
     if len == 0 {
         return Some(&[]);
     }
@@ -1034,6 +1036,8 @@ pub fn most(q: &[i32]) -> usize {
 
 /// The query a caller's numbers say, or nothing where they say none.
 pub fn read(q: &[i32], from_walks: &[i32], to_walks: &[i32], wishes: &[i32]) -> Option<Query> {
+    #[cfg(test)]
+    tests::read_one();
     // (more numbers than a query has: the caller reads another header than this library was built with)
     if q.len() < Q_NEEDED || q.len() > Q_LEN || q[Q_TIME] < 0 {
         return None;
