@@ -3,6 +3,7 @@ package app.atlas.mapview.vk
 import app.atlas.geo.BBox
 import app.atlas.mapcore.MapCore
 import app.atlas.mapview.CountryTiles
+import app.atlas.mapview.MapController
 import app.atlas.mapview.MapEngine
 import app.atlas.mapview.MapStatus
 import app.atlas.mapview.vk.MapPlace.DRAWN
@@ -311,6 +312,34 @@ class EdgeTest {
             override val whole = false
         }
         assertEquals(MapStatus.Loading(null), MapStatusRule.drawn(lacking, cover))
+    }
+
+    @Test
+    fun whereTheCoreHasNoTilesTheMapSaysWhatThePlaceAndTheWindowsAre() {
+        val none: () -> MapStatus? = { null }
+        assertNull(MapStatusRule.place(DRAWN, { true }, { true }, none))
+        assertEquals(MapStatus.NoData(MapController.ZOOM_IN), MapStatusRule.place(NEAR, { true }, { true }, none))
+        assertEquals(MapStatus.Downloading(MapController.WORLD, -1, -1), MapStatusRule.place(WORLD, { true }, { true }, none))
+        assertEquals(MapStatus.NoData(MapController.WORLD_OFFLINE), MapStatusRule.place(WORLD, { false }, { true }, none))
+        assertEquals(MapStatus.NoData(MapController.NO_DATA), MapStatusRule.place(WINDOWS, { true }, { false }, none))
+        assertNull(MapStatusRule.place(WINDOWS, { true }, { true }, none))
+        // the windows' place: offline, a pack coming, or what the windows do
+        val since = 1_000L
+        fun windows(s: Windows.Status?, online: Boolean = true, coming: MapEngine.PackComing? = null) =
+            MapStatusRule.windows(online, { coming }, { "Netherlands" }, { s })
+        assertEquals(MapStatus.NoData("offline, and this area is not on the phone yet"), windows(null, online = false))
+        val paris = MapEngine.PackComing("Paris", 48.8, 2.2, 48.9, 2.5, 4_200_000L, 10_000_000L)
+        assertEquals(MapStatus.Downloading("Paris", 4_200_000L, 10_000_000L), windows(Windows.Status.Idle, coming = paris))
+        assertEquals(MapStatus.Downloading("Netherlands", -1, -1), windows(Windows.Status.Fetching(since, tiles = true)))
+        assertEquals(MapStatus.Downloading("Netherlands", -1, -1, building = true), windows(Windows.Status.Fetching(since)))
+        assertEquals(MapStatus.Downloading("Netherlands", -1, -1, building = true), windows(Windows.Status.Building(since)))
+        assertEquals(
+            MapStatus.Downloading("this area", -1, -1, building = true),
+            MapStatusRule.windows(true, { null }, { null }, { Windows.Status.Building(since) }),
+        )
+        // the windows waiting, or resting: nothing said here
+        assertNull(windows(Windows.Status.Waiting(since + 150_000L, refused = false)))
+        assertNull(windows(Windows.Status.Idle))
     }
 
     @Test

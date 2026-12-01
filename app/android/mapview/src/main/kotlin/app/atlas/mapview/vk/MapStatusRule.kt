@@ -1,5 +1,7 @@
 package app.atlas.mapview.vk
 
+import app.atlas.mapview.MapController
+import app.atlas.mapview.MapEngine
 import app.atlas.mapview.MapStatus
 
 /** What the core said of its last frame's picture ([CoreMap], from each frame it presented). */
@@ -20,4 +22,35 @@ internal object MapStatusRule {
      */
     fun drawn(picture: CorePicture, cover: StartCover): MapStatus =
         if (picture.whole && cover.showing) MapStatus.Ready else MapStatus.Loading(null)
+
+    /**
+     * What the map is where the core has no tiles at the camera's place ([place]): within the windows' reach what they
+     * do ([windows]), or no map data where none will come ([windowsOn] false: no windows in this process); beyond it the
+     * way to the map; beyond the levels' reach the world on its way ([online]), or to come with the first connection.
+     * Null where the core draws the place. Each of them asked only where the place needs it, as the map did.
+     */
+    fun place(place: MapPlace, online: () -> Boolean, windowsOn: () -> Boolean, windows: () -> MapStatus?): MapStatus? =
+        when (place) {
+            MapPlace.DRAWN -> null
+            MapPlace.WINDOWS -> windows() ?: if (!windowsOn()) MapStatus.NoData(MapController.NO_DATA) else null
+            MapPlace.NEAR -> MapStatus.NoData(MapController.ZOOM_IN)
+            MapPlace.WORLD -> if (online()) MapStatus.Downloading(MapController.WORLD, -1, -1) else MapStatus.NoData(MapController.WORLD_OFFLINE)
+        }
+
+    /**
+     * What the map is where the core draws a place whose window has not come yet: not on the phone, offline; its place's
+     * pack on its way, where the app fetches one that holds it ([coming]: how far); on its way while the windows
+     * ([status]) take it from its country's tiles ([country]: the place's, where it is a country's), fetch its data or
+     * build it; null otherwise.
+     */
+    fun windows(online: Boolean, coming: () -> MapEngine.PackComing?, country: () -> String?, status: () -> Windows.Status?): MapStatus? {
+        if (!online) return MapStatus.NoData("offline, and this area is not on the phone yet")
+        coming()?.let { return MapStatus.Downloading(it.name, it.done, it.bytes) }
+        val where = country() ?: "this area"
+        return when (val s = status()) {
+            is Windows.Status.Fetching -> MapStatus.Downloading(where, -1, -1, building = !s.tiles)
+            is Windows.Status.Building -> MapStatus.Downloading(where, -1, -1, building = true)
+            else -> null
+        }
+    }
 }

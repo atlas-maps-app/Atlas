@@ -441,29 +441,23 @@ internal class MapController(initial: MapState, private val scope: CoroutineScop
      * do ([windowStatus]), or no map data where none will come; beyond it the way to the map; beyond the levels' reach
      * the world on its way, or to come with the first connection. Null where the core draws the place.
      */
-    private fun placeStatus(): MapStatus? = when (place) {
-        MapPlace.DRAWN -> null
-        MapPlace.WINDOWS -> windowStatus() ?: if (MapEngine.windows() == null) MapStatus.NoData(NO_DATA) else null
-        MapPlace.NEAR -> MapStatus.NoData(ZOOM_IN)
-        MapPlace.WORLD -> if (MapEngine.online()) MapStatus.Downloading(WORLD, -1, -1) else MapStatus.NoData(WORLD_OFFLINE)
-    }
+    private fun placeStatus(): MapStatus? =
+        MapStatusRule.place(place, online = { MapEngine.online() }, windowsOn = { MapEngine.windows() != null }, windows = ::windowStatus)
 
     /**
-     * What the map is where the core draws a place whose window has not come yet ([MapPlace.WINDOWS]): not on the phone,
-     * offline; its place's pack on its way, where the app fetches one that holds it ([MapEngine.packComing]: how far);
-     * on its way while the windows take it from its country's tiles, fetch its data or build it; null otherwise.
+     * What the map is where the core draws a place whose window has not come yet ([MapPlace.WINDOWS]):
+     * [MapStatusRule.windows] of the connection, the pack coming here ([MapEngine.packComing]), the place's country and
+     * what the windows do now; null elsewhere.
      */
     private fun windowStatus(): MapStatus? {
         if (place != MapPlace.WINDOWS) return null
-        if (!MapEngine.online()) return MapStatus.NoData("offline, and this area is not on the phone yet")
         val target = state.camera.target
-        packComingHere()?.let { return MapStatus.Downloading(it.name, it.done, it.bytes) }
-        val where = MapEngine.countryAt(target.lat, target.lon)?.name ?: "this area"
-        return when (val s = MapEngine.windowsNow?.status) {
-            is Windows.Status.Fetching -> MapStatus.Downloading(where, -1, -1, building = !s.tiles)
-            is Windows.Status.Building -> MapStatus.Downloading(where, -1, -1, building = true)
-            else -> null
-        }
+        return MapStatusRule.windows(
+            MapEngine.online(),
+            coming = ::packComingHere,
+            country = { MapEngine.countryAt(target.lat, target.lon)?.name },
+            status = { MapEngine.windowsNow?.status },
+        )
     }
 
     /** The view as the camera sees it: its size, density, the principal point the padding and look ahead move, the region's frame. */
