@@ -8,14 +8,18 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.Snapshot
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertWidthIsAtLeast
+import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import app.atlas.testing.settle
 import app.atlas.testing.waiting
@@ -159,6 +163,27 @@ class WaitsTest {
         val logged = ShadowLog.getLogsForTag("Atlas").filter { "overpass-api.de" in it.msg }
         assertEquals("the raw text is logged once, as from the wait's words", 1, logged.size)
         assertTrue(logged.single().msg, logged.single().msg.startsWith("Looking…: OFFLINE"))
+    }
+
+    /**
+     * With no way to try again, "Details" stands alone under the words: on their start edge, and 44 dp each way. At
+     * Android's smallest text (0.85), where the word is narrower than 44 dp, so that the floor and the edge both show:
+     * at the usual size the word alone is wider than the floor, and any alignment would pass.
+     */
+    @Test
+    fun aLoneDetailsStandsOnTheWordsStartEdge() {
+        clocked {
+            CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale = 0.85f)) {
+                WaitLine("Looking…", failure = Failure(UnknownHostException("overpass-api.de")))
+            }
+        }
+        compose.mainClock.advanceTimeByFrame()
+        compose.onNodeWithText("Try again").assertDoesNotExist()
+        val words = compose.onNodeWithText("No connection · Try again once you are online").getBoundsInRoot()
+        val word = compose.onNodeWithText("Details", useUnmergedTree = true).getBoundsInRoot()
+        assertTrue("the word narrower than the floor, else this test proves nothing", word.right - word.left < 44.dp)
+        compose.onNodeWithText("Details").assertHeightIsAtLeast(44.dp).assertWidthIsAtLeast(44.dp)
+        assertEquals("the words' start edge", words.left, word.left)
     }
 
     /**

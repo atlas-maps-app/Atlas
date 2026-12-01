@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -226,7 +227,11 @@ fun FailureActions(failure: Failure, onRetry: (() -> Unit)?, where: String, modi
         Row(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
             // ink on the day's paper and on the night's alike, where the pill's own default stays dark
             if (onRetry != null) PillButton(onClick = onRetry, background = c.ink) { Text(stringResource(R.string.kit_retry), style = Atlas.type.label) }
-            Box(Modifier.heightIn(min = 44.dp).clickable(role = Role.Button) { open = !open }.padding(horizontal = 4.dp), contentAlignment = Alignment.Center) {
+            // at least 44 dp each way, its words on the line's start edge where it stands alone
+            Box(
+                Modifier.heightIn(min = 44.dp).widthIn(min = 44.dp).clickable(role = Role.Button) { open = !open },
+                contentAlignment = if (centred) Alignment.Center else Alignment.CenterStart,
+            ) {
                 Text(stringResource(R.string.kit_problem_details), style = Atlas.type.label, color = c.inkSoft)
             }
         }
