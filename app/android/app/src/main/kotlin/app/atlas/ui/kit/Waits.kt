@@ -4,10 +4,13 @@ import android.content.res.Resources
 import android.os.SystemClock
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -18,10 +21,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsPropertyKey
 import androidx.compose.ui.semantics.SemanticsPropertyReceiver
@@ -186,7 +191,6 @@ fun WaitLine(
     val shown = failed || now.shown
     val seen = if (failure != null) "${failure.kind.words(res)} · ${failure.kind.next(res)}" else Waits.line(res, words, now, counts, stalledWords)
     val heard = if (failure != null) seen else Waits.spoken(res, words, now, stalledWords)
-    if (failure != null) LaunchedEffect(failure) { failure.log(words) }
     Column(modifier.fillMaxWidth()) {
         Text(
             seen,
@@ -201,30 +205,31 @@ fun WaitLine(
             color = if (failed) Atlas.colors.alert else colour,
             textAlign = textAlign,
         )
-        if (failure != null) FailureActions(failure, onRetry, textAlign)
+        if (failure != null) FailureActions(failure, onRetry, where = words, textAlign = textAlign)
     }
 }
 
-/** A failure's actions under its line: "Try again" where there is a way to, and "Details", which shows the raw text. */
+/**
+ * A failure's actions: "Try again" where there is a way to ([onRetry]), as the kit's pill, and "Details", which shows
+ * the raw text (selectable, for a report), each at least 44 dp high; and the raw text logged once, as from [where].
+ * Under [WaitLine]'s words, or as the action of a failure that takes the screen:
+ * `StateMessage(f.kind.symbol, f.kind.words(res), text = f.kind.next(res), tint = Atlas.colors.alert,
+ * action = { FailureActions(f, onRetry, where = "Eat", textAlign = TextAlign.Center) })`.
+ */
 @Composable
-private fun FailureActions(failure: Failure, onRetry: (() -> Unit)?, textAlign: TextAlign?) {
+fun FailureActions(failure: Failure, onRetry: (() -> Unit)?, where: String, modifier: Modifier = Modifier, textAlign: TextAlign? = null) {
     var open by rememberSaveable(failure.details) { mutableStateOf(false) }
+    LaunchedEffect(failure) { failure.log(where) }
     val c = Atlas.colors
-    Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = if (textAlign == TextAlign.Center) Arrangement.Center else Arrangement.Start) {
-        if (onRetry != null) {
-            Text(
-                androidx.compose.ui.res.stringResource(R.string.kit_retry),
-                Modifier.clickable(role = Role.Button, onClick = onRetry).padding(end = 16.dp, top = 6.dp, bottom = 6.dp),
-                style = Atlas.type.label,
-                color = c.ink,
-            )
+    val centred = textAlign == TextAlign.Center
+    Column(modifier.fillMaxWidth(), horizontalAlignment = if (centred) Alignment.CenterHorizontally else Alignment.Start) {
+        Row(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+            // ink on the day's paper and on the night's alike, where the pill's own default stays dark
+            if (onRetry != null) PillButton(onClick = onRetry, background = c.ink) { Text(stringResource(R.string.kit_retry), style = Atlas.type.label) }
+            Box(Modifier.heightIn(min = 44.dp).clickable(role = Role.Button) { open = !open }.padding(horizontal = 4.dp), contentAlignment = Alignment.Center) {
+                Text(stringResource(R.string.kit_problem_details), style = Atlas.type.label, color = c.inkSoft)
+            }
         }
-        Text(
-            androidx.compose.ui.res.stringResource(R.string.kit_problem_details),
-            Modifier.clickable(role = Role.Button) { open = !open }.padding(top = 6.dp, bottom = 6.dp),
-            style = Atlas.type.label,
-            color = c.inkSoft,
-        )
+        if (open) SelectionContainer { Text(failure.details, Modifier.padding(top = 4.dp), style = Atlas.type.mono, color = c.inkSoft, textAlign = textAlign) }
     }
-    if (open) Text(failure.details, style = Atlas.type.mono, color = c.inkSoft, textAlign = textAlign)
 }

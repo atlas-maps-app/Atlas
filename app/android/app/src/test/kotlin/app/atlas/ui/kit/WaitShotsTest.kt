@@ -33,8 +33,8 @@ import java.net.SocketTimeoutException
 import java.net.UnknownHostException
 
 /**
- * Every state of the kit's wait and error rows (the loading states, K1 to K5), by day and by night, for review: each
- * row with its label above it. The clock is fixed, so each wait stands where its label says.
+ * Every state of the kit's wait and error rows (the loading states, K1 to K5), and a failure that takes the screen, by
+ * day and by night, for review: each with its label above it. The clock is fixed, so each wait stands where its label says.
  */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -126,4 +126,18 @@ class WaitShotsTest {
 
     @Test fun detailsByDay() = details(false)
     @Test fun detailsByNight() = details(true)
+
+    /** A failure that takes the screen, as eat's says it today ([StateMessage]), with the kind's words and actions. */
+    @Composable
+    private fun FailingScreen() {
+        val res = LocalContext.current.resources
+        val f = Failure(UnknownHostException("overpass-api.de"))
+        Label("A failure that takes the screen")
+        StateMessage(f.kind.symbol, f.kind.words(res), text = f.kind.next(res), tint = Atlas.colors.alert, action = {
+            FailureActions(f, onRetry = {}, where = "shots", textAlign = TextAlign.Center)
+        })
+    }
+
+    @Test fun failureScreenByDay() = gallery("kit_failure_screen_day", false) { FailingScreen() }
+    @Test fun failureScreenByNight() = gallery("kit_failure_screen_night", true) { FailingScreen() }
 }

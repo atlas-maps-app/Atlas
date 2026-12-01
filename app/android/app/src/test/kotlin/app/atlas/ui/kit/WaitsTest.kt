@@ -11,10 +11,12 @@ import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.unit.dp
 import app.atlas.testing.settle
 import app.atlas.testing.waiting
 import kotlinx.coroutines.Dispatchers
@@ -29,6 +31,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.shadows.ShadowLog
 import java.net.UnknownHostException
 
 /** K1: a wait's timing, its words with the time gone by and a stall, its line on screen, and its mark for `settle()`. */
@@ -148,11 +151,14 @@ class WaitsTest {
         assertEquals(LiveRegionMode.Polite, line.config[SemanticsProperties.LiveRegion])
         assertFalse("a failure is no wait to settle on", compose.waiting())
         compose.onNodeWithText("overpass-api.de", substring = true).assertDoesNotExist()
-        compose.onNodeWithText("Try again").performClick()
+        compose.onNodeWithText("Try again").assertHeightIsAtLeast(44.dp).performClick()
         assertEquals(1, tries)
-        compose.onNodeWithText("Details").performClick()
+        compose.onNodeWithText("Details").assertHeightIsAtLeast(44.dp).performClick()
         compose.mainClock.advanceTimeByFrame()
         compose.onNodeWithText("overpass-api.de", substring = true).assertIsDisplayed()
+        val logged = ShadowLog.getLogsForTag("Atlas").filter { "overpass-api.de" in it.msg }
+        assertEquals("the raw text is logged once, as from the wait's words", 1, logged.size)
+        assertTrue(logged.single().msg, logged.single().msg.startsWith("Looking…: OFFLINE"))
     }
 
     /**
