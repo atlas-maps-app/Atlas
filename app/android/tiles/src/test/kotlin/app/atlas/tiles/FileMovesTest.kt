@@ -72,4 +72,27 @@ class FileMovesTest {
         assertEquals("old", target.readText())
         assertEquals("new", part.readText())
     }
+
+    /**
+     * Where the new file cannot go in and the old one cannot come back, the move throws and the old file's bytes stay
+     * on the disk, at `.old`: never deleted as if they were a copy (round 1e's C1). The system's moves fail here where
+     * this disk would let them.
+     */
+    @Test
+    fun anOldFileThatCannotComeBackStaysAside() {
+        val target = File(dir, "e.db").apply { writeText("old") }
+        val part = File(dir, "e.db.part").apply { writeText("new") }
+        val aside = FileMoves.aside(target)
+        val rename: (File, File) -> Boolean = { from, to ->
+            when {
+                from == part -> false
+                from == aside && to == target -> false
+                else -> from.renameTo(to)
+            }
+        }
+        assertTrue(runCatching { FileMoves.moveIn(part, target, rename) }.exceptionOrNull() is IOException)
+        assertFalse(target.exists())
+        assertEquals("old", aside.readText())
+        assertEquals("new", part.readText())
+    }
 }

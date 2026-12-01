@@ -310,20 +310,27 @@ class PackCatalogTest {
 
     /**
      * A pack whose part is gone at its move leaves the old file where it was (round 1e's point 4): the download moved
-     * it with a delete first, and threw with no file at the region's path, the state round 1d's point 3 named.
+     * it with a delete first, and threw with no file at the region's path, the state round 1d's point 3 named. Both
+     * ways: the map moved as it came (its `.download` gone) and the places unpacked from gzip (their `.unpacking`
+     * gone), the way every published place store comes (round 1e's C1).
      */
     @Test
     fun aPacksMoveWithItsPartGoneLeavesTheOldFile() = runBlocking {
         val atlas = ByteArray(5000) { (it * 3).toByte() }
-        publish(atlas, ByteArray(10))
+        publish(atlas, ByteArray(4000) { (it % 13).toByte() })
         val lux = PackCatalog(gh.url("packs.json"), client = tilesClient).pack("luxembourg")!!
-        val target = File(dir, "kept.atlas").apply { writeText("the old map") }
-        val e = runCatching {
-            PackDownloader(client = tilesClient).download(lux.atlasFile!!, target, moveIn = { move -> File(target.path + ".download").delete(); move() })
-        }.exceptionOrNull()
-        assertTrue("$e", e is IOException)
-        assertEquals("the old map", target.readText())
-        assertTrue(!File(target.path + ".old").exists())
+        for ((file, part) in listOf(lux.atlasFile!! to ".download", lux.places!! to ".unpacking")) {
+            val target = File(dir, "kept/${file.name}").apply { parentFile.mkdirs(); writeText("the old file") }
+            val e = runCatching {
+                PackDownloader(client = tilesClient).download(file, target, moveIn = { move ->
+                    assertTrue(file.name, File(target.path + part).delete())
+                    move()
+                })
+            }.exceptionOrNull()
+            assertTrue("${file.name}: $e", e is IOException)
+            assertEquals(file.name, "the old file", target.readText())
+            assertTrue(file.name, !File(target.path + ".old").exists())
+        }
     }
 
     @Test
