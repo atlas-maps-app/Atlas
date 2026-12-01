@@ -208,6 +208,14 @@ data class Bounds(val labels: Int, val stepsK: Int, val memoryMost: Int) {
          * (seconds on a desktop computer and several times that on a phone: [Timetable.stop] is how a plan nobody
          * waits for ends), and 64 MB for index, lists and labels, where the Netherlands' index takes 4.2 MB and
          * its lists 19.1: the 500,000 labels fit beside them.
+         *
+         * **What it refuses.** The lists are counted at the most rides, whatever a query's: 290 bytes a stop (16
+         * for each of 17 cells and 18 beside), with 8 a route and 4 a pattern, and the index grows with the file
+         * too. The Netherlands' 65,221 stops take 23.3 MB of the 64. So a file of **about 200,000 stops**, three
+         * times the Netherlands, is not opened with these ([Why.TOO_LARGE]: its lists alone are 58 MB, and an
+         * index beside them), on any phone and whatever its memory; and from about 150,000 stops on a file opens
+         * and its plans are held to fewer than the 500,000 labels, to what the 64 MB leave. A country of that
+         * size needs a larger [memoryMost], and a phone that has it: no number is chosen for one yet.
          */
         val PHONE = Bounds(labels = 500_000, stepsK = -1, memoryMost = 64 shl 20)
     }
