@@ -508,7 +508,7 @@ MapFrame::Picture MapFrame::picture() const noexcept {
     // fetched stays final offline
     const bool world_holds = w != nullptr && (!w->under || cover.tiles().empty());
     if (world_holds && !world_drawn) return {};
-    return {.whole = !((cover.tiles().empty() && !world_draws) || cover.missing() > 0 || cover.lacking() > 0),
+    return {.whole = (!cover.tiles().empty() || world_draws) && cover.missing() == 0 && cover.lacking() == 0,
             .fading = (world_holds && world_fading) || cover.fading() || world_->frames().weight(now()) < 1.0};
 }
 
