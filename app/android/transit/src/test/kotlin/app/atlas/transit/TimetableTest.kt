@@ -282,6 +282,14 @@ class TimetableTest {
                 val numbers = wacht.numbers(t.bounds).query
                 assertEquals(NoAnswer.UNREADABLE, (t.planned(numbers + 0, null, null, null) as Planned.Refused).why)
                 assertEquals(NoAnswer.UNREADABLE, (t.planned(IntArray(0), null, null, null) as Planned.Refused).why)
+                // an outline of more corners than this side hands over is not planned, wherever among the wishes
+                // it stands; one of the most is
+                fun ring(corners: Int) = Wish(What.Outline(List(corners) { Pair(520_000_000 + it, 50_000_000 + it % 7) }), How.NEVER)
+                assertEquals(4096, What.Outline.MOST_CORNERS)
+                assertNull(refused(wacht.copy(wishes = listOf(ring(What.Outline.MOST_CORNERS)))))
+                assertEquals(NoAnswer.UNREADABLE, refused(wacht.copy(wishes = listOf(ring(What.Outline.MOST_CORNERS + 1)))))
+                val longer = t.plan(wacht.copy(wishes = listOf(Wish(What.NoBicycles, How.NEVER), ring(3), ring(5000))))
+                assertEquals("an outline of 5000 corners: 4096 at the most", (longer as Planned.Refused).said)
                 // every other number outside its bounds is taken as the nearest inside: an answer
                 assertNull(refused(wacht.copy(maxRides = 1_000_000, options = 0, horizon = Int.MAX_VALUE, labels = 0, stepsK = Int.MAX_VALUE)))
                 // nothing found is an answer: no journey from a stop to the one before it on a line one way

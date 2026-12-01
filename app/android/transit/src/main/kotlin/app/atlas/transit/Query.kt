@@ -53,8 +53,18 @@ sealed interface What {
     data class Circle(val lat: Int, val lon: Int, val radiusM: Int, val passing: Boolean = false) : What
     data class Box(val south: Int, val west: Int, val north: Int, val east: Int, val passing: Boolean = false) : What
 
-    /** Inside an outline: the latitude and longitude of each corner. */
-    data class Outline(val corners: List<Pair<Int, Int>>, val passing: Boolean = false) : What
+    /**
+     * Inside an outline: the latitude and longitude of each corner, [MOST_CORNERS] at the most. A query with a
+     * longer outline is not planned ([NoAnswer.UNREADABLE]): an outline is tried corner by corner for each stop
+     * looked at, and a plan looks whether it was stopped between two stops, not within one, so a long outline keeps
+     * a plan from that look (the header says how long: two seconds and more at the most corners the library takes).
+     */
+    data class Outline(val corners: List<Pair<Int, Int>>, val passing: Boolean = false) : What {
+        companion object {
+            /** The most corners this side hands the planner: a first number, until the areas of brief 3.2 have theirs. */
+            const val MOST_CORNERS = 4096
+        }
+    }
 
     /** A kind of train or bus as the feed names it ("Intercity"). */
     data class Kind(val name: String) : What
@@ -187,7 +197,7 @@ data class Bounds(val labels: Int, val stepsK: Int, val memoryMost: Int) {
         val PLANNERS_OWN = Bounds(labels = -1, stepsK = -1, memoryMost = 0)
 
         /**
-         * A phone's, **until a phone's first numbers say better**: 500,000 labels (16 MB), the planner's own steps
+         * A first guess at a phone's, **until a phone's first times say better**: 500,000 labels (16 MB), the planner's own steps
          * (seconds on a desktop computer and several times that on a phone: [Timetable.stop] is how a plan nobody
          * waits for ends), and 64 MB for index, lists and labels, where the Netherlands' index takes 4.2 MB and
          * its lists 19.1: the 500,000 labels fit beside them.

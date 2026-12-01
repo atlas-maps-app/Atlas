@@ -206,9 +206,16 @@ class Timetable private constructor(private var handle: Long, val bounds: Bounds
      * Plans. An answer, which may have no journey; or why there is none ([NoAnswer]: the timetable is closed or
      * closing, the query could not be read), and then nothing was planned: never an answer to part of the
      * question. An answer that a cap cut short, that [stop] ended, or that asks past the file's days says so
-     * ([Answer.cutBy], [Answer.stopped], [Answer.outside]).
+     * ([Answer.cutBy], [Answer.stopped], [Answer.outside]). A query with an outline of more corners than
+     * [What.Outline.MOST_CORNERS] is not handed to the planner: it could not be read.
      */
     fun plan(query: Query): Planned {
+        for (wish in query.wishes) {
+            val corners = (wish.what as? What.Outline)?.corners?.size ?: continue
+            if (corners > What.Outline.MOST_CORNERS) {
+                return Planned.Refused(NoAnswer.UNREADABLE, "an outline of $corners corners: ${What.Outline.MOST_CORNERS} at the most")
+            }
+        }
         val numbers = query.numbers(bounds)
         return planned(numbers.query, numbers.fromWalks, numbers.toWalks, numbers.wishes)
     }
@@ -294,7 +301,10 @@ class Timetable private constructor(private var handle: Long, val bounds: Bounds
 
     /**
      * Closes the timetable and lets its file go. The plan under way is told to stop, and this returns once it and
-     * every other call has returned: after it the file may be replaced. A second close does nothing.
+     * every other call has returned: after it the file may be replaced. A second close does nothing. (The word to
+     * stop is said again every 20 ms until the plan has ended. Said once it would miss a plan that had just begun,
+     * which would then run whole with this close waiting for it: that costs time alone, the close is the same
+     * close, and no test sees the difference.)
      */
     override fun close() {
         synchronized(closing) {
