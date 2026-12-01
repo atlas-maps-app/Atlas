@@ -321,13 +321,14 @@ int32_t atlas_transit_plan(atlas_transit *t, const int32_t *query, size_t query_
 
 /* Tells the plan under way on this timetable to stop: from any thread, at any time while the timetable is open.
  * The plan ends soon (it looks every 1,024 steps of its search: within some milliseconds on a country's file,
- * wherever it is), and its answer is what it had by then, with ATLAS_TRANSIT_CUT_STOPPED at
- * ATLAS_TRANSIT_A_CUT_SHORT: for whoever no longer waits for the answer (a new destination was typed, the screen
- * was left, the pack is being swapped). The word is for the plan whose call is under way when it is said: from
- * that call's first line, so also while its query is still read (the plan then ends at its first look, with no
- * journey). With no call to plan under way it does nothing, and the plan that begins afterwards runs whole. One
- * thread cannot see whether another's call has reached its first line: whoever must be sure that a plan it has
- * asked for is stopped says so again until that call has returned, and begins no call it no longer wants. */
+ * wherever it is; but for a wish with an outline of very many corners, see "Steps are time" below), and its answer
+ * is what it had by then, with ATLAS_TRANSIT_CUT_STOPPED at ATLAS_TRANSIT_A_CUT_SHORT: for whoever no longer waits
+ * for the answer (a new destination was typed, the screen was left, the pack is being swapped). The word is for
+ * the plan whose call is under way when it is said: from that call's first line, so also while its query is still
+ * read (the plan then ends at its first look, with no journey). With no call to plan under way it does nothing,
+ * and the plan that begins afterwards runs whole. One thread cannot see whether another's call has reached its
+ * first line: whoever must be sure that a plan it has asked for is stopped says so again until that call has
+ * returned, and begins no call it no longer wants. */
 void atlas_transit_stop(const atlas_transit *t);
 
 /* Gives a timetable's working memory back to the C library: the search's lists and the lists of the days asked
@@ -444,8 +445,13 @@ int32_t atlas_transit_trim(atlas_transit *t);
  * lines or trips looked at are a step (a wish looks at all of the kind it names), and so are sixteen corners of an
  * outline tried for a stop. So an outline as long as its caller made it is held by _Q_STEPS_K and ended by
  * atlas_transit_stop as a search is; a plan ended there gives no journey (with some of its wishes it would answer
- * another question) and says _CUT_STEPS or _CUT_STOPPED. What is not steps is reading the arrays themselves, once
- * through each, and putting the walks of the two places in order: as long as what the caller passed.
+ * another question) and says _CUT_STEPS or _CUT_STOPPED. The plan looks between two stops tried and not inside
+ * one: a stop is tried against every corner of one outline before the next look, a sixteenth of its corners in
+ * steps. For an outline of a million corners that is 62,500 steps, some milliseconds; for the longest a wish's
+ * numbers can make it, 1,073,741,823 corners, it is 67 million steps, two seconds and more by the measure
+ * above, for each stop tried before a stop is heard or the cap is seen. What is not steps is reading the arrays
+ * themselves, once through each, and putting the walks of the two places in order: as long as what the caller
+ * passed.
  *
  * Of these figures, the labels' megabytes and those of the lists by stop, route and pattern are arithmetic on the
  * numbers below and on the Netherlands' counts, and the interface's test works them out. The days' lists, the
