@@ -519,10 +519,10 @@ impl Room {
 /// Why no planner was made of a timetable: its index and what a plan needs beside it would take more memory than
 /// they may.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct IndexTooLarge {
+pub struct TooLarge {
     /// What they would take at the least, in bytes ([`Planner::least_bytes`]).
     pub bytes: u64,
-    /// What they may take ([`Limits::index`]).
+    /// What they may take ([`Limits::memory`]).
     pub limit: u64,
 }
 
@@ -785,8 +785,8 @@ pub struct Ends {
 
 impl<'a> Planner<'a> {
     /// A planner for a timetable, with the library's own bound on what its index may take
-    /// ([`Limits::default`]'s `index`).
-    pub fn new(tt: Timetable<'a>) -> Result<Planner<'a>, IndexTooLarge> {
+    /// ([`Limits::default`]'s `memory`).
+    pub fn new(tt: Timetable<'a>) -> Result<Planner<'a>, TooLarge> {
         Planner::within(tt, &Limits::default())
     }
 
@@ -820,21 +820,21 @@ impl<'a> Planner<'a> {
         Planner::index_bytes(tt) + Planner::work_bytes(tt) + MIN_LABELS as u64 * LABEL_BYTES as u64
     }
 
-    /// A planner for a timetable that takes no more than `limits.index` bytes for its index, for the lists a
+    /// A planner for a timetable that takes no more than `limits.memory` bytes for its index, for the lists a
     /// plan's search sizes by the file, and for a plan's labels. Where the first two and the fewest labels a plan
     /// may be held to pass that ([`Planner::least_bytes`]) none is made, and no memory was asked for: a file that
     /// asks for more than there is must not end the process, as an allocation that fails does, at open or at
     /// its first plan. The timetable itself is open all the same. And no plan of this planner holds more labels
     /// than the bound leaves beside the index and the lists, whatever its query asks ([`Planner::given`]): it is
     /// cut short there as at any cap of labels, and says so.
-    pub fn within(tt: Timetable<'a>, limits: &Limits) -> Result<Planner<'a>, IndexTooLarge> {
+    pub fn within(tt: Timetable<'a>, limits: &Limits) -> Result<Planner<'a>, TooLarge> {
         let room = Room::of(&tt);
         let fixed = room.bytes(&tt) + Planner::work_bytes(&tt);
         let bytes = fixed + MIN_LABELS as u64 * LABEL_BYTES as u64;
-        if bytes > limits.index || bytes > isize::MAX as u64 {
-            return Err(IndexTooLarge { bytes, limit: limits.index });
+        if bytes > limits.memory || bytes > isize::MAX as u64 {
+            return Err(TooLarge { bytes, limit: limits.memory });
         }
-        let labels_most = ((limits.index - fixed) / LABEL_BYTES as u64).min(MAX_LABELS as u64) as usize;
+        let labels_most = ((limits.memory - fixed) / LABEL_BYTES as u64).min(MAX_LABELS as u64) as usize;
         // Every list is asked for here, at the room counted for it, before anything is put in: so the most held
         // at once is `bytes`, whatever the rules are, and nothing below asks for more. (tests/memory.rs counts.)
         let stops = tt.stops();

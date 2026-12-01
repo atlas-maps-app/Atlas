@@ -27,10 +27,10 @@ impl Open {
         Open::within(b, 0)
     }
     /// Opened within so many bytes for its index, a plan's lists and a plan's labels (0: the library's own bound).
-    fn within(b: &[u8], index_most: i32) -> Open {
+    fn within(b: &[u8], memory_most: i32) -> Open {
         let mut why = -7;
         // SAFETY: the bytes outlive every Open made of them here, which the tests see to
-        let t = unsafe { atlas_transit_open(b.as_ptr(), b.len(), index_most, &mut why) };
+        let t = unsafe { atlas_transit_open(b.as_ptr(), b.len(), memory_most, &mut why) };
         assert!(!t.is_null() && why == OPENED, "why {why}");
         Open(t)
     }
@@ -699,14 +699,14 @@ fn the_labels_and_the_steps_cross_over_their_whole_range() {
     let fixed = Planner::index_bytes(&tt) + Planner::work_bytes(&tt);
     let own_room = ((256u64 << 20) - fixed) / LABEL_BYTES as u64;
     assert!(own_room > 2_000_000 && own_room < MAX_LABELS as u64, "{own_room}");
-    for (index_most, room) in [(0, own_room), ((fixed + 3000 * LABEL_BYTES as u64) as i32, 3000), ((fixed + 3001 * LABEL_BYTES as u64 - 1) as i32, 3000)] {
-        let t = Open::within(&b, index_most);
+    for (memory_most, room) in [(0, own_room), ((fixed + 3000 * LABEL_BYTES as u64) as i32, 3000), ((fixed + 3001 * LABEL_BYTES as u64 - 1) as i32, 3000)] {
+        let t = Open::within(&b, memory_most);
         for v in [-1, 0, 1, 2999, 3000, 3001, 2_000_000, MAX_LABELS as i32, i32::MAX] {
             let mut sent = send(&q);
             sent.query[Q_LABELS] = v;
             t.plan(&sent);
             let asked = if v < 0 { 2_000_000 } else { (v as u64).clamp(MIN_LABELS as u64, MAX_LABELS as u64) };
-            assert_eq!(t.given().0 as u64, asked.min(room), "held to {index_most} bytes, {v} labels sent");
+            assert_eq!(t.given().0 as u64, asked.min(room), "held to {memory_most} bytes, {v} labels sent");
         }
     }
 }
@@ -1147,7 +1147,7 @@ fn a_file_that_would_pass_the_bound_is_not_opened() {
             let t = unsafe { atlas_transit_open(b.as_ptr(), b.len(), most, &mut why) };
             // SAFETY: what open gave, closed once (null closes nothing)
             unsafe { atlas_transit_close(t) };
-            assert_eq!((!t.is_null(), why), (opens, if opens { OPENED } else { INDEX_TOO_LARGE }), "{name}: {takes} bytes, held to {most}");
+            assert_eq!((!t.is_null(), why), (opens, if opens { OPENED } else { TOO_LARGE }), "{name}: {takes} bytes, held to {most}");
         }
     }
 }

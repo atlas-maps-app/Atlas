@@ -1041,7 +1041,7 @@ fn a_plan_is_given_its_caps_held_to_their_bounds() {
     use atlas_transit::query::{MAX_LABELS, MAX_STEPS, MIN_LABELS, MIN_STEPS};
     let b = bytes("tiny.tt");
     let tt = Timetable::open(&b).unwrap();
-    let mut p = Planner::within(tt, &atlas_transit::Limits { index: 1 << 30, ..Default::default() }).unwrap();
+    let mut p = Planner::within(tt, &atlas_transit::Limits { memory: 1 << 30, ..Default::default() }).unwrap();
     assert_eq!(p.given(), (0, 0));
     let mut q = Query::new(Place::Stop(0), Place::Stop(1), 0, 8 * 3600);
     p.plan(&q);

@@ -9,7 +9,7 @@
 
 use atlas_transit::plan::{CELL_BYTES, LABEL_BYTES};
 use atlas_transit::query::{MAX_LABELS, MAX_RIDES, MIN_LABELS};
-use atlas_transit::{Answer, How, IndexTooLarge, Limits, Mode, Place, Planner, Query, Timetable, What, Wish};
+use atlas_transit::{Answer, How, TooLarge, Limits, Mode, Place, Planner, Query, Timetable, What, Wish};
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 use std::sync::{Mutex, MutexGuard};
@@ -356,21 +356,21 @@ fn what_would_pass_the_bound_is_refused_before_any_memory_is_asked_for() {
         let (index, work, least) = (Planner::index_bytes(&tt), Planner::work_bytes(&tt), Planner::least_bytes(&tt));
         assert_eq!(least, index + work + MIN_LABELS as u64 * LABEL_BYTES as u64, "{name}");
         for limit in [least - 1, index + work, index, least / 2, 0] {
-            let limits = Limits { index: limit, ..Limits::default() };
+            let limits = Limits { memory: limit, ..Limits::default() };
             let (refused, kept, most) = taken(|| Planner::within(tt, &limits).err());
-            assert_eq!(refused, Some(IndexTooLarge { bytes: least, limit }), "{name}");
+            assert_eq!(refused, Some(TooLarge { bytes: least, limit }), "{name}");
             assert_eq!((kept, most), (0, 0), "{name}: memory was asked for all the same");
         }
-        let mut planner = Planner::within(tt, &Limits { index: least, ..Limits::default() }).unwrap();
+        let mut planner = Planner::within(tt, &Limits { memory: least, ..Limits::default() }).unwrap();
         let mut q = Query::new(Place::Stop(0), Place::Stop(tt.stops() - 1), 0, 8 * 3600);
         for asked in [0, MIN_LABELS, 2_000_000, u32::MAX] {
             q.limits.labels = asked;
             planner.plan(&q);
             assert_eq!(planner.given().0, MIN_LABELS as usize, "{name}: {asked} labels asked for");
         }
-        assert!(least * 100 < Limits::default().index, "{name}");
+        assert!(least * 100 < Limits::default().memory, "{name}");
     }
-    assert_eq!(Limits::default().index, 256 << 20);
+    assert_eq!(Limits::default().memory, 256 << 20);
 }
 
 /// What a plan's search holds that the file sizes is known before any of it is asked for, to the byte
@@ -449,7 +449,7 @@ fn a_plans_labels_are_held_to_what_the_bound_leaves() {
     let fixed = Planner::index_bytes(&tt) + Planner::work_bytes(&tt);
     for (room, asked, given) in [(1024u32, 1_000_000u32, 1024u32), (5000, 1_000_000, 5000), (9000, u32::MAX, 9000), (12_000, 12_001, 12_000), (12_000, 12_000, 12_000), (9000, 6000, 6000), (9000, 0, 1024)] {
         // (31 bytes more than the labels take: not one label more)
-        let limits = Limits { index: fixed + room as u64 * LABEL_BYTES as u64 + LABEL_BYTES as u64 - 1, ..Limits::default() };
+        let limits = Limits { memory: fixed + room as u64 * LABEL_BYTES as u64 + LABEL_BYTES as u64 - 1, ..Limits::default() };
         let mut planner = Planner::within(tt, &limits).unwrap();
         q.limits.labels = asked;
         let (answer, _, _) = taken(|| planner.plan(&q));
@@ -470,7 +470,7 @@ fn a_plans_labels_are_held_to_what_the_bound_leaves() {
     assert!(left > 2_000_000 && left < MAX_LABELS as u64, "{left}");
     assert_eq!(planner.given().0 as u64, left);
     // and a bound with room for them all: the most
-    let mut planner = Planner::within(tt, &Limits { index: 1 << 30, ..Limits::default() }).unwrap();
+    let mut planner = Planner::within(tt, &Limits { memory: 1 << 30, ..Limits::default() }).unwrap();
     planner.plan(&q);
     assert_eq!(planner.given().0, MAX_LABELS as usize);
 }

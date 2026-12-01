@@ -227,7 +227,7 @@ pub const BAD_VERSION: i32 = 2;
 pub const BAD_SECTION: i32 = 3;
 pub const BAD_RECORD: i32 = 4;
 pub const BAD_DAYS: i32 = 5;
-pub const INDEX_TOO_LARGE: i32 = 6;
+pub const TOO_LARGE: i32 = 6;
 
 // Why a plan gave no answer (`atlas_transit_plan` below zero), and why no memory was given back (`atlas_transit_trim`
 // the same): each a value of its own, and none of them 0.
@@ -421,7 +421,7 @@ pub const NAMES: &[(&str, i64)] = &[
     ("BAD_SECTION", BAD_SECTION as i64),
     ("BAD_RECORD", BAD_RECORD as i64),
     ("BAD_DAYS", BAD_DAYS as i64),
-    ("INDEX_TOO_LARGE", INDEX_TOO_LARGE as i64),
+    ("TOO_LARGE", TOO_LARGE as i64),
     ("BUSY", BUSY as i64),
     ("UNREADABLE", UNREADABLE as i64),
     ("NO_ROOM", NO_ROOM as i64),
@@ -657,16 +657,16 @@ pub extern "C" fn atlas_transit_abi() -> u32 {
 
 /// Opens a timetable that lies in memory. Null where the bytes are no timetable this library reads, or where the
 /// planner's index for it, the lists a plan's search sizes by the file and the fewest labels a plan may be held
-/// to would take more than `index_most` bytes of memory (0 or less: the library's own bound,
-/// `Limits::default().index`), which is found before any of that memory is asked for; `why`, where it is not
-/// null, gets the reason, or `OPENED`. Every plan's labels are held to what `index_most` leaves
+/// to would take more than `memory_most` bytes of memory (0 or less: the library's own bound,
+/// `Limits::default().memory`), which is found before any of that memory is asked for; `why`, where it is not
+/// null, gets the reason, or `OPENED`. Every plan's labels are held to what `memory_most` leaves
 /// (`Planner::within`).
 ///
 /// # Safety
 /// `bytes` points to `len` bytes that stay where they are, unchanged, until the timetable is closed; `why` is null
 /// or points to a number that may be written.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn atlas_transit_open(bytes: *const u8, len: usize, index_most: i32, why: *mut i32) -> *mut AtlasTransit {
+pub unsafe extern "C" fn atlas_transit_open(bytes: *const u8, len: usize, memory_most: i32, why: *mut i32) -> *mut AtlasTransit {
     let opened = if bytes.is_null() || len > isize::MAX as usize {
         Err(NOT_A_TIMETABLE)
     } else {
@@ -683,10 +683,10 @@ pub unsafe extern "C" fn atlas_transit_open(bytes: *const u8, len: usize, index_
     };
     let opened = opened.and_then(|tt| {
         let mut limits = Limits::default();
-        if index_most > 0 {
-            limits.index = index_most as u64;
+        if memory_most > 0 {
+            limits.memory = memory_most as u64;
         }
-        Planner::within(tt, &limits).map(|planner| (tt, planner)).map_err(|_| INDEX_TOO_LARGE)
+        Planner::within(tt, &limits).map(|planner| (tt, planner)).map_err(|_| TOO_LARGE)
     });
     if !why.is_null() {
         // SAFETY: a number that may be written, by the caller's word
