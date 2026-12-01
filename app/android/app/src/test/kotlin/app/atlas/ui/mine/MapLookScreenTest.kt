@@ -489,6 +489,8 @@ class MapLookScreenTest {
         soon { row("Mine copy").assertIsSelected() }
         row("Mine").assertIsNotSelected()
         assertEquals(copy.name, s.prefs()[SettingsKeys.MAP_LOOK_FROM_NAME])
+        // and the line under the presets says it (round 1e's C12)
+        soon { lineSays("Mine copy") }
         compose.runOnUiThread { nav.go(Dest.ColourMap) }
         compose.settle(30_000)
         change()
