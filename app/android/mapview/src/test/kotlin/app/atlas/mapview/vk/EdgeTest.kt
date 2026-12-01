@@ -337,8 +337,9 @@ class EdgeTest {
             MapStatus.Downloading("this area", -1, -1, building = true),
             MapStatusRule.windows(true, { null }, { null }, { Windows.Status.Building(since) }),
         )
-        // the windows waiting, or resting: nothing said here
-        assertNull(windows(Windows.Status.Waiting(since + 150_000L, refused = false)))
+        // the windows waiting after a failure: on its way still, never Ready (loadfacts); resting: nothing said here
+        assertEquals(MapStatus.Loading("Netherlands"), windows(Windows.Status.Waiting(since + 150_000L, refused = false)))
+        assertEquals(MapStatus.Loading("Netherlands"), windows(Windows.Status.Waiting(since + 86_400_000L, refused = true)))
         assertNull(windows(Windows.Status.Idle))
     }
 

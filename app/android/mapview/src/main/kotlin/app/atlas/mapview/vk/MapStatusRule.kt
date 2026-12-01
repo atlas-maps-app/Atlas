@@ -40,8 +40,8 @@ internal object MapStatusRule {
     /**
      * What the map is where the core draws a place whose window has not come yet: not on the phone, offline; its place's
      * pack on its way, where the app fetches one that holds it ([coming]: how far); on its way while the windows
-     * ([status]) take it from its country's tiles ([country]: the place's, where it is a country's), fetch its data or
-     * build it; null otherwise.
+     * ([status]) take it from its country's tiles ([country]: the place's, where it is a country's), fetch its data, build
+     * it, or wait to try again after it did not come (never Ready: loadfacts); null while they rest.
      */
     fun windows(online: Boolean, coming: () -> MapEngine.PackComing?, country: () -> String?, status: () -> Windows.Status?): MapStatus? {
         if (!online) return MapStatus.NoData("offline, and this area is not on the phone yet")
@@ -50,7 +50,9 @@ internal object MapStatusRule {
         return when (val s = status()) {
             is Windows.Status.Fetching -> MapStatus.Downloading(where, -1, -1, building = !s.tiles)
             is Windows.Status.Building -> MapStatus.Downloading(where, -1, -1, building = true)
-            else -> null
+            // its data did not come: on its way still, the next try to come (loadfacts: a waiting place is never Ready)
+            is Windows.Status.Waiting -> MapStatus.Loading(where)
+            Windows.Status.Idle, null -> null
         }
     }
 }
