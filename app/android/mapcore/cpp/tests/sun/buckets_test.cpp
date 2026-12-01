@@ -722,25 +722,29 @@ TEST_CASE("sun: a pan at a frame's cadence, a request each time its scene change
           "end: the tiles published during it, the longest a visible tile waits for its bits, the visible tiles "
           "drawn by day, and the pan's end to all its bits there") {
     // A strip of 40 tiles of 30,000 samples, the scene the eye's tile, 2 before it and 3 after it visible, and one more
-    // each side resident (8 tiles), the eye moving a tile along it every `per` frames of 60 a second for 24 tiles.
-    // As SunGlobals does at a frame whose scene changed: the tiles gone lose their bits, and the scene's tiles whose
-    // bits for the bucket and context are not there are asked for, the visible first, each group nearest the eye
-    // first. A step wants three tiles: the one come resident ahead, the one come visible ahead (a neighbour more), and
-    // the one left behind at the scene's edge (a neighbour fewer), the second of them visible.
+    // each side resident (8 tiles), its bits all there before the pan begins, as a map looked at and then panned; the
+    // eye moves a tile along it every `per` frames of 60 a second for 24 tiles. As SunGlobals does at a frame whose
+    // scene changed: the tiles gone lose their bits, and the scene's tiles whose bits for the bucket and context are
+    // not there are asked for, the visible first, each group nearest the eye first. A step wants three tiles: the one
+    // come resident ahead, the one come visible ahead (a neighbour more), and the one left behind at the scene's edge
+    // (a neighbour fewer). The second is the one visible: the tile a visible tile's wait is for, the farthest ahead.
     constexpr int count = 40;
     constexpr int scene_tiles = 8;
     constexpr int visible = 6;
     constexpr int steps = 24;
-    constexpr unsigned threads = 2;
     const auto strip = strip_of(count, 30000);
     const Bucket b = bucket_of(sun_vector(200.0, 6.0), false);
     const auto ms_since = [](std::chrono::steady_clock::time_point from) {
         return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - from).count();
     };
-    // A tile's time on the run's threads, from a run of 8.
-    const auto timed = std::chrono::steady_clock::now();
-    (void)run_all(*strip_scene(strip, 0, scene_tiles), b, threads, false);
-    const double tile_ms = ms_since(timed) / scene_tiles;
+    // A tile's time on a run's threads, from a run of 8.
+    const auto tile_ms = [&](unsigned threads) {
+        const auto timed = std::chrono::steady_clock::now();
+        (void)run_all(*strip_scene(strip, 0, scene_tiles), b, threads, false);
+        return ms_since(timed) / scene_tiles;
+    };
+    const double one_ms = tile_ms(1);
+    const double two_ms = tile_ms(2);
 
     struct Pan {
         std::uint64_t requests = 0;
@@ -754,7 +758,7 @@ TEST_CASE("sun: a pan at a frame's cadence, a request each time its scene change
         std::uint64_t run_tiles = 0; // every run's, to the end
         StaleStats stale;
     };
-    const auto pan = [&](bool stop, int per) {
+    const auto pan = [&](bool stop, int per, unsigned threads) {
         Pan p;
         BitTiles bits;
         const auto start = std::chrono::steady_clock::now();
@@ -765,8 +769,18 @@ TEST_CASE("sun: a pan at a frame's cadence, a request each time its scene change
         bits.on_publish([&] { last_publish.store(seconds()); });
         Worker w(bits, threads, nullptr, seconds);
         w.stop_stale(stop);
-        int lo = -1;
-        std::shared_ptr<const Scene> scene;
+        // The first scene's bits, all there before the pan's first frame.
+        int lo = 1;
+        std::shared_ptr<const Scene> scene = strip_scene(strip, lo, lo + scene_tiles);
+        std::vector<TileJob> first;
+        first.reserve(scene_tiles);
+        for (int i = 0; i < scene_tiles; ++i)
+            first.push_back({.tile = static_cast<std::uint32_t>(i), .windows = false});
+        w.request(scene, b, std::move(first));
+        w.wait_idle();
+        const std::uint64_t runs_before = w.runs();
+        const std::uint64_t tiles_before = w.run_tiles();
+        const auto frames_from = std::chrono::steady_clock::now();
         std::vector<double> since(count, -1.0); // when a visible tile was first drawn without its bits (-1: it is not)
         const auto note_wait = [&](int k, double t, int at) {
             const double waited = (t - since[static_cast<std::size_t>(k)]) * 1000.0;
@@ -780,13 +794,13 @@ TEST_CASE("sun: a pan at a frame's cadence, a request each time its scene change
         double pan_end = 0.0;
         bool all_there = false;
         for (int f = 0; !all_there; ++f) {
-            std::this_thread::sleep_until(start + std::chrono::duration_cast<std::chrono::steady_clock::duration>(
-                                                      std::chrono::duration<double>(f / 60.0)));
+            std::this_thread::sleep_until(frames_from + std::chrono::duration_cast<std::chrono::steady_clock::duration>(
+                                                            std::chrono::duration<double>(f / 60.0)));
             const int eye = 4 + (std::min(f, frames) / per);
             if (eye - 3 != lo) {
                 const int was = lo;
                 lo = eye - 3;
-                for (int k = was; was >= 0 && k < was + scene_tiles; ++k) {
+                for (int k = was; k < was + scene_tiles; ++k) {
                     if (k < lo) {
                         bits.forget(strip[static_cast<std::size_t>(k)]->key); // gone from the scene
                     }
@@ -813,7 +827,7 @@ TEST_CASE("sun: a pan at a frame's cadence, a request each time its scene change
             }
             if (f == frames) {
                 pan_end = seconds();
-                p.published = w.run_tiles();
+                p.published = w.run_tiles() - tiles_before;
             }
             // What this frame draws its visible tiles with.
             const double t = seconds();
@@ -842,26 +856,33 @@ TEST_CASE("sun: a pan at a frame's cadence, a request each time its scene change
         }
         w.wait_idle();
         p.end_to_all_ms = std::max(0.0, last_publish.load() - pan_end) * 1000.0;
-        p.runs = w.runs();
-        p.run_tiles = w.run_tiles();
+        p.runs = w.runs() - runs_before;
+        p.run_tiles = w.run_tiles() - tiles_before;
         p.stale = w.stale();
         return p;
     };
 
-    // A tile every 1, 3 and 10 frames: the worker's work of a step (three tiles) against its time, from far beyond it
-    // to well within it.
-    for (const int per : {1, 3, 10}) {
-        CAPTURE(per);
-        const Pan stopped = pan(true, per);
-        const Pan ended = pan(false, per);
-        const double load = 3.0 * tile_ms / (per * 1000.0 / 60.0);
+    // A step a frame on one thread and on two, and a step every third frame on two: the worker's work of a step (three
+    // tiles) against its time, from beyond it to well within it.
+    struct Series {
+        unsigned threads;
+        int per;
+    };
+    for (const Series s :
+         {Series{.threads = 1, .per = 1}, Series{.threads = 2, .per = 1}, Series{.threads = 2, .per = 3}}) {
+        CAPTURE(s.threads);
+        CAPTURE(s.per);
+        const Pan stopped = pan(true, s.per, s.threads);
+        const Pan ended = pan(false, s.per, s.threads);
+        const double ms = s.threads == 1 ? one_ms : two_ms;
+        const double load = 3.0 * ms / (s.per * 1000.0 / 60.0);
         MESSAGE(std::format(
-            "a tile every {} frames (a step's three tiles {:.1f} times its time; a tile {:.1f} ms on {} threads): "
+            "a tile every {} frames on {} thread(s) (a step's three tiles {:.1f} times its time; a tile {:.1f} ms): "
             "stopped / let end: requests {} / {}, runs {} / {}, tiles published during the pan {} / {}, made in all "
             "{} / {}, longest visible wait {:.0f} ms (at {}) / {:.0f} ms (at {}), visible tiles drawn by day {} / {} "
             "(most in a frame {} / {}), the pan's end to all there {:.0f} / {:.0f} ms; stopped: {} runs short, {} "
             "left out",
-            per, load, tile_ms, threads, stopped.requests, ended.requests, stopped.runs, ended.runs, stopped.published,
+            s.per, s.threads, load, ms, stopped.requests, ended.requests, stopped.runs, ended.runs, stopped.published,
             ended.published, stopped.run_tiles, ended.run_tiles, stopped.longest_wait_ms, stopped.longest_wait_at,
             ended.longest_wait_ms, ended.longest_wait_at, stopped.by_day, ended.by_day, stopped.most_by_day,
             ended.most_by_day, stopped.end_to_all_ms, ended.end_to_all_ms, stopped.stale.stopped,
