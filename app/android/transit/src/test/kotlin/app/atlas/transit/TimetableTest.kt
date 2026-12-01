@@ -5,6 +5,7 @@ import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.concurrent.thread
@@ -719,6 +720,50 @@ class TimetableTest {
             }
             println("$rounds plans whose first word to stop was lost: $stoppedUnderWay stopped by a later one")
             assertTrue("$stoppedUnderWay of $rounds plans whose first word was lost were stopped by a later one", stoppedUnderWay >= rounds * 3 / 4)
+        }
+    }
+
+    /**
+     * A word to stop is for a plan from the first line of its call: while this side still reads the query and
+     * makes its numbers, too (a list of wishes with long outlines takes a while, and a thread may be kept from it
+     * for longer). The plan is held as it first reads its wishes, the word is said (to a timetable with no plan in
+     * the library: it returns at once), and the plan let go: it does not begin. (The count of words was read after
+     * the numbers were made: that plan ran whole behind the stop that was meant for it.)
+     */
+    @Test
+    fun aStopSaidWhileAPlansNumbersAreMadeIsThatPlans() {
+        Host.open(Host.data("utrecht-20261117")).use { t ->
+            val q = Host.aLongQuestion(t)
+            val whole = t.plan(q).answered!!
+            assertTrue(whole.journeys.size > 1 && !whole.stopped)
+            repeat(5) { round ->
+                val (reading, said) = CountDownLatch(1) to CountDownLatch(1)
+                var waited = true
+                val held = object : AbstractList<Wish>() {
+                    override val size: Int
+                        get() {
+                            reading.countDown()
+                            waited = said.await(20, TimeUnit.SECONDS) && waited
+                            return q.wishes.size
+                        }
+
+                    override fun get(index: Int): Wish = q.wishes[index]
+                }
+                var first: Planned? = null
+                val a = thread { first = t.plan(q.copy(wishes = held)) }
+                val came = reading.await(20, TimeUnit.SECONDS)
+                t.stop()
+                said.countDown()
+                a.join()
+                assertTrue("round $round: the plan came to read its wishes ($came) and was held until the word was said ($waited)", came && waited)
+                val one = first!!.answered!!
+                assertTrue(
+                    "round $round: a plan told to stop while its numbers were made took ${one.stepsK},000 steps and has ${one.journeys.size} journeys",
+                    one.stopped && one.stepsK == 0 && one.searches == 0 && one.journeys.isEmpty() && one.cutBy == 0,
+                )
+                // and a plan whose call is made after the word runs whole
+                assertEquals(whole.journeys, t.plan(q).answered!!.journeys)
+            }
         }
     }
 

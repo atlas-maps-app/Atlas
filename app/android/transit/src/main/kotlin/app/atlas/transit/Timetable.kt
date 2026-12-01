@@ -241,21 +241,31 @@ class Timetable private constructor(private var handle: Long, val bounds: Bounds
      * [What.Outline.MOST_CORNERS] is not handed to the planner: it could not be read. Nothing is thrown, where
      * memory is short neither: [NoAnswer.NO_MEMORY] then, and the timetable goes on.
      */
-    fun plan(query: Query): Planned = orNoMemory {
-        for (wish in query.wishes) {
-            val corners = (wish.what as? What.Outline)?.corners?.size ?: continue
-            if (corners > What.Outline.MOST_CORNERS) {
-                return Planned.Refused(NoAnswer.UNREADABLE, "an outline of $corners corners: ${What.Outline.MOST_CORNERS} at the most")
+    fun plan(query: Query): Planned {
+        // the call is made: a word to stop said from here on is for this plan, while its numbers are made too
+        val made = said()
+        return orNoMemory {
+            for (wish in query.wishes) {
+                val corners = (wish.what as? What.Outline)?.corners?.size ?: continue
+                if (corners > What.Outline.MOST_CORNERS) {
+                    return Planned.Refused(NoAnswer.UNREADABLE, "an outline of $corners corners: ${What.Outline.MOST_CORNERS} at the most")
+                }
             }
+            val numbers = query.numbers(bounds)
+            planned(numbers.query, numbers.fromWalks, numbers.toWalks, numbers.wishes, made)
         }
-        val numbers = query.numbers(bounds)
-        planned(numbers.query, numbers.fromWalks, numbers.toWalks, numbers.wishes)
     }
 
-    /** The same by the numbers that cross (the header's arrays), for whoever holds this side to the library's. */
-    internal fun planned(query: IntArray, fromWalks: IntArray?, toWalks: IntArray?, wishes: IntArray?): Planned = orNoMemory {
+    /** The words to stop said so far: what a plan reads as its call is made. */
+    private fun said(): Long = gate.withLock { words }
+
+    /**
+     * The same by the numbers that cross (the header's arrays), for whoever holds this side to the library's.
+     * [made] is the count of words as the call was made, where that was before the numbers were.
+     */
+    internal fun planned(query: IntArray, fromWalks: IntArray?, toWalks: IntArray?, wishes: IntArray?, made: Long = said()): Planned = orNoMemory {
         val why = IntArray(1)
-        val answer = plan(query, fromWalks, toWalks, wishes, why) ?: return Planned.Refused(NoAnswer.of(why[0]), "reason ${why[0]}")
+        val answer = plan(query, fromWalks, toWalks, wishes, why, made) ?: return Planned.Refused(NoAnswer.of(why[0]), "reason ${why[0]}")
         val read = Answer.of(answer) ?: return Planned.Refused(NoAnswer.UNKNOWN, "an answer of ${answer.size} numbers that does not read")
         Planned.Answered(read)
     }
@@ -265,10 +275,11 @@ class Timetable private constructor(private var handle: Long, val bounds: Bounds
      * for a timetable that is closed or closing, or [Native.NO_MEMORY_TO_PLAN], which is also said where the JVM had
      * no memory for the answer's array (its OutOfMemoryError ends here).
      */
-    internal fun plan(query: IntArray, fromWalks: IntArray?, toWalks: IntArray?, wishes: IntArray?, why: IntArray = IntArray(1)): IntArray? {
+    internal fun plan(
+        query: IntArray, fromWalks: IntArray?, toWalks: IntArray?, wishes: IntArray?, why: IntArray = IntArray(1), made: Long = said(),
+    ): IntArray? {
         why[0] = Wire.NO_TIMETABLE
-        // the call is made: a word to stop said from here on is for this plan
-        val made = gate.withLock { words }
+        // (the call was made when `made` was read: a word to stop said since is for this plan)
         return planning.withLock {
             read(null) {
                 if (closed) return@read null
