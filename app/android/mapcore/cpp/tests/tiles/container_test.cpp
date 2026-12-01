@@ -716,3 +716,36 @@ TEST_CASE("tiles: a zstd frame must be one frame that fills its chunk exactly") 
 }
 
 } // namespace
+
+TEST_CASE("tiles: a dash pattern whose period is not over 0 is refused, as dashes' walk would never end") {
+    namespace v = atlas::test::values;
+    // the test pack's style with its big roads' lane lines dashed `dash`
+    const auto typed = [](v::ValueBytes dash) -> Result<Style> {
+        std::vector<v::Field> tables = atlas::test::style_tables();
+        for (v::Field& f : tables) {
+            if (f.first != "big_roads") continue;
+            f.second = v::map({{"asphalt_day", v::text("#77777A")},
+                               {"asphalt_night", v::text("#22252E")},
+                               {"lines_day", v::text("#F2F1EC")},
+                               {"lines_night", v::text("#5A5E6A")},
+                               {"lines_width", v::real(0.18)},
+                               {"lane_dash", std::move(dash)}});
+        }
+        auto read = read_style(atlas::test::style_bytes(tables));
+        if (!read) return std::unexpected(read.error());
+        return Style::of(*read);
+    };
+    const auto ok = typed(v::list({v::real(3.0), v::real(9.0)}));
+    ATLAS_REQUIRE(ok);
+    CHECK(ok->lane_dash == std::array<double, 2>{3.0, 9.0});
+    CHECK(typed(v::list({v::real(3.0), v::real(0.0)}))); // painted whole: no gap
+    CHECK(typed(v::list({v::real(0.0), v::real(9.0)}))); // nothing painted
+    for (const auto& [on, off] :
+         {std::pair{0.0, 0.0}, std::pair{-3.0, 9.0}, std::pair{3.0, -9.0}, std::pair{-6.0, 0.0}}) {
+        CAPTURE(on);
+        CAPTURE(off);
+        const auto refused = typed(v::list({v::real(on), v::real(off)}));
+        CHECK_FALSE(refused);
+        if (!refused) CHECK(refused.error().fault == Fault::bad_value);
+    }
+}

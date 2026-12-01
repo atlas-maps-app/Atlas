@@ -73,6 +73,15 @@ public:
         return {number_of(v->child(0), table, key), number_of(v->child(1), table, key)};
     }
 
+    /// The value `key` of table `t` as a dash pattern: a pair, metres painted and metres of gap, neither under 0 and
+    /// their period over 0 (geometry's dashes walk a line a period a turn: no period over 0 would end the walk).
+    [[nodiscard]] std::array<double, 2> dash(const std::optional<Value>& t, std::string_view table,
+                                             std::string_view key) {
+        const std::array<double, 2> d = pair(t, table, key);
+        if (t && !(d[0] >= 0 && d[1] >= 0 && d[0] + d[1] > 0)) fail(Fault::bad_value, table, key);
+        return d;
+    }
+
     /// The value `key` of table `t` as three colours and as three numbers (a list of three).
     [[nodiscard]] std::array<StyleRgb, 3> colours3(const std::optional<Value>& t, std::string_view table,
                                                    std::string_view key) {
@@ -196,12 +205,12 @@ Result<Style> Style::of(const StyleTables& tables) {
     s.asphalt = r.day_night(big, "big_roads", "asphalt_day", "asphalt_night");
     s.road_lines = r.day_night(big, "big_roads", "lines_day", "lines_night");
     s.road_lines_width = r.number(big, "big_roads", "lines_width");
-    s.lane_dash = r.pair(big, "big_roads", "lane_dash");
+    s.lane_dash = r.dash(big, "big_roads", "lane_dash");
     const auto runways = r.table("runways");
     s.runway_pavement = r.day_night(runways, "runways", "pavement_day", "pavement_night");
     s.runway_marks = r.day_night(runways, "runways", "marks_day", "marks_night");
     s.runway_centre_width = r.number(runways, "runways", "centre_width");
-    s.runway_centre_dash = r.pair(runways, "runways", "centre_dash");
+    s.runway_centre_dash = r.dash(runways, "runways", "centre_dash");
     const auto taxiways = r.table("taxiways");
     s.taxiway_pavement = r.day_night(taxiways, "taxiways", "pavement_day", "pavement_night");
     s.taxiway_lines = r.day_night(taxiways, "taxiways", "lines_day", "lines_night");
