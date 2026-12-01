@@ -450,6 +450,32 @@ class ServicesTest {
     }
 
     /**
+     * A count waits for the stores' lock ([Services.counted]): kept while a sync is under way, it could be written over
+     * the -1 of a store let go in that sync (batch 7's point 8). Held here in [ServicesConfig.beforeAttach], which runs
+     * under the lock (round 1e's C6).
+     */
+    @Test
+    fun aCountWaitsWhileTheStoresAreOpened() {
+        val root = TempFiles.dir("atlas-stores")
+        pack(File(root, "places/region.db").apply { parentFile.mkdirs() }, 1L..3L, "Region")
+        val entered = java.util.concurrent.CountDownLatch(1)
+        val release = java.util.concurrent.CountDownLatch(1)
+        val held = java.util.concurrent.atomic.AtomicBoolean(false)
+        val s = Services(RuntimeEnvironment.getApplication(), ServicesConfig(root = root, offline = true, mapEngine = false, beforeAttach = {
+            if (held.compareAndSet(false, true)) { entered.countDown(); release.await(10, java.util.concurrent.TimeUnit.SECONDS) }
+        }))
+        val sync = Thread { s.placeStores.size }.apply { start() }
+        assertTrue("the sync is under way", entered.await(10, java.util.concurrent.TimeUnit.SECONDS))
+        val returned = java.util.concurrent.CountDownLatch(1)
+        val count = Thread { s.counted(7, s.storesGone); returned.countDown() }.apply { start() }
+        assertFalse("the count waits for the sync", returned.await(500, java.util.concurrent.TimeUnit.MILLISECONDS))
+        release.countDown()
+        assertTrue("let go, the count returns", returned.await(10, java.util.concurrent.TimeUnit.SECONDS))
+        sync.join(10_000); count.join(10_000)
+        s.close()
+    }
+
+    /**
      * A store moved aside and not moved in after it (a kill between a move's two steps) is found again at the sync:
      * beside none it is the good one, moved back and attached; beside its new file it goes (round 1e's point 5).
      */
