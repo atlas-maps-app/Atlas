@@ -316,6 +316,89 @@ class FindReviewTest {
         }
     }
 
+    /**
+     * Kaliningrad keeps its own clock, an hour behind Moscow's all year, and the rest of western Russia Moscow's, from
+     * across the border and from far (the app maintainer, 30 November 2026, batch 8 point 5): west of Moscow's meridian
+     * the sun's hour is nearer Kaliningrad's +2 than Moscow's +3, so Pskov, St Petersburg and Murmansk read
+     * Kaliningrad's from far, and from Estonia, Finland, Norway and Ukraine where the phone kept +2 (A6's second
+     * clause: of the zones on the phone's offset, the one nearest the sun's hour); and Kaliningrad, from Lithuania in
+     * July, Moscow's. Kaliningrad's oblast is one of the parts far off their country's clock now ([PlaceZone]'s
+     * islands), its zone not among Russia's elsewhere, and the second clause is gone: Plentywood, Montana, from Estevan
+     * (−6 all year, as no zone of the United States keeps) reads Denver's, where the clause read Chicago's in January.
+     * Each place from the nearest phone over the border, in July and in January.
+     */
+    @Test
+    fun kaliningradKeepsItsOwnClockAndWesternRussiaMoscows() {
+        val jan = java.time.Instant.parse("2026-01-15T11:00:00Z")
+        val jul = java.time.Instant.parse("2026-07-15T11:00:00Z")
+        var n = 9_600L
+        var size = 61
+        // a place at [at] in [country] from a phone at [phone] on [phoneZone] whose regions say [phoneCountry], the
+        // app's clock at [now]; each store a place larger than the last, as what the regions said is kept by their
+        // count
+        fun zoneOf(at: LatLon, phone: Triple<LatLon, String, String>, now: java.time.Instant, country: String = "RU"): ZoneId {
+            val (where, phoneZone, phoneCountry) = phone
+            val here = (1..size++).map { i ->
+                Place(OsmId(OsmType.NODE, n++), LatLon(where.lat + i * 0.0005, where.lon), mapOf("name" to "Here $i", "amenity" to "cafe", "addr:country" to phoneCountry))
+            }
+            val s = testServices(clock = java.time.Clock.fixed(now, ZoneId.of(phoneZone)), stores = listOf(app.atlas.search.MemoryPlaces(here, country = null)))
+            try {
+                assertEquals("the phone's country", phoneCountry, HereContext.country(s, where))
+                val place = Place(OsmId(OsmType.NODE, n++), at, mapOf("name" to "X", "addr:country" to country))
+                return HereContext.localeOf(s, place, where, ZoneId.of(phoneZone)).zone
+            } finally {
+                s.close()
+            }
+        }
+        val far = testServices()
+        val amsterdam = LatLon(52.37, 4.89)
+        fun fromFar(at: LatLon): ZoneId {
+            val place = Place(OsmId(OsmType.NODE, n++), at, mapOf("name" to "X", "addr:country" to "RU"))
+            return HereContext.localeOf(far, place, amsterdam, ZoneId.of("Europe/Amsterdam")).zone
+        }
+        fun reads(right: String, seen: ZoneId, at: java.time.Instant, what: String) =
+            assertEquals("$what at $at: ${seen.id}", ZoneId.of(right).rules.getOffset(at), seen.rules.getOffset(at))
+        val lithuaniaPoland = listOf(
+            "Klaipėda" to Triple(LatLon(55.7033, 21.1443), "Europe/Vilnius", "LT"),
+            "Tauragė" to Triple(LatLon(55.2522, 22.2897), "Europe/Vilnius", "LT"),
+            "Gdańsk" to Triple(LatLon(54.3520, 18.6466), "Europe/Warsaw", "PL"),
+        )
+        val oblast = listOf("Kaliningrad" to LatLon(54.7104, 20.4522), "Sovetsk" to LatLon(55.0817, 21.8886))
+        val over = listOf(
+            "Tartu" to Triple(LatLon(58.3780, 26.7290), "Europe/Tallinn", "EE"),
+            "Võru" to Triple(LatLon(57.8339, 27.0194), "Europe/Tallinn", "EE"),
+            "Narva" to Triple(LatLon(59.3772, 28.1903), "Europe/Tallinn", "EE"),
+            "Lappeenranta" to Triple(LatLon(61.0583, 28.1887), "Europe/Helsinki", "FI"),
+            "Kharkiv" to Triple(LatLon(49.9935, 36.2304), "Europe/Kyiv", "UA"),
+            "Sumy" to Triple(LatLon(50.9077, 34.7981), "Europe/Kyiv", "UA"),
+            "Chernihiv" to Triple(LatLon(51.4982, 31.2893), "Europe/Kyiv", "UA"),
+            "Kirkenes" to Triple(LatLon(69.7271, 30.0450), "Europe/Oslo", "NO"),
+        )
+        val west = listOf(
+            "Pskov" to LatLon(57.8136, 28.3496), "St Petersburg" to LatLon(59.9311, 30.3609), "Ivangorod" to LatLon(59.3667, 28.2167),
+            "Pechory" to LatLon(57.8167, 27.6167), "Vyborg" to LatLon(60.7096, 28.7490), "Belgorod" to LatLon(50.5997, 36.5983),
+            "Kursk" to LatLon(51.7373, 36.1874), "Bryansk" to LatLon(53.2521, 34.3717), "Nikel" to LatLon(69.4167, 30.2167),
+            "Novgorod" to LatLon(58.5215, 31.2755), "Tver" to LatLon(56.8587, 35.9176), "Murmansk" to LatLon(68.9585, 33.0827),
+        )
+        try {
+            for (i in listOf(jan, jul)) {
+                for ((name, at) in oblast) {
+                    for ((from, phone) in lithuaniaPoland) reads("Europe/Kaliningrad", zoneOf(at, phone, i), i, "$name from $from")
+                    reads("Europe/Kaliningrad", fromFar(at), i, "$name from Amsterdam")
+                }
+                for ((name, at) in west) {
+                    val (from, phone) = over.minBy { app.atlas.geo.Geo.distance(it.second.first, at) }
+                    reads("Europe/Moscow", zoneOf(at, phone, i), i, "$name from $from")
+                    reads("Europe/Moscow", fromFar(at), i, "$name from Amsterdam")
+                }
+                val estevan = Triple(LatLon(49.1394, -102.9856), "America/Regina", "CA")
+                reads("America/Denver", zoneOf(LatLon(48.7750, -104.5630), estevan, i, "US"), i, "Plentywood from Estevan")
+            }
+        } finally {
+            far.close()
+        }
+    }
+
     @Test
     fun aFailedNoteLeavesItsQuestionOpenToAskAgain() {
         val place = Place(OsmId.parse("n9")!!, LatLon(52.37, 4.88), mapOf("name" to "X", "amenity" to "cafe"))

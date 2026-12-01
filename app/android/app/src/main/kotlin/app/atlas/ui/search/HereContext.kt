@@ -309,37 +309,47 @@ object HereContext {
 /** Which clock a far-away place keeps, worked out without a network: its country's, else the sun's hour. */
 object PlaceZone {
     /**
-     * The clock at [p] in [country]: the islands far off their country's own their own ([islands]); in a country of
-     * several clocks ([SEVERAL]) the country's zone nearest the sun's hour there, as before batch 4 (the app maintainer,
-     * 18 November 2026, batch 5 A8: the engine's table cuts them by longitude, or gives them one zone, and put Halifax on
-     * Toronto's clock, Manaus on São Paulo's, Tijuana on Mexico City's, Nashville on New York's and Kaliningrad on
-     * Moscow's), the table's where several tie ([nearestSun]); in every other its own ([Countries.timezone]; batch 4
-     * B15: the zone nearest the sun's hour put Madrid on the Canaries' clock, Porto on the Azores' and Chengdu on
-     * Urumqi's), else the one nearest the sun's hour there; the sun's whole hour itself where the country is unknown.
+     * The clock at [p] in [country]: the parts far off their country's own their own ([islands], Kaliningrad's oblast
+     * among them); in a country of several clocks ([SEVERAL]) the zone nearest the sun's hour there of those it keeps
+     * off such parts ([elsewhere]), as before batch 4 (the app maintainer, 18 November 2026, batch 5 A8: the engine's
+     * table cuts them by longitude, or gives them one zone, and put Halifax on Toronto's clock, Manaus on São Paulo's,
+     * Tijuana on Mexico City's, Nashville on New York's and Kaliningrad on Moscow's; 30 November 2026, batch 8 point 5:
+     * west of Moscow's meridian the sun's hour is nearer Kaliningrad's +2 than Moscow's +3, so Pskov, St Petersburg and
+     * Murmansk read Kaliningrad's), the table's where several tie ([nearestSun]); in every other its own
+     * ([Countries.timezone]; batch 4 B15: the zone nearest the sun's hour put Madrid on the Canaries' clock, Porto on
+     * the Azores' and Chengdu on Urumqi's), else the one nearest the sun's hour there; the sun's whole hour itself
+     * where the country is unknown.
      */
     fun guess(country: String?, p: LatLon, at: Instant = Instant.now()): ZoneId {
         own(country, p)?.let { return it }
-        return country?.let { nearestSun(zoneIdsOf(it), it, p, at) } ?: ZoneOffset.ofHours((p.lon / 15.0).roundToInt().coerceIn(-12, 14))
+        return country?.let { nearestSun(elsewhere(it), it, p, at) } ?: ZoneOffset.ofHours((p.lon / 15.0).roundToInt().coerceIn(-12, 14))
     }
 
     /**
      * The clock at [p] in [country], not the phone's, near a phone on [phoneZone] ([HereContext.NEAR_PHONE_M]), where
      * [guess] reads it by the sun's hour (a country of several clocks, or one the table names none for): the phone's
-     * zone where [country] keeps one with its offsets [now] and half a year on; else the one of its zones with the
-     * phone's offset now nearest the sun's hour there, as [guess] picks; null where it keeps none such, or where
-     * [guess] reads the country's own ([own]): [guess] then (the app maintainer, 19 November 2026, batch 6 A6: Windsor
-     * from Detroit read Edmonton's clock, Toronto from Buffalo Atikokan's, Smolensk from Orsha Kaliningrad's, where
-     * 38ddafa1 took the phone's within 300 km whatever the country). Vigo from Porto keeps Madrid's, though the
-     * Canaries keep Lisbon's offsets.
+     * zone where [country] keeps one with its offsets [now] and half a year on, off its far parts ([elsewhere]); null
+     * where it keeps none such, or where [guess] reads the country's own ([own]): [guess] then (the app maintainer, 19
+     * November 2026, batch 6 A6: Windsor from Detroit read Edmonton's clock, Toronto from Buffalo Atikokan's, Smolensk
+     * from Orsha Kaliningrad's, where 38ddafa1 took the phone's within 300 km whatever the country). Vigo from Porto
+     * keeps Madrid's, though the Canaries keep Lisbon's offsets. Where none keeps them, the zone of the phone's offset
+     * now nearest the sun's hour was read till batch 8 point 5 (30 November 2026): it put Pskov, from Estonia in
+     * January, on Kaliningrad's clock, and Kaliningrad, from Lithuania in July, on Moscow's. Where the country keeps a
+     * zone with the phone's offsets and the place does not, the phone's is read all the same: Skagway from Whitehorse
+     * reads −7 all year (Alaska's −9 and −8; Phoenix keeps −7), Blagoveshchensk from Heihe +8 (+9; Irkutsk keeps +8),
+     * Estevan from Minot and Monterrey from Laredo −5 in July (−6 all year; Winnipeg and Matamoros keep Chicago's),
+     * Saint John from Calais and Fredericton from Houlton New York's (Moncton's, an hour ahead; Toronto keeps New
+     * York's), Kupang and Atambua from Dili +9 (+8; Jayapura keeps +9), Pontianak from Kuching and Batam from Singapore
+     * +8 (+7; Makassar keeps +8), and Rio Branco from Cobija −4 (−5; Manaus keeps −4).
      */
     fun besidePhone(country: String, p: LatLon, phoneZone: ZoneId, now: Instant): ZoneId? {
         if (own(country, p) != null) return null
-        val zones = zoneIdsOf(country)
+        val zones = elsewhere(country)
         val later = now.plus(HALF_YEAR)
         val atNow = phoneZone.rules.getOffset(now)
         val atLater = phoneZone.rules.getOffset(later)
         if (zones.any { it.rules.getOffset(now) == atNow && it.rules.getOffset(later) == atLater }) return phoneZone
-        return nearestSun(zones.filter { it.rules.getOffset(now) == atNow }, country, p, now)
+        return null
     }
 
     /**
@@ -368,15 +378,35 @@ object PlaceZone {
         return Countries.timezone(country, p).takeIf { it != "UTC" }?.let { id -> runCatching { ZoneId.of(id) }.getOrNull() }
     }
 
+    /** The clock of the part of [country] at [p] far off its country's own ([ISLANDS]); null off them. */
+    private fun islands(country: String?, p: LatLon): String? =
+        ISLANDS.firstOrNull { it.country == country && p.lon < it.westOf }?.zone
+
+    /** A part of [country] west of [westOf]° E whose clock, [zone], is far off its country's own. */
+    private class Island(val country: String, val westOf: Double, val zone: String)
+
     /**
-     * The islands far off their country's own clock: the Canaries west of 12° W, the Azores west of 20° W, Easter Island
-     * west of 100° W (Chile's, two hours behind Santiago: batch 5 A8, right on 38ddafa1).
+     * The parts far off their country's own clock, each west of a meridian, islands but one: the Canaries west of
+     * 12° W, the Azores west of 20° W, Easter Island west of 100° W (Chile's, two hours behind Santiago: batch 5 A8,
+     * right on 38ddafa1), and Kaliningrad's oblast, Russia west of 23° E, an hour behind Moscow all year (the app
+     * maintainer, 30 November 2026, batch 8 point 5: from Lithuania in July it read Moscow's; no other Russian ground
+     * lies west of 27° E).
      */
-    private fun islands(country: String?, p: LatLon): String? = when {
-        country == "ES" && p.lon < -12.0 -> "Atlantic/Canary"
-        country == "PT" && p.lon < -20.0 -> "Atlantic/Azores"
-        country == "CL" && p.lon < -100.0 -> "Pacific/Easter"
-        else -> null
+    private val ISLANDS = listOf(
+        Island("ES", -12.0, "Atlantic/Canary"),
+        Island("PT", -20.0, "Atlantic/Azores"),
+        Island("CL", -100.0, "Pacific/Easter"),
+        Island("RU", 23.0, "Europe/Kaliningrad"),
+    )
+
+    /**
+     * [country]'s zones for a point off its far parts ([ISLANDS]): theirs are left out, so the sun's hour picks none of
+     * them elsewhere, nor does a phone's offset ([guess], [besidePhone]). Russia's leave Kaliningrad's out; Spain's,
+     * Portugal's and Chile's are read by the table ([own]), never by these.
+     */
+    private fun elsewhere(country: String): List<ZoneId> {
+        val apart = ISLANDS.filter { it.country == country }.map { it.zone }
+        return zoneIdsOf(country).filter { it.id !in apart }
     }
 
     /**
