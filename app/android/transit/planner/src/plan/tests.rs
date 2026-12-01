@@ -381,3 +381,53 @@ fn a_reading_that_ended_at_the_least_is_over_at_the_next_days_head() {
     std::println!("a costly night bus, then one that costs nothing, then the next day: {need} steps, rows of caps that say reading on: {runs:?}");
     assert_eq!(runs.iter().max(), Some(&1), "{runs:?}");
 }
+
+/// The search's limit is looked at before the wish. A trip nobody may board ends a reading where it lies past the
+/// limit, as any other trip does there, and is not read past. (It was the other way about: a closed trip was
+/// passed over before its time was looked at, so a boarding that was reading on for a cheaper trip said so among
+/// buses that leave after the search has ended.) On `waits`, leaving at 08:09 with an hour's horizon (the limit
+/// 09:09), K1_05 to K1_34 avoided and the ten after them, which leave from 09:10, closed: K1_05 is boarded, the
+/// 29 to K1_34 are read, and K1_35 is past the limit and ends the reading, closed or not. Thirty caps say reading
+/// on, as with those ten open.
+#[test]
+fn the_limit_ends_a_reading_whatever_a_wish_says_of_the_trip_there() {
+    let b = waits();
+    let tt = Timetable::open(&b).unwrap();
+    let mut p = Planner::new(tt).unwrap();
+    let mut q = Query::new(Place::Stop(stop(&tt, "KA")), Place::Stop(stop(&tt, "KB")), 0, hm(8, 9));
+    (q.weigh, q.max_rides, q.limits.options, q.limits.bag, q.limits.horizon) = (false, 16, 1024, 16, 3600);
+    q.wishes = avoid(&tt, 5..35);
+    q.wishes.extend(avoid(&tt, 35..45).into_iter().map(|w| Wish { what: w.what, how: How::Never }));
+    let (said, need) = at_every_cap(&mut p, &q);
+    let runs = reading_on(&said);
+    std::println!("thirty costly trips to the search's limit and ten closed ones past it: {need} steps, rows of caps that say reading on: {runs:?}");
+    assert_eq!(runs.iter().max(), Some(&30), "{runs:?}");
+}
+
+/// And no step is taken for a closed trip past the limit. With every bus within the limit closed nobody boards,
+/// and the boarding reads the closed buses as far as the limit: closing those past it as well takes not a step
+/// more of the search. (Before, each of them was a step, on every day in reach and at every boarding: where a
+/// wish closes the trips of a route one by one, as the wheelchair's do, a boarding read the route to the day's
+/// end.) Leaving at 08:09 with an hour's horizon, K1_05 to K1_34 leave within the limit; to be there by 09:25,
+/// with the limit 08:25, K1_40 back to K1_10 are in within it. (Reading a wish is steps too: sixteen trips
+/// looked at are one, the trips of all the wishes counted together. Those are taken off here.)
+#[test]
+fn a_closed_trip_past_the_limit_takes_no_step() {
+    let b = waits();
+    let tt = Timetable::open(&b).unwrap();
+    let mut p = Planner::new(tt).unwrap();
+    let ask = |time: u32, by: bool, closed: core::ops::Range<u32>| {
+        let mut q = Query::new(Place::Stop(stop(&tt, "KA")), Place::Stop(stop(&tt, "KB")), 0, time);
+        (q.weigh, q.max_rides, q.limits.options, q.limits.bag, q.arrive_by, q.limits.horizon) = (false, 16, 1024, 16, by, 3600);
+        q.wishes = avoid(&tt, closed).into_iter().map(|w| Wish { what: w.what, how: How::Never }).collect();
+        q
+    };
+    let read = |q: &Query| q.wishes.len() as u64 * tt.trips() as u64 / crate::query::UNITS_A_STEP;
+    for (what, time, by, within, every) in [("leaving at 08:09", hm(8, 9), false, 5..35, 5..45), ("to be there by 09:25", hm(9, 25), true, 10..41, 0..41)] {
+        let (near, all) = (ask(time, by, within), ask(time, by, every));
+        let (a, e) = (p.plan(&near), p.plan(&all));
+        assert!(!a.cut_short && !e.cut_short && a.journeys.is_empty() && e.journeys.is_empty(), "{what}");
+        std::println!("{what}, nobody boards: {} steps of the search with the buses within the limit closed, {} with those past it closed too", a.steps - read(&near), e.steps - read(&all));
+        assert_eq!(a.steps - read(&near), e.steps - read(&all), "{what}");
+    }
+}

@@ -3214,12 +3214,15 @@ impl<'s> Search<'s, '_> {
                 self.steps.add(1);
                 let (trip, times) = self.trip_at(&run, rank);
                 rank += 1;
-                if bit(&self.prefs.trip_closed, trip) {
-                    continue;
-                }
+                // (the limit before the wish: past it a trip ends the day's reading whether or not anybody may
+                // board it, as every trip after it lies past it too. A closed trip passed over first would be
+                // read on to the day's end, a step a trip, where a wish closes the trips of a route one by one)
                 let time = self.board_time(times, pos, off);
                 if time > self.limit {
                     break;
+                }
+                if bit(&self.prefs.trip_closed, trip) {
+                    continue;
                 }
                 if let Some(b) = before {
                     self.steps.add((b.hi - b.lo) as u64);
