@@ -974,6 +974,13 @@ internal class NaturalParser(
         fun verbNext(i: Int): Boolean =
             ((items.subList(i + 1, items.size).firstOrNull { it.role() != Meaning.Role.FILLER && !night(it) } as? Item.M)?.meaning is Meaning.Change)
 
+        /** Where the "aan" or "op" right after "dicht" at [i] stands, when a kind of place follows it ("dicht aan de snelweg"); else -1. */
+        fun nearnessAt(i: Int): Int {
+            val k = (i + 1 until items.size).firstOrNull { items[it].role() != Meaning.Role.FILLER } ?: return -1
+            val r = items[k].role()
+            return if ((r == Meaning.Role.AT || r == Meaning.Role.ON) && Words.fold(items[k].raw) in DICHT_NEAR && nounFollows(k)) k else -1
+        }
+
         /**
          * The verb of opening or closing after [i] has a time of its own right after it, past "at" ("… closing at 5pm",
          * "… sluiten om 17 uur"): the time at [i] is not that verb's.
@@ -1605,6 +1612,16 @@ internal class NaturalParser(
                                 // goes on to that word (Search's S3), not "not closed"
                                 Meaning.Role.CLOSED -> if (negateNext && goes == null && Words.fold(item.raw) in DEGREE && !lastInClause(i)) {
                                     recognised++
+                                } else if (goes == null && Words.fold(item.raw) == "dicht" && nearnessAt(i) >= 0) {
+                                    // "camping niet te dicht aan de snelweg", "dicht op het station": "dicht" before "aan" or
+                                    // "op" and a place is nearness, never closed; with its "not" away from it, as "niet dicht
+                                    // bij" is (Search's M5). The "aan" or "op" is this nearness's.
+                                    recognised++
+                                    if (negateNext) { negateRow = true; negateNext = false }
+                                    nearAfterRow = if (lastWasRowNoun) lastRow else null
+                                    nearSaid = Said.of(listOf(item.said, items[nearnessAt(i)].said))
+                                    pending = Pending.NEAR
+                                    i = nearnessAt(i)
                                 } else if (negateNext && goes == null) {
                                     // "shops not closed on sunday": not closed is open, as "shops open on sunday" (Search's S3)
                                     recognised++
@@ -2347,6 +2364,9 @@ internal class NaturalParser(
 
         /** "After midnight" said: closing at or after it, not open at the lexicon's 01:00 (Search's H5). */
         val AFTER_MIDNIGHT = setOf("after midnight", "na middernacht", "nach mitternacht", "apres minuit")
+
+        /** The Dutch words after which "dicht" is nearness, not closed (Search's M5). */
+        val DICHT_NEAR = setOf("aan", "op")
 
         /** The words of "late", which say no hour of the night (Search's M3), unless one of [NIGHT_WORDS] is with them. */
         val LATE_WORDS = setOf("late", "laat", "spat", "tard")

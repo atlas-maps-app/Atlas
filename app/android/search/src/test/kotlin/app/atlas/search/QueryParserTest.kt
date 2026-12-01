@@ -554,6 +554,25 @@ class QueryParserTest {
         assertTrue(q("shops not closed on sunday", "en"), find<Query.ClosedOn>(parse("shops not closed on sunday").query).isEmpty())
     }
 
+    /**
+     * Dutch "dicht" before "aan" or "op" and a place is nearness, never closed (Search's M5): no "open now", and with its
+     * "niet" not near, as "niet te dicht bij" reads. Before "op" and a day it stays closed.
+     */
+    @Test
+    fun dichtBeforeAanOrOpIsNearness() {
+        for ((line, twin, other) in listOf(
+            Triple("camping niet te dicht aan de snelweg", "camping niet te dicht bij de snelweg", "highway"),
+            Triple("hotel niet dicht op het station", "hotel niet dicht bij het station", "railway"),
+        )) {
+            val q = parse(line, "nl").query
+            assertTrue("$line: not open now, not closed: $q", find<Query.OpenAt>(q).isEmpty() && find<Query.ClosedOn>(q).isEmpty())
+            assertTrue("$line: not near the $other: $q", find<Query.NotNear>(q).single().let { n -> filters(n.other).any { it.startsWith(other) } })
+            assertTrue("$line: neither near nor in: $q", find<Query.Near>(q).isEmpty() && find<Query.Inside>(q).isEmpty())
+            assertEquals(line, parse(twin, "nl").query, q)
+        }
+        assertEquals(listOf(DayOfWeek.SUNDAY), find<Query.ClosedOn>(parse("winkels dicht op zondag", "nl").query).map { it.day })
+    }
+
     /** Each way of [aTownNamedLikeAWordIsAPlace] goes from its start to its end (Search's S8: a way, not any way). */
     @Test
     fun aTownNamedLikeAWordIsAPlaceFromItsStartToItsEnd() {
