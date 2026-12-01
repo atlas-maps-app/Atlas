@@ -1243,6 +1243,40 @@ class TimetableTest {
         assertEquals(200, met)
     }
 
+    /**
+     * `Native` and the glue name the same functions, both ways. A function the glue registers and `Native` lacks
+     * fails the load, which every test here would show. The other way about nothing showed: a function of `Native`
+     * that the glue does not register loads well and throws at its first call. So each of them is called once,
+     * found by its mark and not by a list kept here: with handle 0, which is no timetable, and each answers as for
+     * nothing.
+     */
+    @Test
+    fun everyFunctionOfNativeIsOneTheGlueHas() {
+        Host.library()
+        val natives = Native::class.java.declaredMethods.filter { java.lang.reflect.Modifier.isNative(it.modifiers) }
+        val said = natives.sortedBy { it.name }.map { function ->
+            val arguments = function.parameterTypes.map<Class<*>, Any> {
+                when (it) {
+                    Long::class.javaPrimitiveType -> 0L
+                    Int::class.javaPrimitiveType -> 0
+                    IntArray::class.java -> IntArray(Wire.Q_LEN)
+                    ByteArray::class.java -> ByteArray(0)
+                    else -> error("${function.name} takes a ${it.name}: say here what it is called with")
+                }
+            }
+            val got = try {
+                function.invoke(null, *arguments.toTypedArray())
+            } catch (e: java.lang.reflect.InvocationTargetException) {
+                throw AssertionError("Native.${function.name} is not a function of the library's: ${e.cause}", e.cause)
+            }
+            "${function.name} ${if (got is IntArray || got is ByteArray) "an array" else got}"
+        }
+        assertEquals(
+            listOf("abi ${Wire.ABI}", "close null", "meta null", "number ${Wire.NONE}", "open 0", "plan null", "stop null", "text null", "trim ${Wire.NO_TIMETABLE}"),
+            said,
+        )
+    }
+
     /** After a close every function answers as for nothing, and none reaches the library. */
     @Test
     fun afterACloseEveryFunctionAnswersAsForNothing() {
