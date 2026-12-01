@@ -22,6 +22,8 @@ pub mod geom;
 mod layout;
 #[cfg(test)]
 mod props;
+#[cfg(test)]
+mod seeds;
 
 use alloc::boxed::Box;
 use alloc::vec::Vec;

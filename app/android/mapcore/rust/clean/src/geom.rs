@@ -97,6 +97,20 @@ pub fn strictly_inside_segment(p: P, a: P, b: P) -> bool {
     cross(a, b, p) == 0 && dot(p, a, b) < 0
 }
 
+/// Whether the segment [a, b] passes through the pixel of v, the open unit square about that grid point, v being
+/// neither of its ends: v lies within the segment's box, and nearer to its line than the square reaches across it
+/// (half the sum of the line's run and rise, in cross products). A vertex on the segment between its ends is one.
+#[inline]
+pub fn through_pixel(v: P, a: P, b: P) -> bool {
+    if v == a || v == b {
+        return false;
+    }
+    if v.x < a.x.min(b.x) || v.x > a.x.max(b.x) || v.y < a.y.min(b.y) || v.y > a.y.max(b.y) {
+        return false;
+    }
+    2 * cross(a, b, v).abs() < ((b.x - a.x).abs() + (b.y - a.y).abs()) as i128
+}
+
 /// The sign of v.
 #[inline]
 pub fn sgn(v: i128) -> i32 {
@@ -263,6 +277,24 @@ mod tests {
         assert_eq!(p, P::new(5, 5));
         let q = crossing(P::new(0, 0), P::new(3, 1), P::new(0, 1), P::new(3, 0));
         assert_eq!(q, P::new(2, 1)); // (1.5, 0.5): halves away from zero
+    }
+
+    #[test]
+    fn a_segment_passes_through_the_pixels_of_the_points_within_half_a_unit() {
+        let (a, b) = (P::new(0, 0), P::new(10, 1));
+        // on it, and beside it by less than half a unit: at x = 5 the segment is at 0.5, between two pixels' middles
+        assert!(through_pixel(P::new(20, 2), P::new(0, 0), P::new(40, 4)));
+        assert!(through_pixel(P::new(2, 0), a, b));
+        assert!(through_pixel(P::new(5, 0), a, b) && through_pixel(P::new(5, 1), a, b));
+        assert!(through_pixel(P::new(8, 1), a, b));
+        // its ends, a point a unit off, and one whose pixel lies past its end
+        assert!(!through_pixel(a, a, b) && !through_pixel(b, a, b));
+        assert!(!through_pixel(P::new(5, 2), a, b) && !through_pixel(P::new(5, -1), a, b));
+        assert!(!through_pixel(P::new(11, 1), a, b) && !through_pixel(P::new(0, 1), a, b));
+        // a diagonal meets the squares beside it at their corners alone: they are open
+        assert!(!through_pixel(P::new(1, 0), P::new(0, 0), P::new(2, 2)));
+        assert!(!through_pixel(P::new(0, 1), P::new(0, 0), P::new(2, 2)));
+        assert!(through_pixel(P::new(1, 1), P::new(0, 0), P::new(2, 2)));
     }
 
     #[test]

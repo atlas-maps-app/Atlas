@@ -3,18 +3,18 @@
 //! operation, a seam or the cleaning gives crosses itself or another; seams come undone into the rings they joined;
 //! and the cleaning ends on any window, in its bounds, without a panic (the tests check arithmetic for overflow).
 
-use crate::arrange::{Op, Poly, area2_of, boolean, rings_of};
+use crate::arrange::{Op, Poly, area2_of, boolean, boolean_by_pixels, rings_of};
 use crate::bridge::{bridge, rings, seams};
 use crate::clean::{Footprint, Params, clean};
 use crate::geom::{P, area2, proper_cross};
 
 // The least each test checks of the cases it draws, some 5 % under what these seeds give (the same cases on every
-// run: 2,000 of 2,000 stars, 500 of 500 seamed rings, 1,170 of 1,500 windows where something overlapped and all of
-// it settled, 19 Nov): one that falls means an arrangement, the bridge or a bound now refuses cases they did not,
-// and the test checks less.
+// run: 2,000 of 2,000 stars, 500 of 500 seamed rings, 1,188 of 1,500 windows where something overlapped and all of
+// it settled, 23 Nov; the plain way of splitting alone left 18 of those unsettled): one that falls means an
+// arrangement, the bridge or a bound now refuses cases they did not, and the test checks less.
 const STARS_CHECKED: usize = 1900;
 const SEAMS_CHECKED: usize = 475;
-const CLEANINGS_CHECKED: usize = 1100;
+const CLEANINGS_CHECKED: usize = 1130;
 
 /// A small deterministic generator (a 64-bit LCG, its high bits).
 struct Rng(u64);
@@ -129,6 +129,37 @@ fn a_less_b_and_a_and_b_add_up_to_a_within_the_snapping() {
     }
     // the cases an arrangement refused are skipped: most must have been checked
     assert!(checked >= STARS_CHECKED, "{checked} of 2000 checked");
+}
+
+#[test]
+fn the_second_way_of_splitting_adds_up_as_the_plain_way_does() {
+    // the stars again, with A's ring a second time among B's rings, each corner up to a unit off: edges that run
+    // within a unit of each other, as the plain way creeps on. All of them split by pixels from the start.
+    let mut r = Rng(31);
+    for _ in 0..1000 {
+        let a = vec![random_star(&mut r, 500, 500)];
+        let mut b: Vec<Vec<P>> = (0..r.range(1, 2))
+            .map(|_| {
+                let (cx, cy) = (r.range(200, 800), r.range(200, 800));
+                random_star(&mut r, cx, cy)
+            })
+            .collect();
+        let mut near: Vec<P> = a[0].iter().map(|p| P::new(p.x + r.range(-1, 1), p.y + r.range(-1, 1))).collect();
+        near.dedup();
+        if area2(&near) < 0 {
+            near.reverse();
+        }
+        b.push(near);
+        let d = boolean_by_pixels(&a, &b, Op::Diff).expect("the second way settles A less B");
+        let i = boolean_by_pixels(&a, &b, Op::Inter).expect("the second way settles A and B");
+        let whole = boolean(&a, &[], Op::Norm).expect("the plain way settles A alone");
+        let err = (area2_of(&d) + area2_of(&i) - area2_of(&whole)).abs();
+        assert!(err <= 2 * (perimeter(&a) + perimeter(&b)), "{err} of {}", area2_of(&whole));
+        assert!(!any_crossing(&rings_of(&d)));
+        assert!(!any_crossing(&rings_of(&i)));
+        // and whichever way boolean takes (the plain way leaves 5 of these unsettled), it settles them all
+        assert!(boolean(&a, &b, Op::Diff).is_some() && boolean(&a, &b, Op::Inter).is_some());
+    }
 }
 
 #[test]
