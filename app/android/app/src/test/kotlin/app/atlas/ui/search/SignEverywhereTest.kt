@@ -194,16 +194,28 @@ class SignEverywhereTest {
         assertTrue(f.isFile && f.length() > 1000)
     }
 
-    private fun page(p: Place, name: String, dark: Boolean = false) {
+    /**
+     * [p]'s page, and its head as drawn: the [TileMark] of its 52 dp tile, [head]. A chain's sign by its brand's id; the
+     * place's own tile, as on `app` (579703f6) for any place with no logo, by its letter and its colour ([markOf]'s).
+     */
+    private fun page(p: Place, name: String, head: String, dark: Boolean = false) {
         show(Dest.Place.of(p), places = shops, dark = dark)
         compose.waitUntil(20_000) { compose.onAllNodes(hasText(p.tags["name"]!!)).fetchSemanticsNodes().isNotEmpty() }
         capture("sign_page_$name")
+        val side = with(compose.density) { 52.dp.roundToPx() }
+        val tiles = compose.onAllNodes(SemanticsMatcher.keyIsDefined(TileMark), useUnmergedTree = true).fetchSemanticsNodes()
+            .filter { it.size.width == side && it.size.height == side }.map { it.config[TileMark] }
+        assertEquals("${p.tags["name"]}: the page's head", listOf(head), tiles)
     }
 
-    @Test fun aLogoChainsPage() = page(ah, "logo")
-    @Test fun aColourOnlyChainsPage() = page(jumbo, "colour_only")
-    @Test fun aColourOnlyChainsPageAtNight() = page(jumbo, "colour_only_dark", dark = true)
-    @Test fun aPageOfNoChain() = page(buurt, "no_chain")
+    /** The place's own tile on its page's head: its name's first letter on its mark's colour. */
+    private fun letter(p: Place) = "letter:${p.tags["name"]!!.first()}:${Integer.toHexString(markOf(p, nl).second)}"
+
+    @Test fun aLogoChainsPage() = page(ah, "logo", "sign:albertheijn-1cf55d")
+    @Test fun aColourOnlyChainsPage() = page(jumbo, "colour_only", "sign:jumbo-1cf55d")
+    @Test fun aColourOnlyChainsPageAtNight() = page(jumbo, "colour_only_dark", "sign:jumbo-1cf55d", dark = true)
+    @Test fun aPageOfAChainOfUnknownColour() = page(eko, "unknown_colour", letter(eko))
+    @Test fun aPageOfNoChain() = page(buurt, "no_chain", letter(buurt))
 
     private fun opened(p: Place, name: String, dark: Boolean = false) {
         show(Dest.Category("preset:shop/supermarket"), places = shops, dark = dark)
