@@ -689,6 +689,7 @@ namespace {
 std::vector<std::shared_ptr<const SunTile>> strip_of(int count, int samples) {
     pm::PyRandom rnd(7);
     std::vector<std::shared_ptr<const SunTile>> out;
+    out.reserve(static_cast<std::size_t>(count));
     for (int k = 0; k < count; ++k) {
         out.push_back(std::make_shared<const SunTile>(
             drawn_tile(rnd, 8400 + static_cast<std::uint32_t>(k), 60, samples, 1000.0 * k)));
@@ -821,7 +822,7 @@ TEST_CASE("sun: a pan at a frame's cadence, a request each time its scene change
             for (int v = 0; v < visible; ++v) {
                 const int k = lo + 1 + v;
                 const auto view = bits.view(strip[static_cast<std::size_t>(k)]->key, t);
-                const bool current = view && view->now->context == scene->context(static_cast<std::size_t>(1 + v));
+                const bool current = view && view->now->context == scene->context(static_cast<std::size_t>(v) + 1);
                 by_day += view ? 0 : 1;
                 current_all = current_all && current;
                 if (current && since[static_cast<std::size_t>(k)] >= 0) note_wait(k, t, v);
