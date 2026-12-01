@@ -392,7 +392,9 @@ class SearchEngine(
         for (n in names + nearNames) {
             // the searcher's own town, quarter and centre are looked for around them, not by name
             if (n.startsWith("@")) continue
-            if (areas.resolve(n) == null && ctx.online) areas.resolveOnline(n, geocoder)
+            // online, an area's name may be asked of the geocoder; a distance's name resolves from the stores alone: its
+            // first hit of any kind kept as an area stood for every place of the name (Search's mend E1a, 1 December)
+            if (areas.resolve(n) == null && ctx.online && n in names) areas.resolveOnline(n, geocoder)
             if (areas.resolve(n) == null && (n in names || evaluator.matches(Query.Name(n), eval.copy(viewport = null)).isEmpty())) unresolved = n
         }
         // "not in the centre": of the town the search names, else the searcher's

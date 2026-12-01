@@ -5,9 +5,12 @@ import app.atlas.geo.LatLon
 import app.atlas.model.OsmId
 import app.atlas.model.OsmType
 import app.atlas.model.Place
+import app.atlas.providers.Geocoder
 import app.atlas.providers.Http
 import app.atlas.providers.Overpass
 import app.atlas.providers.OverpassArea
+import app.atlas.providers.ProviderInfo
+import app.atlas.providers.ProviderState
 import kotlinx.coroutines.runBlocking
 import mockwebserver3.Dispatcher
 import mockwebserver3.MockResponse
@@ -115,6 +118,46 @@ class DistanceFromANameTest {
         val jordaan = onlineQueries("butchers within 2 km of Jordaan").first()
         assertTrue(jordaan, OverpassArea.Box(box).clause() in jordaan)
         assertFalse(jordaan, "Jordaan" in jordaan)
+    }
+
+    /**
+     * Online, a near-name is not sent to the geocoder: it resolves from the stores alone (Search's mend E1a, 1 December).
+     * The geocoder here answers one bakery's point, far from every fixture, for any name. Kept as an area, that hit
+     * stood for every place of the name, and the line found what lay around it, or nothing; and the name left the phone
+     * once more than on today's app. The line finds what the same engine finds with no geocoder, and the geocoder is
+     * never asked for the name by itself.
+     */
+    @Test
+    fun onlineANearNameIsNotSentToTheGeocoder() {
+        val far = AnyName()
+        val online = ctx.copy(online = true)
+        for ((line, name, want) in listOf(
+            Triple("bakeries near Rijksmuseum", "Rijksmuseum", "B1"),
+            Triple("bakeries within 2 km of Haarlem", "Haarlem", "H1"),
+        )) {
+            val alone = search(line, SearchEngine(store), online).places.mapNotNull { it.hit.record.name() }.toSet()
+            assertTrue("$line: $alone", want in alone)
+            val got = search(line, SearchEngine(store, geocoder = far), online).places.mapNotNull { it.hit.record.name() }.toSet()
+            assertEquals(line, alone, got)
+            assertFalse("${far.asked}", far.asked.any { it.trim().equals(name, ignoreCase = true) })
+        }
+        // an area in the stores is grown by the distance, online as offline
+        val jordaan = search("bakeries within 2 km of Jordaan", SearchEngine(store, geocoder = far), online)
+        assertEquals(setOf("J1", "J2", "J4"), jordaan.places.mapNotNull { it.hit.record.name() }.toSet())
+        assertFalse("${far.asked}", far.asked.any { it.trim().equals("Jordaan", ignoreCase = true) })
+    }
+
+    /** A geocoder that answers one bakery's point, far from every fixture, for any name, and says what it was asked. */
+    private class AnyName : Geocoder {
+        val asked = ArrayList<String>()
+        override val info = ProviderInfo("test-anyname", "Any name", "", "", "")
+        override val typeahead = false
+        override fun state() = ProviderState.READY
+        override suspend fun search(text: String, near: LatLon?, lang: String?, limit: Int, box: BBox?): List<Place> {
+            synchronized(asked) { asked += text }
+            return listOf(Place(OsmId(OsmType.NODE, 990_001), LatLon(51.0, 3.0), mapOf("shop" to "bakery", "name" to "Far")))
+        }
+        override suspend fun reverse(at: LatLon, lang: String?): Place? = null
     }
 
     // ------------------------------------------------------------------------------------- part 2: the evaluator
