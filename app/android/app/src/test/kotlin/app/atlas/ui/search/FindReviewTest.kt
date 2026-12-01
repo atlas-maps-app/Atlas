@@ -323,9 +323,11 @@ class FindReviewTest {
      * Kaliningrad's from far, and from Estonia, Finland, Norway and Ukraine where the phone kept +2 (A6's second
      * clause: of the zones on the phone's offset, the one nearest the sun's hour); and Kaliningrad, from Lithuania in
      * July, Moscow's. Kaliningrad's oblast is one of the parts far off their country's clock now ([PlaceZone]'s
-     * islands), its zone not among Russia's elsewhere, and the second clause is gone: Plentywood, Montana, from Estevan
-     * (−6 all year, as no zone of the United States keeps) reads Denver's, where the clause read Chicago's in January.
-     * Each place from the nearest phone over the border, in July and in January.
+     * islands), its zone not among Russia's elsewhere, so the second clause finds no zone of Russia's on +2. The clause
+     * stays (1 December 2026, batch 8 M1: point 5 took it out): in January Laredo and McAllen from Monterrey and Minot
+     * from Estevan, phones on −6 all year as no zone of the United States keeps, read Chicago's, where the sun's hour
+     * alone reads Denver's; Plentywood, Montana, from Estevan reads Denver's in July alone (in January the clause reads
+     * Chicago's there, as before batch 8). Each place from the nearest phone over the border, in July and in January.
      */
     @Test
     fun kaliningradKeepsItsOwnClockAndWesternRussiaMoscows() {
@@ -392,7 +394,13 @@ class FindReviewTest {
                     reads("Europe/Moscow", fromFar(at), i, "$name from Amsterdam")
                 }
                 val estevan = Triple(LatLon(49.1394, -102.9856), "America/Regina", "CA")
-                reads("America/Denver", zoneOf(LatLon(48.7750, -104.5630), estevan, i, "US"), i, "Plentywood from Estevan")
+                if (i == jul) reads("America/Denver", zoneOf(LatLon(48.7750, -104.5630), estevan, i, "US"), i, "Plentywood from Estevan")
+                if (i == jan) {
+                    val monterrey = Triple(LatLon(25.6866, -100.3161), "America/Monterrey", "MX")
+                    reads("America/Chicago", zoneOf(LatLon(27.5306, -99.4803), monterrey, i, "US"), i, "Laredo from Monterrey")
+                    reads("America/Chicago", zoneOf(LatLon(26.2034, -98.2300), monterrey, i, "US"), i, "McAllen from Monterrey")
+                    reads("America/Chicago", zoneOf(LatLon(48.2325, -101.2963), estevan, i, "US"), i, "Minot from Estevan")
+                }
             }
         } finally {
             far.close()

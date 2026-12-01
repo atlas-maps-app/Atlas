@@ -318,7 +318,8 @@ object PlaceZone {
      * Murmansk read Kaliningrad's), the table's where several tie ([nearestSun]); in every other its own
      * ([Countries.timezone]; batch 4 B15: the zone nearest the sun's hour put Madrid on the Canaries' clock, Porto on
      * the Azores' and Chengdu on Urumqi's), else the one nearest the sun's hour there; the sun's whole hour itself
-     * where the country is unknown.
+     * where the country is unknown. Near a phone over a border [besidePhone] reads first, of the same zones: the
+     * phone's, else the one on the phone's offset nearest the sun's hour (1 December 2026, batch 8 M1).
      */
     fun guess(country: String?, p: LatLon, at: Instant = Instant.now()): ZoneId {
         own(country, p)?.let { return it }
@@ -327,22 +328,33 @@ object PlaceZone {
 
     /**
      * The clock at [p] in [country], not the phone's, near a phone on [phoneZone] ([HereContext.NEAR_PHONE_M]), where
-     * [guess] reads it by the sun's hour (a country of several clocks, or one the table names none for): the phone's
-     * zone where [country] keeps one with its offsets [now] and half a year on, off its far parts ([elsewhere]); null
-     * where it keeps none such, or where [guess] reads the country's own ([own]): [guess] then (the app maintainer, 19
-     * November 2026, batch 6 A6: Windsor from Detroit read Edmonton's clock, Toronto from Buffalo Atikokan's, Smolensk
-     * from Orsha Kaliningrad's, where 38ddafa1 took the phone's within 300 km whatever the country). Vigo from Porto
-     * keeps Madrid's, though the Canaries keep Lisbon's offsets. Where none keeps them, the zone of the phone's offset
-     * now nearest the sun's hour was read till batch 8 point 5 (30 November 2026): it put Pskov, from Estonia in
-     * January, on Kaliningrad's clock, and Kaliningrad, from Lithuania in July, on Moscow's. Where the country keeps a
-     * zone with the phone's offsets and the place does not, the phone's is read all the same: Skagway from Whitehorse
-     * reads −7 all year (Alaska's −9 and −8; Phoenix keeps −7), Blagoveshchensk from Heihe +8 (+9; Irkutsk keeps +8),
-     * Estevan from Minot and Monterrey from Laredo −5 in July (−6 all year; Winnipeg and Matamoros keep Chicago's),
-     * Saint John from Calais and Fredericton from Houlton New York's (Moncton's, an hour ahead; Toronto keeps New
-     * York's), Kupang and Atambua from Dili +9 (+8; Jayapura keeps +9), Pontianak from Kuching and Batam from Singapore
-     * +8 (+7; Makassar keeps +8), Rio Branco from Cobija −4 (−5; Manaus keeps −4), Samara from Oral +5 (+4;
-     * Yekaterinburg keeps +5), and Ponta Porã from Pedro Juan Caballero −3, Paraguay's all year since October 2024
-     * (−4; São Paulo keeps −3).
+     * [guess] reads it by the sun's hour (a country of several clocks, or one the table names none for), of [country]'s
+     * zones off its far parts ([elsewhere]): the phone's zone where one keeps its offsets [now] and half a year on;
+     * else, of those on the phone's offset [now], the one nearest the sun's hour there ([nearestSun]); null where none
+     * is on it, or where [guess] reads the country's own ([own]): [guess] then (the app maintainer, 19 November 2026,
+     * batch 6 A6: Windsor from Detroit read Edmonton's clock, Toronto from Buffalo Atikokan's, Smolensk from Orsha
+     * Kaliningrad's, where 38ddafa1 took the phone's within 300 km whatever the country). Vigo from Porto keeps
+     * Madrid's, though the Canaries keep Lisbon's offsets.
+     *
+     * The second clause stays (1 December 2026, batch 8 M1: point 5 took it out the day before). In winter it reads
+     * right the places on Chicago's clock near a phone on −6 all year, which no zone of the United States keeps:
+     * Laredo, Zapata, Rio Grande City, McAllen, Mission, Edinburg and Harlingen from Monterrey, Presidio from
+     * Chihuahua, and Minot, Williston and Crosby from Estevan, where the sun's hour alone reads Denver's. What it costs
+     * is as before batch 8: in winter Mountain time near a Saskatchewan phone reads Chicago's (Plentywood, Scobey,
+     * Glasgow, Sidney, Wolf Point and Dickinson from Estevan, Havre from Swift Current), and International Falls from
+     * Atikokan reads Detroit's. In summer it and [guess] agree in all of these. The zone map ends both lists. What it
+     * did to Pskov from Estonia in January (Kaliningrad's clock) and to Kaliningrad from Lithuania in July (Moscow's)
+     * went with Kaliningrad's own part ([ISLANDS], [elsewhere]), not with the clause: no zone of Russia's elsewhere
+     * keeps +2.
+     *
+     * Where the country keeps a zone with the phone's offsets and the place does not, the phone's is read all the same:
+     * Skagway from Whitehorse reads −7 all year (Alaska's −9 and −8; Phoenix keeps −7), Blagoveshchensk from Heihe +8
+     * (+9; Irkutsk keeps +8), Estevan from Minot and Monterrey from Laredo −5 in July (−6 all year; Winnipeg and
+     * Matamoros keep Chicago's), Saint John from Calais and Fredericton from Houlton New York's (Moncton's, an hour
+     * ahead; Toronto keeps New York's), Kupang and Atambua from Dili +9 (+8; Jayapura keeps +9), Pontianak from Kuching
+     * and Batam from Singapore +8 (+7; Makassar keeps +8), Rio Branco from Cobija −4 (−5; Manaus keeps −4), Samara from
+     * Oral +5 (+4; Yekaterinburg keeps +5), and Ponta Porã from Pedro Juan Caballero −3, Paraguay's all year since
+     * October 2024 (−4; São Paulo keeps −3).
      */
     fun besidePhone(country: String, p: LatLon, phoneZone: ZoneId, now: Instant): ZoneId? {
         if (own(country, p) != null) return null
@@ -351,7 +363,7 @@ object PlaceZone {
         val atNow = phoneZone.rules.getOffset(now)
         val atLater = phoneZone.rules.getOffset(later)
         if (zones.any { it.rules.getOffset(now) == atNow && it.rules.getOffset(later) == atLater }) return phoneZone
-        return null
+        return nearestSun(zones.filter { it.rules.getOffset(now) == atNow }, country, p, now)
     }
 
     /**
