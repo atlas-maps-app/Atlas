@@ -316,7 +316,7 @@ pub const MIN_HORIZON: u32 = 3600;
 pub const MAX_HORIZON: u32 = 2 * 86_400;
 /// [`Limits::bag`], from 1.
 pub const MAX_BAG: u32 = 16;
-/// [`Limits::labels`]. A label is 32 bytes, so the most is 512 MB.
+/// [`Limits::labels`]. A label is 32 bytes, so the most their list takes is 512 MB.
 pub const MIN_LABELS: u32 = 1024;
 pub const MAX_LABELS: u32 = 16_000_000;
 /// [`Limits::steps`].

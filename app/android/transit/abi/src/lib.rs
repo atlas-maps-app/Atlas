@@ -58,18 +58,39 @@ mod memory {
     /// The C library's allocator; posix_memalign where an alignment is past malloc's 16 bytes.
     pub(crate) struct Malloc;
 
+    /// For the test that asks it directly, which alone uses it in a test's build: the pieces it holds now, and how
+    /// many bytes it last copied from a piece it moved. A piece never given back, and a copy that reads past the
+    /// piece it leaves, are seen by these and by nothing else that is sure.
+    #[cfg(test)]
+    pub(crate) static HELD: core::sync::atomic::AtomicIsize = core::sync::atomic::AtomicIsize::new(0);
+    #[cfg(test)]
+    pub(crate) static COPIED: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(usize::MAX);
+
+    /// One piece more or fewer held (the tests' count; nothing in a library).
+    #[inline(always)]
+    fn count(_pieces: isize) {
+        #[cfg(test)]
+        HELD.fetch_add(_pieces, core::sync::atomic::Ordering::Relaxed);
+    }
+
     // SAFETY: the C library's allocator gives memory of the size and alignment asked for, or null
     unsafe impl GlobalAlloc for Malloc {
         unsafe fn alloc(&self, l: Layout) -> *mut u8 {
+            let mut p = core::ptr::null_mut();
             if l.align() <= 16 {
                 // SAFETY: the C library's malloc
-                return unsafe { malloc(l.size()) }.cast();
+                p = unsafe { malloc(l.size()) };
+            } else {
+                // SAFETY: an alignment of a power of two past 16, a multiple of the pointer's size
+                if unsafe { posix_memalign(&mut p, l.align(), l.size()) } != 0 {
+                    p = core::ptr::null_mut();
+                }
             }
-            let mut p = core::ptr::null_mut();
-            // SAFETY: an alignment of a power of two past 16, a multiple of the pointer's size
-            if unsafe { posix_memalign(&mut p, l.align(), l.size()) } == 0 { p.cast() } else { core::ptr::null_mut() }
+            count(if p.is_null() { 0 } else { 1 });
+            p.cast()
         }
         unsafe fn dealloc(&self, p: *mut u8, _: Layout) {
+            count(-1);
             // SAFETY: p came from alloc
             unsafe { free(p.cast()) }
         }
@@ -81,8 +102,11 @@ mod memory {
             // SAFETY: the layout of the new size, its alignment the old one's
             let q = unsafe { self.alloc(Layout::from_size_align_unchecked(size, l.align())) };
             if !q.is_null() {
+                let both = l.size().min(size);
+                #[cfg(test)]
+                COPIED.store(both, core::sync::atomic::Ordering::Relaxed);
                 // SAFETY: both hold at least the lesser size, and do not overlap
-                unsafe { core::ptr::copy_nonoverlapping(p, q, l.size().min(size)) };
+                unsafe { core::ptr::copy_nonoverlapping(p, q, both) };
                 // SAFETY: p came from alloc
                 unsafe { self.dealloc(p, l) };
             }
@@ -97,8 +121,9 @@ mod runtime {
         fn write(fd: i32, buf: *const u8, n: usize) -> isize;
         fn abort() -> !;
         /// Bionic's own (the NDK's `<android/set_abort_message.h>`, in its C library, so "the C library alone"
-        /// holds): it copies the text for the crash's record, where `abort()` alone leaves none.
-        #[cfg(target_os = "android")]
+        /// holds): it copies the text for the crash's record, where `abort()` alone leaves none. (With the feature
+        /// `probe` it is asked for on every machine, and check.sh's C program gives one that prints what it got.)
+        #[cfg(any(target_os = "android", feature = "probe"))]
         fn android_set_abort_message(text: *const core::ffi::c_char);
     }
 
@@ -126,12 +151,22 @@ mod runtime {
         // An Android app has no standard error: there the line goes into the crash's record as well (the
         // tombstone's and logcat's "Abort message").
         // SAFETY: a C string, the 0 after the line being `panic_line`'s to write; bionic copies it
-        #[cfg(target_os = "android")]
+        #[cfg(any(target_os = "android", feature = "probe"))]
         unsafe {
             android_set_abort_message(line.as_ptr().cast())
         };
         // SAFETY: the C library's abort
         unsafe { abort() }
+    }
+
+    /// A panic to call, so that what the handler above does is seen and not only read: check.sh builds a second
+    /// library with the feature `probe`, calls this from C and holds the standard error and the abort message to
+    /// the line, and the end to an abort. No app's build names the feature, the header does not have the function,
+    /// and check.sh holds that the library as it is built for an app does not give it.
+    #[cfg(feature = "probe")]
+    #[unsafe(no_mangle)]
+    pub extern "C" fn atlas_transit_probe_panic() {
+        panic!("the probe's");
     }
 }
 

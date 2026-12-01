@@ -29,8 +29,12 @@
  * ATLAS_TRANSIT_A_HEAD numbers. A number out of range names nothing (ATLAS_TRANSIT_NONE, or no bytes); a null
  * timetable answers nothing. Memory comes from malloc; where the planner finds itself wrong, it says where in one
  * line ("atlas_transit: panic at <file>:<line>") and aborts: on the standard error, and on Android also as the
- * abort message of the crash's record: in logcat at once, in the tombstone, and so in what an app reads of its
- * own native crash afterwards (android.app.ApplicationExitInfo, getTraceInputStream).
+ * abort message of the crash's record: in logcat at once and in the tombstone, on every Android. What an app reads
+ * of its own native crash afterwards has the line from Android 12 on (API 31: there
+ * android.app.ApplicationExitInfo.getTraceInputStream gives the tombstone of a native crash; Android 11 gives the
+ * reason without it, and Android 10 has no ApplicationExitInfo). check.sh runs the panic of a library built to
+ * have one that can be called, and holds the line, the message and the abort; that bionic keeps the message is
+ * Android's own.
  *
  * The library is built for 64-bit targets alone (arm64-v8a and x86_64 on Android): it takes malloc's memory as
  * aligned to 16 bytes, which a 32-bit C library does not give, and does not compile for one.
@@ -371,9 +375,17 @@ int32_t atlas_transit_trim(atlas_transit *t);
  *   query's rides (the lists for one count of rides are given back before those for another are asked for);
  * - the lists of the days asked about lately, which no number of a query bounds and `index_most` does not count:
  *   sixteen days at most, 25 to 27 MB for the Netherlands once questions have gone over three weeks;
- * - the lists that grow as a search goes (the stops it touched, each round's marks, what it holds apart under the
- *   feed's rules), which nothing bounds but the file's stops and a query's rides, and `index_most` does not
- *   count: found small beside the others;
+ * - the lists that grow as a search goes, which `index_most` does not count, so that a label can cost more than
+ *   its ATLAS_TRANSIT_LABEL_BYTES. What a search holds apart under the feed's rules (24 bytes each, a label
+ *   beside) and its two lists of what it held already (16 bytes each) take 65,536 entries a round at the most
+ *   each: 62 MB at ATLAS_TRANSIT_MAX_RIDES if every round filled all three, 3.7 MB a round. The numbers of the
+ *   labels a round made, in three lists, are 4 bytes a label at the most in each. The stops a search touched,
+ *   each round's marks and the routes to walk are 4 bytes a stop, a stop a round and a route. A list that grows
+ *   may have room for twice what is in it. These are bounds read off the code and held by no test; what was
+ *   measured counts every byte, these lists among them, and they were small beside the others: on the tests'
+ *   two days of Utrecht a question over an hour at the most rides kept 0.69 MB in all, 0.21 MB of it the lists
+ *   by the file, 0.26 MB the labels' list, and 0.22 MB the days' lists and these together (the planner's
+ *   tests/memory.rs prints them);
  * - while a plan writes its answer: the answer once more beside the caller's own array, 4 bytes a number
  *   (1.4 MB at the most, atlas_transit_answer_most), given back before the plan returns.
  * Memory that malloc refuses ends the process, and a phone's system ends the app long before: _Q_LABELS is the

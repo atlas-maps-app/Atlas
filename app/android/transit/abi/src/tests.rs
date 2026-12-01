@@ -1726,10 +1726,18 @@ fn a_panic_says_where_in_one_line() {
 /// planner or of this library is), so the branch for that would never run before a type one day needed it. Every
 /// piece is aligned as asked, keeps what was written to it when it grows and when it shrinks, and can be written
 /// whole. Forty pieces of each size and alignment are held at once: memory aligned by chance is not forty times.
+///
+/// And two things that writing and reading a piece cannot show, the allocator counts for this test alone
+/// (`memory::HELD`, `memory::COPIED`): every piece taken is given back, a piece that was moved among them (a leak
+/// reads and writes as well as anything); and a piece that is moved is read for no byte more than it has (a copy
+/// of the new size from a smaller piece reads what is not its own, and by chance nothing notices).
 #[test]
 fn the_librarys_own_allocator_gives_what_is_asked() {
     use core::alloc::{GlobalAlloc, Layout};
+    use std::sync::atomic::Ordering::Relaxed;
     let a = memory::Malloc;
+    let held = || memory::HELD.load(Relaxed);
+    assert_eq!(held(), 0, "nothing but this test asks the library's own allocator");
     let fill = |p: *mut u8, from: usize, to: usize, salt: usize| {
         for i in from..to {
             // SAFETY: within a piece of at least `to` bytes
@@ -1740,33 +1748,40 @@ fn the_librarys_own_allocator_gives_what_is_asked() {
     for align in [1usize, 2, 4, 8, 16, 32, 64, 4096] {
         for size in [1usize, 24, 1000, 70_000] {
             let l = Layout::from_size_align(size, align).unwrap();
-            let mut held: Vec<*mut u8> = Vec::new();
+            let mut pieces: Vec<*mut u8> = Vec::new();
             for salt in 0..40 {
                 // SAFETY: a layout with a size above 0
                 let p = unsafe { a.alloc(l) };
                 assert!(!p.is_null() && p as usize % align == 0, "{size} bytes aligned to {align}: {p:?}");
                 fill(p, 0, size, salt);
-                held.push(p);
+                pieces.push(p);
             }
-            for (salt, p) in held.iter_mut().enumerate() {
+            assert_eq!(held(), 40, "{size} bytes aligned to {align}");
+            for (salt, p) in pieces.iter_mut().enumerate() {
                 assert!(holds(*p, size, salt), "{size} bytes aligned to {align}: written over by a later piece");
                 // larger, then smaller than it began
                 let mut now = size;
                 for to in [size * 3 + 5, size.div_ceil(2)] {
+                    memory::COPIED.store(usize::MAX, Relaxed);
                     // SAFETY: a piece of this allocator's with the layout it has now, and a new size above 0
                     let q = unsafe { a.realloc(*p, Layout::from_size_align(now, align).unwrap(), to) };
                     assert!(!q.is_null() && q as usize % align == 0, "{now} bytes aligned to {align}, then {to}: {q:?}");
                     let kept = now.min(to);
+                    // moved by this library where malloc's own realloc cannot keep the alignment: the old piece
+                    // read for what both hold and given back
+                    assert_eq!(memory::COPIED.load(Relaxed), if align > 16 { kept } else { usize::MAX }, "{now} bytes aligned to {align}, then {to}");
+                    assert_eq!(held(), 40, "{now} bytes aligned to {align}, then {to}: a piece that was moved is still held");
                     assert!(holds(q, kept, salt), "{now} bytes aligned to {align}, then {to}: not what was written");
                     fill(q, kept, to, salt);
                     assert!(holds(q, to, salt));
                     (*p, now) = (q, to);
                 }
             }
-            for p in held {
+            for p in pieces {
                 // SAFETY: a piece of this allocator's, with the layout it has now
                 unsafe { a.dealloc(p, Layout::from_size_align(size.div_ceil(2), align).unwrap()) };
             }
+            assert_eq!(held(), 0, "{size} bytes aligned to {align}: not every piece was given back");
         }
     }
 }
