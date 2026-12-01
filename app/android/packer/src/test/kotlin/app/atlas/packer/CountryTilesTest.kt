@@ -285,7 +285,8 @@ class CountryTilesTest {
             fail("a tile past the windows a frame draws")
         } catch (x: IOException) {
             assertEquals(
-                "1 of the 4 windows' tiles can pass the 1048576 windows a frame draws, where stage T leaves walls without them: $a: 1048577 windows",
+                "1 of the 4 windows' tiles can pass the 1048576 windows a frame draws, where stage T leaves walls without them: $a: 1048577 windows" +
+                    "; --allow-past 1 lets them through: packs.yml's input allow_past (this run's: 0)",
                 x.message,
             )
         }
@@ -309,7 +310,61 @@ class CountryTilesTest {
             fail("one tile more than --allow-past lets through")
         } catch (x: IOException) {
             assertTrue(x.message, x.message!!.startsWith("1 of the 4 windows' tiles can pass"))
+            assertTrue(x.message, x.message!!.endsWith("; --allow-past 1 lets them through: packs.yml's input allow_past (this run's: 0)"))
         }
+        // two past where it lets one through: the message names the number that lets them all through, and this run's
+        val twice = File(tmp.root, "twice").apply {
+            writeText(
+                """
+                #!/bin/sh
+                said=${'$'}("${tool.path}" "${'$'}@"); code=${'$'}?
+                [ -z "${'$'}said" ] || printf '%s\n' "${'$'}said" | sed 's/^\(${A.first} ${A.second} .*\) windows=[0-9]*${'$'}/\1 windows=1048577/; s/^\(${B.first} ${B.second} .*\) windows=[0-9]*${'$'}/\1 windows=1048600/'
+                exit ${'$'}code
+                """.trimIndent() + "\n",
+            )
+            setExecutable(true)
+        }
+        try {
+            country(twice, tmp.newFolder("two-past"), "--allow-past", "1")
+            fail("two tiles where --allow-past lets one through")
+        } catch (x: IOException) {
+            assertEquals(
+                "2 of the 4 windows' tiles can pass the 1048576 windows a frame draws, where stage T leaves walls without them: $a: 1048577 windows; " +
+                    "14/${B.first}/${B.second}: 1048600 windows; --allow-past 2 lets them through: packs.yml's input allow_past (this run's: 1)",
+                x.message,
+            )
+        }
+    }
+
+    @Test
+    fun eachWindowTheCleaningLeftCountsInIsNamedOnALineOfItsOwn() {
+        needTool()
+        val d = windowsData(tool!!)
+        // the core's tool, but A's buildings said to hold an outline it could not measure, and B's an unsettled group
+        val uneasy = File(tmp.root, "uneasy").apply {
+            writeText(
+                """
+                #!/bin/sh
+                said=${'$'}("${tool.path}" "${'$'}@"); code=${'$'}?
+                [ -z "${'$'}said" ] || printf '%s\n' "${'$'}said" | sed 's/^\(${A.first} ${A.second} .* unmeasured=\)[0-9]*/\11/; s/^\(${B.first} ${B.second} .* pairs=\)[0-9]*\(.* unsettled=\)[0-9]*/\13\21/'
+                exit ${'$'}code
+                """.trimIndent() + "\n",
+            )
+            setExecutable(true)
+        }
+        val said = ArrayList<String>()
+        val out = tmp.newFolder("out")
+        assertEquals(0, run(listOf("country", d.data.path, d.index.path, out.path, "--core", uneasy.path, "--id", "test", "--threads", "2"), said::add))
+        // a line saying how many, then one a window, in the index's order, as the windows not built are named
+        assertEquals(
+            listOf(
+                "the cleaning left counts that should be 0 in 2 windows",
+                "the cleaning left in 14/${A.first}/${A.second}: unmeasured 1",
+                "the cleaning left in 14/${B.first}/${B.second}: pairs 3, unsettled 1",
+            ),
+            said.filter { it.startsWith("the cleaning left") },
+        )
+        assertTrue(said.joinToString("\n"), said.single { it.startsWith("  the buildings: ") }.contains(", 3 overlapping pairs, 0 outlines uncovered, 1 unsettled, 1 unmeasured, "))
     }
 
     @Test
