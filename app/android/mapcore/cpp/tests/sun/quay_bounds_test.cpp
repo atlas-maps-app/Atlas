@@ -95,7 +95,7 @@ std::vector<std::uint64_t> per_edge(const SunTile& st, std::uint32_t n) {
     for (std::uint32_t i = 0; i < st.samples.size(); ++i) {
         const Kind k = st.samples.kind[i];
         if (k != Kind::quay && k != Kind::quay_band) continue;
-        REQUIRE(st.samples.owner[i] < n);
+        ATLAS_REQUIRE_OR_RETURN(out, st.samples.owner[i] < n);
         ++out[st.samples.owner[i]];
     }
     return out;
@@ -105,7 +105,7 @@ std::vector<std::uint64_t> per_edge(const SunTile& st, std::uint32_t n) {
 std::uint32_t kept_run(const SunTile& st, const std::vector<std::uint64_t>& each) {
     const auto kept = static_cast<std::uint32_t>(std::ranges::find(each, 0U) - each.begin());
     CHECK(std::all_of(each.begin() + kept, each.end(), [](std::uint64_t c) { return c == 0; }));
-    REQUIRE(st.quays != nullptr);
+    ATLAS_REQUIRE_OR_RETURN(0U, st.quays != nullptr);
     std::vector<std::uint8_t> pieced(each.size(), 0);
     for (const QuayPiece& p : *st.quays) {
         CHECK(p.record < kept);
@@ -138,8 +138,8 @@ TEST_CASE("sun: a tile's quay walls take at most most_tile_quay_samples samples,
     for (const std::uint64_t c : each) all += c;
     INFO(std::format("{} edges, {} kept, {} samples an edge, {} in all, the bound {}", n, kept, each[0], all,
                      most_tile_quay_samples));
-    REQUIRE(kept > 0);
-    REQUIRE(kept < n);
+    ATLAS_REQUIRE(kept > 0);
+    ATLAS_REQUIRE(kept < n);
     CHECK(each[0] > 700);
     CHECK(st.quays_cut == n - kept);
     CHECK(all <= most_tile_quay_samples);
@@ -174,10 +174,11 @@ TEST_CASE("sun: a tile's quay edges near a bridge's deck take at most most_tile_
     const TileStart start = start_tile(*tile, head, region, 0, all_cells);
     const std::vector<QuayMark> marks = quay_marks(start);
     ATLAS_REQUIRE(marks.size() == n);
-    for (const QuayMark& m : marks) REQUIRE(deck_near(m, decks[0]));
+    for (const QuayMark& m : marks) ATLAS_REQUIRE(deck_near(m, decks[0]));
     const auto k = static_cast<std::uint64_t>(std::max(1.0, std::floor(marks[0].el / 2.0)));
-    for (const QuayMark& m : marks) REQUIRE(static_cast<std::uint64_t>(std::max(1.0, std::floor(m.el / 2.0))) == k);
-    REQUIRE(n * k > most_tile_quay_steps);
+    for (const QuayMark& m : marks)
+        ATLAS_REQUIRE(static_cast<std::uint64_t>(std::max(1.0, std::floor(m.el / 2.0))) == k);
+    ATLAS_REQUIRE(n * k > most_tile_quay_steps);
     const SunTile st = make_tile(*tile, head, region, 0, decks);
     const std::vector<std::uint64_t> each = per_edge(st, n);
     const std::uint32_t kept = kept_run(st, each);

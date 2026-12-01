@@ -161,7 +161,7 @@ TEST_CASE("ground: a tile's sett roads take at most most_tile_sett_lines lines, 
     ways.push_back(way(104, sett, last_cell(0.0003)));
     const WindowGround t = window_ground(ways);
     const std::vector<Row> roads = of(t.roads, 101, 104);
-    REQUIRE(roads.size() == 4);
+    ATLAS_REQUIRE(roads.size() == 4);
     std::vector<std::uint64_t> kept;
     for (const geo::Stroke& s : t.g.strokes) {
         if (s.kind == geo::StrokeKind::setts) kept.push_back(t.g.polylines[s.first].count / 2);
@@ -173,7 +173,7 @@ TEST_CASE("ground: a tile's sett roads take at most most_tile_sett_lines lines, 
     CHECK(lines <= geo::most_tile_sett_lines);
     // the roads in the tile's order: each kept one has its lines as the loop walks them; the first left out would have
     // passed the most; every one after it is left out too
-    REQUIRE(kept.size() < roads.size());
+    ATLAS_REQUIRE(kept.size() < roads.size());
     CHECK(t.g.cut.setts == roads.size() - kept.size());
     for (std::size_t i = 0; i < kept.size(); ++i) CHECK(kept[i] == turns_along(roads[i].pts, 0.0, geo::setts_step));
     CHECK(lines + turns_along(roads[kept.size()].pts, 0.0, geo::setts_step) > geo::most_tile_sett_lines);
@@ -194,7 +194,7 @@ TEST_CASE("ground: a tile's lane lines take at most most_tile_dashes dashes, the
     ways.push_back(way(204, big, last_cell(0.001)));
     const WindowGround t = window_ground(ways);
     const std::vector<Row> roads = of(t.lines, 201, 204);
-    REQUIRE(roads.size() == 4);
+    ATLAS_REQUIRE(roads.size() == 4);
     std::vector<std::uint64_t> kept;
     for (const geo::Stroke& s : t.g.strokes) {
         if (s.kind == geo::StrokeKind::lanes) kept.push_back(s.count);
@@ -204,7 +204,7 @@ TEST_CASE("ground: a tile's lane lines take at most most_tile_dashes dashes, the
     MESSAGE(std::format("{} segments a zigzag: {} lane dashes of at most {}, {} dashed lines left out", segments,
                         dashes, geo::most_tile_dashes, t.g.cut.dashed));
     CHECK(dashes <= geo::most_tile_dashes);
-    REQUIRE(kept.size() < roads.size());
+    ATLAS_REQUIRE(kept.size() < roads.size());
     CHECK(t.g.cut.dashed == roads.size() - kept.size());
     CHECK(kept.size() == 2);
     CHECK(dashes + kept.front() > geo::most_tile_dashes);
@@ -221,7 +221,7 @@ TEST_CASE("ground: a tile's runways' centre lines share most_tile_dashes, a runw
         ways.push_back(way(301 + r, runway, zigzag(segments, 0.0005 * static_cast<double>(r))));
     ways.push_back(way(304, runway, last_cell(0.002)));
     const WindowGround t = window_ground(ways);
-    REQUIRE(of(t.lines, 301, 304).size() == 4);
+    ATLAS_REQUIRE(of(t.lines, 301, 304).size() == 4);
     std::size_t centres = 0;
     std::uint64_t dashes = 0;
     for (const geo::Stroke& s : t.g.strokes) {
@@ -249,8 +249,8 @@ TEST_CASE(
         ways.push_back(way(401 + r, lit, zigzag(segments, 0.00002 * static_cast<double>(r))));
     ways.push_back(way(404, lit, last_cell(0.0003)));
     const WindowGround t = window_ground(ways);
-    REQUIRE(of(t.roads, 401, 404).size() == 4);
-    REQUIRE(t.g.lit_roads.size() == 4);
+    ATLAS_REQUIRE(of(t.roads, 401, 404).size() == 4);
+    ATLAS_REQUIRE(t.g.lit_roads.size() == 4);
     std::uint64_t points = 0;
     std::size_t with = 0;
     for (const geo::LitRoad& r : t.g.lit_roads) {

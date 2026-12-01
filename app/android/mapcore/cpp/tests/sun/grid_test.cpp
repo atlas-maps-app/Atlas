@@ -8,6 +8,7 @@
 #include "sun/Buckets.hpp"
 #include "sun/Grid.hpp"
 #include "sun/Shadows.hpp"
+#include "tests/base/require.hpp"
 
 #include <doctest/doctest.h>
 
@@ -254,14 +255,14 @@ TEST_CASE("sun: a grid whose solids would make more pairs than its bound takes c
     pm::PyRandom rnd(7);
     const std::vector<Drawn> solids = draw(rnd, 300, 400.0);
     constexpr std::uint64_t most = 600;
-    REQUIRE(pairs_at(solids, 0) > most);
+    ATLAS_REQUIRE(pairs_at(solids, 0) > most);
     Grid::Builder b;
     for (const Drawn& d : solids) (void)b.add(d.x, d.z, d.h);
     const double maxh = b.maxh();
     const Grid g = std::move(b).build(maxh, most);
     const unsigned s = g.shift();
     CAPTURE(s);
-    REQUIRE(s > 0);
+    ATLAS_REQUIRE(s > 0);
     CHECK(pairs_at(solids, s) <= most);
     CHECK(pairs_at(solids, s - 1) > most);
     CHECK(g.entries() == pairs_at(solids, s));
@@ -293,14 +294,14 @@ TEST_CASE("sun: a solid 2,000 km across takes the grid's cells to the least size
     std::vector<Drawn> solids = draw(rnd, 250, 250.0);
     // a footprint 2,000 km across, 3 m tall: some 1.6 * 10^10 pairs in cells of cell_size
     solids.push_back({.x = {-1e6, 1e6, 1e6, -1e6}, .z = {-1e6, -1e6, 1e6, 1e6}, .h = 3.0});
-    REQUIRE(pairs_at(solids, 0) > std::uint64_t{10'000'000'000});
+    ATLAS_REQUIRE(pairs_at(solids, 0) > std::uint64_t{10'000'000'000});
     Grid::Builder b;
     for (const Drawn& d : solids) (void)b.add(d.x, d.z, d.h);
     const double maxh = b.maxh();
     const Grid g = std::move(b).build(maxh);
     const unsigned s = g.shift();
     CAPTURE(s);
-    REQUIRE(s > 0);
+    ATLAS_REQUIRE(s > 0);
     CHECK(g.entries() == pairs_at(solids, s));
     CHECK(g.entries() <= most_tile_grid_pairs);
     CHECK(pairs_at(solids, s - 1) > most_tile_grid_pairs);

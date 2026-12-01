@@ -136,7 +136,7 @@ TEST_CASE("items: a tile's coaster tracks take at most most_tile_coaster_pieces 
     CHECK(g.coasters_cut == 2);
     for (const gm::CoasterTrackSpan& s : g.tracks) CHECK(s.count > gm::most_tile_coaster_pieces / 3);
     // the park's shadows: the same two tracks, a polyline of their pieces' ends each
-    REQUIRE(t.ground.tracks.size() == 2);
+    ATLAS_REQUIRE(t.ground.tracks.size() == 2);
     for (std::size_t i = 0; i < 2; ++i)
         CHECK(t.ground.polylines[t.ground.tracks[i].polyline].count == g.tracks[i].count + 1);
 }

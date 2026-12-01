@@ -84,7 +84,7 @@ TEST_CASE("ground: a box whose grid of thin_most would pass most_tile_thin_cells
     // a level 0 tile's extent, the earth's girth: some 10^12 cells of thin_most
     const double girth = 2.0 * std::numbers::pi * 6378137.0;
     const geo::P2 hi{.x = girth, .z = girth};
-    REQUIRE(cells(girth, geo::thin_most) * cells(girth, geo::thin_most) > 1e12);
+    ATLAS_REQUIRE(cells(girth, geo::thin_most) * cells(girth, geo::thin_most) > 1e12);
     const geo::ThinGrid g = geo::thin_grid(p.points, p.rings, lo, hi);
     CAPTURE(g.side);
     CAPTURE(g.cells);
@@ -124,8 +124,8 @@ TEST_CASE("ground: banks whose boxes would make more than most_tile_thin_entries
     }
     INFO(std::format("{} canals, their long banks' boxes {} cells of thin_most, the bound {}", all.rings.size(), boxes,
                      geo::most_tile_thin_entries));
-    REQUIRE(boxes > 1.5 * static_cast<double>(geo::most_tile_thin_entries));
-    REQUIRE(cells(side, geo::thin_most) * cells(side, geo::thin_most) <= geo::most_tile_thin_cells);
+    ATLAS_REQUIRE(boxes > 1.5 * static_cast<double>(geo::most_tile_thin_entries));
+    ATLAS_REQUIRE(cells(side, geo::thin_most) * cells(side, geo::thin_most) <= geo::most_tile_thin_cells);
     const geo::ThinGrid g = geo::thin_grid(all.points, all.rings, lo, hi);
     CAPTURE(g.side);
     CAPTURE(g.entries);

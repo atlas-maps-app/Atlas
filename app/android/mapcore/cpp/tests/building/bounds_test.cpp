@@ -567,10 +567,10 @@ TEST_CASE("buildings: a tile's kit walls take at most most_tile_boards boards, t
     }
     MESSAGE(std::format("{} kit walls, {} boards kept of at most {}, {} walls cut from the {}th", g.kit_walls.size(),
                         kept, gm::most_tile_boards, g.boards_cut, first_cut));
-    REQUIRE(g.kit_walls.size() == 16);
+    ATLAS_REQUIRE(g.kit_walls.size() == 16);
     CHECK(kept <= gm::most_tile_boards);
     // the third house's second long wall: the tenth wall or the eleventh, by where its ring begins
-    REQUIRE((first_cut == 10 || first_cut == 11));
+    ATLAS_REQUIRE((first_cut == 10 || first_cut == 11));
     CHECK(g.boards_cut == g.kit_walls.size() - first_cut);
     // it would have passed the most: its boards, int(elen / spacing)
     const gm::KitWall& cut = g.kit_walls[first_cut];
@@ -588,7 +588,7 @@ TEST_CASE("buildings: a tile's kit roofs take at most most_tile_courses courses,
     for (const gm::RoofCourses& c : g.courses) kept += c.k;
     MESSAGE(std::format("{} slopes of courses, {} courses of at most {}, {} slopes cut", g.courses.size(), kept,
                         gm::most_tile_courses, g.courses_cut));
-    REQUIRE(!g.courses.empty());
+    ATLAS_REQUIRE(!g.courses.empty());
     CHECK(kept <= gm::most_tile_courses);
     CHECK(g.courses.size() == 5);
     CHECK(g.courses_cut == 3);

@@ -73,7 +73,7 @@ atlas::scene::WorldGeometry built(TileBytes t) {
     TileDecoder decoder;
     const auto raw = t.encode();
     auto decoded = decoder.decode(raw, arena);
-    REQUIRE_MESSAGE(decoded.has_value(), describe(decoded.error()));
+    ATLAS_REQUIRE_OR_RETURN({}, decoded.has_value(), describe(decoded.error()));
     return atlas::scene::build_world_geometry(*decoded, nullptr);
 }
 
@@ -115,10 +115,10 @@ TEST_CASE("scene: a world tile's fills take at most most_tile_world_triangles tr
                      .lon = {-1'790'000'000, 1'790'000'000, 1'790'000'000, -1'790'000'000},
                      .keep = {}};
     const atlas::scene::WorldGeometry alone = built(tile_of({world}, {}));
-    REQUIRE(alone.triangles == 0);
-    REQUIRE(alone.cut == 1);
+    ATLAS_REQUIRE(alone.triangles == 0);
+    ATLAS_REQUIRE(alone.cut == 1);
     const atlas::scene::WorldGeometry small = built(tile_of({small_fill()}, {}));
-    REQUIRE(small.triangles == 2);
+    ATLAS_REQUIRE(small.triangles == 2);
     CHECK(small.cut == 0);
     // a small fill, the world, and another small fill: the first kept, the world and every fill after it left out
     const atlas::scene::WorldGeometry g = built(tile_of({small_fill(), world, small_fill()}, {}));
@@ -129,13 +129,13 @@ TEST_CASE("scene: a world tile's fills take at most most_tile_world_triangles tr
 
 TEST_CASE("scene: a world tile's lines take at most most_tile_world_segments segments, the lines past them none") {
     const std::uint32_t reach = built(tile_of({}, {river(1)})).segments;
-    REQUIRE(reach == 4096U);
+    ATLAS_REQUIRE(reach == 4096U);
     CHECK(built(tile_of({}, {river(0)})).segments == 1U);
     // rivers that fill the bound to the last segment: kept, as every river within it
     const std::size_t full = (atlas::scene::most_tile_world_segments - 2) / reach;
     const std::uint64_t within = 2 + (full * reach);
-    REQUIRE(within <= atlas::scene::most_tile_world_segments);
-    REQUIRE(within + reach > atlas::scene::most_tile_world_segments);
+    ATLAS_REQUIRE(within <= atlas::scene::most_tile_world_segments);
+    ATLAS_REQUIRE(within + reach > atlas::scene::most_tile_world_segments);
     const atlas::scene::WorldGeometry kept = built(tile_of({}, {river(0), river(full), river(0)}));
     CHECK(kept.segments == within);
     CHECK(kept.cut == 0);
