@@ -5,7 +5,10 @@ import app.atlas.search.PlaceStore
 import app.atlas.services.AndroidLocationSource
 import app.atlas.testing.TempFiles
 import app.atlas.testing.testServices
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
@@ -18,6 +21,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import java.io.File
+import java.util.Collections
 
 /**
  * Every service builds, on its own folders, and the real (non-test) set-up starts without network or permissions; its
@@ -100,6 +104,43 @@ class ServicesTest {
         s.reloadRegions()
         withTimeout(5_000) { s.unreadableStores.first { it.keys == setOf(older) } }
         s.close()
+    }
+
+    /**
+     * The regions' change is told once the stores are synced (the app maintainer, 30 November 2026, batch 8 point 1a):
+     * it was told as the sync began on IO, so whoever counted the regions as it was told could find the stores as they
+     * were (Ask counts at it, the Map home and Eat rebuild at it). Here the real sync is held at its lock (the lock's
+     * field, read by reflection, is the test's one seam) for as long as the test likes: nothing is told while it is
+     * held, and the first value a collector sees finds the store the sync attached.
+     */
+    @Test
+    fun theRegionsChangeIsToldOnceTheStoresAreSynced() = runBlocking {
+        val root = TempFiles.dir("atlas-told")
+        val s = Services(RuntimeEnvironment.getApplication(), ServicesConfig(root = root, offline = true, mapEngine = false))
+        try {
+            assertEquals("no region yet", 0, s.placeStores.size)
+            val told = s.regionsChanged.value
+            // the regions' size as a collector finds it at each change told after [told]
+            val found = Collections.synchronizedList(ArrayList<Int>())
+            val collecting = launch(Dispatchers.Default) { s.regionsChanged.collect { if (it > told) found += s.placeStores.size } }
+            // a region's store, as a download leaves it
+            val raw = TempFiles.file("golf", ".json").apply {
+                writeText("""{"elements":[{"type":"node","id":1,"lat":52.37,"lon":4.88,"tags":{"leisure":"golf_course","name":"Spaarnwoude"}}]}""")
+            }
+            PlaceStore.open(File(root, "places/golf.db")).use { it.importOverpass(raw, regionName = "Golf") }
+            val lock = Services::class.java.getDeclaredField("openStores").apply { isAccessible = true }.get(s)!!
+            synchronized(lock) {
+                s.reloadRegions()
+                assertEquals("not told while the sync waits at its lock", told, s.regionsChanged.value)
+            }
+            withTimeout(10_000) { s.regionsChanged.first { it > told } }
+            withTimeout(10_000) { while (found.isEmpty()) delay(10) }
+            assertTrue("the first value a collector sees finds the store: $found", found.first() > 0)
+            assertEquals("one change told a reload", told + 1, s.regionsChanged.value)
+            collecting.cancel()
+        } finally {
+            s.close()
+        }
     }
 
     @Test

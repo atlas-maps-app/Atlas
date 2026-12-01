@@ -75,6 +75,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
@@ -222,15 +223,22 @@ class Services(context: Context, val config: ServicesConfig = ServicesConfig()) 
     /** Bumped whenever offline files change, so anything built from them can rebuild. */
     val regionsChanged: StateFlow<Int> = regionVersion.asStateFlow()
 
-    /** Tells every service that offline files changed (a region downloaded, updated or deleted). */
+    /**
+     * Tells every service that offline files changed (a region downloaded, updated or deleted): the map's packs are
+     * looked at again at once, on the caller's thread, and [regionsChanged] is told once the stores are synced, however
+     * the sync ended, so that whoever counts the regions as it is told finds them as they are (the app maintainer, 30
+     * November 2026, batch 8 point 1a: it was told as the sync began on IO, and Ask, the Map home and Eat, which count
+     * or rebuild at it, could read the stores as they were); at once where the stores are given
+     * ([ServicesConfig.placeStores]). One change told a reload.
+     */
     fun reloadRegions() {
-        if (config.placeStores == null) scope.launch(Dispatchers.IO) { syncPlaceStores(placeStores) }
+        val synced = if (config.placeStores == null) scope.launch(Dispatchers.IO) { syncPlaceStores(placeStores) } else null
         // the map and the features read the regions' own packs too
         if (mapDataLazy.isInitialized()) {
             mapData.packs.rescan()
             app.atlas.mapview.MapEngine.invalidate()
         }
-        regionVersion.value++
+        if (synced == null) regionVersion.update { it + 1 } else synced.invokeOnCompletion { regionVersion.update { it + 1 } }
     }
 
     /** The saved camera, read once at start so the first frame of the map is already in place. */
@@ -315,7 +323,7 @@ class Services(context: Context, val config: ServicesConfig = ServicesConfig()) 
             // a run of the app, after any filing anew (one writer at a time)
             val parks = !config.offline && store.meta(NationalParks.KEPT) == null
             if (refile || parks) scope.launch(Dispatchers.IO) {
-                if (refile && runCatching { store.refile() }.isSuccess) regionVersion.value++
+                if (refile && runCatching { store.refile() }.isSuccess) regionVersion.update { it + 1 }
                 if (parks) {
                     connectivity.online.first { it }
                     store.bounds?.center?.let { at -> runCatching { NationalParks(overpass).keep(at, store) } }
