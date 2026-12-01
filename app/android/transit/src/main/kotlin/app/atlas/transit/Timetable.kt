@@ -191,7 +191,22 @@ class Timetable private constructor(private var handle: Long, val bounds: Bounds
     @Volatile
     internal var beforeAName: (() -> Unit)? = null
 
-    private inline fun <T> read(nothing: T, call: (Long) -> T): T = life.read { if (handle == 0L) nothing else call(handle) }
+    /**
+     * For this module's tests, which hold that no call meets a close: run by every call that reads the timetable
+     * once it has it (open, and kept from closing), before it enters the library.
+     */
+    @Volatile
+    internal var inACall: (() -> Unit)? = null
+
+    /** A call into the library: with the timetable open and kept so until it returns, or [nothing]. */
+    private inline fun <T> read(nothing: T, call: (Long) -> T): T = life.read {
+        if (handle == 0L) {
+            nothing
+        } else {
+            inACall?.invoke()
+            call(handle)
+        }
+    }
 
     /**
      * A name's bytes as text. Where the JVM has no memory for them it throws an OutOfMemoryError, in the library's

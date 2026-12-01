@@ -1094,6 +1094,100 @@ class TimetableTest {
         }
     }
 
+    /**
+     * No call meets a close, whatever the call: a number, a name, a line of the file's description, a word to
+     * stop, a giving back of the working memory. Each is held where it has the timetable and is about to enter the
+     * library; a close begun then waits for it (a quarter of a second later it has not returned); the call is let
+     * go and gives what an open timetable gives; then the close returns, and the same call answers as for nothing.
+     * (Only plans were held to this. A name read that met a close would read a file that is no longer mapped,
+     * which ends the app; a giving back of the working memory would free what the close frees.)
+     */
+    @Test
+    fun aCloseWaitsForEveryCallThatHasTheTimetable() {
+        val calls = listOf<Pair<String, (Timetable) -> Any>>(
+            "a number" to { it.number(Wire.N_STOPS) },
+            "a name" to { it.text(Wire.T_STOP_NAME, 0) },
+            "a line of the description" to { it.meta("timezone") },
+            "a word to stop" to { it.stop(); "said" },
+            "the working memory given back" to { it.trim() },
+        )
+        for ((name, call) in calls) {
+            val t = Host.open(Host.data("edges"))
+            val open = call(t)
+            val (has, go) = CountDownLatch(1) to CountDownLatch(1)
+            val closedUnderIt = AtomicBoolean(false)
+            t.inACall = {
+                t.inACall = null
+                has.countDown()
+                go.await(20, TimeUnit.SECONDS)
+                // (a call that a close did not wait for is not let into a library that is gone)
+                check(!closedUnderIt.get()) { "the timetable was closed under this call" }
+            }
+            var got: Any? = null
+            val caller = thread { got = runCatching { call(t) }.getOrElse { it.toString() } }
+            val held = has.await(10, TimeUnit.SECONDS)
+            val closer = thread { t.close() }
+            closer.join(250)
+            val waited = closer.isAlive
+            closedUnderIt.set(!waited)
+            go.countDown()
+            caller.join()
+            closer.join()
+            t.inACall = null
+            assertTrue("$name: the call came to have the timetable ($held), and a close begun then waited for it ($waited)", held && waited)
+            assertEquals(name, open, got)
+            // closed: as for nothing
+            val after = call(t)
+            assertTrue("$name after the close: $after", after == Wire.NONE || after == "" || after == false || after == "said")
+        }
+    }
+
+    /**
+     * And at large: one thread reads a number, a name and a line of the description, says stop and asks the
+     * working memory back, without a pause and on whichever timetable is the newest, while the file is opened and
+     * closed 200 times. Each answer is an open timetable's or a closed one's, and nothing else. A call that met a
+     * close would read memory that is gone: the JVM would end there (a run of the tests that ends without its
+     * count of tests, and a file hs_err_pid beside it), or an answer would be neither.
+     */
+    @Test
+    fun everyCallWhileTheFileIsOpenedAndClosed() {
+        val file = Host.data("edges")
+        val (stops, name, zone) = Host.open(file).use { Triple(it.number(Wire.N_STOPS), it.text(Wire.T_STOP_NAME, 0), it.meta("timezone")) }
+        assertTrue("$stops stops, $name, $zone", stops > 0 && name.isNotEmpty() && zone.isNotEmpty())
+        val newest = java.util.concurrent.atomic.AtomicReference(Host.open(file))
+        val (calls, wrong) = AtomicInteger() to ConcurrentLinkedQueue<String>()
+        val going = AtomicBoolean(true)
+        val reader = thread {
+            while (going.get()) {
+                val t = newest.get()
+                val n = t.number(Wire.N_STOPS)
+                if (n != stops && n != Wire.NONE) wrong += "$n stops"
+                val text = t.text(Wire.T_STOP_NAME, 0)
+                if (text != name && text != "") wrong += "a stop named $text"
+                val meta = t.meta("timezone")
+                if (meta != zone && meta != "") wrong += "a timezone $meta"
+                t.stop()
+                t.trim()
+                calls.incrementAndGet()
+            }
+        }
+        var met = 0
+        repeat(200) {
+            val t = newest.get()
+            val before = calls.get()
+            val came = came { calls.get() >= before + 3 }
+            t.close()
+            if (came) met++
+            newest.set(Host.open(file))
+        }
+        going.set(false)
+        reader.join()
+        newest.get().close()
+        println("200 closes with every kind of call made all the while: ${calls.get()} rounds of the five calls, $met closes with calls on their timetable before them")
+        assertTrue(wrong.take(5).toString(), wrong.isEmpty())
+        assertEquals(200, met)
+    }
+
     /** After a close every function answers as for nothing, and none reaches the library. */
     @Test
     fun afterACloseEveryFunctionAnswersAsForNothing() {
