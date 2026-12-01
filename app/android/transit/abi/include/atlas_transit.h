@@ -388,8 +388,14 @@ int32_t atlas_transit_trim(atlas_transit *t);
  *   ATLAS_TRANSIT_MAX_RIDES. Beside them 18 bytes a stop, 8 a route and 4 a pattern: 1.4 MB for its 17,099 routes
  *   and 15,501 patterns. Together, at the most rides, 19.1 MB: what `memory_most` counts for them, whatever a
  *   query's rides (the lists for one count of rides are given back before those for another are asked for);
- * - the lists of the days asked about lately, which no number of a query bounds and `memory_most` does not count:
- *   sixteen days at most, 25 to 27 MB for the Netherlands once questions have gone over three weeks;
+ * - the lists of the days' trips, which no number of a query bounds and `memory_most` does not count. A plan
+ *   holds one for every day of the file its search touches, as many as that is: six for the Netherlands as it
+ *   is published (its latest first departure is at 30:55 and its longest trip takes 16.8 hours; seven in a file
+ *   with a night the clock changes), and 29 at the most, in a file whose first departures and trips are the
+ *   longest the format has, twelve days each. From one plan to the next sixteen days' lists are kept at the
+ *   most (of a plan that held more, the earliest are given up as it ends), until atlas_transit_trim or
+ *   atlas_transit_close: 25 to 27 MB for the Netherlands once questions have gone over three weeks, 1.6 to
+ *   1.7 MB a day, so that 29 days of that size were 45 to 49 MB while the one plan ran;
  * - the lists that grow as a search goes, which `memory_most` does not count, so that a label can cost more than
  *   its ATLAS_TRANSIT_LABEL_BYTES. What a search holds apart under the feed's rules (24 bytes each, a label
  *   beside) and its two lists of what it held already (16 bytes each) take 65,536 entries a round at the most

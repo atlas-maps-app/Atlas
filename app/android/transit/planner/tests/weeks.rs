@@ -1,0 +1,124 @@
+//! The planner on a feed written by hand for the format's longest times: tests/data/weeks, packed to
+//! tests/data/weeks.tt by ../pack/ttpack.py. Monday 4 January 2027 is day 0 of 35, and the clock changes on none.
+//!
+//! - Lang: one bus a day that is under way for weeks. It leaves A at 291:00 of its service day (twelve days and
+//!   three hours on), is at M at 300:00, at N at 570:00 and in at B at 581:45, where the feed has it leave again
+//!   at 582:15, which nobody can ride. Its first departure and its time under way are each just under the
+//!   format's 2^20 s, so a search on this file touches as many service days as a search on any file can: the
+//!   bus that leaves N on a Saturday evening is the one of the Thursday 23 days before.
+//! - Kort: a bus A to B every day, 08:00 to 08:30.
+//!
+//! Every answer is held to the connection scan as well (src/reference.rs).
+
+use atlas_transit::file::{StopText, TripText};
+use atlas_transit::reference::{Reference, impossible};
+use atlas_transit::{Leg, Place, Planner, Query, Timetable};
+
+const DAY: i32 = 86_400;
+
+fn bytes() -> Vec<u8> {
+    std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/weeks.tt")).unwrap()
+}
+
+fn hm(h: u32, m: u32) -> u32 {
+    h * 3600 + m * 60
+}
+
+fn query(tt: &Timetable, from: &str, to: &str, day: i32, time: u32) -> Query {
+    let stop = |id: &str| (0..tt.stops()).find(|s| tt.stop_text(*s, StopText::Id) == id).unwrap();
+    Query::new(Place::Stop(stop(from)), Place::Stop(stop(to)), day, time)
+}
+
+/// The question of the widest reach: a window of a day, and journeys followed two days past it.
+fn widest(tt: &Timetable, from: &str, to: &str, day: i32, time: u32) -> Query {
+    let mut q = query(tt, from, to, day, time);
+    q.window = 86_400;
+    q.limits.horizon = 2 * 86_400;
+    q
+}
+
+/// The planner's answer, whole, each journey one that can be made, and the scan's word on it: every option by its
+/// times, its trips and the service day of its first ride.
+fn ask(planner: &mut Planner, q: &Query) -> Vec<(i32, i32, String, i32)> {
+    let a = planner.plan(q);
+    assert!(!a.cut_short, "{q:?}: cut short by {}", a.cut_by);
+    let tt = *planner.timetable();
+    for j in a.journeys.iter() {
+        assert_eq!(impossible(planner, q, j), None, "{j:?}");
+    }
+    let (earliest, latest) = q.followed();
+    let scan = Reference::new(planner, q.day, earliest - DAY, latest + DAY);
+    match q.window {
+        0 => assert_eq!(scan.moment_differs(planner, q, &a.journeys), None, "{q:?}"),
+        _ => assert_eq!(scan.window_differs(planner, q, &a.journeys), None, "{q:?}"),
+    }
+    let said = |j: &atlas_transit::Journey| {
+        let rides: Vec<(&str, i32)> = j.legs.iter().filter_map(|l| if let Leg::Ride { trip, day, .. } = l { Some((tt.trip_text(*trip, TripText::Id), *day)) } else { None }).collect();
+        (j.depart, j.arrive, rides.iter().map(|r| r.0).collect::<Vec<_>>().join(" "), rides.first().map_or(-1, |r| r.1))
+    };
+    a.journeys.iter().map(said).collect()
+}
+
+#[test]
+fn the_file_is_sound() {
+    let b = bytes();
+    let tt = Timetable::open(&b).unwrap();
+    tt.verify().unwrap();
+    assert_eq!((tt.first_day(), tt.days(), tt.stops(), tt.trips(), tt.walks(), tt.rules()), (20270104, 35, 4, 2, 0, 0));
+    assert_eq!(tt.meta("odd_days"), None);
+}
+
+/// A ride is found on the trip of the service day it belongs to, however long before the asked day that began.
+#[test]
+fn a_bus_under_way_for_weeks_is_boarded_from_its_own_day() {
+    let b = bytes();
+    let tt = Timetable::open(&b).unwrap();
+    let mut p = Planner::new(tt).unwrap();
+    // day 26, from 03:00 over a day: of the long bus the one that leaves N in that day left A on day 15 and is of
+    // service day 3: at N 23 days and 18 hours after that day began, in at B at 05:45 the morning after
+    let late = hm(24 + 5, 45) as i32;
+    assert_eq!(ask(&mut p, &widest(&tt, "WN", "WB", 26, hm(3, 0))), [(hm(18, 0) as i32, late, "L1a".to_string(), 3)]);
+    // asked for one moment, and to be there by one: the same bus
+    assert_eq!(ask(&mut p, &query(&tt, "WN", "WB", 26, hm(17, 0))), [(hm(18, 0) as i32, late, "L1a".to_string(), 3)]);
+    let mut by = query(&tt, "WN", "WB", 27, hm(6, 0));
+    by.arrive_by = true;
+    assert_eq!(ask(&mut p, &by), [(hm(18, 0) as i32 - DAY, hm(5, 45) as i32, "L1a".to_string(), 3)]);
+    // from A it leaves at 03:00, the bus of service day 14, and is at M nine hours later; the short bus is beside it
+    assert_eq!(ask(&mut p, &query(&tt, "WA", "WM", 26, hm(2, 0))), [(hm(3, 0) as i32, hm(12, 0) as i32, "L1a".to_string(), 14)]);
+    assert_eq!(ask(&mut p, &query(&tt, "WA", "WB", 26, hm(2, 0))), [(hm(8, 0) as i32, hm(8, 30) as i32, "K1a".to_string(), 26)]);
+}
+
+/// The lists of the days' trips. One search holds a list for every day of the file it touches, and on this file
+/// it touches the most a file can make it touch: 29 (the format's longest first departure and longest time under
+/// way, a window of a day, two days followed past it, asked at an hour at which they reach a day more). From one
+/// plan to the next a planner keeps sixteen at the most, whatever the plan before read.
+#[test]
+fn one_search_holds_a_list_for_every_day_it_touches_and_sixteen_are_kept() {
+    let b = bytes();
+    let tt = Timetable::open(&b).unwrap();
+    let mut p = Planner::new(tt).unwrap();
+    assert_eq!(p.day_lists(), (0, 0));
+    // day 26 at 03:00: the long bus of 25 days before could still be under way by the planner's bound (its first
+    // departure and its longest time are 24 days and 6 hours together), and the journeys followed end three days on
+    let q = widest(&tt, "WN", "WB", 26, hm(3, 0));
+    let first = ask(&mut p, &q);
+    assert_eq!(first.len(), 1);
+    assert_eq!(p.day_lists(), (29, 16), "the lists a search of the widest reach held, and those kept after it");
+    // asked again it answers the same, reads again what it gave up, and keeps no more
+    assert_eq!(ask(&mut p, &q), first);
+    assert_eq!(p.day_lists(), (29, 16));
+    // a question about other days: the lists kept give way to its own, one for one. (Day 5 at 07:00 with a day
+    // followed touches days 0 to 6; the days before the file's first have no list.)
+    assert_eq!(ask(&mut p, &query(&tt, "WA", "WB", 5, hm(7, 0))), [(hm(8, 0) as i32, hm(8, 30) as i32, "K1a".to_string(), 5)]);
+    assert_eq!(p.day_lists(), (16, 16));
+    // and the widest again, from those: never more than its own 29
+    assert_eq!(ask(&mut p, &q), first);
+    assert_eq!(p.day_lists(), (29, 16));
+    // given back, all of them; the next plan reads its own again
+    p.trim();
+    assert_eq!(p.day_lists().1, 0);
+    assert_eq!(ask(&mut p, &query(&tt, "WA", "WB", 5, hm(7, 0))).len(), 1);
+    assert_eq!(p.day_lists(), (7, 7));
+    assert_eq!(ask(&mut p, &q), first);
+    assert_eq!(p.day_lists(), (29, 16));
+}

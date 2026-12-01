@@ -1,0 +1,5 @@
+stop_id,stop_code,stop_name,stop_lat,stop_lon,location_type,parent_station,stop_timezone,wheelchair_boarding,platform_code,zone_id
+WA,,Weken A,52.3000,5.0000,0,,,,,
+WM,,Weken M,52.3000,5.0500,0,,,,,
+WN,,Weken N,52.3000,5.1000,0,,,,,
+WB,,Weken B,52.3000,5.1500,0,,,,,

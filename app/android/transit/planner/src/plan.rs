@@ -575,7 +575,12 @@ impl DayTrips {
     }
 }
 
-/// How many days' lists a planner keeps from one query to the next (a search that touches more keeps more).
+/// How many days' lists a planner keeps from one plan to the next, at the most. One search holds a list for every
+/// day of the file it touches, as many as that is ([`MAX_OFFSETS`] says how many it can be), and where they are
+/// more than this the earliest are given up as the plan ends. A file's latest first departure and its longest
+/// trip decide how many days a search touches: the Netherlands' make it six (seven in a file with a night the
+/// clock changes), and no file passes this number unless the two come to some twelve days together.
+/// tests/weeks.rs counts them on a file that makes it 29.
 const KEPT_DAYS: usize = 16;
 
 /// How many service days one search may read. A trip ends under 2 × 2^20 s after its service day began (its first
@@ -677,7 +682,7 @@ impl Work {
 pub struct Planner<'a> {
     tt: Timetable<'a>,
     ix: Index,
-    /// The lists of the days asked about lately.
+    /// The lists of the days asked about lately: [`KEPT_DAYS`] at the most between two plans.
     days: Vec<DayTrips>,
     work: Work,
     /// The labels a plan may hold whatever its query asks: what the bound this planner was made within leaves
@@ -685,6 +690,8 @@ pub struct Planner<'a> {
     labels_most: usize,
     /// What the last plan's search was given ([`Planner::given`]).
     given: (usize, u64),
+    /// How many days' lists the last plan's search had at once ([`Planner::day_lists`]).
+    days_held: usize,
 }
 
 impl Answer {
@@ -984,7 +991,7 @@ impl<'a> Planner<'a> {
         }
         odd.sort_unstable();
         odd.shrink_to_fit();
-        Ok(Planner { tt, ix: Index { by_lat, back_first, back, rules_by_to, rule_from, rule_to, bound, max_time, runs, hop, odd, own_change, waits, waits_at, waiting, wait_reach }, days: Vec::new(), work: Work::default(), labels_most, given: (0, 0) })
+        Ok(Planner { tt, ix: Index { by_lat, back_first, back, rules_by_to, rule_from, rule_to, bound, max_time, runs, hop, odd, own_change, waits, waits_at, waiting, wait_reach }, days: Vec::new(), work: Work::default(), labels_most, given: (0, 0), days_held: 0 })
     }
 
     /// Gives back the memory a planner works with: the search's lists, which it keeps from one plan to the next so
@@ -1142,6 +1149,7 @@ impl<'a> Planner<'a> {
                 self.days.push(DayTrips::of(&self.tt, d));
             }
         }
+        self.days_held = self.days.len();
         let mut zeros = [0i32; MAX_OFFSETS];
         for off in off_lo..=off_hi {
             if let Some(at) = self.days.iter().position(|l| l.day == day + off) {
@@ -1354,6 +1362,12 @@ impl<'a> Planner<'a> {
         debug_assert!(keep.iter().all(|j| j.legs.len() <= Answer::most(q.limits.options, q.max_rides).1), "a journey of more legs than an answer has room for");
         let answer = Answer { journeys: keep, cut_short: cut, cut_by: why, horizon: followed, searches, labels: s.w.labels.len() as u32, steps: s.steps.taken, later: s.later_most, outside };
         self.given = (s.max_labels, s.steps.most);
+        if self.days.len() > KEPT_DAYS {
+            // this search read more days than are kept from one plan to the next (every list here is one it
+            // read: the others went as these came): the latest stay
+            self.days.sort_unstable_by_key(|l| core::cmp::Reverse(l.day));
+            self.days.truncate(KEPT_DAYS);
+        }
         answer
     }
 
@@ -1363,6 +1377,13 @@ impl<'a> Planner<'a> {
     /// the most labels from one fewer, a plan would have to hold 512 MB of them; the most steps take minutes).
     pub fn given(&self) -> (usize, u64) {
         self.given
+    }
+
+    /// The days' lists: how many the last plan's search had at once (those it read, and those kept from before
+    /// that it had no need to give up), and how many the planner keeps now. For the tests, which hold by it what
+    /// is said of them at [`KEPT_DAYS`] and in the interface's header.
+    pub fn day_lists(&self) -> (usize, usize) {
+        (self.days_held, self.days.len())
     }
 }
 

@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """The packer's checks: python3 -I app/android/transit/pack/test_ttpack.py
 
-- the hand-written feeds (planner/tests/data/tiny, edges, autumn, waits and keten) pack to the very bytes kept
-  beside them (tiny.tt, edges.tt, autumn.tt, waits.tt, keten.tt), twice over: the planner's tests read those files,
-  so they can't drift from the packer, and the same feed gives the same bytes;
+- the hand-written feeds (planner/tests/data/tiny, edges, autumn, waits, keten and weeks) pack to the very bytes
+  kept beside them (tiny.tt, edges.tt, autumn.tt, waits.tt, keten.tt, weeks.tt), twice over: the planner's tests
+  read those files, so they can't drift from the packer, and the same feed gives the same bytes;
 - the days the clock changes are found from the feed's timezone and written into the file (edges has the night it
   goes forward, autumn the night it goes back);
 - the cosine table is the planner's (planner/src/geo.rs), number for number, so both measure alike;
@@ -86,11 +86,22 @@ class Packer(unittest.TestCase):
             self.assertEqual(self.pack(os.path.join(tmp, "b.tt"), "keten"), kept)
             self.assertIn("52 trips, 27 walks, 21 transfer rules", self.said)
 
+    def test_the_weeks_feed_packs_to_the_kept_bytes(self):
+        # (planner/tests/weeks.rs: a bus under way for weeks, its first departure and its time under way each
+        # just under the 2^20 s the format has room for; at its last stop it arrives and leaves at two times)
+        with open(os.path.join(DATA, "weeks.tt"), "rb") as f:
+            kept = f.read()
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertEqual(self.pack(os.path.join(tmp, "a.tt"), "weeks"), kept, "weeks.tt is stale: pack planner/tests/data/weeks again")
+            self.assertEqual(self.pack(os.path.join(tmp, "b.tt"), "weeks"), kept)
+            self.assertIn("35 days from 2027-01-04, 4 stops", self.said)
+            self.assertIn("2 trips, 0 walks, 0 transfer rules", self.said)
+
     def test_the_summary_says_what_a_planners_index_takes(self):
-        # (the planner says the same five numbers of the same five files, and holds what it asks for to them:
+        # (the planner says the same six numbers of the same six files, and holds what it asks for to them:
         # planner/tests/memory.rs, an_index_takes_what_was_said_before_it_was_made)
         with tempfile.TemporaryDirectory() as tmp:
-            for feed, takes in (("tiny", 352), ("edges", 1704), ("autumn", 152), ("waits", 160), ("keten", 2660)):
+            for feed, takes in (("tiny", 352), ("edges", 1704), ("autumn", 152), ("waits", 160), ("keten", 2660), ("weeks", 84)):
                 self.pack(os.path.join(tmp, feed + ".tt"), feed)
                 self.assertIn("a planner's index: %d bytes\n" % takes, self.said, feed)
         # by hand, of a file with 100 stops, 7 walks, 30 stops along patterns, 5 profiles and a day the clock changes:
@@ -199,7 +210,7 @@ class Packer(unittest.TestCase):
             self.assertIn(ttpack.BAR_OVER_WAIT + ": 3\n", r.stdout)
             self.assertIn(ttpack.BAR_AND_WAIT + ": 2\n", r.stdout)
         # every feed written by hand says 0 of each
-        for feed in ("tiny", "edges", "autumn", "waits", "keten"):
+        for feed in ("tiny", "edges", "autumn", "waits", "keten", "weeks"):
             with tempfile.TemporaryDirectory() as tmp:
                 self.pack(os.path.join(tmp, "a.tt"), feed)
                 self.assertIn(ttpack.BAR_OVER_WAIT + ": 0\n", self.said)

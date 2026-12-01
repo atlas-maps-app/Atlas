@@ -1,0 +1,7 @@
+trip_id,stop_sequence,stop_id,stop_headsign,arrival_time,departure_time,pickup_type,drop_off_type,timepoint,shape_dist_traveled,fare_units_traveled
+L1a,1,WA,,291:00:00,291:00:00,0,0,1,,
+L1a,2,WM,,300:00:00,300:00:00,0,0,1,,
+L1a,3,WN,,570:00:00,570:00:00,0,0,1,,
+L1a,4,WB,,581:45:00,582:15:00,0,0,1,,
+K1a,1,WA,,08:00:00,08:00:00,0,0,1,,
+K1a,2,WB,,08:30:00,08:30:00,0,0,1,,
