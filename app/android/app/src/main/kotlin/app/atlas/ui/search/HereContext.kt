@@ -107,7 +107,8 @@ object HereContext {
 
     /**
      * The country of the downloaded region whose store [r] is a place of, by its pack ([PackCountries.ofStore], each
-     * region's file read once, and again once written since): a region answers for every point its store covers, and a
+     * region's file read once, again once written since, and at each ask while it does not read): a region answers for
+     * every point its store covers, and a
      * place of its own is one, so a typed search's hits across the country ask no 2 km query, region file or covers
      * query for each kilometre cell (the app maintainer, 18 November 2026, batch 5 A6). Null where [r] is no region's
      * place, where two regions hold it (on their border: [country] weighs them there), or where its region names no
