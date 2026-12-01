@@ -102,6 +102,10 @@ data class ServicesConfig(
     val router: Router? = null,
     /** Nearby places by category in place of the phone's own ([Services.places]; tests: answers of their own). */
     val placeFinder: PlaceFinder? = null,
+    /** Overpass's servers in place of the public ones ([Services.overpass]; tests: a mock). */
+    val overpassEndpoints: List<String>? = null,
+    /** The network's state in place of the phone's ([Services.connectivity]; tests: online or on mobile data at will). */
+    val connectivity: Connectivity? = null,
 )
 
 /**
@@ -164,13 +168,36 @@ class Services(context: Context, val config: ServicesConfig = ServicesConfig()) 
         KeyStore(PreferenceDataStoreFactory.create(scope = CoroutineScope(scope.coroutineContext + Dispatchers.IO)) { dirs.keys }, scope)
     }
 
-    val connectivity: Connectivity by lazy { if (config.offline) FixedConnectivity(online = false) else SystemConnectivity(this.context) }
+    val connectivity: Connectivity by lazy {
+        config.connectivity ?: if (config.offline) FixedConnectivity(online = false) else SystemConnectivity(this.context)
+    }
 
     /**
      * The one HTTP client of the providers, and of the map's clients built on it: shared pool, disk cache, polite per-host
      * limits, and no request to a source the user switched off (Settings · Data).
      */
-    val http: Http by lazy { Http(cacheDir = dirs.http, gate = { host -> SourcesModel.blockedBy(host, sourcesOff()) }) }
+    private val rootHttp: Http by lazy {
+        Http(
+            cacheDir = dirs.http, gate = { host, source -> SourcesModel.blockedBy(host, sourcesOff(), named = source) },
+            listed = { host, source -> SourcesModel.listedFor(host, source) }, asked = asked,
+        )
+    }
+
+    /**
+     * What the app asked since Atlas started (since this was made), per source: requests sent and refused, when last, and
+     * hosts beyond a source's list (the Privacy screen). In memory only; hosts and counts, never a path nor a query.
+     */
+    val asked: app.atlas.providers.Asked = app.atlas.providers.Asked { clock.millis() }
+
+    private val views = java.util.concurrent.ConcurrentHashMap<String, Http>()
+
+    /**
+     * The one HTTP client's view for [source], a provider's id ([SourcesModel.ALL]): every request it sends names that
+     * source. A first request to a host no source lists (Panoramax's instances, a mirror) is held back by the source's own
+     * switch, where it has one; a redirect's hop to such a host goes, and a listed host is held by its own source.
+     * The client without a name is not handed out.
+     */
+    fun http(source: String): Http = views.getOrPut(source) { rootHttp.of(source) }
 
     private val sourcesOffNow: StateFlow<Set<String>?> by lazy {
         settings.flow(SettingsKeys.PROVIDERS_OFF, emptySet()).stateIn(scope, SharingStarted.Eagerly, null)
@@ -178,6 +205,17 @@ class Services(context: Context, val config: ServicesConfig = ServicesConfig()) 
 
     /** The sources the user switched off, by id; the first ask waits for the settings, so nothing goes out before they are read. */
     fun sourcesOff(): Set<String> = sourcesOffNow.value ?: runBlocking { settings.flow(SettingsKeys.PROVIDERS_OFF, emptySet()).first() }
+
+    /**
+     * Whether [source] is switched off, for a caller that then makes no request rather than build one the gate would
+     * refuse: where it is, the request not made is counted as held back ([asked]), each time the caller goes to make it,
+     * as the gate counts each request it refuses (a retry or a fallback counts again). Ask it only where the request
+     * would otherwise be made now; a switch read to draw something is [sourcesOff].
+     * [wouldSend] says, where the caller cannot know it beforehand, whether asking now would send a request at all (a
+     * register whose copy on the phone answers sends none): counted only where it would.
+     */
+    fun heldBack(source: String, wouldSend: () -> Boolean = { true }): Boolean =
+        (source in sourcesOff()).also { off -> if (off && wouldSend()) asked.refused(source) }
 
     private val regionVersion = MutableStateFlow(0)
 
@@ -226,6 +264,22 @@ class Services(context: Context, val config: ServicesConfig = ServicesConfig()) 
     @Volatile
     internal var regionsCounted: Int = -1
 
+    /** How many regions' stores went this run, each once it was detached ([syncPlaceStores], under its lock). */
+    @Volatile
+    internal var storesGone: Int = 0
+        private set
+
+    /**
+     * Keeps [size] as [regionsCounted], a count of the regions' places made after [gone] stores had gone
+     * ([storesGone]), where none went since (the app maintainer, 23 November 2026, batch 7 point 8:
+     * [app.atlas.ui.search.HereContext] read the stores' size, then wrote it, so a store let go between had the -1 of
+     * its going written over by the count it was in, and a frame read on what the deleted region said). Under
+     * [syncPlaceStores]' lock: a count waits while the stores are opened.
+     */
+    internal fun counted(size: Int, gone: Int) = synchronized(openStores) {
+        if (storesGone == gone) regionsCounted = size
+    }
+
     /** The offline place stores of the downloaded regions (`places/<region>.db`), all searched at once. */
     val placeStores: Regions by lazy {
         Regions(config.placeStores.orEmpty()).also { if (config.placeStores == null) syncPlaceStores(it) }
@@ -240,7 +294,9 @@ class Services(context: Context, val config: ServicesConfig = ServicesConfig()) 
         val files = dirs.places.listFiles { f -> f.isFile && f.name.endsWith(".db") }.orEmpty().toSet()
         for (gone in openStores.keys - files) {
             openStores.remove(gone)?.let { regions.detach(it); runCatching { it.close() } }
-            // what the regions said with it a frame reads no more, till they are asked again ([regionsCounted])
+            // what the regions said with it a frame reads no more, till they are asked again ([regionsCounted]); a
+            // count made as it went is not kept ([counted]), told once it is detached: a count after it is without it
+            storesGone++
             regionsCounted = -1
         }
         val refused = HashMap<File, UnreadableStore>()
@@ -306,27 +362,30 @@ class Services(context: Context, val config: ServicesConfig = ServicesConfig()) 
     /**
      * What the public Overpass servers did lately, for the map's windows (MapData) and the app's queries alike: a server
      * either found down rests for both, the one either heard from last is asked first, and one with a query under way in
-     * [http]'s limiter (one at a time on each, for both) after the free ones.
+     * the HTTP client's limiter (one at a time on each, for both) after the free ones.
      */
-    val overpassServers: OverpassServers by lazy { OverpassServers(inUse = { url -> url.toHttpUrlOrNull()?.let { http.limiter.busy(it.host) } == true }) }
+    val overpassServers: OverpassServers by lazy { OverpassServers(inUse = { url -> url.toHttpUrlOrNull()?.let { rootHttp.limiter.busy(it.host) } == true }) }
 
-    val overpass: Overpass by lazy { Overpass(http, servers = overpassServers) }
-    val weather: Weather by lazy { Weather(http, dirs.providers, keys, clock = { clock.instant() }) }
+    val overpass: Overpass by lazy { Overpass(http(Overpass.INFO.id), endpoints = config.overpassEndpoints ?: Overpass.ENDPOINTS, servers = overpassServers) }
+    val weather: Weather by lazy { Weather(http(Weather.ID), dirs.providers, keys, clock = { clock.instant() }) }
     /** Photon for the search box; for an address here, Nominatim too where Photon cannot answer (each unless switched off). */
-    val geocoder: Geocoder by lazy { FailoverGeocoder(Photon(http), Nominatim(http)) }
-    val mangrove: Mangrove by lazy { Mangrove(http) }
+    val geocoder: Geocoder by lazy { FailoverGeocoder(Photon(http(Photon.INFO.id)), Nominatim(http(Nominatim.INFO.id))) }
+    val mangrove: Mangrove by lazy { Mangrove(http(Mangrove.ID)) }
 
     /** The house numbers OpenStreetMap lacks, read with a region taken offline (unless switched off). */
-    val openAddresses: OpenAddresses by lazy { OpenAddresses(http) }
+    val openAddresses: OpenAddresses by lazy { OpenAddresses(http(OpenAddresses.ID)) }
 
     /** Open ratings for a search's places, from Mangrove's reviews of the area: one request for the whole list. */
     val areaRatings: app.atlas.services.AreaRatings by lazy {
-        app.atlas.services.AreaRatings(mangrove, clock) { !config.offline && connectivity.online.value && Mangrove.ID !in sourcesOff() }
+        app.atlas.services.AreaRatings(
+            mangrove, clock, online = { !config.offline && connectivity.online.value },
+            off = { Mangrove.ID in sourcesOff() }, heldBack = { asked.refused(Mangrove.ID) },
+        )
     }
 
     /** Ratings from Mangrove (open, no key) and the keyed providers the user enabled with a key. */
     val ratings: RatingsAggregator by lazy {
-        RatingsAggregator(listOf(mangrove, FoursquareRatings(http, keys), YelpRatings(http, keys), TripAdvisorRatings(http, keys)))
+        RatingsAggregator(listOf(mangrove, FoursquareRatings(http(FoursquareRatings.ID), keys), YelpRatings(http(YelpRatings.ID), keys), TripAdvisorRatings(http(TripAdvisorRatings.ID), keys)))
     }
 
     /**
@@ -338,9 +397,9 @@ class Services(context: Context, val config: ServicesConfig = ServicesConfig()) 
         val kept = dirs.providers
         val onWifi = { !config.offline && connectivity.online.value && !connectivity.metered.value }
         listOf(
-            OsmChargers(overpass), OpenChargeMap(http, keys),
-            NdwChargers(http, kept, maxAge = 7.days, autoDownload = true, mayDownload = onWifi, covers = NdwChargers.COUNTRY, background = scope),
-            BnetzaChargers(http, kept, maxAge = 7.days, autoDownload = true, mayDownload = onWifi, covers = BnetzaChargers.COUNTRY, background = scope),
+            OsmChargers(overpass), OpenChargeMap(http(OpenChargeMap.ID), keys),
+            NdwChargers(http(NdwChargers.ID), kept, maxAge = 7.days, autoDownload = true, mayDownload = onWifi, covers = NdwChargers.COUNTRY, background = scope),
+            BnetzaChargers(http(BnetzaChargers.ID), kept, maxAge = 7.days, autoDownload = true, mayDownload = onWifi, covers = BnetzaChargers.COUNTRY, background = scope),
         )
     }
 
@@ -352,26 +411,26 @@ class Services(context: Context, val config: ServicesConfig = ServicesConfig()) 
     val saved: app.atlas.ui.search.SavedPlaces by savedLazy
 
     /** Wikidata: a place's architect, year, namesake and image, and brand facts. */
-    val wikidata: app.atlas.providers.Wikidata by lazy { app.atlas.providers.Wikidata(http) }
+    val wikidata: app.atlas.providers.Wikidata by lazy { app.atlas.providers.Wikidata(http(app.atlas.providers.Wikidata.ID)) }
 
     /** The EU's bathing waters and the Dutch swim register's advisories, for lakes and beaches in the search. */
-    val bathing: app.atlas.providers.BathingWaters by lazy { app.atlas.providers.BathingWaters(http) }
+    val bathing: app.atlas.providers.BathingWaters by lazy { app.atlas.providers.BathingWaters(http(app.atlas.providers.BathingWaters.ID)) }
 
     /** Wikipedia: a place's article, read in the app. */
-    val wikipedia: app.atlas.providers.Wikipedia by lazy { app.atlas.providers.Wikipedia(http) }
+    val wikipedia: app.atlas.providers.Wikipedia by lazy { app.atlas.providers.Wikipedia(http(app.atlas.providers.Wikipedia.ID)) }
 
     /** Wikimedia Commons: images with their licences. */
-    val commons: app.atlas.providers.Commons by lazy { app.atlas.providers.Commons(http) }
+    val commons: app.atlas.providers.Commons by lazy { app.atlas.providers.Commons(http(app.atlas.providers.Commons.INFO.id)) }
 
     /** Anonymous OpenStreetMap notes: "leave a note for mappers" and the place quests. */
-    val osmNotes: app.atlas.providers.OsmNotes by lazy { app.atlas.providers.OsmNotes(http) }
+    val osmNotes: app.atlas.providers.OsmNotes by lazy { app.atlas.providers.OsmNotes(http(app.atlas.providers.OsmNotes.ID)) }
 
     /** The user's edits to OpenStreetMap, kept on this phone until they are sent (FillIn, the painter). */
     val edits: app.atlas.services.EditQueue by lazy { app.atlas.services.EditQueue.open(dirs.edits) }
 
     /** Edits sent with the user's own OpenStreetMap account, after their review. */
     val osmEdits: app.atlas.providers.OsmEdits by lazy {
-        app.atlas.providers.OsmEdits(http, createdBy = "Atlas ${BuildConfig.VERSION_NAME}")
+        app.atlas.providers.OsmEdits(http(app.atlas.providers.OsmEdits.ID), createdBy = "Atlas ${BuildConfig.VERSION_NAME}")
     }
 
     /**
@@ -393,7 +452,7 @@ class Services(context: Context, val config: ServicesConfig = ServicesConfig()) 
         if (!BuildConfig.TIMINGS || id.isBlank()) null
         else app.atlas.services.OsmDevCheck(
             osmAccountOn(dev, id, File(dirs.files, "settings/osm-dev.preferences_pb"), "atlas-osm-dev-token"),
-            app.atlas.providers.OsmEdits(http, dev.api, createdBy = "Atlas ${BuildConfig.VERSION_NAME}"),
+            app.atlas.providers.OsmEdits(http(app.atlas.providers.OsmEdits.ID), dev.api, createdBy = "Atlas ${BuildConfig.VERSION_NAME}"),
         )
     }
 
@@ -403,7 +462,7 @@ class Services(context: Context, val config: ServicesConfig = ServicesConfig()) 
         return app.atlas.services.OsmAccount(
             PreferenceDataStoreFactory.create(scope = CoroutineScope(scope.coroutineContext + Dispatchers.IO)) { file },
             app.atlas.services.KeystoreSealer(key),
-            if (id.isBlank()) null else app.atlas.services.OsmAccount.Osm(app.atlas.providers.OsmAuth(http, id, redirect, server.web, server.api), redirect),
+            if (id.isBlank()) null else app.atlas.services.OsmAccount.Osm(app.atlas.providers.OsmAuth(http(app.atlas.providers.OsmEdits.ID), id, redirect, server.web, server.api), redirect),
             scope,
         )
     }
@@ -411,7 +470,7 @@ class Services(context: Context, val config: ServicesConfig = ServicesConfig()) 
     // ---- Routing -------------------------------------------------------------------------------------------------
 
     /** BRouter's segment files: what is on the phone and downloads of more. */
-    val segments: SegmentStore by lazy { dirs.segments.mkdirs(); SegmentStore(dirs.segments, client = http.client) }
+    val segments: SegmentStore by lazy { dirs.segments.mkdirs(); SegmentStore(dirs.segments, client = http(app.atlas.ui.mine.SourcesModel.BROUTER.id).client) }
 
     val brouter: BRouterRouter by lazy {
         dirs.segments.mkdirs()
@@ -431,8 +490,12 @@ class Services(context: Context, val config: ServicesConfig = ServicesConfig()) 
     /** Charging stops for the EV planner, from every charger source that is ready and not switched off, merged. */
     val chargerSource: ChargerSource by lazy {
         ChargerSource { corridor, minKw, connectors ->
-            val off = sourcesOff()
-            val ready = chargers.filter { it.state() == ProviderState.READY && it.id !in off }
+            // one switched off is held back, and counted so where asking it now would have sent a request: online, and for
+            // a register only where the corridor reaches its country and a download is due (ChargerProvider.wouldSendAlong)
+            val online = !config.offline && connectivity.online.value
+            val ready = chargers.filter { p ->
+                p.state() == ProviderState.READY && !heldBack(p.id) { online && p.wouldSendAlong(corridor.line, corridor.bufferMetres) }
+            }
             // each source by its deadline, and none failing the plan: one source's bad answer (a parse error) failed it
             val found = ChargerMerge.gather(ready, CHARGERS_ALONG_DEADLINE) { p ->
                 p.along(corridor.line, corridor.bufferMetres, ChargerFilters(minKw = minKw, connectors = connectors))

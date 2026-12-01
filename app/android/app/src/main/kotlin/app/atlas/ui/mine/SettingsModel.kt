@@ -23,6 +23,13 @@ object SettingsModel {
         if (!twelve) String.format(Locale.ROOT, "%d:%02d", hour, minute)
         else String.format(Locale.ROOT, "%d:%02d %s", if (hour % 12 == 0) 12 else hour % 12, minute, if (hour < 12) "am" else "pm")
 
+    /**
+     * A day and its month, short, in the order and with the marks [locale]'s language writes them (Android's best
+     * pattern for "dMMM"): "12 Oct" in British English, "Oct 12" in American, "12. Okt." in German.
+     */
+    fun dayMonth(day: java.time.LocalDate, locale: Locale): String =
+        java.time.format.DateTimeFormatter.ofPattern(android.text.format.DateFormat.getBestDateTimePattern(locale, "dMMM"), locale).format(day)
+
     /** A speed in km/h in the unit chosen: km/h, mph or knots. */
     fun speed(kmh: Double, u: Units): String = when (u) {
         Units.METRIC -> "${Math.round(kmh)} km/h"
