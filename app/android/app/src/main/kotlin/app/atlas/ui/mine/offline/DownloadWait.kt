@@ -1,13 +1,20 @@
 package app.atlas.ui.mine.offline
 
 import android.content.Context
+import android.content.res.Resources
 import androidx.work.Data
 import androidx.work.NetworkType
 import androidx.work.WorkInfo
 import androidx.work.WorkManager
+import app.atlas.R
+import app.atlas.ui.kit.Failure
 import app.atlas.ui.kit.Problem
+import app.atlas.ui.kit.SizeWords
+import app.atlas.ui.mine.SettingsModel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import java.time.Instant
+import java.time.ZoneId
 
 /**
  * WorkManager's own record of a region's work, as a card needs it (the loading states, batch 2, M1): read from
@@ -84,4 +91,181 @@ fun interface WorkRecords {
 class WorkManagerRecords(private val context: Context) : WorkRecords {
     override fun of(id: String): Flow<WorkFacts?> =
         WorkManager.getInstance(context).getWorkInfosForUniqueWorkFlow(WorkRegionScheduler.work(id)).map { WorkFacts.of(it) }
+}
+
+/** Everything a region's card reads its state from: the work's record, the phone's network and space, the engine's run. */
+data class DownloadFacts(
+    /** The work's record; null where there is none (never asked, or long finished). */
+    val work: WorkFacts?,
+    val online: Boolean,
+    val metered: Boolean,
+    /** The region's layers are all on the phone. */
+    val complete: Boolean,
+    /** The engine's progress while a run is at work here, in this process. */
+    val progress: RegionProgress? = null,
+    /** The run builds the region's map on the phone (no pack): no parts can be promised. */
+    val building: Boolean = false,
+    /** The last run's failure, as the engine kept it in this process. */
+    val failure: Failure? = null,
+    /** What the region still has to fetch, in bytes, and whether that is a guess; null where unknown. */
+    val bytesLeft: Long? = null,
+    val guess: Boolean = false,
+    /** The bytes free where the region is written; null where unknown. */
+    val freeBytes: Long? = null,
+)
+
+/**
+ * What a region's card says of its download (M2): one state, from [DownloadFacts] alone, so that each is tested on
+ * facts. There is no "another download first": each region is its own work, and they run side by side.
+ */
+sealed interface DownloadWait {
+    /** Nothing to wait for: the region is on the phone, or nothing was asked. */
+    data object None : DownloadWait
+
+    /** At work: the bar and its figure. */
+    data class Running(val progress: RegionProgress) : DownloadWait
+
+    /** Building the map on the phone (M8): the time gone by, no bar. */
+    data object Building : DownloadWait
+
+    /** "Wi-Fi only" holds it on mobile data: with "Download now" for this one (M5), its size on the button. */
+    data class WaitingForWifi(val bytes: Long?, val guess: Boolean) : DownloadWait
+
+    /** No network at all. */
+    data object WaitingForConnection : DownloadWait
+
+    /**
+     * The region does not fit in the free space, [neededBytes] more than there is where known: still [queued] (it goes on
+     * once there is room), or ended for it (the person tries again once there is).
+     */
+    data class NoSpace(val neededBytes: Long?, val queued: Boolean) : DownloadWait
+
+    /** WorkManager runs it again by itself at [atMs] (wall clock): the card says when, and "Try now" starts it now (M3). */
+    data class RetryAt(val atMs: Long) : DownloadWait
+
+    /** The system stopped it (its time used, the phone's state): it goes on by itself. */
+    data object StoppedBySystem : DownloadWait
+
+    /** Queued with nothing holding it: Android starts it when it will. */
+    data object Queued : DownloadWait
+
+    /**
+     * Ended for good, the tries spent: its [kind] in plain words, the raw text behind a details line where this process
+     * still has it ([failure]), and "Try again", here and only here.
+     */
+    data class Failed(val kind: Problem, val failure: Failure?) : DownloadWait
+
+    /** Stopped by the person (cancelled) before it was done: "Download the rest" takes it on from where it stopped. */
+    data object Stopped : DownloadWait
+
+    companion object {
+        /** The card's state at [nowMs] (wall clock) from [f]. */
+        fun of(f: DownloadFacts, nowMs: Long): DownloadWait {
+            val short = f.bytesLeft?.let { left -> f.freeBytes?.let { free -> (left - free).takeIf { it > 0 } } }
+            val w = f.work ?: return ended(f, null, short)
+            return when (w.run) {
+                WorkFacts.Run.SUCCEEDED, WorkFacts.Run.CANCELLED -> ended(f, null, short)
+                WorkFacts.Run.FAILED -> ended(f, w.kind ?: Problem.OTHER, short)
+                WorkFacts.Run.RUNNING -> when {
+                    f.building -> Building
+                    // the engine's own flag of a region asked for and not begun says nothing once the record says it runs
+                    f.progress != null && !f.progress.waiting -> Running(f.progress)
+                    else -> Running(RegionProgress(null, 0f))
+                }
+                WorkFacts.Run.QUEUED -> when {
+                    short != null || w.stop == WorkFacts.Stop.STORAGE -> NoSpace(short, queued = true)
+                    !f.online -> WaitingForConnection
+                    w.wifiOnly && f.metered -> WaitingForWifi(f.bytesLeft, f.guess)
+                    w.attempt > 0 && w.stop == WorkFacts.Stop.NONE && w.nextRunAt != null && w.nextRunAt > nowMs -> RetryAt(w.nextRunAt)
+                    w.stop == WorkFacts.Stop.SYSTEM -> StoppedBySystem
+                    else -> Queued
+                }
+            }
+        }
+
+        /**
+         * A region with no work queued or running: on the phone, ended for lack of room, failed ([recorded] is the kind its
+         * record kept, null where the run did not fail), or stopped by the person.
+         */
+        private fun ended(f: DownloadFacts, recorded: Problem?, short: Long?): DownloadWait {
+            val kind = f.failure?.kind ?: recorded
+            return when {
+                f.complete && kind == null -> None
+                short != null || kind == Problem.NO_SPACE -> NoSpace(short, queued = false)
+                kind != null -> Failed(kind, f.failure)
+                f.complete -> None
+                else -> Stopped
+            }
+        }
+    }
+}
+
+/** What a card offers for its download's state: each named for what it does (M3). */
+enum class DownloadAction {
+    /** Stops the download and drops it from the queue. */
+    CANCEL,
+
+    /** Sends this one download on mobile data now, the setting left as it is (M5); its button carries the size. */
+    DOWNLOAD_NOW,
+
+    /** Starts now a download WorkManager would run again by itself later. */
+    TRY_NOW,
+
+    /** Starts again a download that ended unfinished, with nothing queued to run it. */
+    TRY_AGAIN,
+
+    /** Takes on a download the person stopped, from where it stopped. */
+    DOWNLOAD_REST,
+}
+
+/** The words and actions of a card's download state, apart from the screen so that each is tested. */
+object DownloadWords {
+    /**
+     * The state on the card's chip, in the card's own lowercase voice ("waiting for Wi-Fi", "trying again at 14:05"),
+     * or null where the card shows its bar or its check. A time of day as the setting says ([twelve]), in [zone].
+     */
+    fun chip(res: Resources, w: DownloadWait, twelve: Boolean, zone: ZoneId): String? = when (w) {
+        DownloadWait.None, is DownloadWait.Running -> null
+        DownloadWait.Building -> res.getString(R.string.mine_wait_building)
+        is DownloadWait.WaitingForWifi -> res.getString(R.string.mine_offline_waiting_wifi)
+        DownloadWait.WaitingForConnection -> res.getString(R.string.mine_offline_waiting_net)
+        is DownloadWait.NoSpace -> w.neededBytes?.let { res.getString(R.string.mine_wait_space, SizeWords.of(res, it)) } ?: res.getString(R.string.mine_wait_space_bare)
+        is DownloadWait.RetryAt -> Instant.ofEpochMilli(w.atMs).atZone(zone).let { res.getString(R.string.mine_wait_retry_at, SettingsModel.clock(it.hour, it.minute, twelve)) }
+        DownloadWait.StoppedBySystem -> res.getString(R.string.mine_wait_system)
+        DownloadWait.Queued -> res.getString(R.string.mine_wait_queued)
+        is DownloadWait.Failed, DownloadWait.Stopped -> res.getString(R.string.mine_offline_stopped)
+    }
+
+    /**
+     * What happens next, as the open card says it under the chip: a failure's cause and next step in the kit's words
+     * (K2), or how a paused or queued download goes on; null where the chip and the actions say it all.
+     */
+    fun detail(res: Resources, w: DownloadWait): String? = when (w) {
+        DownloadWait.StoppedBySystem -> res.getString(R.string.mine_wait_system_next)
+        DownloadWait.Queued -> res.getString(R.string.mine_wait_queued_next)
+        is DownloadWait.NoSpace -> if (w.queued) res.getString(R.string.mine_wait_space_next) else Problem.NO_SPACE.next(res)
+        // with no raw text at hand (the process died since), "the details say what happened" would point at nothing
+        is DownloadWait.Failed -> if (w.failure == null && w.kind == Problem.OTHER) w.kind.words(res) else "${w.kind.words(res)} · ${w.kind.next(res)}"
+        DownloadWait.None, is DownloadWait.Running, DownloadWait.Building, is DownloadWait.WaitingForWifi,
+        DownloadWait.WaitingForConnection, is DownloadWait.RetryAt, DownloadWait.Stopped -> null
+    }
+
+    /**
+     * What the card offers in state [w]. "Try again" only where the download ended unfinished and nothing is queued to
+     * run it (M2), never beside a retry WorkManager will make by itself (M3).
+     */
+    fun actions(w: DownloadWait): List<DownloadAction> = when (w) {
+        DownloadWait.None -> emptyList()
+        is DownloadWait.Running, DownloadWait.Building, DownloadWait.WaitingForConnection, DownloadWait.StoppedBySystem,
+        DownloadWait.Queued -> listOf(DownloadAction.CANCEL)
+        is DownloadWait.WaitingForWifi -> listOf(DownloadAction.DOWNLOAD_NOW, DownloadAction.CANCEL)
+        is DownloadWait.NoSpace -> listOf(if (w.queued) DownloadAction.CANCEL else DownloadAction.TRY_AGAIN)
+        is DownloadWait.RetryAt -> listOf(DownloadAction.TRY_NOW, DownloadAction.CANCEL)
+        is DownloadWait.Failed -> listOf(DownloadAction.TRY_AGAIN)
+        DownloadWait.Stopped -> listOf(DownloadAction.DOWNLOAD_REST)
+    }
+
+    /** "Download now · 640 MB", "Download now · at least 12 MB": the size on the button (M5), none where unknown. */
+    fun downloadNow(res: Resources, w: DownloadWait.WaitingForWifi): String =
+        w.bytes?.let { res.getString(R.string.mine_wait_download_now, SizeWords.of(res, it, w.guess)) } ?: res.getString(R.string.mine_wait_download_now_bare)
 }
