@@ -153,7 +153,7 @@ Nothing is finished. Each part below is a first version on `app`. It gets rework
 | Noise fields, thin strokes | WebKit's turbulence byte for byte (scalar and NEON); `ObjectStrokes` |
 | Frosted glass | drawn by the core under the chrome |
 | Likeness harness | references from the port, candidates from the host build, with their owner maps (real since 21 October); the engine's own references (`likeness/engine.json`); the world's at the style ladder's knots, with their names (`likeness/world.json`), and the globe check against the Globe board's Earth (`likeness/GlobeCheck.kt`); the desktop render tool |
-| The app | the core draws the maps where it has tiles, under today's map and the overlays, cross-fading to today's map (the port on Canvas) elsewhere; the honest state where the phone cannot draw (three device losses included) |
+| The app | the core draws the maps where it has tiles, under today's map and the overlays, cross-fading to today's map (the port on Canvas) elsewhere; the honest state where the phone cannot draw (three device losses in a row included, each within five minutes of the one before) |
 
 The local branches are history; `wip/build-pack`, `wip/buildings-registration`, `wip/app-map` and `wip/text-registration` landed on 20 October 2026, and `wip/exact-haze`'s last commit (the rest was on `app` already) the same night. The old builders' worktrees went to the Trash on 20 October 2026; their work is on `app` or these branches.
 
