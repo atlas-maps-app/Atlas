@@ -748,5 +748,17 @@ class Looks(unittest.TestCase):
         self.assertEqual(["ok", "failed"], [r[4] for r in rows[-2:]], rows)
         self.assertIn("crash and ANR counts could not be read after this step", rows[-1][5])
 
+    def test_an_unread_look_does_not_stop_the_flow(self):
+        # `or stop` acts on what the step did, not on the look after it: a launch that worked and whose counts could
+        # not be read fails, and the flow goes on (the app maintainer's verdict on round 1e, A1; reader T's finding 1)
+        self.config({"counts": ["error"] * 3 + ["0\n0"]})
+        code, calls, rows, out = self.run_flow("launch or stop\ntap center\n")
+        self.assertEqual(["failed", "ok"], [r[4] for r in rows[-2:]], rows)
+        self.assertTrue(any(s.startswith("input tap") for s in self.shells(calls)), self.shells(calls))
+        # a step that did not do what it said still stops it
+        self.config({"counts": ["0\n0"], "start": {"out": "Error: Activity not started", "rc": 1}})
+        code, calls, rows, out = self.run_flow("launch or stop\ntap center\n")
+        self.assertEqual(["failed", "skipped"], [r[4] for r in rows[-2:]], rows)
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

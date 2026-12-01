@@ -697,6 +697,7 @@ class Runner:
         self.getevent = None    # getevent -pl's list of input devices
         self.stream = self.stream_file = None
         self.failed = None      # why the harness failed
+        self.acted = "ok"       # what the last step did, before a look after it that could not be made (its line's stop)
         self.unread = None      # the first step after which the crash and ANR counts could not be read, since a read
 
     def log(self, message):
@@ -1131,7 +1132,8 @@ class Runner:
                                 f"after step {stopped}'s stop" if stopped else "the device is gone", "")
                     continue
                 self.step(step)
-                if step.stop and self.rows[-1][4] != "ok":
+                # what the step did, a crash or an ANR in it: not a look after it that could not be made (A1)
+                if step.stop and self.acted != "ok":
                     stopped = step.n
                     self.log(f"step {step.n} failed and its line says stop: the steps after it are skipped")
             if self.adb.gone:
@@ -1157,9 +1159,6 @@ class Runner:
         result = "ok" if ok else "failed"
         read = self.counts()
         if read is None:
-            # a look that could not be made is a failed step: nothing says Atlas did not crash in it (round 1e's point 3)
-            if result == "ok":
-                result = "failed"
             detail += f"; Atlas's crash and ANR counts could not be read after this step ({self.counts_error})"
             self.unread = self.unread or step.n
         else:
@@ -1175,6 +1174,11 @@ class Runner:
         # a shot is its picture: without one the step failed, and says which command (round 1d's point 6)
         if step.verb == "shot" and not shot and result == "ok":
             result, detail = "failed", f"no picture: {self.shot_error}; " + detail
+        # what the step did, for its line's stop (A1); then a look that could not be made is a failed step, each one of
+        # a stretch: nothing says Atlas did not crash in it (round 1e's point 3, A3), though the flow goes on
+        self.acted = result
+        if read is None and result == "ok":
+            result = "failed"
         if result != "ok" and self.last_ui:
             (self.shots / (base + ".ui.xml")).write_text(self.last_ui, encoding="utf-8")
         self.record(step.n, step.text, start, ms, result, detail, shot)
