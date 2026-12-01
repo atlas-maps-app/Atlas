@@ -220,6 +220,18 @@ struct TileCasters {
 [[nodiscard]] TileCasters solids_of(const tiles::Tile& tile, const tiles::Frame& frame, std::uint8_t level);
 
 /// A tile's part of the sun's scene at one level of the ladder.
+/// The most samples a tile's quay walls take (Kind::quay and Kind::quay_band: each piece of an edge outside the
+/// bridges' decks one, and a tall wall's bands three every 5 m of a piece where the region draws them), and the most
+/// steps of 2 m its edges near a deck take finding those pieces (each a test against the decks). Only the tile's
+/// coordinates bound an edge's length. An edge whose samples or steps would take the tile past either, and every quay
+/// edge after it in the tile, is left out whole (SunTile::quays_cut; finish_tile warns): no samples, and no pieces,
+/// so the frame draws no wall for it once the sun's bits have come (passes/Quays.cpp). Eight times the most a tile
+/// takes in the eleven regions (their windows as the phone builds them, the L13 and L12 tiles the windows make, and
+/// each region's own cut; 1 Dec 2026), rounded up to a power of two: 3,209 samples (grachten's window 14/8415/5384),
+/// 11,541 steps (grachten's window 14/8414/5384).
+inline constexpr std::uint32_t most_tile_quay_samples = 1U << 15U;
+inline constexpr std::uint32_t most_tile_quay_steps = 1U << 17U;
+
 struct SunTile {
     tiles::TileKey key;
     std::uint8_t level = 0;
@@ -228,6 +240,8 @@ struct SunTile {
     TileSamples samples;
     /// Its quay walls' pieces with their samples (null: none), which its published bits carry.
     std::shared_ptr<const std::vector<QuayPiece>> quays;
+    /// Its quay edges left out past most_tile_quay_samples or most_tile_quay_steps (none in a tile the regions hold).
+    std::uint32_t quays_cut = 0;
     /// Each mirror's first reflection sample (TileCasters::mirrors' order; null: none), which its published bits carry.
     std::shared_ptr<const std::vector<std::uint32_t>> reflections;
     /// Made whole (make_tile), or its solids alone (solids_tile: a tile of a scene whose bits no one asks for).
