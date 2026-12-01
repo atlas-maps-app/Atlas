@@ -142,9 +142,9 @@ int main(int argc, char **argv) {
     none = atlas_transit_open(bytes, (size_t)size / 2, 0, &why);
     printf("half the file: %s, reason %d\n", none == NULL ? "not opened" : "opened", (int)why);
 
-    /* nor a timetable whose index would take more memory than the caller allows: here a hundred bytes */
+    /* nor a timetable that would take more memory than the caller allows: here a hundred bytes */
     none = atlas_transit_open(bytes, (size_t)size, 100, &why);
-    printf("the file, its index held to a hundred bytes: %s, reason %d\n", none == NULL ? "not opened" : "opened", (int)why);
+    printf("the file, held to a hundred bytes of memory: %s, reason %d\n", none == NULL ? "not opened" : "opened", (int)why);
     if (none != NULL || why != ATLAS_TRANSIT_TOO_LARGE) return 1;
 
     atlas_transit *t = atlas_transit_open(bytes, (size_t)size, 0, &why);

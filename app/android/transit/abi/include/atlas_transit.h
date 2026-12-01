@@ -352,7 +352,9 @@ int32_t atlas_transit_plan(atlas_transit *t, const int32_t *query, size_t query_
  * taken, however few steps the whole plan would have been). With no call to plan under way it does nothing,
  * and the plan that begins afterwards runs whole. One thread cannot see whether another's call has reached its
  * first line: whoever must be sure that a plan it has asked for is stopped says so again until that call has
- * returned, and begins no call it no longer wants. */
+ * returned, and begins no call it no longer wants. And no other call to plan begins on that timetable until that
+ * saying again has ended: a stop names no call, so one said after the unwanted plan has returned, and before
+ * whoever says it has seen so, would end the next plan, which is wanted. */
 void atlas_transit_stop(const atlas_transit *t);
 
 /* Gives a timetable's working memory back to the C library: the search's lists and the lists of the days asked

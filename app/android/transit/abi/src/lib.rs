@@ -914,9 +914,11 @@ pub unsafe extern "C" fn atlas_transit_answer_most(query: *const i32, query_len:
 ///   number's place;
 /// - `BUSY`: another plan on this timetable is under way, or its working memory is being given back.
 ///
-/// In each of the four nothing was planned, nothing was written to `out`, and the timetable was not touched: what
-/// a call's own arguments say is told before another call's plan is looked at, so the same call gives the same
-/// refusal whatever else runs. The answer is the caller's when this returns, and nothing of it stays here: a plan
+/// In each of the four nothing was planned and nothing was written to `out`. What a call's own arguments say is
+/// told whatever else runs: the same call gives the same refusal, in the order above. (The timetable is touched
+/// all the same, for the moment the arrays are read: the call takes the timetable's turn in its first line, so
+/// that a stop said meanwhile is kept, and gives it back as it refuses; another thread's call that meets that
+/// moment is told `BUSY`.) The answer is the caller's when this returns, and nothing of it stays here: a plan
 /// from another thread cannot change it.
 ///
 /// # Safety

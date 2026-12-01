@@ -112,7 +112,7 @@ class TimetableTest {
         said.append("thirty bytes of something else: ${Host.opening(thirty)}\n")
         val half = File(dir, "half.tt").apply { writeBytes(bytes.copyOf(bytes.size / 2)) }
         said.append("half the file: ${Host.opening(half)}\n")
-        said.append("the file, its index held to a hundred bytes: ${Host.opening(file, Bounds(labels = -1, stepsK = -1, memoryMost = 100))}\n")
+        said.append("the file, held to a hundred bytes of memory: ${Host.opening(file, Bounds(labels = -1, stepsK = -1, memoryMost = 100))}\n")
         said.append("the file: ${Host.opening(file)}\n")
         val t = Host.open(file)
         with(Host) {
