@@ -490,16 +490,16 @@ TEST_CASE("sun: a run told to wind up before its first piece still makes its fir
 TEST_CASE("sun: a run a newer request makes stale finishes the tiles it began and begins no other, within the time of "
           "a tile on its threads; it publishes them, the newer run leaves them out, and the newer scene's bits are a "
           "whole run's, word for word") {
-    // 48 tiles of 3 pieces each (9,000 to 10,739 samples, windows among them) on 3 threads, a low sun: a run long
-    // enough to be under way a quarter of it in. The newer scene holds the same tiles, tile 20's chunk another (so its
+    // 48 tiles of 4 pieces each (13,000 to 14,739 samples, windows among them) on 2 threads, a low sun: a run long
+    // enough to be under way a quarter of it in. The newer scene holds the same tiles, tile 5's chunk another (so its
     // context: what its scene holds near it), and asks for the first 38 alone, the eye at the other end (its jobs the
     // other way round).
     constexpr std::uint32_t count = 48;
     constexpr std::uint32_t kept = 38;
-    constexpr std::uint32_t changed = 20;
-    constexpr unsigned threads = 3;
-    const auto scene = drawn_scene(int{count}, 9000, true);
-    const auto newer = drawn_scene(int{count}, 9000, true, int{changed});
+    constexpr std::uint32_t changed = 5;
+    constexpr unsigned threads = 2;
+    const auto scene = drawn_scene(int{count}, 13000, true);
+    const auto newer = drawn_scene(int{count}, 13000, true, int{changed});
     const Bucket b = bucket_of(sun_vector(200.0, 6.0), false);
     std::vector<TileJob> jobs;
     std::size_t pieces = 0;
@@ -512,7 +512,7 @@ TEST_CASE("sun: a run a newer request makes stale finishes the tiles it began an
     }
     std::vector<TileJob> newer_jobs;
     for (std::uint32_t t = kept; t-- > 0;) newer_jobs.push_back({t, true});
-    REQUIRE(most == 3);
+    REQUIRE(most == 4);
     CHECK(newer->context(changed) != scene->context(changed));
     CHECK(newer->context(changed + 1) == scene->context(changed + 1));
 
@@ -584,7 +584,7 @@ TEST_CASE("sun: a run a newer request makes stale finishes the tiles it began an
     // It began no tile after the newer request but those it had begun: its tiles, published whole, are the first of
     // its jobs, and fewer than all.
     const std::size_t made = stopped.first.size();
-    CHECK(made > 0);
+    CHECK(made > changed); // the tile whose context changed among them, so the newer run makes it again
     CHECK(made < count);
     for (std::size_t k = 0; k < made; ++k) CHECK(stopped.first[k] == k);
     // The newer run left out those it holds with the same context, and made the others alone: no tile made twice but
@@ -593,9 +593,9 @@ TEST_CASE("sun: a run a newer request makes stale finishes the tiles it began an
     for (std::size_t t = 0; t < std::min<std::size_t>(made, kept); ++t) same += t == changed ? 0 : 1;
     CHECK(stopped.stale.left_out == same);
     CHECK(stopped.run_tiles == made + kept - same);
-    // The bound, in pieces: once told, its threads began the rest of the tile being taken (at most 2 of its 3 pieces)
-    // and at most one piece each, the next tile's first, taken as they were told (dropped). So it ended within the
-    // time of the piece each thread had under way and two more.
+    // The bound, in pieces: once told, its threads began the rest of the tile being taken (at most 3 of its 4 pieces)
+    // and at most one piece each, the next tile's first, taken as they were told (dropped). A tile too many begun once
+    // told (4 pieces more) goes past it unless the run was told in the last half of its tile.
     const std::uint64_t bound = most - 1 + threads;
     CHECK_MESSAGE(stopped.stale.late <= bound,
                   std::format("{} pieces begun once told, beyond the bound {}", stopped.stale.late, bound));
