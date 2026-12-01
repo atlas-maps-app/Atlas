@@ -466,6 +466,30 @@ class OfflineEvaluatorTest {
     }
 
     /**
+     * "Until late" moves no hour (Search's M3): "laat", "spät", "late" and "tard" are no words of the night for H2's
+     * rule, and the hour said is the hour to be open at.
+     */
+    @Test
+    fun untilLateMovesNoHour() {
+        for ((line, lang, want) in listOf(
+            Triple("restaurants vanaf 12 uur tot laat", "nl", "open at 12:00"),
+            Triple("Restaurant ab 12 Uhr bis spät", "de", "open at 12:00"),
+            Triple("cafés open vanaf 9 tot laat", "nl", "open at 09:00"),
+            Triple("Café ab 8 Uhr bis spät", "de", "open at 08:00"),
+            Triple("supermarkt open om 8 uur tot laat", "nl", "open at 08:00"),
+        )) assertEquals("$lang: $line", setOf(want), hours(line, lang))
+        // but "late" with a word of the night or the evening still names the night, and the hour before it is the night's
+        val night = listOf(
+            "bars that close before 11 late at night" to "en", "bars that close before 11 late night" to "en",
+            "Bars die vor 11 Uhr spät abends schließen" to "de", "bars qui ferment avant 11 heures tard le soir" to "fr",
+        )
+        assertEquals(
+            night.associate { (line, lang) -> "$lang: $line" to setOf("closes before 23:00") },
+            night.associate { (line, lang) -> "$lang: $line" to hours(line, lang) },
+        )
+    }
+
+    /**
      * A bare 1 to 4 with a verb of closing (Search's H3): the afternoon's, but a bar's is the night's; the chip says the
      * hour taken.
      */

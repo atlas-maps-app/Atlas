@@ -2140,9 +2140,17 @@ internal class NaturalParser(
 
     private fun Item.role(): Meaning.Role? = ((this as? Item.M)?.meaning as? Meaning.Word)?.role
 
-    /** A word of the night: "at night", "'s nachts", "in der Nacht" (the lexicon's 01:00), German "nachts" (late). */
+    /**
+     * A word of the night: "at night", "'s nachts", "in der Nacht" (the lexicon's 01:00), German "nachts" (late); but
+     * not "until late": "tot laat", "bis spät", "late", "tard" say no hour of the night (Search's M3), unless a word of
+     * the night or the evening is with them: "late at night", "spät abends", "tard le soir" are the night's.
+     */
     private fun night(item: Item): Boolean {
         val t = ((item as? Item.M)?.meaning as? Meaning.Open)?.time ?: return false
+        if (t == OpenTime.Late) {
+            val words = Words.fold(item.raw).split(' ')
+            if (words.any { it in LATE_WORDS } && words.none { it in NIGHT_WORDS }) return false
+        }
         return t == OpenTime.Late || t == OpenTime.Today(LocalTime.of(1, 0))
     }
 
@@ -2330,6 +2338,12 @@ internal class NaturalParser(
 
         /** "After midnight" said: closing at or after it, not open at the lexicon's 01:00 (Search's H5). */
         val AFTER_MIDNIGHT = setOf("after midnight", "na middernacht", "nach mitternacht", "apres minuit")
+
+        /** The words of "late", which say no hour of the night (Search's M3), unless one of [NIGHT_WORDS] is with them. */
+        val LATE_WORDS = setOf("late", "laat", "spat", "tard")
+
+        /** Words of the night and the evening, folded: with them "late" names the night ("late at night", "spät abends"). */
+        val NIGHT_WORDS = setOf("night", "evening", "nacht", "nachts", "avond", "avonds", "abend", "abends", "nuit", "soir")
         val OUTDOOR_KEYS = setOf("leisure", "landuse", "natural", "boundary")
         val BANK_WORDS = setOf("bank", "banken", "banke")
 
