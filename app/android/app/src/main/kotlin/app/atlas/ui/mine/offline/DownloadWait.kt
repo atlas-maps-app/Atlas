@@ -269,3 +269,19 @@ object DownloadWords {
     fun downloadNow(res: Resources, w: DownloadWait.WaitingForWifi): String =
         w.bytes?.let { res.getString(R.string.mine_wait_download_now, SizeWords.of(res, it, w.guess)) } ?: res.getString(R.string.mine_wait_download_now_bare)
 }
+
+/**
+ * What "Wi-Fi only" asks of a region's work (M4), read whenever the setting, the record or the network changes: null to
+ * leave the work as it is, else the network rule to queue it again with (true: Wi-Fi only).
+ * - Switched off: a download that waits for Wi-Fi goes on now, on any network. One that runs on Wi-Fi is left to run.
+ * - Switched on: a download queued on any network waits for Wi-Fi, and one running on mobile data stops to wait for it,
+ *   but for one the person sent with "Download now" (M5), which keeps its network.
+ */
+fun wifiOnlyFor(work: WorkFacts?, setting: Boolean, metered: Boolean): Boolean? {
+    if (work == null || (work.run != WorkFacts.Run.QUEUED && work.run != WorkFacts.Run.RUNNING)) return null
+    return when {
+        !setting && work.wifiOnly && work.run == WorkFacts.Run.QUEUED -> false
+        setting && !work.wifiOnly && !work.sentNow && (work.run == WorkFacts.Run.QUEUED || metered) -> true
+        else -> null
+    }
+}

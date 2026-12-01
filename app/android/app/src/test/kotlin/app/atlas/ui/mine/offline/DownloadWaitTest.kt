@@ -26,8 +26,8 @@ import java.time.ZonedDateTime
 import java.util.UUID
 
 /**
- * M1 to M3: a region's card says what WorkManager's record, the network and the space say, with no flag in memory, so it
- * says the same after the process died and came back; each reason a test, its words in four languages.
+ * M1 to M4: a region's card says what WorkManager's record, the network, the setting and the space say, with no flag in
+ * memory, so it says the same after the process died and came back; each reason a test, its words in four languages.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
@@ -202,5 +202,21 @@ class DownloadWaitTest {
         assertEquals(listOf(DownloadAction.DOWNLOAD_REST), DownloadWords.actions(DownloadWait.Stopped))
         // "Download now" only where Wi-Fi is what it waits for
         for (w in all) assertEquals("$w", w is DownloadWait.WaitingForWifi, DownloadAction.DOWNLOAD_NOW in DownloadWords.actions(w))
+    }
+
+    @Test
+    fun theSettingMovesWhatIsQueued() {
+        val waiting = queued // Wi-Fi only, queued
+        assertEquals("switched off: it goes on now", false, wifiOnlyFor(waiting, setting = false, metered = true))
+        assertNull("switched off while it runs on Wi-Fi: left to run", wifiOnlyFor(waiting.copy(run = WorkFacts.Run.RUNNING), setting = false, metered = false))
+        val any = queued.copy(wifiOnly = false)
+        assertEquals("switched on: a queued one waits for Wi-Fi", true, wifiOnlyFor(any, setting = true, metered = false))
+        assertEquals("switched on: one running on mobile data stops to wait", true, wifiOnlyFor(any.copy(run = WorkFacts.Run.RUNNING), setting = true, metered = true))
+        assertNull("but not one running on Wi-Fi", wifiOnlyFor(any.copy(run = WorkFacts.Run.RUNNING), setting = true, metered = false))
+        assertNull("nor one the person sent with Download now", wifiOnlyFor(any.copy(sentNow = true, run = WorkFacts.Run.RUNNING), setting = true, metered = true))
+        assertNull("nor one queued so", wifiOnlyFor(any.copy(sentNow = true), setting = true, metered = true))
+        assertNull("nothing where the record matches the setting", wifiOnlyFor(waiting, setting = true, metered = true))
+        assertNull(wifiOnlyFor(null, setting = false, metered = true))
+        assertNull(wifiOnlyFor(waiting.copy(run = WorkFacts.Run.FAILED), setting = false, metered = true))
     }
 }
