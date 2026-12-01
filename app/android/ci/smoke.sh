@@ -993,6 +993,30 @@ map_phase() {
 # The app's pid now, or nothing where it has none.
 app_pid() { adb shell pidof $PKG | tr -d '\r' | awk '{print $1}'; }
 
+# The process's CPU while hidden (the Architect's reading of landing 4b, 1 December, 3.1): "0 frames drawn" does not see
+# a timer that spins or a worker that never rests without drawing, and what the process burns while it shows nothing is
+# the number the user's complaint was about. hidden_ticks $1 pid, $2 name: the process's ticks, the runner's clock and
+# each live thread's ticks (cpu_ticks, thread_ticks) into $OUT/.hidden-$2. hidden_cpu $1 the pass: from .hidden-from to
+# .hidden-to, "CPU while hidden: N ms over S s" and the three busiest threads, each with its name and ms (a thread born
+# meanwhile counts whole; one gone meanwhile only in the process's figure). No bound yet: the clean runs' floor first.
+hidden_ticks() { { cpu_ticks "$1"; date +%s.%N; thread_ticks "$1"; } > "$OUT/.hidden-$2"; }
+hidden_cpu() {
+  local a b busy
+  a=$(sed -n 1p "$OUT/.hidden-from" 2>/dev/null)
+  b=$(sed -n 1p "$OUT/.hidden-to" 2>/dev/null)
+  if [[ $a =~ ^[0-9]+$ && $b =~ ^[0-9]+$ ]]; then
+    busy=$(awk -F'|' -v hz=$CLK_TCK 'FNR <= 2 { next } NR == FNR { t[$1] = $3; next }
+      { d = $3 - (($1 in t) ? t[$1] : 0); if (d > 0) printf "%d|%s\n", d * 1000 / hz, $2 }' "$OUT/.hidden-from" "$OUT/.hidden-to" |
+      sort -t'|' -k1,1nr | head -3 | awk -F'|' '{ printf "%s%s %d ms", (NR > 1 ? ", " : ""), $2, $1 }')
+    awk -v d=$((b - a)) -v hz=$CLK_TCK -v t0="$(sed -n 2p "$OUT/.hidden-from")" -v t1="$(sed -n 2p "$OUT/.hidden-to")" \
+      -v pass="$1" -v busy="${busy:-none}" \
+      'BEGIN { printf "map: CPU while hidden: %d ms over %.1f s (%s); the busiest threads: %s\n", d * 1000 / hz, t1 - t0, pass, busy }'
+  else
+    echo "map: CPU while hidden ($1): the process's CPU time was not read at both ends"
+  fi
+  rm -f "$OUT/.hidden-from" "$OUT/.hidden-to" "$OUT/.hidden-next"
+}
+
 # The hidden phase (ENGINE.md's audit, B1) on the warm home: hidden_once under its launch's marker, and where the system
 # killed the cached process in the background meanwhile (its pid before and after: a new process is no return), once
 # more on a launch of its own; killed twice is red, as the phase could not run.
@@ -1018,6 +1042,7 @@ hidden_once() {
     FAIL=1
     return 0
   fi
+  hidden_ticks "$before" from
   sleep "$hidden"
   after=$(app_pid)
   if [ -z "$after" ] || [ "$after" != "$before" ]; then
@@ -1025,6 +1050,7 @@ hidden_once() {
     vk_crashes "$m"
     return 1
   fi
+  hidden_ticks "$before" to # right before the return, which is this script's
   adb shell am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n $PKG/.MainActivity > /dev/null
   after=$(app_pid)
   if [ "$after" != "$before" ]; then
@@ -1063,6 +1089,7 @@ hidden_once() {
     surface="the surface kept"
   fi
   echo "map: hidden for $hidden s: $frames frames drawn; back: $back frames, the first ${delay:-none} s after 'vk hidden: off', $surface; $(since_marker "$m" | grep -o 'vk hidden: off.*' | tail -1)"
+  hidden_cpu "the home key"
   [ "$frames" -eq 0 ] || { echo "MAP FAILED: the core drew $frames frames while the app was hidden (none, ENGINE.md's audit B1)"; FAIL=1; }
   if [ "$back" -gt 0 ]; then
     awk -v d="${delay:-x}" -v m="$most" 'BEGIN { exit !(d != "x" && d + 0 <= m + 0) }' ||
@@ -1084,7 +1111,7 @@ hidden_once() {
 # line) is at the camera the swipe left (the script's `shown again` line) and begins within a frame's time of `off`: the
 # home's own (the median of its last three before the hide) and a refresh, on the core's clock.
 hidden_kept() {
-  local frames frame_ms bound back begun own from left drew
+  local frames frame_ms bound back begun own from left drew pid off i
   vk_launch mapkept --es atlas.screen home --ez atlas.ci true --ez atlas.vk.ci true --es atlas.vk.script hidden
   # as long as the script may take to hide: HiddenScript's WAIT_MS for a final picture, then its SETTLE_MS (each poll a
   # second at least)
@@ -1093,9 +1120,20 @@ hidden_kept() {
     FAIL=1
     return
   fi
+  pid=$(app_pid)
+  hidden_ticks "$pid" from
   frame_ms=$(vk_frame_ms mapkept)
   adb shell input swipe 540 1500 540 900 300
-  wait_line mapkept 60 "vk hidden: off" || { echo "MAP FAILED: no 'vk hidden: off' within 60 s of the hide (the hidden script)"; FAIL=1; return; }
+  # The return is the script's (HiddenScript.HIDDEN_MS), so the CPU's second reading is the last one taken before
+  # `vk hidden: off` came: each poll reads, then looks.
+  off=
+  for i in $(seq 1 60); do
+    hidden_ticks "$pid" next
+    since_marker mapkept | grep -q 'AtlasMap: vk hidden: off' && { off=1; break; }
+    mv "$OUT/.hidden-next" "$OUT/.hidden-to"
+    sleep 1
+  done
+  [ -n "$off" ] || { echo "MAP FAILED: no 'vk hidden: off' within 60 s of the hide (the hidden script)"; FAIL=1; return; }
   wait_line mapkept 30 "vk hidden: back" || { echo "MAP FAILED: no frame within 30 s of 'vk hidden: off' with the surface kept"; FAIL=1; }
   frames=$(since_marker mapkept | sed -n '/AtlasMap: vk hidden: on/,/AtlasMap: vk hidden: off/p' | grep -c 'AtlasMap: vk frame ')
   from=$(since_marker mapkept | grep -m1 -o 'vk script: hidden for .*' | sed 's/.* at //' | tr -d '\r')
@@ -1108,6 +1146,7 @@ hidden_kept() {
   # refresh a vsync may wait for (60 Hz on the emulator)
   bound=$((frame_ms + 17))
   echo "map: hidden with the surface kept: $frames frames drawn while hidden, the swipe took the camera from ${from:-?} to ${left:-?}; back: the first frame begun ${begun:-never} ms after 'vk hidden: off' (at most $bound: the home's frames $frame_ms ms at the median, and a refresh), its own ${own:-?} ms, at ${drew:-?}"
+  hidden_cpu "the surface kept, a swipe"
   [ "$frames" -eq 0 ] || { echo "MAP FAILED: the core drew $frames frames while hidden with its surface kept (none, ENGINE.md's audit B1)"; FAIL=1; }
   [ -n "$left" ] && [ "$from" != "$left" ] || { echo "MAP FAILED: the swipe did not move the camera while hidden (${from:-?} to ${left:-?})"; FAIL=1; }
   echo "${drew:-x} ${left:-y}" | awk '{ split($1, a, ","); split($2, b, ","); d1 = a[1] - b[1]; d2 = a[2] - b[2]
