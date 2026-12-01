@@ -157,9 +157,9 @@ public:
     [[nodiscard]] std::string sources() const;
     [[nodiscard]] ReliefStats stats() const;
 
+#if defined(ATLAS_TESTS)
     /// Waits until the worker has nothing to do (a test's).
     void wait_idle();
-#if defined(ATLAS_TESTS)
     /// The tests' switch (tests/scene/relief_tiles_test.cpp, tests/frame/relief_vk_test.cpp; only where the tests are
     /// built): a frame takes at most `n` rasters, its tiles' own and the unders (up to max_tiles), as a view asking for
     /// more than max_tiles does.
@@ -209,7 +209,9 @@ private:
 
     mutable std::mutex mutex_;
     std::condition_variable wake_worker_;
-    std::condition_variable idle_cv_;
+#if defined(ATLAS_TESTS)
+    std::condition_variable idle_cv_; ///< wait_idle's
+#endif
     std::vector<tiles::TileKey> queue_;                ///< the rasters to bake, nearest first
     std::uint64_t building_ = ~std::uint64_t{0};       ///< the one the worker bakes now
     std::vector<std::unique_ptr<ReliefTile>> built_;   ///< baked, for the next update to take

@@ -51,6 +51,55 @@ WALK_CHANGE_S = 60              # what a change on foot costs besides the walk
 # what the summary counts of the rules that give a least time shorter than what holds without them
 UNDER = "transfer rules that name a trip or a line with a least time under the stop's own or the walk's, where the longer holds"
 NOT_OFFERED = "transfer rules that name a trip or a line with a least time where nobody changes or no walk leads, a change not offered"
+BAR_OVER_WAIT = "transfer rules by which a vehicle waits, under a less specific rule that bars the same two rides, where the bar holds"
+BAR_AND_WAIT = "transfer rules by which a vehicle waits, beside a rule as specific that bars the same two rides, where the bar holds"
+
+
+def bars_and_waits(rules, line_of, none=NONE):
+    """Of the rules by which a vehicle waits (types 1 and 4, naming a trip or a line): how many a rule that bars
+    (type 3) and names a trip or a line fits the same two rides of, at the same two stops, where the bar is the
+    less specific of the two, and how many where it is as specific.
+
+    In GTFS the more specific rule counts for a pair of rides: both trips named, then a trip and the other side's
+    line, one trip, both lines, one line, the stops alone. The planner lets the bar hold whichever of the two is
+    the more specific (README, "A vehicle that waits is one vehicle"): a change that cannot be made is worse than
+    one not offered, and no feed says which way its authors mean such a pair. So the first count is where it
+    departs from GTFS, and the second where the feed contradicts itself. A bar that is the more specific is
+    GTFS's own reading, and one that names nothing is no bar to a vehicle that waits: neither is counted.
+
+    `rules`: (from stop, to stop, from line, to line, from trip, to trip, kind, ...) each; `line_of[trip]`."""
+
+    def rank(fl, tl, ft, tt):
+        if ft != none and tt != none:
+            return 1
+        if ft != none or tt != none:
+            return 2 if (tl if ft != none else fl) != none else 3
+        return 4 if fl != none and tl != none else 5
+
+    def meet(l1, t1, l2, t2):
+        # whether one ride (a trip, of its line) is what both sides speak of
+        for l, t in ((l1, t1), (l2, t2)):
+            if t != none and l != none and line_of[t] != l:
+                return False
+        if t1 != none and t2 != none:
+            return t1 == t2
+        if t1 != none:
+            return l2 == none or line_of[t1] == l2
+        if t2 != none:
+            return l1 == none or line_of[t2] == l1
+        return l1 == none or l2 == none or l1 == l2
+
+    waits, bars = {}, {}
+    for i, j, fl, tl, ft, tt, kind, *_ in rules:
+        if (fl, tl, ft, tt) != (none,) * 4 and kind in (1, 3, 4):
+            (bars if kind == 3 else waits).setdefault((i, j), []).append((fl, tl, ft, tt))
+    under = beside = 0
+    for pair, ws in waits.items():
+        for w in ws:
+            fits = [rank(*b) for b in bars.get(pair, ()) if meet(w[0], w[2], b[0], b[2]) and meet(w[1], w[3], b[1], b[3])]
+            under += any(r > rank(*w) for r in fits)
+            beside += any(r == rank(*w) for r in fits)
+    return under, beside
 
 
 class Feed:
@@ -694,6 +743,11 @@ def main():
                 counted(NOT_OFFERED)
             elif mt < holds:
                 counted(UNDER)
+    # and the waiting rules that a bar fits the same two rides of (bars_and_waits says which, and why they are counted)
+    line_of = [ridx[trips[t[2]]["route_id"]] for t in trip_list]
+    under, beside = bars_and_waits(rules, line_of)
+    counted(BAR_OVER_WAIT, under)
+    counted(BAR_AND_WAIT, beside)
     log("walks", sum(len(w) for w in walks), "transfer rules", len(rules))
 
     # ---- META

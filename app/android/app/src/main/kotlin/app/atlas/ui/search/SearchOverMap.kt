@@ -222,12 +222,21 @@ private fun pinOf(p: Place, full: Boolean, closed: Boolean, rank: Int, country: 
         faded -> 0
         else -> 2 * TIER
     }
-    if (full) signOf(p, country)?.let { brand ->
-        return Marker(p.key, p.location, Symbols.symbolFor(p.tags), BrandSigns.argb(brand).toLong() and 0xFFFFFFFFL, MarkerStyle.BRAND, logo = brand.id, selected = selected, priority = priority, place = p, faded = faded, outlined = ringed)
+    if (full) return signPin(p, country, selected, priority).copy(faded = faded, outlined = ringed)
+    val (symbol, colour) = markOf(p, country)
+    return Marker(p.key, p.location, symbol, colour.toLong() and 0xFFFFFFFFL, MarkerStyle.DOT, selected = selected, priority = priority, place = p, faded = faded, outlined = ringed)
+}
+
+/**
+ * [p]'s pin: on its chain's own sign ([signOf]), its logo or its letter on the chain's colour, as the brand's page pins
+ * it, else on its mark ([markOf]); its id the place's key. The one rule every map that pins a place by itself takes.
+ */
+internal fun signPin(p: Place, country: String?, selected: Boolean = false, priority: Int = 0): Marker {
+    signOf(p, country)?.let { brand ->
+        return Marker(p.key, p.location, Symbols.symbolFor(p.tags), BrandSigns.argb(brand).toLong() and 0xFFFFFFFFL, MarkerStyle.BRAND, logo = brand.id, selected = selected, priority = priority, place = p)
     }
     val (symbol, colour) = markOf(p, country)
-    val style = if (full) MarkerStyle.PIN else MarkerStyle.DOT
-    return Marker(p.key, p.location, symbol, colour.toLong() and 0xFFFFFFFFL, style, selected = selected, priority = priority, place = p, faded = faded, outlined = ringed)
+    return Marker(p.key, p.location, symbol, colour.toLong() and 0xFFFFFFFFL, MarkerStyle.PIN, selected = selected, priority = priority, place = p)
 }
 
 /** A step in the pins' priorities, above any rank among them. */

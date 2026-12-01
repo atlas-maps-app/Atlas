@@ -89,6 +89,13 @@ abstract class DownloadedChargers(
 
     override suspend fun status(ids: List<String>): Map<String, ChargerStatus> = if (live()) index().status(ids) else emptyMap()
 
+    /** Whether a search within [radiusM] of [center], asked now, would download the register: one in its country, a download due. */
+    override fun wouldSend(center: LatLon, radiusM: Double): Boolean = reaches(center, radiusM) && downloadDue()
+
+    /** Whether a corridor asked now would download the register: a circle of [along]'s in its country, a download due. */
+    override fun wouldSendAlong(points: List<LatLon>, corridorM: Double): Boolean =
+        points.isNotEmpty() && downloadDue() && corridorCircles(points, corridorM).let { (centres, radius) -> centres.any { reaches(it, radius) } }
+
     /** Whether a search within [radiusM] of [center] reaches the register's country ([covers]). */
     private fun reaches(center: LatLon, radiusM: Double): Boolean {
         val box = covers ?: return true
@@ -116,7 +123,7 @@ abstract class DownloadedChargers(
      * nothing yet.
      */
     suspend fun index(): ChargerIndex {
-        if (autoDownload && isStale() && !resting() && mayDownload()) {
+        if (downloadDue()) {
             val scope = background
             if (scope != null) {
                 refreshIn(scope)
@@ -132,6 +139,12 @@ abstract class DownloadedChargers(
         return loaded ?: readCache()
             ?: throw ProviderException(id, "${info.name}: nothing downloaded yet" + (failure?.let { " (the last try failed: ${it.second})" } ?: ""))
     }
+
+    /**
+     * Whether [index] downloads now: [autoDownload], the data stale or missing, not resting after a failure, and
+     * [mayDownload]. The one condition [index] and [wouldSend] read, so what is counted held back is what would have gone.
+     */
+    private fun downloadDue(): Boolean = autoDownload && isStale() && !resting() && mayDownload()
 
     /** The refresh under way in [background], if any. */
     @Volatile

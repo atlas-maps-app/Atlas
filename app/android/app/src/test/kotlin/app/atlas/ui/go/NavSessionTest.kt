@@ -16,11 +16,14 @@ import app.atlas.route.Router
 import app.atlas.services.Voice
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.flow.take
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -219,5 +222,82 @@ class NavSessionTest {
         while (System.currentTimeMillis() < end && !(said().any { it.startsWith("repeat") } && "summary" in said())) Thread.sleep(20)
         assertTrue("${said()}", said().any { it.startsWith("repeat") })
         assertTrue("${said()}", "summary" in said())
+    }
+
+    /**
+     * A repeat or a summary that waited for a fix holding the session says nothing once the trip was stopped meanwhile
+     * (the app maintainer, 23 November 2026, batch 7 point 5): neither asked whether it was, so the old instruction was
+     * spoken after Stop, once the fix let go. On 9b2df0a3 Stop could not come between, the main thread waiting.
+     */
+    @Test
+    fun aRepeatAndASummaryThatWaitedForAFixSayNothingAfterStop() {
+        val asked = CountDownLatch(1)
+        val letGo = CountDownLatch(1)
+        val answered = AtomicBoolean(false)
+        val held = FeatureLookup { _, _ ->
+            if (asked.count > 0L) {
+                asked.countDown()
+                letGo.await(5, TimeUnit.SECONDS)
+                answered.set(true)
+            }
+            emptyList()
+        }
+        val voice = RecordingVoice()
+        val job = SupervisorJob()
+        val s = session(Mode.BIKE, voice, features = held, scope = CoroutineScope(Dispatchers.Default + job))
+        val fixes = Simulator(s.view.value.route, start = start).fixes().toList()
+        val feed = thread {
+            for (f in fixes) {
+                s.onFix(f)
+                if (answered.get()) break
+            }
+        }
+        assertTrue("a fix looked for a landmark", asked.await(10, TimeUnit.SECONDS))
+        s.repeat()
+        s.summary()
+        s.stop()
+        letGo.countDown()
+        feed.join(10_000)
+        // the repeat and the summary have had their turn once the scope's children ended
+        runBlocking { withTimeout(10_000) { job.children.forEach { it.join() } } }
+        val said = synchronized(voice.cues) { voice.cues.filterIsInstance<Cue.Speak>().map { it.id } }
+        assertFalse("$said", said.any { it.startsWith("repeat") || it == "summary" })
+    }
+
+    /**
+     * A repeat and a summary wait on one of IO's threads, not Default's (the app maintainer, 23 November 2026, batch 7
+     * point 5): Default has as many threads as cores, so a few presses while a fix held the session stalled the
+     * windows, the search and all else there. Here every one of Default's threads is held, and both are said all the
+     * same. A thread's name cannot tell the two: IO's threads are Default's pool's, each a `DefaultDispatcher-worker`.
+     */
+    @Test
+    fun aRepeatAndASummaryAreSaidThoughEveryOneOfDefaultsThreadsIsHeld() {
+        val voice = RecordingVoice()
+        val s = session(Mode.BIKE, voice, scope = CoroutineScope(Dispatchers.Default))
+        // a few fixes, so that there is an instruction to repeat
+        Simulator(s.view.value.route, start = start).fixes().take(3).forEach(s::onFix)
+        val hold = CountDownLatch(1)
+        try {
+            // Default is full where one more task on it does not start within half a second
+            var held = 0
+            while (held < 512) {
+                val started = CountDownLatch(1)
+                CoroutineScope(Dispatchers.Default).launch {
+                    started.countDown()
+                    hold.await(60, TimeUnit.SECONDS)
+                }
+                if (!started.await(500, TimeUnit.MILLISECONDS)) break
+                held++
+            }
+            assertTrue("Default's threads held: $held", held in 2 until 512)
+            s.repeat()
+            s.summary()
+            val end = System.currentTimeMillis() + 5_000
+            fun said() = synchronized(voice.cues) { voice.cues.filterIsInstance<Cue.Speak>().map { it.id } }
+            while (System.currentTimeMillis() < end && !(said().any { it.startsWith("repeat") } && "summary" in said())) Thread.sleep(20)
+            assertTrue("$held of Default's threads held: ${said()}", said().any { it.startsWith("repeat") } && "summary" in said())
+        } finally {
+            hold.countDown()
+        }
     }
 }
