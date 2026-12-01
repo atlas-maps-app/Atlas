@@ -138,5 +138,7 @@ Close and open again: `close` then `launch`.
 - A text that is not found fails its step with the texts the screen showed instead (in the detail, and in
   `NN-<name>.ui.xml`), so a wrong guess at a label is quick to correct. A `wait`'s or an `expect`'s detail marks a
   field's text as not looked at, since they do not look at fields. A tap looks at every node, and marks none.
+- A press (`back`, `background`, `key`, `type`, a tap) is ok where `input` took it, even where the system then dropped
+  it: `input` does not say. The next `wait` or `expect` is what proves it landed.
 - Put `or stop` where nothing after makes sense without the step: the launch, the home's first appearance.
 - Keep a flow to one thing a user does, at most a few minutes of steps; a pass runs at most six.

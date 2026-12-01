@@ -677,8 +677,8 @@ class Looks(unittest.TestCase):
         self.assertTrue(rows[-1][5].startswith("could not press KEYCODE_ENTER: "), rows[-1])
 
     def test_the_other_steps_that_failed_say_so(self):
-        # back and background read the exception input prints with exit 0, as key does; tap and location say what
-        # failed where they said they did it (round 1e's point 7, the reader S2's finding 5)
+        # back and background read the exception an older input printed with exit 0, as key does; tap and location
+        # say what failed where they said they did it (round 1e's point 7, the reader S2's finding 5)
         self.config({"input": {"out": "java.lang.SecurityException: Injecting to another application", "rc": 0}})
         code, calls, rows, out = self.run_flow("back\nbackground\n")
         self.assertEqual(["failed", "failed"], [r[4] for r in rows[-2:]], rows)
@@ -691,6 +691,16 @@ class Looks(unittest.TestCase):
         self.assertTrue(rows[-2][5].startswith("could not tap "), rows[-2])
         self.assertIn("Error: no such display", rows[-2][5])
         self.assertEqual("could not turn the location off: Unknown command", rows[-1][5])
+
+    def test_a_press_that_input_refused_with_its_exit_status_fails(self):
+        # on today's Android input is cmd input: a refused press writes its exception to stderr, not here, and exits
+        # 255. The exit status alone fails each of the four steps that press, and the detail names it (round 1e's C9)
+        self.config({"ui": [TYPING], "input": {"out": "", "rc": 255}})
+        code, calls, rows, out = self.run_flow('back\nbackground\nkey enter\ntype "cafe"\n')
+        self.assertEqual(["failed"] * 4, [r[4] for r in rows[-4:]], rows)
+        self.assertEqual(["could not press Back: exit 255", "could not press Home: exit 255",
+                          "could not press KEYCODE_ENTER: exit 255", 'could not type "cafe": exit 255'],
+                         [r[5] for r in rows[-4:]])
 
     def test_a_place_where_the_location_could_not_be_turned_on_fails(self):
         # the place's step turns the location on first: where that fails, the phone is not there for Atlas (C8)

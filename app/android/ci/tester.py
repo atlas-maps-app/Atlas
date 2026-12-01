@@ -816,15 +816,17 @@ class Runner:
         return "Success" in r.out, said(r)[:200]
 
     def do_background(self, a):
-        # input prints a refused key's exception and still exits 0, as for do_key (round 1e's point 7)
+        # on today's Android input is cmd input: a key it refuses writes its exception to stderr and exits 255, so the
+        # exit status is what sees it; an older input printed the exception on stdout and exited 0, so that is looked at
+        # too. A press input took and the system dropped says nothing either way (round 1e's point 7 and C9).
         r = self.adb.shell("input keyevent KEYCODE_HOME")
         ok = r.rc == 0 and "Exception" not in r.out
-        return ok, "Home pressed" if ok else f"could not press Home: {said(r)[:200]}"
+        return ok, "Home pressed" if ok else f"could not press Home: {said(r)[:200] or f'exit {r.rc}'}"
 
     def do_back(self, a):
         r = self.adb.shell("input keyevent " + " ".join(["KEYCODE_BACK"] * a["times"]))
         ok = r.rc == 0 and "Exception" not in r.out
-        return ok, f"Back pressed {a['times']} time(s)" if ok else f"could not press Back: {said(r)[:200]}"
+        return ok, f"Back pressed {a['times']} time(s)" if ok else f"could not press Back: {said(r)[:200] or f'exit {r.rc}'}"
 
     def _perms(self, verb, what):
         failed = []
@@ -871,12 +873,12 @@ class Runner:
             time.sleep(POLL)
         r = self.adb.shell("input text " + sh_quote(a["text"].replace(" ", "%s")))
         ok = r.rc == 0 and "Exception" not in r.out
-        return ok, f'typed "{a["text"]}"' if ok else f'could not type "{a["text"]}": {said(r)[:200]}'
+        return ok, f'typed "{a["text"]}"' if ok else f'could not type "{a["text"]}": {said(r)[:200] or f"exit {r.rc}"}'
 
     def do_key(self, a):
         r = self.adb.shell(f"input keyevent {a['code']}")
         ok = r.rc == 0 and "Exception" not in r.out
-        return ok, f"pressed {a['code']}" if ok else f"could not press {a['code']}: {said(r)[:200]}"
+        return ok, f"pressed {a['code']}" if ok else f"could not press {a['code']}: {said(r)[:200] or f'exit {r.rc}'}"
 
     def do_swipe(self, a):
         W, H = self.screen()
