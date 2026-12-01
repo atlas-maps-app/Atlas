@@ -404,6 +404,9 @@ gpu::Result<void> Ground::make_glow(const frame::PassContext& context, Pipelines
 }
 
 gpu::Result<void> Ground::make_glow_targets(const frame::PassContext& context, Pipelines& p) const {
+#if defined(ATLAS_TESTS)
+    if (refuse_targets_) return gpu::fail("planted: the device refused the lit streets' targets");
+#endif
     const gpu::Device& device = context.device;
     const vk::raii::Device& d = device.handle();
     GlowLayer& s = *p.glow;
