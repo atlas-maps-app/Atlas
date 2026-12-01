@@ -788,6 +788,36 @@ class PackCountryTest {
     }
 
     /**
+     * The phone's country gives way where its own index in memory lists nothing, the map listing other countries too,
+     * as the app's always does ([app.atlas.services.MapData]: each published country with tiles): Antwerp on a Dutch
+     * phone, the Netherlands' index read, Belgium's not yet, reads Belgium (the app maintainer, 30 November 2026, batch
+     * 8 point 4: every test that came to the question listed one country, where "an index of the phone's country lists
+     * nothing" and "every country's index does" agree, so reader R2's W7a, `all` for `any`, passed them all).
+     */
+    @Test
+    fun thePhonesCountryGivesWayToItsIndexWhereTheMapListsTwoCountries() {
+        val root = TempFiles.dir("atlas-phone-two")
+        File(root, "engine/windows/index/packs-latest.json").apply { parentFile?.mkdirs() }.writeText(twoPublished)
+        val s = testServices(root = root)
+        s.packCountries.learn(PackCatalog.parse(twoPublished).packs)
+        MapEngine.countries = listOf(
+            CountryTiles("netherlands", "Netherlands", box, levels = true),
+            CountryTiles("belgium", "Belgium", belgiumBox, levels = true),
+        )
+        // the Netherlands' index in memory, Antwerp's windows not listed; Belgium's not read yet
+        s.packCountries.tiles = PackCountries.Tiles { id, lat, lon ->
+            if (id != "netherlands") null else if (towns.any { Geo.distance(it, LatLon(lat, lon)) < 5_000.0 }) 14 else 0
+        }
+        onPhone("nl-NL")
+        assertTrue("the Netherlands' box holds Antwerp", Countries.holds("NL", antwerp))
+        assertEquals("BE", HereContext.region(s, antwerp).country)
+        assertEquals("BE", HereContext.regionNow(s, antwerp).country)
+        // and the towns its index lists stay the phone's country's
+        assertEquals("NL", HereContext.region(s, maastricht).country)
+        s.close()
+    }
+
+    /**
      * Another country's index in memory says nothing of the phone's (the app maintainer, 23 November 2026, batch 7
      * point 7: the phone's country given way wherever any index listed nothing passed every test, none having another
      * country's index in memory where the phone's should stand): a German phone at Munich, the Netherlands' index read
