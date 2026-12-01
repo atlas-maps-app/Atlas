@@ -16,8 +16,9 @@
 // it (the upload phase, before the main pass), at most max_uploads a frame; a tile whose raster waits its turn is lit
 // by the coarser raster under it meanwhile (ReliefDraw::under), and a tile lit where none was fades in. A raster
 // waiting its turn asks for the next frame; one that cannot have a layer whatever the frame (the array refused, or a
-// raster the array cannot take), or not in the next frame at the same view (every layer holds a raster it draws), is
-// left to the coarser raster under it or unlit, and the map at rest stays at rest.
+// raster the array cannot take), or not in the next frame at the same view (every layer holds a raster it draws; the
+// scene keeps a frame's rasters to the layers' number, so only the tests reach it), is left to the coarser raster under
+// it or unlit, and the map at rest stays at rest.
 #pragma once
 
 #include "frame/Pass.hpp"
@@ -83,6 +84,9 @@ public:
     void take_sides_to(std::uint32_t n) noexcept { largest_side_ = std::min(n, side); }
     void upload_at_most(std::uint32_t n) noexcept { uploads_a_frame_ = std::min(n, max_uploads); }
     void hold_layers_to(std::uint32_t n) noexcept { layers_taken_ = std::min(n, layers); }
+    /// The rasters that found every layer held by a raster their frame draws, all told: none where the scene's cap
+    /// is the layers' number (scene::ReliefTiles::max_tiles), as it is outside these switches.
+    [[nodiscard]] std::uint64_t fulls() const noexcept { return fulls_; }
 #endif
 
 private:
@@ -117,7 +121,9 @@ private:
         turn,    ///< the frame's uploads are spent: it goes up in a next frame
         refused, ///< the array was refused (refused_)
         unfit,   ///< a raster the array cannot take: more than `side` texels a side, or not side² texels
-        full,    ///< every layer holds a raster this frame draws: the same in the next frame at the same view
+        full,    ///< every layer holds a raster this frame draws: the same in the next frame at the same view. The
+                 ///< scene's cap keeps a frame's rasters to the layers' number, so it is not reached but by the tests'
+                 ///< switches (fulls counts it)
     };
 
     /// The array, its view and both slots' sets, made once a raster is to go up; false where the device has no room.
@@ -137,6 +143,8 @@ private:
     std::uint32_t largest_side_ = side;
     std::uint32_t uploads_a_frame_ = max_uploads;
     std::uint32_t layers_taken_ = layers;
+    std::uint64_t fulls_ = 0;
+    void count_full() noexcept { ++fulls_; }
     [[nodiscard]] std::uint32_t largest_side() const noexcept { return largest_side_; }
     [[nodiscard]] std::uint32_t uploads_a_frame() const noexcept { return uploads_a_frame_; }
     [[nodiscard]] std::uint32_t layers_taken() const noexcept { return layers_taken_; }
@@ -144,6 +152,7 @@ private:
     [[nodiscard]] static constexpr std::uint32_t largest_side() noexcept { return side; }
     [[nodiscard]] static constexpr std::uint32_t uploads_a_frame() noexcept { return max_uploads; }
     [[nodiscard]] static constexpr std::uint32_t layers_taken() noexcept { return layers; }
+    static constexpr void count_full() noexcept {}
 #endif
 
     // ---- What prepare makes (the array once needed).

@@ -263,6 +263,7 @@ void Relief::update(const frame::FrameState& state) {
             // same rasters drawn hold every layer again): they ask for nothing, and what changes the frame's rasters
             // (the camera, a raster baked) asks for its own frame
             if (got.error() == NoLayer::turn) waiting = true;
+            if (got.error() == NoLayer::full) count_full();
             if (draw.under.tile == nullptr) continue;
             part = &draw.under;
             layer = layer_of(part->tile->serial);

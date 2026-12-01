@@ -301,11 +301,12 @@ struct DunesPack {
         return std::vector<frame::MapPack>{p};
     }
 
-    /// Looking north-east over the middle of the level 12 tile, where its four quarters meet, from 2.5 km.
-    [[nodiscard]] style::CameraState camera() const {
+    /// Looking north-east over the middle of the level 12 tile, where its four quarters meet, from 2.5 km (or
+    /// `distance` metres).
+    [[nodiscard]] style::CameraState camera(double distance = 2'500.0) const {
         const double mid_lon = (((x12 + 0.5) / 4096.0) * 360.0) - 180.0;
         const double mid_lat = latitude_of(y12 + 0.5, 12);
-        return camera_at(mid_lat, mid_lon, 40.0, 48.0, 2'500.0);
+        return camera_at(mid_lat, mid_lon, 40.0, 48.0, distance);
     }
 };
 
@@ -534,6 +535,7 @@ TEST_CASE("the app's map lights the ground by its terrain pack's heights: each p
     ATLAS_REQUIRE(again.has_value(), "no frame was read back");
     if (!again) return;
     CHECK(*again == *before);
+    CHECK(pass->fulls() == 0);
 
     if (const std::string out = environment("ATLAS_RELIEF_OUT"); !out.empty()) {
         fs::create_directories(out);
@@ -613,6 +615,7 @@ TEST_CASE("the relief lets the map rest where a raster can have no layer whateve
         CHECK(pass->uploads() == 2);
         CHECK_FALSE(pass->fading());
     }
+    CHECK(pass->fulls() == 0);
     session.close();
 }
 
@@ -659,6 +662,9 @@ TEST_CASE("the relief at rest where a view draws more rasters than there are lay
     CHECK(tiles->frame().wanted == 0);
     CHECK(pass->uploads() == 2);
     CHECK_FALSE(pass->fading());
+    // every layer drawn: what the scene's cap keeps the map from (the layers as many as its rasters), here the
+    // switch's alone
+    CHECK(pass->fulls() > 0);
 
     // at rest: frame after frame, no raster goes up, nothing asks for another frame, and the picture is the same
     for (int i = 0; i < 5; ++i) {
@@ -670,8 +676,8 @@ TEST_CASE("the relief at rest where a view draws more rasters than there are lay
         CHECK_FALSE(map.animating());
     }
     const std::optional<gpu::Pixels> again = draw_lit(session, map, *kept, camera, 30.0);
-    REQUIRE(first.has_value());
-    REQUIRE(again.has_value());
+    ATLAS_REQUIRE(first.has_value(), "the map does not rest");
+    ATLAS_REQUIRE(again.has_value(), "the map does not rest");
     CHECK(again->rgba == first->rgba);
     CHECK(pass->uploads() == 2);
 
@@ -688,6 +694,125 @@ TEST_CASE("the relief at rest where a view draws more rasters than there are lay
     CHECK(map.animating());
     CHECK(draw_lit(session, map, *kept, over_ne, 30.0).has_value());
     CHECK_FALSE(pass->fading());
+    session.close();
+}
+
+TEST_CASE("the relief at its cap: a frame's rasters, its tiles' own and the coarser ones under them, never pass the "
+          "layers; an under goes, never a tile's own raster, its tiles drawn flat until their own are up, then faded "
+          "in, and nothing rests in a coarser raster's light") {
+    if (!test::open_session()) return; // no Vulkan here
+    const Folder folder("cap");
+    const fs::path& dir = folder.path();
+    if (!can_start(dir)) return;
+    const DunesPack quarters = quarters_pack(dir);
+
+    auto started = gpu::start_guarded(start_in(dir));
+    ATLAS_REQUIRE(started.has_value(), started.error().reason);
+    frame::MapFrame map(2, nullptr, {.cache_dir = dir});
+    standin::Session session(*started, {.cache_file = dir / "pipelines.bin", .spirv = 42});
+    map.set_screen(false, false, false);
+    CHECK(session.map(&map).empty());
+    auto window = std::make_unique<KeptWindow>();
+    KeptWindow* kept = window.get();
+    std::string why;
+    ATLAS_REQUIRE(session.attach(std::move(window), size, why), why);
+    map.set_theme(moment(false));
+    map.set_terrain(true);
+    CHECK(map.set_packs(quarters.listed()) == "terrain/test/9/0/0 opened\n");
+
+    // from 20 km the eye is beyond the coarse reach of every point of the level 12 tile: the walk ends there, and the
+    // level 12 raster is baked, sent up and drawn
+    const style::CameraState far = quarters.camera(20'000.0);
+    ATLAS_REQUIRE(draw_lit(session, map, *kept, far, 60.0).has_value(), "no frame was read back");
+    passes::Relief* pass = relief_pass(map);
+    ATLAS_REQUIRE(pass != nullptr, "no relief pass");
+    scene::ReliefTiles* tiles = map.world() != nullptr ? map.world()->relief_tiles() : nullptr;
+    ATLAS_REQUIRE(tiles != nullptr, "no relief tiles");
+    CHECK(tiles->frame().draws.size() == 1);
+    for (const scene::ReliefDraw& d : tiles->frame().draws) {
+        CHECK(d.key.z == 12);
+        CHECK(d.own);
+    }
+    CHECK(pass->uploads() == 1);
+
+    // the scene's cap and the pass's layers four, as the view below asks: its four level 13 rasters, and the level 12
+    // raster under them a fifth
+    tiles->cap_to(4);
+    pass->hold_layers_to(4);
+    const style::CameraState near = quarters.camera();
+    const auto step = [&]() -> std::optional<gpu::Pixels> {
+        const standin::Drawn d = session.draw(near, {});
+        if (d.stale) session.remake();
+        if (!d.drawn || kept->kept == nullptr) return std::nullopt;
+        auto pixels = kept->kept->read(kept->kept->latest());
+        tiles->wait_idle();
+        if (!pixels) return std::nullopt;
+        return std::move(*pixels);
+    };
+    const auto count = [&tiles](const auto& pick) { return std::ranges::count_if(tiles->frame().draws, pick); };
+
+    // the first frame: the four rasters wanted, their tiles lit by the level 12 raster's quarters (the coarse light)
+    const std::optional<gpu::Pixels> coarse = step();
+    ATLAS_REQUIRE(coarse.has_value(), "no frame was read back");
+    CHECK(tiles->frame().wanted == 4);
+    CHECK(tiles->frame().draws.size() == 4);
+    CHECK(count([](const scene::ReliefDraw& d) { return !d.own && d.part.tile->key.z == 12; }) == 4);
+    CHECK(pass->uploads() == 1);
+
+    // the four baked: each tile's own raster stays and the under goes, the frame's rasters four. Two go up and begin
+    // to fade in; the other two wait their turn, flat
+    const std::optional<gpu::Pixels> flat = step();
+    ATLAS_REQUIRE(flat.has_value(), "no frame was read back");
+    CHECK(tiles->frame().wanted == 0);
+    CHECK(count([](const scene::ReliefDraw& d) { return d.own && d.part.tile->key.z == 13; }) == 4);
+    CHECK(count([](const scene::ReliefDraw& d) { return d.under.tile != nullptr; }) == 0);
+    CHECK(tiles->frame().bare == 4);
+    CHECK(pass->uploads() == 3);
+    CHECK(pass->fading());
+
+    // their turn: the other two go up
+    ATLAS_REQUIRE(step().has_value(), "no frame was read back");
+    CHECK(pass->uploads() == 5);
+    CHECK(pass->fading());
+
+    // at rest, every tile in its own raster's light: no under, no raster left without a layer
+    const std::optional<gpu::Pixels> rest = draw_lit(session, map, *kept, near, 30.0);
+    ATLAS_REQUIRE(rest.has_value(), "the map does not rest");
+    CHECK(count([](const scene::ReliefDraw& d) { return d.own && d.under.tile == nullptr; }) == 4);
+    CHECK(pass->uploads() == 5);
+    CHECK_FALSE(pass->fading());
+    CHECK(pass->fulls() == 0);
+
+    // the step a tile takes, from the coarse light to flat, as the frames show it: how many pixels change and by how
+    // much (of 255, the most a channel moves)
+    if (coarse->rgba.size() == flat->rgba.size() && rest->rgba.size() == flat->rgba.size()) {
+        const auto differ = [](const gpu::Pixels& a, const gpu::Pixels& b) {
+            std::size_t pixels = 0;
+            int most = 0;
+            double sum = 0.0;
+            for (std::size_t i = 0; i + 3 < a.rgba.size(); i += 4) {
+                int m = 0;
+                for (std::size_t k = 0; k < 3; ++k) m = std::max(m, std::abs(int{a.rgba[i + k]} - int{b.rgba[i + k]}));
+                if (m == 0) continue;
+                ++pixels;
+                most = std::max(most, m);
+                sum += m;
+            }
+            return std::format("{} of {} pixels, by {:.1f} on average and {} at most", pixels, a.rgba.size() / 4,
+                               pixels > 0 ? sum / static_cast<double>(pixels) : 0.0, most);
+        };
+        MESSAGE("the coarse light to flat: " << differ(*coarse, *flat));
+        MESSAGE("flat to each tile's own light, faded in: " << differ(*flat, *rest));
+        MESSAGE("the coarse light to each tile's own: " << differ(*coarse, *rest));
+    }
+
+    // the switches lifted: the same picture (nothing was left in the coarse light)
+    tiles->cap_to(scene::ReliefTiles::max_tiles);
+    pass->hold_layers_to(passes::Relief::layers);
+    const std::optional<gpu::Pixels> whole = draw_lit(session, map, *kept, near, 30.0);
+    ATLAS_REQUIRE(whole.has_value(), "the map does not rest");
+    CHECK(whole->rgba == rest->rgba);
+    CHECK(pass->uploads() == 5);
     session.close();
 }
 
