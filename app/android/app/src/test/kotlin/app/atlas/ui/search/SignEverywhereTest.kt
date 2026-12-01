@@ -1,6 +1,7 @@
 package app.atlas.ui.search
 
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
@@ -11,6 +12,7 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeUp
 import app.atlas.Services
@@ -259,9 +261,13 @@ class SignEverywhereTest {
         val names = shops.map { it.tags["name"]!! }
         fun row(n: String) = hasText(n) and hasClickAction() and !hasText("At this spot", substring = true, ignoreCase = true)
         compose.waitUntil(20_000) { names.all { compose.onAllNodes(row(it)).fetchSemanticsNodes().isNotEmpty() } }
-        // the sheet up to its full stop, as SearchScreensTest raises a place's, so that the picture shows the four
+        // the sheet up to its full stop, as SearchScreensTest raises a place's, and the list back to its "Nearest" (the
+        // swipe carries on into it), as SearchScreensTest's every kind: so that the picture shows the four
         compose.onRoot().performTouchInput { swipeUp(startY = bottom * 0.75f, endY = top + 10f) }
         compose.waitForIdle()
+        compose.onNode(hasText("Nearest", ignoreCase = true)).performScrollTo()
+        compose.waitForIdle()
+        for (n in names) compose.onNode(row(n)).assertIsDisplayed()
         capture("sign_nearest")
         val tiles = names.associateWith { compose.onAllNodes(row(it)).fetchSemanticsNodes().single().config.getOrNull(TileMark) }
         assertEquals(
