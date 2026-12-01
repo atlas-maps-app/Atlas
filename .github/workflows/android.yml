@@ -369,7 +369,7 @@ jobs:
           f=cache/packs/regions/grachten.atlas
           if [ ! -f "$f" ]; then
             mkdir -p cache/packs/regions
-            curl -fsSL --retry 3 -o "$f" https://github.com/atlas-maps-app/Atlas/releases/download/packs-renders/grachten.atlas
+            curl -fsSL --retry 3 --retry-all-errors -o "$f" https://github.com/atlas-maps-app/Atlas/releases/download/packs-renders/grachten.atlas
           fi
           echo "3ec8629e2d3f5708a604ada1592b4bc4a5dd722e69c2aaefa1cbafe5811593ec  $f" | sha256sum -c -
       - name: The app's unit tests
@@ -493,7 +493,7 @@ jobs:
           f=cache/packs/regions/grachten.atlas
           if [ ! -f "$f" ]; then
             mkdir -p cache/packs/regions
-            curl -fsSL --retry 3 -o "$f" https://github.com/atlas-maps-app/Atlas/releases/download/packs-renders/grachten.atlas
+            curl -fsSL --retry 3 --retry-all-errors -o "$f" https://github.com/atlas-maps-app/Atlas/releases/download/packs-renders/grachten.atlas
           fi
           echo "3ec8629e2d3f5708a604ada1592b4bc4a5dd722e69c2aaefa1cbafe5811593ec  $f" | sha256sum -c -
       - name: The modules' unit tests
@@ -644,7 +644,7 @@ jobs:
           f=cache/packs/regions/grachten.atlas
           if [ ! -f "$f" ]; then
             mkdir -p cache/packs/regions
-            curl -fsSL --retry 3 -o "$f" https://github.com/atlas-maps-app/Atlas/releases/download/packs-renders/grachten.atlas
+            curl -fsSL --retry 3 --retry-all-errors -o "$f" https://github.com/atlas-maps-app/Atlas/releases/download/packs-renders/grachten.atlas
           fi
           echo "3ec8629e2d3f5708a604ada1592b4bc4a5dd722e69c2aaefa1cbafe5811593ec  $f" | sha256sum -c -
       - name: The core's host build
@@ -819,7 +819,7 @@ jobs:
           f=cache/packs/regions/grachten.atlas
           if [ ! -f "$f" ]; then
             mkdir -p cache/packs/regions
-            curl -fsSL --retry 3 -o "$f" https://github.com/atlas-maps-app/Atlas/releases/download/packs-renders/grachten.atlas
+            curl -fsSL --retry 3 --retry-all-errors -o "$f" https://github.com/atlas-maps-app/Atlas/releases/download/packs-renders/grachten.atlas
           fi
           echo "3ec8629e2d3f5708a604ada1592b4bc4a5dd722e69c2aaefa1cbafe5811593ec  $f" | sha256sum -c -
       - name: The world on the phone, world-latest's
@@ -829,11 +829,11 @@ jobs:
           # world.json, and its release's index held to world.json's SHA-256 (WorldFetch.readRelease's reading)
           d=look-world
           mkdir -p "$d"
-          curl -fsSL --retry 3 -o "$d/world.json" "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/world-latest/world.json"
+          curl -fsSL --retry 3 --retry-all-errors -o "$d/world.json" "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/world-latest/world.json"
           url=$(jq -r '.url | if endswith("/") then . else . + "/" end' "$d/world.json")
           name=$(jq -r '.index.name' "$d/world.json")
           sha=$(jq -r '.index.sha256 | ascii_downcase' "$d/world.json")
-          curl -fsSL --retry 3 -o "$d/world.idx" "$url$name"
+          curl -fsSL --retry 3 --retry-all-errors -o "$d/world.idx" "$url$name"
           echo "$sha  $d/world.idx" | sha256sum -c -
           jq -c '{release, url, index}' "$d/world.json"
       - name: The core's host build
