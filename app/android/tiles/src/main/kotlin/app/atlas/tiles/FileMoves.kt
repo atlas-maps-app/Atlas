@@ -4,9 +4,10 @@ import java.io.File
 import java.io.IOException
 
 /**
- * Every move of a region's file onto its path: a pack downloaded ([PackDownloader]), a map built or places imported
- * on the phone (RegionEngine). One function, so a good old file is never deleted before its new one is in, on any of
- * the four ways a region's file comes (the app maintainer, 30 November, round 1e's point 4).
+ * Every move of a region's map pack, its tiles or its place store onto its path: a pack downloaded ([PackDownloader]),
+ * a map built or places imported on the phone (RegionEngine). One function, so a good old file is never deleted before
+ * its new one is in, on any of the four ways those files come (the app maintainer, 30 November, round 1e's point 4).
+ * Not every file of a country: the routing layer's tiles and the world kept with a country move their own way.
  */
 object FileMoves {
     /** Where [target]'s old file waits while its new one goes in. */
