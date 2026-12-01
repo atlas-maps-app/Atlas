@@ -564,6 +564,34 @@ class MapLookScreenTest {
     }
 
     /**
+     * A phone whose look kept its code alone (from before round 1e), with two palettes on that code, reads the first as
+     * the look's source, as it did then (round 1e's C13): the ring, the line, and Colour the map's Save, which replaces
+     * the first, the second as it was.
+     */
+    @Test
+    fun aLookWithItsCodeAloneCameFromTheFirstOfTwo() {
+        val s = phone(palettes = false)
+        val mine = SavedPalette("Mine", PaletteCode.write(Palette(Preset.INK)))
+        val copy = SavedPalette("Mine copy", mine.code)
+        s.edit {
+            it[SettingsKeys.MAP_PALETTES] = MapLookModel.textOf(listOf(mine, copy))!!
+            MapLookWrites.take(it, mine.palette!!, mine)
+            it.remove(SettingsKeys.MAP_LOOK_FROM_NAME)
+        }
+        assertEquals(mine.code, s.prefs()[SettingsKeys.MAP_LOOK_FROM])
+        val nav = show(Dest.MapLook(), s)
+        fun row(name: String) = compose.onNode(hasText(name) and isSelectable())
+        row("Mine").performScrollTo().assertIsSelected()
+        row("Mine copy").assertIsNotSelected()
+        lineSays("Mine")
+        saveFromColourTheMap(nav, offered = "Mine")
+        val after = s.saved()
+        assertEquals(listOf("Mine", "Mine copy"), after.map { it.name })
+        assertNotEquals("Mine is replaced", mine.code, after[0].code)
+        assertEquals("the copy is as it was", copy, after[1])
+    }
+
+    /**
      * A save that landed though the screen was made again before it went back is not saved again (the app maintainer,
      * 23 November, round 1d's point 10): Save under the same name makes no "Brighter 2". The settings' write cannot be
      * cut here mid-write (the store has no seam for it), so the test makes what such a cut leaves: the palette saved,
