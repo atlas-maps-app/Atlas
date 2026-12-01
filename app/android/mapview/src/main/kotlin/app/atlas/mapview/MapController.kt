@@ -28,6 +28,7 @@ import app.atlas.mapview.svg.SvgFonts
 import app.atlas.mapview.vk.CoreMap
 import app.atlas.mapview.vk.MapCameraSource
 import app.atlas.mapview.vk.MapPlace
+import app.atlas.mapview.vk.MapStatusRule
 import app.atlas.mapview.vk.PackList
 import app.atlas.mapview.vk.PaperNight
 import app.atlas.mapview.vk.Windows
