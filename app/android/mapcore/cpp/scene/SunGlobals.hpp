@@ -20,9 +20,9 @@
 // drawn (the active pack's and the neighbours', not the coarser pack's, which lies under the active one) within the
 // march's reach of the lane's resident tiles, made in the lane's own frame (Other: a point of the grid is a place in
 // every frame), at places its own pack has no tile; their bridges are among its decks. A tile's bits record what they
-// were made against (sun::Scene::context: its chunk and the chunks within the march's reach of it, hashed), so a
-// neighbouring cell's tile coming into the scene, or a window joining near it, makes them again; and the disk cache
-// keeps them under that context.
+// were made against (sun::Scene::context: its chunk and level and the chunks within the march's reach of it, hashed),
+// so a neighbouring cell's tile coming into the scene, or a window joining near it, makes them again; and the disk
+// cache keeps them under that context.
 //
 // Each frame (prepare, from World::update after the cover) every tile the cover draws gets its bits: CPU-side
 // (CoverTile::sun, for the twin and the passes' own choices) and on the GPU, where its texels (BitTiles::texels: per 32

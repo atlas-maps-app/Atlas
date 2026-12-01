@@ -167,7 +167,7 @@ std::vector<tiles::Sha256Digest> contexts(std::span<const HeldTile> held, std::s
         for (std::size_t j = 0; j < held.size(); ++j) {
             if (j != i && around.meets(held[j].reach)) near.emplace_back(held[j].chunk, held[j].level, held[j].live);
         }
-        if (near.empty() && held[i].live == all_cells) continue;
+        if (near.empty() && held[i].live == all_cells && held[i].level == 0) continue;
         std::ranges::sort(near);
         tiles::Sha256 h;
         // a tile's cells where it takes some alone (a tile taking every cell hashes as before the levels)
@@ -178,6 +178,10 @@ std::vector<tiles::Sha256Digest> contexts(std::span<const HeldTile> held, std::s
             h.update(word);
         };
         h.update(held[i].chunk);
+        if (held[i].level != 0) { // its samples are made at it (the finest's tiles hash as before the level did)
+            const std::array<std::byte, 1> lv{static_cast<std::byte>(held[i].level)};
+            h.update(lv);
+        }
         cells(held[i].live);
         for (const auto& [chunk, level, live] : near) {
             h.update(chunk);

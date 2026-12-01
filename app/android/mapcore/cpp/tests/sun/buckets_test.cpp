@@ -2,8 +2,9 @@
 // giving one thread's bits, each tile handed on once when its last piece is done, windows tested only where asked;
 // the worker publishing the latest request, a run's tiles together at one time with one wake of the frame loop, a
 // named moment's tiles kept on disk and read back; the bits a frame draws, fading 300 ms over a swap; a run stopped
-// and a worker cancelled (the sun left out), nothing of their bits published. The host-tsan build runs these with
-// ThreadSanitizer; the disk cache's files go to the build folder's scratch (ATLAS_TEST_SCRATCH) and are removed.
+// and a worker cancelled (the sun left out), nothing of their bits published; a tile's context, its level in it. The
+// host-tsan build runs these with ThreadSanitizer; the disk cache's files go to the build folder's scratch
+// (ATLAS_TEST_SCRATCH) and are removed.
 #include "base/pymath/PyMath.hpp"
 #include "base/pymath/PyRandom.hpp"
 #include "style/Theme.hpp"
@@ -618,4 +619,62 @@ TEST_CASE("sun: a run a newer request makes stale finishes the tiles it began an
         whole_ms, pieces, threads, piece_ms, stopped.stale.newer_wait_ms, stopped.stale.late, bound,
         stopped.stale.dropped, made, stopped.stale.left_out, stopped.newer_all_ms, ended.stale.newer_wait_ms,
         ended.newer_all_ms));
+}
+
+TEST_CASE("sun: a tile's context holds the ladder level it is made at, so its bits made at one level are not there for "
+          "it drawn at another") {
+    // Chunks' reaches on a row (the grid's units), the march's reach `margin` of them: a and b 20 apart, c alone.
+    constexpr std::int32_t margin = 50;
+    const auto box = [](std::int32_t west) {
+        return tl::GridBox{.south = 0, .west = west, .north = 100, .east = west + 100};
+    };
+    const auto chunk = [](int k) {
+        tl::Sha256Digest d{};
+        d[0] = static_cast<std::byte>(k);
+        return d;
+    };
+    const auto at = [](HeldTile t, std::uint8_t level) {
+        t.level = level;
+        return t;
+    };
+    const auto of = [](const std::vector<HeldTile>& held, std::size_t own) {
+        return contexts(held, own, margin, margin);
+    };
+    const HeldTile a{.reach = box(0), .chunk = chunk(1)};
+    const HeldTile b{.reach = box(120), .chunk = chunk(2)};
+    const HeldTile c{.reach = box(10'000), .chunk = chunk(3)};
+
+    // Alone, taking every cell: at the finest level its chunk (as before the level was hashed: its files on disk
+    // kept), at another level another context, each level its own.
+    CHECK(of({c}, 1)[0] == c.chunk);
+    CHECK(of({at(c, 3)}, 1)[0] != c.chunk);
+    CHECK(of({at(c, 3)}, 1)[0] != of({at(c, 4)}, 1)[0]);
+    // Beside a tile whose level stays: its own level makes its context another, and the other's holds it.
+    const std::vector<tl::Sha256Digest> both = of({a, b}, 2);
+    const std::vector<tl::Sha256Digest> a3 = of({at(a, 3), b}, 2);
+    CHECK(a3[0] != both[0]);
+    CHECK(a3[1] != both[1]);
+    // Another pack's tile (after the pack's own) keeps its chunk.
+    CHECK(of({a, b}, 1)[1] == b.chunk);
+
+    // c's bits made at the finest level and published by a worker's run: there for c at that level, and not for c
+    // drawn at level 3 (the same chunk, alone, every cell), whose samples are made at it.
+    pm::PyRandom rnd(5);
+    const SunTile fine = drawn_tile(rnd, 8400, 10, 640);
+    SunTile coarse = fine;
+    coarse.level = 3;
+    double maxh = 0.0;
+    for (const double h : fine.solids.h) maxh = pm::max(maxh, h);
+    const auto at0 = std::make_shared<const Scene>(std::vector{fine}, maxh, of({c}, 1));
+    const Scene at3(std::vector{coarse}, maxh, of({at(c, 3)}, 1));
+    const Bucket bucket = bucket_of(sun_vector(200.0, 30.0), true);
+    BitTiles bits;
+    {
+        Worker w(bits, 1, nullptr, [] { return 1.0; });
+        w.request(at0, bucket, {{.tile = 0}});
+        w.wait_idle();
+    }
+    const TileJob job{.tile = 0};
+    CHECK(bits_there(bits, *at0, job, bucket.key, 2.0));
+    CHECK_FALSE(bits_there(bits, at3, job, bucket.key, 2.0));
 }
