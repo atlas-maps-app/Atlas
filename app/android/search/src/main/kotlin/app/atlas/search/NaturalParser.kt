@@ -973,6 +973,16 @@ internal class NaturalParser(
             ((items.subList(i + 1, items.size).firstOrNull { it.role() != Meaning.Role.FILLER && !night(it) } as? Item.M)?.meaning is Meaning.Change)
 
         /**
+         * The verb of opening or closing after [i] has a time of its own right after it, past "at" ("… closing at 5pm",
+         * "… sluiten om 17 uur"): the time at [i] is not that verb's.
+         */
+        fun verbTimed(i: Int): Boolean {
+            val verb = (i + 1 until items.size).firstOrNull { items[it].role() != Meaning.Role.FILLER && !night(items[it]) } ?: return false
+            val next = (verb + 1 until items.size).firstOrNull { items[it].role().let { r -> r != Meaning.Role.FILLER && r != Meaning.Role.AT } }
+            return next != null && items[next] is Item.Time
+        }
+
+        /**
          * The open word with no time of its own ("open", "ouvert") is the last before the time at [i], past "at" (the
          * French "à" too, which the lexicon holds as "in") and a comparison.
          */
@@ -1018,8 +1028,9 @@ internal class NaturalParser(
             // and so does one at a time ("winkels die om 18 uur sluiten": closing at 18:00, the search maintainer's
             // batch 2 contract, 19 November)
             // but a time the open word before it took is that opening's and waits for nothing: "shops open at 9 closing
-            // at 17" is open at 9 and closing at 17 (Search's S2)
-            if (change == null && until == null && !openWordTook(i) && verbNext(i)) {
+            // at 17" is open at 9 and closing at 17 (Search's S2); nor does one whose verb has a time of its own after
+            // it: "open from 9am closing at 5pm" is two times, each with its word (Search's M1)
+            if (change == null && until == null && !openWordTook(i) && verbNext(i) && !verbTimed(i)) {
                 waitsForVerb = Triple(at, said, ambiguous)
                 return
             }

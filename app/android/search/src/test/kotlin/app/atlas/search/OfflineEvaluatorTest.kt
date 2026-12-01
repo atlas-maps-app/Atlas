@@ -5,6 +5,7 @@ import app.atlas.geo.Geo
 import app.atlas.geo.LatLon
 import app.atlas.model.OsmId
 import app.atlas.model.OsmType
+import app.atlas.places.ChangeKind
 import app.atlas.places.OpeningHours
 import app.atlas.places.TagFilter
 import org.junit.Assert.assertEquals
@@ -392,6 +393,34 @@ class OfflineEvaluatorTest {
         QueryParser.parse(text, now = now).chips.filter { it.kind == ChipKind.OPEN }.map { it.value }
 
     /**
+     * A line's hours in words, as the verdicts write them: "open now", "not open now", "open at 09:00", "open Sunday
+     * 09:00", "closes 17:00", "closes 17:00 on Sunday", "closes after 00:00", "closed Sunday".
+     */
+    private fun hours(text: String, lang: String, now: ZonedDateTime = Fixtures.saturday.withHour(10)): Set<String> {
+        val q = QueryParser.parse(text, lang, now = now).query
+        val negated = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<Query, Boolean>())
+        q.walk { n -> if (n is Query.Not) n.part.walk { negated += it } }
+        fun day(d: DayOfWeek) = d.name.lowercase().replaceFirstChar { it.uppercase() }
+        val out = LinkedHashSet<String>()
+        q.walk { n ->
+            when (n) {
+                is Query.OpenAt -> out += (if (n in negated) "not open " else "open ") + when (val t = n.time) {
+                    OpenTime.Now -> "now"
+                    is OpenTime.Today -> "at ${t.time}"
+                    is OpenTime.OnDay -> day(t.day) + (t.time?.let { " $it" } ?: "")
+                    else -> t.toString()
+                }
+                is Query.ChangesAt -> out += (if (n.kind == ChangeKind.CLOSES) "closes" else "opens") +
+                    when (n.side) { ChangeSide.AT_OR_AFTER -> " after"; ChangeSide.AT_OR_BEFORE -> " before"; null -> "" } +
+                    " ${n.at}" + (n.day?.let { " on " + day(it) } ?: "")
+                is Query.ClosedOn -> out += "closed " + day(n.day)
+                else -> {}
+            }
+        }
+        return out
+    }
+
+    /**
      * A place that opens at the time asked has closed before it (Search's H1): "bakeries that close before 6am" finds
      * the one from seven and the one from six, not the one from five; one open from six till one, asked "before 10am",
      * is still on the day's clock.
@@ -566,6 +595,28 @@ class OfflineEvaluatorTest {
             "en" to "shops open at 9 closing at 5")
         assertTrue(Twins.read("shops open at 9 and closing at 17", "en"), "P1" in Twins.read("shops open at 9 and closing at 17", "en").substringAfterLast("|"))
         Twins.assertAsTwin("shops open at 8 and closing at 20", "fr" to "magasins ouvert à 8h fermeture à 20h")
+    }
+
+    /**
+     * Two times, each with its word (Search's M1): a time before a verb of closing that has a time of its own after it
+     * waits for no verb; it is the opening's, and the verb's time is the closing's, as today's app reads them. "Shops
+     * open at 9 closing at 17" and its three twins read right before this and stay.
+     */
+    @Test
+    fun twoTimesEachWithItsWord() {
+        val nineToFive = setOf("closes 17:00", "open at 09:00")
+        val sunday = setOf("closes 17:00 on Sunday", "open Sunday 09:00")
+        for ((line, lang, want) in listOf(
+            Triple("shops open from 9am closing at 5pm", "en", nineToFive),
+            Triple("winkels open vanaf 9 uur sluiten om 17 uur", "nl", nineToFive),
+            Triple("shops open on sunday at 9 closing at 17", "en", sunday),
+            // asked on a Saturday
+            Triple("shops open tomorrow at 9 closing at 17", "en", sunday),
+            Triple("shops open at 9 closing at 17", "en", nineToFive),
+            Triple("shop open at 9 closing at 17", "en", nineToFive),
+            Triple("shops open at 9 and closing at 17", "en", nineToFive),
+            Triple("shops open at 9 closing at 5", "en", nineToFive),
+        )) assertEquals("$lang: $line", want, hours(line, lang))
     }
 
     /** Search's S6: a verb of opening with no time is open now, as "die open zijn" is. */
