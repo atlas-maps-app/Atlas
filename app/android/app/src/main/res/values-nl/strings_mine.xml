@@ -594,7 +594,7 @@
     <string name="mine_water_bottle_left">Er zit nog in: %1$s L</string>
     <string name="mine_welcome_step_cd">Stap %1$d van %2$d</string>
     <string name="mine_welcome_loc_title">Vind jezelf op de kaart</string>
-    <string name="mine_welcome_loc_text">Atlas toont waar je bent, alleen vanaf deze telefoon. Je positie wordt nergens naartoe gestuurd.</string>
+    <string name="mine_welcome_loc_text">Atlas bepaalt op deze telefoon waar je bent. Je positie gaat alleen naar bronnen waarvoor dat nodig is, zoals de voorspelling: ze staan allemaal in Privacy, en je kunt elke bron uitzetten in Gegevensbronnen &amp; sleutels. De locatiedienst van je telefoon kan wifi en mobiele netwerken gebruiken om je te vinden.</string>
     <string name="mine_welcome_loc_p1">Plekken en routes beginnen waar je staat</string>
     <string name="mine_welcome_loc_p2">De route volgt je terwijl je beweegt</string>
     <string name="mine_welcome_loc_p3">Alles blijft op deze telefoon</string>

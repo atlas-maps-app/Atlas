@@ -594,7 +594,7 @@
     <string name="mine_water_bottle_left">Il reste : %1$s L</string>
     <string name="mine_welcome_step_cd">Étape %1$d sur %2$d</string>
     <string name="mine_welcome_loc_title">Retrouvez-vous sur la carte</string>
-    <string name="mine_welcome_loc_text">Atlas montre où vous êtes, depuis ce téléphone seulement. Votre position n\'est envoyée nulle part.</string>
+    <string name="mine_welcome_loc_text">Atlas détermine sur ce téléphone où vous êtes. Votre position ne va qu\'aux sources qui en ont besoin, comme les prévisions : Vie privée les liste toutes, et vous pouvez désactiver chacune dans Sources et clés. Le service de localisation de votre téléphone peut utiliser le Wi-Fi et les réseaux mobiles pour vous localiser.</string>
     <string name="mine_welcome_loc_p1">Les lieux et itinéraires partent d\'où vous êtes</string>
     <string name="mine_welcome_loc_p2">Le guidage vous suit pendant que vous bougez</string>
     <string name="mine_welcome_loc_p3">Tout reste sur ce téléphone</string>

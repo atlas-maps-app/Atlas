@@ -117,7 +117,8 @@ fun OnboardingScreen(args: Dest.Onboarding, nav: Navigator) {
 
 /**
  * A step's head as the board sets it: the serif title's line boxes from y 72 (38 on 39.9, 24 px in), the lead from y 158
- * (15 on 21, grey) or under a longer title, then [gap] to what follows.
+ * (15 on 21, grey) or under a longer title, then [gap] to what follows. The lead is shown whole, never cut to "…": the
+ * first step's says where your position goes, and is long on a narrow phone (`WelcomeWordsTest` holds each language to it).
  */
 @Composable
 private fun StepHead(title: String, text: String) {
@@ -125,7 +126,7 @@ private fun StepHead(title: String, text: String) {
         Box(Modifier.heightIn(min = 86.dp)) {
             BText(title, bt(38f, 400, 39.9f, SERIF), INK, Modifier.semantics { heading() }, lines = 3)
         }
-        BText(text, bt(15f, 400, 21f), SOFT, lines = 6)
+        BText(text, bt(15f, 400, 21f), SOFT, lines = 12)
     }
 }
 
