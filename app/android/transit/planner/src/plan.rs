@@ -1885,13 +1885,17 @@ impl<'s> Search<'s, '_> {
         }
     }
 
-    /// Whether any trip of a day's run can be boarded at `time` or later: by the run's first and last moments alone.
+    /// Whether any trip of a day's run can be boarded at `time` or later and no later than `until`: by the run's
+    /// first and last moments alone, so with no trip read. (A trip is boarded no sooner than the day's first
+    /// leaves its first stop; searching back, no sooner than the day's latest time.) A day that is not in reach
+    /// is not read: no step is taken for it, and no reading is on for a trip of it.
     #[inline]
-    fn in_reach(&self, run: &Run, off: i32, time: i32) -> bool {
+    fn in_reach(&self, run: &Run, off: i32, time: i32, until: i32) -> bool {
         if run.trips.is_empty() {
             return false;
         }
-        if self.back { -(self.zero(off) + run.span.0 as i32) >= time } else { self.zero(off) + run.span.1 as i32 >= time }
+        let (first, last) = (self.zero(off) + run.span.0 as i32, self.zero(off) + run.span.1 as i32);
+        if self.back { -first >= time && -last <= until } else { last >= time && first <= until }
     }
 
     /// The trip of a rank in a day's run of a route, with its times: the ranks rise with the time of boarding.
@@ -2323,7 +2327,7 @@ impl<'s> Search<'s, '_> {
                 let from = start + secs as i32;
                 for off in self.off_lo..=self.off_hi {
                     let run = self.run(r, off);
-                    if !self.in_reach(&run, off, from) {
+                    if !self.in_reach(&run, off, from, i32::MAX) {
                         continue;
                     }
                     let mut rank = self.first_rank(&run, pos, off, from);
@@ -3097,7 +3101,7 @@ impl<'s> Search<'s, '_> {
                 continue;
             }
             let run = self.run(r, off);
-            if !self.in_reach(&run, off, lab.time) {
+            if !self.in_reach(&run, off, lab.time, until) {
                 continue;
             }
             let mut rank = self.first_rank(&run, pos, off, lab.time);
@@ -3170,7 +3174,8 @@ impl<'s> Search<'s, '_> {
         let mut best = NEVER;
         // Whether the boarding is reading on for a cheaper trip: one was read that can be boarded and costs more
         // than the route's least, and none at the least has ended the reading since. That holds over a day's end
-        // (the cheaper trip may be the next day's), and steps that run out meanwhile are said apart.
+        // (the cheaper trip may be the next day's, where one of its trips can lie within the limit: a day of which
+        // none can is not read, `in_reach`), and steps that run out meanwhile are said apart.
         let mut on = false;
         let step = if self.back { -1 } else { 1 };
         let mut off = if self.back { self.off_hi } else { self.off_lo };
@@ -3181,7 +3186,7 @@ impl<'s> Search<'s, '_> {
             // the first trip of this day that can be caught, and with costly trips each later one that is cheaper
             // than those before it, as far as the search goes
             let run = self.run(r, off);
-            if !self.in_reach(&run, off, lab.time) {
+            if !self.in_reach(&run, off, lab.time, self.limit) {
                 off += step;
                 continue;
             }
