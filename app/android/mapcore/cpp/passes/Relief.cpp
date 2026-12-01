@@ -205,7 +205,7 @@ void Relief::update(const frame::FrameState& state) {
     }
     const auto take_layer = [this, number]() -> std::optional<std::uint32_t> {
         std::optional<std::uint32_t> best;
-        for (std::uint32_t i = 0; i < layers; ++i) {
+        for (std::uint32_t i = 0; i < layers_taken(); ++i) {
             const Layer& l = layers_.at(i);
             if (l.serial == 0) return i;
             if (l.drawn == number) continue;
@@ -258,9 +258,11 @@ void Relief::update(const frame::FrameState& state) {
         if (got) {
             layer = *got;
         } else {
-            // a raster waiting its turn, or for a layer, has one in a next frame and asks for it; one the array
-            // refused, or cannot take, never has one and asks for nothing
-            if (got.error() == NoLayer::turn || got.error() == NoLayer::full) waiting = true;
+            // a raster waiting its turn has one in a next frame and asks for it. One the array refused, or cannot
+            // take, never has one; one with no layer free has none in the next frame at the same view either (the
+            // same rasters drawn hold every layer again): they ask for nothing, and what changes the frame's rasters
+            // (the camera, a raster baked) asks for its own frame
+            if (got.error() == NoLayer::turn) waiting = true;
             if (draw.under.tile == nullptr) continue;
             part = &draw.under;
             layer = layer_of(part->tile->serial);
