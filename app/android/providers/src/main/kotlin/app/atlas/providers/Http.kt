@@ -27,6 +27,10 @@ import okhttp3.Response
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
+import java.net.Proxy
+import java.net.ProxySelector
+import java.net.SocketAddress
+import java.net.URI
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.resume
@@ -41,10 +45,12 @@ const val USER_AGENT = "Atlas/0.1 (+https://github.com/atlas-maps-app/Atlas)"
  * The one HTTP client all providers share: a single OkHttp connection pool and disk cache, polite per-host rate limits,
  * and `suspend` calls that cancel the network request when the coroutine is cancelled.
  *
- * Every request passes [gate] first, by its host and the source it is asked for: a request a switched-off source would
- * answer is never sent (a [SwitchedOffException] instead). The app hands out named views of it only ([of]): each stamps
+ * Every request passes [gate] first, by its host and the source it is asked for: a request to a host a switched-off
+ * source lists, by name, is never sent (a [SwitchedOffException] instead), nor a first request through a switched-off
+ * source's view to a host no list names; a host written as numbers, and a redirect's hop to a host no list names, go. The app hands out named views of it only ([of]): each stamps
  * its source on every request ([SourceTag]), and shares the root's pool, cache and limiter. The map's clients build on a
- * view's [client], so the stamp and the gate hold for every request the app sends.
+ * view's [client], so the stamp and the gate hold for every request the app sends. What is sent and refused is counted
+ * in [asked], by source and host alone.
  */
 class Http private constructor(
     /** The OkHttp client this view sends with; other modules may build on it with [OkHttpClient.newBuilder] to share its pool. */
@@ -56,6 +62,8 @@ class Http private constructor(
     val source: String?,
     /** The root's client, which every view builds on. */
     private val root: OkHttpClient,
+    /** What was asked since it was made, per source: one count for the root and all its views. */
+    val asked: Asked,
 ) {
     constructor(
         cacheDir: File? = null,
@@ -72,17 +80,25 @@ class Http private constructor(
          * [SourceTag], null where none); null lets it go.
          */
         gate: (host: String, source: String?) -> String? = { _, _ -> null },
-    ) : this(rootClient(cacheDir, cacheBytes, userAgent, connectTimeout, readTimeout, callTimeout, base, gate), HostLimiter(policies, clock), userAgent, null)
+        /**
+         * The source that lists a host, the request's own source ([SourceTag]) first where it does; null where none does.
+         * [asked] counts a request under it, else under the request's own source, with the host as one beyond its list.
+         */
+        listed: (host: String, source: String?) -> String? = { _, _ -> null },
+        asked: Asked = Asked(),
+    ) : this(rootClient(cacheDir, cacheBytes, userAgent, connectTimeout, readTimeout, callTimeout, base, gate, listed, asked), HostLimiter(policies, clock), userAgent, null, asked)
 
-    private constructor(client: OkHttpClient, limiter: HostLimiter, userAgent: String, source: String?) : this(client, limiter, userAgent, source, client)
+    private constructor(client: OkHttpClient, limiter: HostLimiter, userAgent: String, source: String?, asked: Asked) :
+        this(client, limiter, userAgent, source, client, asked)
 
     /**
      * The view of this client for [source], a provider's id: every request it sends, and every request of a client built on
-     * its [client], carries [source] as a [SourceTag] (one already stamped keeps its own). The stamp runs before every
-     * other interceptor, the gate's too, also after [OkHttpClient.newBuilder]. A view's view is the root's.
+     * its [client], carries [source] as a [SourceTag] (one already stamped keeps its own). The stamp runs before the
+     * gate's interceptor, also after [OkHttpClient.newBuilder]; an interceptor put before it on a client built on the view
+     * runs first. A view's view is the root's.
      */
     fun of(source: String): Http =
-        Http(root.newBuilder().apply { interceptors().add(0, Stamp(source)) }.build(), limiter, userAgent, source, root)
+        Http(root.newBuilder().apply { interceptors().add(0, Stamp(source)) }.build(), limiter, userAgent, source, root, asked)
 
     /** A request builder for [url] with the Atlas User-Agent and JSON accepted. */
     fun request(url: String): Request.Builder = request(url.toHttpUrl())
@@ -155,15 +171,21 @@ class Http private constructor(
 
     companion object {
         /**
-         * The root's client: the timeouts, the cache, and the gate, three times over. The first application interceptor
+         * The root's client: the timeouts, the cache, and the gate, four times over. The first application interceptor
          * asks it by the request's host and source (and adds the User-Agent). A redirect is followed below the application
-         * interceptors, so each hop is asked again by its host alone: in the name lookup, so a refused hop is never looked
-         * up nor connected to, and in a network interceptor, for a hop that would reuse a connection already open. A hop
-         * to a host no list names goes, as the request did; an answer from the cache makes no hop.
+         * interceptors, so each hop is asked again by its host alone: by the proxy selector ([GatedProxies]), before a proxy
+         * is told the hop's name, which gives a refused hop no proxy; in the name lookup, which then refuses it before it is
+         * looked up or connected to; and in a network interceptor, for a hop that would reuse a connection already open.
+         * All of it by name: a host written as numbers is in no list and goes, by design, as a hop to a host no list names
+         * goes, as the request did. An answer from the cache makes no hop.
+         *
+         * The network interceptor counts each hop it lets go in [asked] (by [listed], else the request's source, with the
+         * host beyond its list); the first interceptor counts a request refused, wherever below it was, once.
          */
         private fun rootClient(
             cacheDir: File?, cacheBytes: Long, userAgent: String, connectTimeout: Duration, readTimeout: Duration, callTimeout: Duration,
-            base: OkHttpClient?, gate: (host: String, source: String?) -> String?,
+            base: OkHttpClient?, gate: (host: String, source: String?) -> String?, listed: (host: String, source: String?) -> String?,
+            asked: Asked,
         ): OkHttpClient {
             val lookup = base?.dns ?: Dns.SYSTEM
             return (base?.newBuilder() ?: OkHttpClient.Builder())
@@ -173,13 +195,23 @@ class Http private constructor(
                 .apply { if (cacheDir != null) cache(Cache(cacheDir, cacheBytes)) }
                 .addInterceptor { chain ->
                     val req = chain.request()
-                    gate(req.url.host, req.tag(SourceTag::class.java)?.id)?.let { throw SwitchedOffException(it, req.url.host) }
-                    chain.proceed(if (req.header("User-Agent") == null) req.newBuilder().header("User-Agent", userAgent).build() else req)
+                    gate(req.url.host, req.tag(SourceTag::class.java)?.id)?.let { asked.refused(it); throw SwitchedOffException(it, req.url.host) }
+                    try {
+                        chain.proceed(if (req.header("User-Agent") == null) req.newBuilder().header("User-Agent", userAgent).build() else req)
+                    } catch (e: SwitchedOffException) {
+                        // a hop refused, in the name lookup or at the network interceptor
+                        asked.refused(e.source)
+                        throw e
+                    }
                 }
+                .proxySelector(GatedProxies { host -> gate(host, null) != null })
                 .dns { host -> gate(host, null)?.let { throw SwitchedOffException(it, host) } ?: lookup.lookup(host) }
                 .addNetworkInterceptor { chain ->
                     val req = chain.request()
                     gate(req.url.host, null)?.let { throw SwitchedOffException(it, req.url.host) }
+                    val named = req.tag(SourceTag::class.java)?.id
+                    val by = listed(req.url.host, named)
+                    (by ?: named)?.let { asked.sent(it, beyond = req.url.host.takeIf { by == null }) }
                     chain.proceed(req)
                 }
                 .build()
@@ -211,6 +243,31 @@ class HttpResponse(val code: Int, val headers: Headers, val body: ByteArray, val
 /** The source a request is asked for, by its provider id: stamped on it as a tag by a named view of [Http] ([Http.of]). */
 class SourceTag(val id: String) {
     override fun toString() = id
+}
+
+/**
+ * The root's proxy selector, asked by OkHttp whenever it plans new routes to a host, for a first request as for a hop,
+ * before a proxy is told its name or any name is looked up (with an HTTP proxy the lookup is the proxy's, with a SOCKS
+ * proxy there is none, so the gated lookup alone would not hold the hop). A connection taken from the pool asks nothing:
+ * a request on it to a refused host meets the gate's network interceptor. A host a switched-off source holds ([refused], by name) gets no proxy: it meets the gated name lookup
+ * next and is refused there, before any connection, and counted where the others are. Any other host is handed to the
+ * system's selector, read at each ask (none: no proxy), and so is a failed connection, so a proxy's failover is the
+ * system's as before. It throws nothing of its own: OkHttp 5.5's `RouteSelector` takes an `IllegalArgumentException`
+ * from `select` as no proxy, and any other leaves its planner a route still to try, asked again. The system's selector
+ * it hands on to may throw, as it might before this one.
+ */
+private class GatedProxies(private val refused: (host: String) -> Boolean) : ProxySelector() {
+    private fun system(): ProxySelector? = getDefault()?.takeIf { it !== this }
+
+    override fun select(uri: URI): List<Proxy> {
+        val host = uri.host
+        if (host != null && refused(host)) return listOf(Proxy.NO_PROXY)
+        return system()?.select(uri)?.takeIf { it.isNotEmpty() } ?: listOf(Proxy.NO_PROXY)
+    }
+
+    override fun connectFailed(uri: URI, sa: SocketAddress, ioe: IOException) {
+        system()?.connectFailed(uri, sa, ioe)
+    }
 }
 
 /** Stamps [source] on each request that carries no [SourceTag] yet. */

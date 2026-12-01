@@ -277,6 +277,45 @@ class FindReviewTest {
         s.close()
     }
 
+    /**
+     * Kosovo keeps Belgrade's clock (the app maintainer, 23 November 2026, batch 7 point 1): neither ICU nor the table
+     * names a zone for `XK`, so Pristina read the sun's whole hour, +1 all year, an hour behind in summer. Now +2 in
+     * July and +1 in January, from Skopje and from Sofia near it (Sofia's clock an hour ahead all year), and from
+     * Amsterdam far off.
+     */
+    @Test
+    fun kosovoKeepsBelgradesClockNearThePhoneAndFarFromIt() {
+        val jan = java.time.Instant.parse("2026-01-15T11:00:00Z")
+        val jul = java.time.Instant.parse("2026-07-15T11:00:00Z")
+        val pristina = LatLon(42.6629, 21.1655)
+        var n = 9_480L
+        var size = 31
+        // Pristina's café from a phone at [phone] on [phoneZone] whose regions say [phoneCountry], the app's clock at
+        // [now]; each store a place larger than the last, as what the regions said is kept by their count
+        fun zoneOf(phone: LatLon, phoneZone: String, phoneCountry: String, now: java.time.Instant): ZoneId {
+            val here = (1..size++).map { i ->
+                Place(OsmId(OsmType.NODE, n++), LatLon(phone.lat + i * 0.0005, phone.lon), mapOf("name" to "Here $i", "amenity" to "cafe", "addr:country" to phoneCountry))
+            }
+            val s = testServices(clock = java.time.Clock.fixed(now, ZoneId.of(phoneZone)), stores = listOf(app.atlas.search.MemoryPlaces(here, country = null)))
+            try {
+                assertEquals("the phone's country", phoneCountry, HereContext.country(s, phone))
+                val place = Place(OsmId(OsmType.NODE, n++), pristina, mapOf("name" to "Kafe", "amenity" to "cafe", "addr:country" to "XK"))
+                return HereContext.localeOf(s, place, phone, ZoneId.of(phoneZone)).zone
+            } finally {
+                s.close()
+            }
+        }
+        val phones = listOf(
+            Triple(LatLon(41.9981, 21.4254), "Europe/Skopje", "MK"),
+            Triple(LatLon(42.6977, 23.3219), "Europe/Sofia", "BG"),
+            Triple(LatLon(52.37, 4.89), "Europe/Amsterdam", "NL"),
+        )
+        for ((phone, zone, country) in phones) {
+            assertEquals("from $zone in July", java.time.ZoneOffset.ofHours(2), zoneOf(phone, zone, country, jul).rules.getOffset(jul))
+            assertEquals("from $zone in January", java.time.ZoneOffset.ofHours(1), zoneOf(phone, zone, country, jan).rules.getOffset(jan))
+        }
+    }
+
     @Test
     fun aFailedNoteLeavesItsQuestionOpenToAskAgain() {
         val place = Place(OsmId.parse("n9")!!, LatLon(52.37, 4.88), mapOf("name" to "X", "amenity" to "cafe"))

@@ -57,6 +57,9 @@ class StoreOffTheMainThreadTest {
     /** A fourth, for a region deleted: only Germany's box holds it, as the map reads a country no region holds. */
     private val bayreuth = LatLon(49.9456, 11.5713)
 
+    /** Amsterdam's Westermarkt, where the Netherlands' store holds places as Bavaria's is deleted. */
+    private val amsterdam = LatLon(52.3746, 4.8840)
+
     /** Epiphany 2026, a Tuesday, at 10:00 in Bavaria: a holiday there, not in Germany as a whole. */
     private val epiphany: Clock = Clock.fixed(Instant.parse("2026-01-06T09:00:00Z"), ZoneId.of("Europe/Berlin"))
 
@@ -178,6 +181,74 @@ class StoreOffTheMainThreadTest {
         assertEquals("DE", now.country)
         assertEquals(null, now.subdivision)
         assertTrue("no Epiphany in Germany as a whole", now.hours(bayreuth, epiphany.zone).publicHolidays?.isHoliday(LocalDate.of(2026, 1, 6)) != true)
+        s.close()
+    }
+
+    /**
+     * Its neighbour with a region left (the app maintainer, 23 November 2026, batch 7 point 7: the count let go only
+     * where no store was left passed the test above, which deletes the phone's only region): Bavaria and the
+     * Netherlands on the phone, Bavaria deleted, a frame at Bayreuth reads no DE-BY.
+     */
+    @Test
+    fun aFrameReadsNothingADeletedRegionSaidThoughAnotherIsLeft() {
+        val (s, bavaria) = bavariaAndTheNetherlands("atlas-deleted-one")
+        assertEquals("DE-BY", runBlocking(Dispatchers.IO) { HereContext.region(s, bayreuth) }.subdivision)
+        assertEquals("DE-BY", HereContext.regionNow(s, bayreuth).subdivision)
+        assertTrue(bavaria.delete())
+        s.reloadRegions()
+        until { s.placeStores.stores.size == 1 && HereContext.regionNow(s, bayreuth).subdivision == null }
+        assertEquals("the Netherlands left", 1, s.placeStores.stores.size)
+        assertEquals(null, HereContext.regionNow(s, bayreuth).subdivision)
+        s.close()
+    }
+
+    /**
+     * Bavaria (a [quarter] at Bayreuth) and the Netherlands (five places at [amsterdam]) downloaded, as their stores'
+     * files: the services that open them, and Bavaria's file.
+     */
+    private fun bavariaAndTheNetherlands(name: String): Pair<Services, File> {
+        val root = TempFiles.dir(name)
+        val places = File(root, "places").apply { mkdirs() }
+        val bavaria = File(places, "bavaria.db")
+        PlaceStore.open(bavaria).apply { importPlaces(quarter(bayreuth), regionName = "Bavaria") }.close()
+        val dutch = (1..5).map { i ->
+            place(7_700L + i, LatLon(amsterdam.lat + 0.001 * i, amsterdam.lon), "shop" to "bakery", "name" to "Bakker $i", "addr:country" to "NL")
+        }
+        PlaceStore.open(File(places, "netherlands.db")).apply { importPlaces(dutch, regionName = "Netherlands") }.close()
+        return Services(RuntimeEnvironment.getApplication(), ServicesConfig(root = root, offline = true, mapEngine = false, clock = epiphany)) to bavaria
+    }
+
+    /**
+     * A region deleted as the regions are counted is forgotten (the app maintainer, 23 November 2026, batch 7 point 8):
+     * the count was read, then written, so the -1 of the store's going was written over by the count it was in, and a
+     * frame read the deleted region's state on. Here a third store's count deletes Bavaria, as the Maps board does, and
+     * waits till its going is written; the count it was in is not kept.
+     */
+    @Test
+    fun aRegionDeletedAsTheRegionsAreCountedIsForgotten() {
+        val (s, bavaria) = bavariaAndTheNetherlands("atlas-deleted-counted")
+        val armed = java.util.concurrent.atomic.AtomicBoolean(false)
+        // its one café far from both, so that it says nothing at Bayreuth or Amsterdam
+        val third = object : PlaceSource by MemoryPlaces(listOf(place(7_790, LatLon(0.0, 0.0), "amenity" to "cafe")), country = null) {
+            override val size: Int
+                get() {
+                    if (armed.compareAndSet(true, false)) {
+                        assertTrue(bavaria.delete())
+                        s.reloadRegions()
+                        val end = System.currentTimeMillis() + 20_000
+                        while (s.regionsCounted != -1 && System.currentTimeMillis() < end) Thread.sleep(10)
+                    }
+                    return 1
+                }
+        }
+        s.placeStores.attach(third)
+        assertEquals("DE-BY", runBlocking(Dispatchers.IO) { HereContext.region(s, bayreuth) }.subdivision)
+        assertEquals("DE-BY", HereContext.regionNow(s, bayreuth).subdivision)
+        armed.set(true)
+        runBlocking(Dispatchers.IO) { HereContext.region(s, amsterdam) }
+        assertTrue("Bavaria deleted as the regions were counted", !armed.get())
+        assertEquals("the Netherlands and the third left", 2, s.placeStores.stores.size)
+        assertEquals(null, HereContext.regionNow(s, bayreuth).subdivision)
         s.close()
     }
 

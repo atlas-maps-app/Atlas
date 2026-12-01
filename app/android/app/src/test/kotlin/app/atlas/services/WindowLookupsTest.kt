@@ -446,7 +446,9 @@ class WindowLookupsTest {
     /**
      * The failure's arm in its own order (the app maintainer, 19 November 2026, batch 6 B9): the windows the packs were
      * asked for come only once [LocalData.beside] knows its answer failed, however long that takes; it waits for them
-     * before it answers, so the phone's part read after the answer holds them, and shows nothing meanwhile.
+     * before it answers, so the phone's part read after the answer holds them, and shows them once they came, nothing
+     * before (batch 7 point 3: it showed nothing, so a caller's answer held them only while no other lookup had let
+     * them go).
      */
     @Test
     fun whereOverpassFailsTheAnswerWaits() = runBlocking {
@@ -454,15 +456,16 @@ class WindowLookupsTest {
         val dir = tmp.newFolder()
         val windows = WindowPlaces({ dir }, packed = { x, y -> known.await(20, TimeUnit.SECONDS); Thread.sleep(200); cafeAt(x, y) })
         val local = LocalData(stores = { null }, packs = { null }, isOnline = { true }, windowPlaces = windows, countryAt = { null }, windowWaitMs = 30_000L)
-        val shown = ArrayList<Set<String>>()
+        // each show, with whether the failure was known by then
+        val shown = ArrayList<Pair<Boolean, Set<String>>>()
         val got = local.beside(
-            off, 2_000.0, cafe, show = { a -> shown += a.value.mapNotNull { it.name() }.toSet() },
+            off, 2_000.0, cafe, show = { a -> shown += (known.count == 0L) to a.value.mapNotNull { it.name() }.toSet() },
             failed = { a: String -> known.countDown(); a == "HTTP 504" }, ask = { "HTTP 504" },
         )
         assertEquals("HTTP 504", got)
         val held = windows.held(BBox.around(off, 2_000.0), off)?.places.orEmpty().mapNotNull { it.name() }.toSet()
         assertTrue("the phone holds after the answer: $held", held.containsAll(nearOff))
-        assertEquals("shown before the failure", emptyList<Set<String>>(), shown)
+        assertEquals("shown once they came, after the failure", listOf(true to nearOff), shown)
     }
 
     /**
@@ -732,13 +735,152 @@ class WindowLookupsTest {
     }
 
     /**
+     * Where Overpass fails before the windows come, they are shown as they come (the app maintainer, 23 November 2026,
+     * batch 7 point 3): they were waited for and not shown, so the failure's answer held what the phone held as the
+     * lookup read it again, after a lookup far west had let them go. The places' lookup here; the category row, the
+     * wheel and the shop screens below, the eat screens in `EatWindowsTest`.
+     */
+    @Test
+    fun aFailureBeforeTheWindowsHoldsThemThoughAnotherLookupLetThemGo() {
+        val (error, names) = afterAFailureFirst { local, _, report ->
+            local.placesAsFound(off, 2_000.0, cafe).collect { report(it.error, it.value.mapNotNull { p -> p.name() }.toSet()) }
+        }
+        assertNotNull(error)
+        assertEquals(nearOff, names)
+    }
+
+    @Test
+    fun theCategoryRowsFailureBeforeTheWindowsHoldsThem() {
+        val (error, names) = afterAFailureFirst { local, op, report ->
+            LayeredPlaceFinder(local = { local }, overpass = { op }, online = { true }).nearby("eat", off, 2_000.0, 20)
+                .collect { report(it.error, it.places.mapNotNull { p -> p.name() }.toSet()) }
+        }
+        assertNotNull(error)
+        assertEquals(nearOff, names)
+    }
+
+    @Test
+    fun theWheelsFailureBeforeTheWindowsHoldsThem() {
+        val (error, names) = afterAFailureFirst { local, op, report ->
+            val got = LayeredPlaceFinder(local = { local }, overpass = { op }, online = { true }).nearbyMany(listOf("eat"), off, 2_000.0, 20).getValue("eat")
+            report(got.error, got.places.mapNotNull { it.name() }.toSet())
+        }
+        assertNotNull(error)
+        assertEquals(nearOff, names)
+    }
+
+    @Test
+    fun theShopScreensFailureBeforeTheWindowsHoldsThem() {
+        val (error, names) = afterAFailureFirst { local, op, report ->
+            app.atlas.ui.shop.ShopFinder(store = { app.atlas.search.Regions() }, local = { local }, overpass = { op }, online = { true })
+                .around("cafes-failed-first", cafe, off, 2_000.0).collect { report(it.error, it.places.mapNotNull { p -> p.name() }.toSet()) }
+        }
+        assertNotNull(error)
+        assertEquals(nearOff, names)
+    }
+
+    /**
+     * Point 3's neighbour: a failure where no window is asked of the packs answers at once, with what the phone holds
+     * shown first. The packs had none of the circle's windows a moment before (asked by as many lookups as it takes, a
+     * lookup asking at most [WindowPlaces.FETCH_MAX]), so none is asked again; a window asked would wait for the gate.
+     */
+    @Test
+    fun aFailureWhereNoWindowIsAskedAnswersAtOnce() = runBlocking {
+        val gate = CountDownLatch(1)
+        val again = java.util.concurrent.atomic.AtomicBoolean(false)
+        val dir = tmp.newFolder("none-asked")
+        File(dir, "${tile.z}-${tile.x}-${tile.y}.json.gz").writeBytes(cafeAt(tile.x, tile.y))
+        val askedAgain = java.util.concurrent.atomic.AtomicInteger()
+        val windows = WindowPlaces({ dir }, packed = { _, _ ->
+            if (again.get()) {
+                askedAgain.incrementAndGet()
+                gate.await(20, TimeUnit.SECONDS)
+            }
+            null
+        })
+        val local = LocalData(stores = { null }, packs = { null }, isOnline = { true }, windowPlaces = windows, countryAt = { null }, windowWaitMs = 30_000L)
+        val box = BBox.around(off, 2_000.0)
+        repeat(WindowPlaces.HELD / WindowPlaces.FETCH_MAX) { windows.fetched(box, off, 10_000L, waitForPart = true) }
+        windows.start(box, off, 0L).use { assertFalse("a window left to ask", it.asks) }
+        again.set(true)
+        try {
+            val shown = ArrayList<Set<String>>()
+            val started = System.nanoTime()
+            val got = local.beside(
+                off, 2_000.0, cafe, show = { a -> shown += a.value.mapNotNull { it.name() }.toSet() },
+                failed = { a: String -> a == "HTTP 504" }, ask = { "HTTP 504" },
+            )
+            val took = (System.nanoTime() - started) / 1_000_000
+            assertEquals("HTTP 504", got)
+            assertTrue("answered in $took ms", took < 5_000)
+            assertEquals("what the phone holds, shown first", listOf(setOf("${tile.x}/${tile.y}")), shown)
+            assertEquals("windows asked again", 0, askedAgain.get())
+        } finally {
+            gate.countDown()
+        }
+    }
+
+    /**
+     * Batch 7 point 3's scene: Overpass fails at once for a lookup 2 km around [off]; the windows asked of Atlas's
+     * packs come after its 504, 300 ms on. As the lookup reads the phone again for its failure's answer (its first
+     * read of the stores or the packs once a window came: nothing else reads them between), a second lookup far west
+     * holds eighteen windows (the nine the phone keeps around its middle, nine from the packs) and looks last, so the
+     * trim takes the first's. The phone keeps [off]'s own window. [lookup] runs the first and gives each answer to its
+     * `report` as the error and the names. The last answer.
+     */
+    private fun afterAFailureFirst(lookup: suspend (LocalData, Overpass, (String?, Set<String>) -> Unit) -> Unit): Pair<String?, Set<String>> = runBlocking {
+        val sent = CountDownLatch(1)
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                asked.incrementAndGet()
+                return MockResponse.Builder().code(504).body("busy").build().also { sent.countDown() }
+            }
+        }
+        server.start()
+        val op = Overpass(Http(), listOf(server.url("/api/interpreter").toString()))
+        val far = TileId(WindowPlaces.LEVEL, tile.x - 6, tile.y)
+        val dir = tmp.newFolder("failed-first")
+        File(dir, "${tile.z}-${tile.x}-${tile.y}.json.gz").writeBytes(cafeAt(tile.x, tile.y))
+        for (dx in -1..1) for (dy in -1..1) File(dir, "${WindowPlaces.LEVEL}-${far.x + dx}-${far.y + dy}.json.gz").writeBytes(cafeAt(far.x + dx, far.y + dy))
+        // the first's windows come once its 504 is sent, 300 ms on; the second's at once
+        val came = java.util.concurrent.atomic.AtomicBoolean(false)
+        val windows = WindowPlaces({ dir }, packed = { x, y ->
+            if (x > far.x + 2) {
+                sent.await(20, TimeUnit.SECONDS)
+                Thread.sleep(300)
+                came.set(true)
+            }
+            cafeAt(x, y)
+        })
+        val second = java.util.concurrent.atomic.AtomicReference<Int?>(null)
+        val once = java.util.concurrent.atomic.AtomicBoolean(false)
+        fun farWest() {
+            if (!came.get() || !once.compareAndSet(false, true)) return
+            val farBox = BBox.around(far.bbox.center, 3_000.0)
+            second.set(runBlocking { windows.fetched(farBox, far.bbox.center, 10_000L, waitForPart = true) }?.places?.size)
+            // the second's the last look before the first reads the phone: its middle and its windows are the ones held
+            windows.held(farBox, far.bbox.center)
+        }
+        val local = LocalData(
+            stores = { farWest(); null }, packs = { farWest(); null }, overpass = { op }, isOnline = { true },
+            windowPlaces = windows, countryAt = { null }, windowWaitMs = 30_000L,
+        )
+        val answers = java.util.Collections.synchronizedList(ArrayList<Pair<String?, Set<String>>>())
+        lookup(local, op) { error, names -> answers += error to names }
+        assertEquals("the second lookup holds eighteen windows", 18, second.get())
+        assertEquals("Overpass was asked once", 1, asked.get())
+        answers.last()
+    }
+
+    /**
      * Batch 6 A3's scene: a lookup 2 km around [off], whose windows came from Atlas's packs while Overpass waits;
      * then a second lookup far west that holds eighteen windows (the nine the phone keeps around its middle, nine from
      * the packs) and looks last, so at the first's close the trim takes the first's; then Overpass fails for the
      * first. The phone keeps [off]'s own window, so what it holds after is never none. [lookup] runs the first and
      * gives each answer to its `report` as the error and the names; where [byAnswer] the second begins once an answer
      * held [nearOff], else (the wheel, which shows nothing) once Overpass was asked, the phone holds the first's ten
-     * windows, and a little more, for the first's own look at them. The last answer.
+     * windows, and the first looked at them once they all came (the app maintainer, 23 November 2026, batch 7 point 8:
+     * it slept 200 ms for that look). The last answer.
      */
     private fun afterAnotherLookup(byAnswer: Boolean = true, lookup: suspend (LocalData, Overpass, (String?, Set<String>) -> Unit) -> Unit): Pair<String?, Set<String>> = runBlocking {
         val release = CountDownLatch(1)
@@ -757,7 +899,19 @@ class WindowLookupsTest {
         val dir = tmp.newFolder("shown")
         File(dir, "${tile.z}-${tile.x}-${tile.y}.json.gz").writeBytes(cafeAt(tile.x, tile.y))
         for (dx in -1..1) for (dy in -1..1) File(dir, "${WindowPlaces.LEVEL}-${far.x + dx}-${far.y + dy}.json.gz").writeBytes(cafeAt(far.x + dx, far.y + dy))
-        val windows = WindowPlaces({ dir }, packed = { x, y -> cafeAt(x, y) })
+        // in turn, the first lookup's looks (each reads the phone's folder, off the test's thread) and its windows'
+        // coming from the packs: the wheel's case waits for its look once they all came, which its lookup makes next,
+        // one look after another
+        val test = Thread.currentThread()
+        val order = AtomicInteger()
+        val looked = AtomicInteger()
+        val cameLast = AtomicInteger()
+        val windows = WindowPlaces({
+            if (Thread.currentThread() != test) looked.accumulateAndGet(order.incrementAndGet()) { a, b -> maxOf(a, b) }
+            dir
+        }, packed = { x, y ->
+            cafeAt(x, y).also { if (x > far.x + 2) cameLast.accumulateAndGet(order.incrementAndGet()) { a, b -> maxOf(a, b) } }
+        })
         val local = LocalData(stores = { null }, packs = { null }, overpass = { op }, isOnline = { true }, windowPlaces = windows, countryAt = { null })
         val shown = CountDownLatch(1)
         val answers = java.util.Collections.synchronizedList(ArrayList<Pair<String?, Set<String>>>())
@@ -771,7 +925,9 @@ class WindowLookupsTest {
         else {
             assertTrue("Overpass was asked", requested.await(10, TimeUnit.SECONDS))
             assertEquals("the first lookup's windows came", 10, heldIn(windows, BBox.around(off, 2_000.0), off, 10))
-            Thread.sleep(200)
+            val end = System.nanoTime() + 10_000_000_000L
+            while (looked.get() <= cameLast.get() && System.nanoTime() < end) Thread.sleep(10)
+            assertTrue("the first lookup looked once its windows came", cameLast.get() > 0 && looked.get() > cameLast.get())
         }
         val farBox = BBox.around(far.bbox.center, 3_000.0)
         val held = windows.fetched(farBox, far.bbox.center, 10_000L, waitForPart = true)

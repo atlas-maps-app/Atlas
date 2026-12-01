@@ -20,6 +20,7 @@ import app.atlas.route.Router
 import app.atlas.services.Voice
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -190,18 +191,23 @@ class NavSession(
      * Says the next instruction again, with its distance refreshed: in [scope], not on the caller's thread (the
      * screen's button, the notification's and the headset's ask on the main one). A fix holds the session while the
      * next maneuver's landmark is looked up in the regions' stores, a repeat may look one up itself, and a store's
-     * lock waits while the store is filed anew (the app maintainer, 19 November 2026, batch 6 B10).
+     * lock waits while the store is filed anew (the app maintainer, 19 November 2026, batch 6 B10). It waits on one of
+     * IO's threads, not Default's, and says nothing where the trip was stopped meanwhile (23 November 2026, batch 7
+     * point 5: Default has as many threads as cores, so a few presses during such a fix stalled the windows, the
+     * search and all else there; and a repeat pressed before Stop spoke the old instruction after it).
      */
     fun repeat() {
-        scope.launch {
-            val cues = synchronized(this@NavSession) { navigator.repeat() }
+        scope.launch(Dispatchers.IO) {
+            val cues = synchronized(this@NavSession) { if (finished) null else navigator.repeat() } ?: return@launch
             if (cues.isEmpty()) voice.repeat() else cues.forEach(voice::play)
         }
     }
 
-    /** Says the distance and time to go and the arrival time: in [scope], as [repeat] does. */
+    /** Says the distance and time to go and the arrival time: in [scope], on IO's threads, as [repeat] does. */
     fun summary() {
-        scope.launch { synchronized(this@NavSession) { navigator.summary() }.forEach(voice::play) }
+        scope.launch(Dispatchers.IO) {
+            synchronized(this@NavSession) { if (finished) emptyList() else navigator.summary() }.forEach(voice::play)
+        }
     }
 
     fun stop() {

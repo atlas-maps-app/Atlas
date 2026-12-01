@@ -147,6 +147,63 @@ class EatWindowsTest {
     }
 
     /**
+     * Where Overpass fails before the windows come, they are shown as they come (the app maintainer, 23 November 2026,
+     * batch 7 point 3): they were waited for and not shown, so the failure's answer held what the packs and windows
+     * held as the screen read them again, after a lookup far west had held eighteen windows and let the circle's go.
+     * The circle's window from the packs comes once the 504 is sent, 300 ms on; the lookup far west comes at that read
+     * (the first read of the packs once the window came: nothing else reads them between).
+     */
+    @Test
+    fun aFailureBeforeTheWindowsHoldsThemThoughAnotherLookupLetThemGo() {
+        val sent = CountDownLatch(1)
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                asked.incrementAndGet()
+                return MockResponse.Builder().code(504).body("busy").build().also { sent.countDown() }
+            }
+        }
+        server.start()
+        val op = Overpass(Http(), listOf(server.url("/api/interpreter").toString()))
+        val far = TileId(WindowPlaces.LEVEL, tile.x - 6, tile.y)
+        val dir = tmp.newFolder()
+        java.io.File(dir, "${WindowPlaces.LEVEL}-${tile.x}-${tile.y - 1}.json.gz").writeBytes(cafeAt(tile.x, tile.y - 1))
+        for (dx in -1..1) for (dy in -1..1) java.io.File(dir, "${WindowPlaces.LEVEL}-${far.x + dx}-${far.y + dy}.json.gz").writeBytes(cafeAt(far.x + dx, far.y + dy))
+        val came = java.util.concurrent.atomic.AtomicBoolean(false)
+        val windows = WindowPlaces({ dir }, packed = { x, y ->
+            when {
+                x >= border -> null
+                x > far.x + 2 -> {
+                    sent.await(20, TimeUnit.SECONDS)
+                    Thread.sleep(300)
+                    came.set(true)
+                    cafeAt(x, y)
+                }
+                else -> cafeAt(x, y)
+            }
+        })
+        val past = TileId(WindowPlaces.LEVEL, border + 1, tile.y).bbox.center
+        runBlocking { windows.fetched(BBox.around(past, 1_000.0), past, 10_000L) }
+        val second = java.util.concurrent.atomic.AtomicReference<Int?>(null)
+        val once = java.util.concurrent.atomic.AtomicBoolean(false)
+        fun farWest() {
+            if (!came.get() || !once.compareAndSet(false, true)) return
+            val farBox = BBox.around(far.bbox.center, 3_000.0)
+            second.set(runBlocking { windows.fetched(farBox, far.bbox.center, 10_000L, waitForPart = true) }?.places?.size)
+            windows.held(farBox, far.bbox.center)
+        }
+        val local = LocalData(
+            stores = { farWest(); null }, packs = { farWest(); null }, overpass = { op }, isOnline = { true },
+            windowPlaces = windows, countryAt = { null }, windowWaitMs = 30_000L,
+        )
+        val repo = EatRepository(testServices(), localData = { local }, overpass = { op }, isOnline = { true })
+        val area = runBlocking { withTimeout(30_000) { repo.area(centre).first { !it.loading } } }
+        assertEquals("the lookup far west holds eighteen windows", 18, second.get())
+        assertNotNull(area.error)
+        assertEquals(west, area.places.map { it.name }.toSet())
+        assertEquals(1, asked.get())
+    }
+
+    /**
      * A pack that does not read (cut short, or its disk failing) holds nothing, and Overpass is asked for the circle
      * (the app maintainer, 19 November 2026, batch 6 A5): it threw through the windows step, so the eat screens showed
      * its error and Overpass was not asked, where 38ddafa1 asked it. The pack holds [centre] but not the circle; no
