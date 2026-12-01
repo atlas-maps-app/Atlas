@@ -302,7 +302,9 @@ class NavSessionTest {
     /**
      * The cue a fix made as Stop came is not played (the app maintainer, 30 November 2026, batch 8 point 2): the fix
      * that held the session, looking its next step's landmark up for the cue's words, played the cue once it had it,
-     * after Stop had returned, asking nothing. The fix's lookup is held till Stop has returned.
+     * after Stop had returned, asking nothing. The fix's lookup is held till Stop has returned, and Stop returns before
+     * the lookup is let go (1 December 2026, batch 8 M7, reader Q's F4: speaking on the session's own lock, Stop waited
+     * for the lookup, the stall of batch 6 B10, and this passed 5 s later).
      */
     @Test
     fun aCueTheFixMadeAsStopCameIsNotPlayed() {
@@ -328,6 +330,7 @@ class NavSessionTest {
         }
         assertTrue("a fix looked for a landmark", asked.await(10, TimeUnit.SECONDS))
         s.stop()
+        assertFalse("Stop waited for no lookup", answered.get())
         val atStop = synchronized(voice.cues) { voice.cues.size }
         letGo.countDown()
         feed.join(10_000)
