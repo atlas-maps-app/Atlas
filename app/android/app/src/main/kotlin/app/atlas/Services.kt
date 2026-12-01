@@ -285,6 +285,9 @@ class Services(context: Context, val config: ServicesConfig = ServicesConfig()) 
                 move()
             } finally {
                 syncPlaceStores(regions)
+                // the store came back before the lock is let go: a count read after its detach and before this, one
+                // store short, is not kept either ([counted]; round 1e's C5)
+                storesGone++
             }
         }
     }
@@ -304,14 +307,18 @@ class Services(context: Context, val config: ServicesConfig = ServicesConfig()) 
     @Volatile
     internal var regionsCounted: Int = -1
 
-    /** How many regions' stores went this run, each once it was detached ([detachStore], under [syncPlaceStores]' lock). */
+    /**
+     * How many times this run a region's store went or came back: each store once it was detached ([detachStore], under
+     * [syncPlaceStores]' lock), and each replaced store once its new file is attached ([replacingPlaceStore], under the
+     * same lock).
+     */
     @Volatile
     internal var storesGone: Int = 0
         private set
 
     /**
-     * Keeps [size] as [regionsCounted], a count of the regions' places made after [gone] stores had gone
-     * ([storesGone]), where none went since (the app maintainer, 23 November 2026, batch 7 point 8:
+     * Keeps [size] as [regionsCounted], a count of the regions' places made after [gone] stores had gone or come back
+     * ([storesGone]), where none went or came back since (the app maintainer, 23 November 2026, batch 7 point 8:
      * [app.atlas.ui.search.HereContext] read the stores' size, then wrote it, so a store let go between had the -1 of
      * its going written over by the count it was in, and a frame read on what the deleted region said). Under
      * [syncPlaceStores]' lock: a count waits while the stores are opened.

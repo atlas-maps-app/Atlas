@@ -414,28 +414,38 @@ class ServicesTest {
      * A count of the regions made while a store is replaced is not kept (the app maintainer, 1 December, round 1e): the
      * replace lets the old store go, which counts as a store gone ([Services.storesGone], 606422e2), so a count read
      * before it and written after it ([Services.counted], as HereContext writes one) keeps nothing, nor one written
-     * during the move; the frames read the regions again. A count made after the replace is kept.
+     * during the move. A count read during the move, with the store away, is not kept either: the store's coming back
+     * counts too (round 1e's C5). The frames read the regions again; a count made after the replace is kept.
      */
     @Test
     fun aCountMadeWhileAStoreIsReplacedIsNotKept() = runBlocking {
         val root = TempFiles.dir("atlas-stores")
         val target = pack(File(root, "places/region.db").apply { parentFile.mkdirs() }, 1L..3L, "Old")
+        pack(File(root, "places/other.db"), 1001L..1005L, "Other")
         val s = Services(RuntimeEnvironment.getApplication(), ServicesConfig(root = root, offline = true, mapEngine = false))
         s.counted(s.placeStores.size, s.storesGone)
-        assertEquals("counted", 3, s.regionsCounted)
+        assertEquals("counted", 8, s.regionsCounted)
         // a count read before the replace
         val gone = s.storesGone
         val size = s.placeStores.size
         val next = pack(File(root, "region.db.part"), 101L..500L, "New")
+        var goneDuring = -1
+        var sizeDuring = -1
         s.replacingPlaceStore(target) {
             s.counted(size, gone)
             assertEquals("a count written during the move", -1, s.regionsCounted)
+            // a count read with the store away: the other region's alone
+            goneDuring = s.storesGone
+            sizeDuring = s.placeStores.size
             assertTrue(next.renameTo(target))
         }
+        assertEquals("the other region's alone", 5, sizeDuring)
         s.counted(size, gone)
-        assertEquals("a count written after the replace", -1, s.regionsCounted)
+        assertEquals("a count read before the replace, written after it", -1, s.regionsCounted)
+        s.counted(sizeDuring, goneDuring)
+        assertEquals("a count read during the move, written after it", -1, s.regionsCounted)
         s.counted(s.placeStores.size, s.storesGone)
-        assertEquals("a count made after it", 400, s.regionsCounted)
+        assertEquals("a count made after it", 405, s.regionsCounted)
         s.close()
     }
 
