@@ -811,6 +811,61 @@ class TimetableTest {
     }
 
     /**
+     * A plan on its way into the library is told until its call has returned, however long that way is, and the
+     * stop returns no sooner. The plan is held where its call counts as in the library and is not there yet (a
+     * thread kept from running there for longer than a word takes to be said again). A stop is said from another
+     * thread: five words later it says them still and has not returned (in the last round a hundred words later).
+     * Then the plan is let go: a word reaches it in the library, it ends, its call returns, and only then the
+     * stop. (The other tests let the plan go at the first word, a millisecond before the second: a stop that gave
+     * up after two words passed them all, and would leave such a plan to run whole behind it. What this holds is
+     * "longer than a hundred words", a tenth of a second: no test holds "for ever".)
+     */
+    @Test
+    fun aStopSaysItsWordUntilThePlansCallHasReturned() {
+        Host.open(Host.data("utrecht-20261117")).use { t ->
+            val q = Host.aLongQuestion(t)
+            val whole = t.plan(q).answered!!
+            var stoppedInTheLibrary = 0
+            repeat(10) { round ->
+                val said = t.wordsSaid.get()
+                val go = CountDownLatch(1)
+                t.beforeTheCall = {
+                    t.beforeTheCall = null
+                    go.await(30, TimeUnit.SECONDS)
+                }
+                var first: Planned? = null
+                val a = thread { first = t.plan(q) }
+                val held = came { t.beforeTheCall == null }
+                val stopper = thread { t.stop() }
+                // five words (a hundred in the last round), each lost on a library that has no call yet; and the
+                // stop goes on
+                val words = if (round == 9) 100 else 5
+                val five = came(10) { t.wordsSaid.get() >= said + words }
+                val waits = stopper.isAlive && a.isAlive
+                go.countDown()
+                stopper.join()
+                // the stop has returned: the plan's call has, and its thread ends with it
+                val ended = came(10) { !a.isAlive }
+                a.join()
+                assertTrue(
+                    "round $round: the plan was held on its way ($held), $words words were said meanwhile ($five) with the stop still waiting ($waits), " +
+                        "and once the stop returned the plan was over ($ended)",
+                    held && five && waits && ended,
+                )
+                val one = first!!.answered!!
+                if (one.stopped) {
+                    stoppedInTheLibrary++
+                    assertTrue("round $round: ${one.stepsK},000 steps", one.stepsK < whole.stepsK && one.cutBy == 0)
+                } else {
+                    assertEquals(whole.journeys, one.journeys)
+                }
+                assertEquals(whole.journeys, t.plan(q).answered!!.journeys)
+            }
+            println("10 plans held on their way into the library for five words and more: $stoppedInTheLibrary stopped by a later one")
+        }
+    }
+
+    /**
      * One plan at a time, and here a second waits: threads that plan the same question with nothing between them
      * each get the whole answer, never "busy"; numbers and names are read meanwhile, and are right; and the
      * working memory, asked back while a plan runs, is not given back and the plan is not harmed.
