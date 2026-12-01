@@ -287,6 +287,12 @@ public:
     void fail_next_submit() {
         if (renderer_) renderer_->frames().fail_next_submit();
     }
+    // losses-red: what the new cases call, over today's loss logic (never lands)
+    static constexpr int losses_off = 3;
+    static constexpr int loss_span_minutes = 5;
+    static constexpr std::int64_t loss_span_ns = std::int64_t{loss_span_minutes} * 60 * 1'000'000'000;
+    void set_loss_span(std::int64_t /*ns*/) noexcept {}
+    void during_loss(std::function<void(std::string_view)> step) { during_loss_ = std::move(step); }
 #endif
 
 private:
@@ -408,6 +414,9 @@ private:
     double first_pipelines_ms_ = -1;  // this launch's first pipelines (-1 until the stand-in draws)
     std::uint32_t first_pipelines_ = 0;
     int lost_ = 0;
+#if defined(ATLAS_TESTS)
+    std::function<void(std::string_view)> during_loss_;
+#endif
     /// The frames the renderer drew since it was made or remade (a configuration, a size): the frames stage guards its
     /// first 120.
     std::uint32_t presented_ = 0;

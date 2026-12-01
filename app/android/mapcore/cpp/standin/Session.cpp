@@ -924,6 +924,9 @@ void Session::device_lost() {
     drop_renderer();
     drop_output();
     close_colour();
+#if defined(ATLAS_TESTS)
+    if (during_loss_) during_loss_("teardown");
+#endif
     if (lost_ >= 3) {
         turn_off_session("device lost ×3: the map is off for this session");
         return;
@@ -968,6 +971,9 @@ void Session::device_lost() {
         return;
     }
     started_.device = std::move(*device);
+#if defined(ATLAS_TESTS)
+    if (during_loss_) during_loss_("rebuild");
+#endif
     gpu::Facts& facts = started_.device->facts();
     facts.profiles = profiles;
     facts.profiles_status = profiles_status;
