@@ -71,4 +71,22 @@ object Host {
             ),
         )
     }
+
+    /**
+     * [aLongQuestion] with as many wishes more as a query may have, each an outline of the most corners that lies
+     * east of every stop and spans their latitudes. No stop is inside one, so the answer is the long question's;
+     * and every stop is tried against every corner of each before the search begins, which is millions of steps.
+     * For the tests that must find a plan still under way a moment after it began, whatever else the machine
+     * does: this one takes forty times as long as the long question (and a slower machine slows the plan as it
+     * slows the thread that is to stop it).
+     */
+    fun aVeryLongQuestion(t: Timetable): Query {
+        val long = aLongQuestion(t)
+        val lats = (0 until t.stops).map { t.number(Wire.N_STOP_LAT, it) }
+        val east = (0 until t.stops).maxOf { t.number(Wire.N_STOP_LON, it) } + 10_000
+        val (south, north) = lats.min() - 1000 to lats.max() + 1000
+        val corners = What.Outline.MOST_CORNERS
+        val outline = What.Outline(List(corners) { Pair(south + ((north - south).toLong() * it / (corners - 1)).toInt(), east + it % 2 * 1000) })
+        return long.copy(wishes = long.wishes + List(Wire.MAX_WISHES - long.wishes.size) { Wish(outline, How.AVOID, 300) })
+    }
 }

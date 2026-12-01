@@ -699,7 +699,12 @@ class TimetableTest {
             assertEquals(whole.journeys, t.plan(q).answered!!.journeys)
             var stopped = 0
             var fewest = Int.MAX_VALUE
-            repeat(60) {
+            // Until forty plans were stopped. Whether a word comes before a plan of some milliseconds has ended is
+            // the clock's: here nearly every one does, and a machine that keeps this thread from running for a
+            // plan's whole time, again and again, takes more rounds (six hundred at the most) and fails nothing.
+            var rounds = 0
+            while (stopped < 40 && rounds < 600) {
+                rounds++
                 var got: Planned? = null
                 val begun = CountDownLatch(1)
                 val planning = thread {
@@ -727,8 +732,8 @@ class TimetableTest {
                 }
                 assertEquals(whole.journeys, t.plan(q).answered!!.journeys)
             }
-            println("60 plans of ${whole.stepsK},000 steps told to stop from another thread: $stopped stopped, the soonest after $fewest,000 steps")
-            assertTrue("$stopped stopped, the soonest after $fewest,000 of ${whole.stepsK},000 steps", stopped >= 40 && fewest * 4 < whole.stepsK)
+            println("$rounds plans of ${whole.stepsK},000 steps told to stop from another thread: $stopped stopped, the soonest after $fewest,000 steps")
+            assertTrue("of $rounds plans $stopped were stopped, the soonest after $fewest,000 of ${whole.stepsK},000 steps", stopped >= 40 && fewest * 4 < whole.stepsK)
         }
     }
 
@@ -744,6 +749,15 @@ class TimetableTest {
             val q = Host.aLongQuestion(t)
             val whole = t.plan(q).answered!!
             assertTrue("${whole.journeys.size} journeys, ${whole.stepsK},000 steps", whole.journeys.size > 1 && whole.cutBy == 0 && !whole.stopped && whole.stepsK > 100)
+            // The plan that is held and then told again is one that takes long: the word after the lost one is said
+            // a millisecond later, and finds a plan of some hundred milliseconds under way on any machine. (Told
+            // again within a plan of ten milliseconds, it came in time whenever nothing else kept this thread.)
+            val long = Host.aVeryLongQuestion(t)
+            val wholeLong = t.plan(long).answered!!
+            assertTrue(
+                "the very long question: ${wholeLong.stepsK},000 steps, where the long one takes ${whole.stepsK},000",
+                wholeLong.journeys == whole.journeys && wholeLong.cutBy == 0 && !wholeLong.stopped && wholeLong.stepsK > 20 * whole.stepsK,
+            )
             var stoppedUnderWay = 0
             val rounds = 20
             repeat(rounds) { round ->
@@ -757,7 +771,7 @@ class TimetableTest {
                 }
                 var first: Planned? = null
                 var second: Planned? = null
-                val a = thread { first = t.plan(q) }
+                val a = thread { first = t.plan(long) }
                 val held = came { t.beforeTheCall == null }
                 val b = thread { second = t.plan(q) }
                 val waited = held && came { t.waiting }
@@ -777,7 +791,7 @@ class TimetableTest {
                 // the first was told again once it was in the library, and stopped there (or had ended by then)
                 if (one.stopped) {
                     stoppedUnderWay++
-                    assertTrue("round $round: ${one.stepsK},000 steps", one.stepsK < whole.stepsK && one.cutBy == 0)
+                    assertTrue("round $round: ${one.stepsK},000 steps", one.stepsK < wholeLong.stepsK && one.cutBy == 0)
                 } else {
                     assertEquals(whole.journeys, one.journeys)
                 }
@@ -786,8 +800,10 @@ class TimetableTest {
                 assertFalse(after.stopped)
                 assertEquals(whole.journeys, after.journeys)
             }
-            println("$rounds plans whose first word to stop was lost: $stoppedUnderWay stopped by a later one")
-            assertTrue("$stoppedUnderWay of $rounds plans whose first word was lost were stopped by a later one", stoppedUnderWay >= rounds * 3 / 4)
+            println("$rounds plans of ${wholeLong.stepsK},000 steps whose first word to stop was lost: $stoppedUnderWay stopped by a later one")
+            // every one: a plan that ran whole behind the word said again took its hundreds of milliseconds with
+            // the stopping thread kept from one more word all that time, which no load on a machine does
+            assertEquals("of $rounds plans whose first word was lost, those stopped by a later one", rounds, stoppedUnderWay)
         }
     }
 
