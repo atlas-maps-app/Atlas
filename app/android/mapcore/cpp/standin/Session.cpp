@@ -283,6 +283,10 @@ void Session::take_output(std::unique_ptr<gpu::Output> made) {
 
 void Session::remake_output() {
     if (!window_ || !started_.device || closed_) return;
+    // None for a window going (leave): a resize posted before its destroy, or the remake of a frame that came back out
+    // of date once the word was said, would make a swapchain on it inside the detach's wait, and where the driver
+    // refused one, the frame kept for the next window would go with it.
+    if (leaving_.load(std::memory_order_relaxed)) return;
     if (!output_) {
         // None to make again (refused before): one afresh, the colour stage opening for it at 10 bits (the renderer
         // went with the last one).

@@ -161,6 +161,7 @@ namespace fs = std::filesystem;
 }
 
 constexpr vk::Extent2D size{.width = 96, .height = 160};
+constexpr vk::Extent2D wider{.width = 128, .height = 160};
 
 /// Draws `n` frames of the board's view; how many went out.
 int draw(standin::Session& session, int n) {
@@ -927,8 +928,8 @@ TEST_CASE("the Map look's compression switch makes the output again with it, onc
     }
 }
 
-TEST_CASE("a detach on its way (leave): no frame begins on the window going, until it goes or another is attached; "
-          "then the frames are drawn again") {
+TEST_CASE("a detach on its way (leave): no frame begins on the window going and no output is made for it, until it "
+          "goes or another is attached; then the frames are drawn again") {
     // jni/Bridge.cpp's detach says so before it posts the detach and waits: the frame in its acquire gives the wait up
     // within a slice (tests/gpu/frames_vk_test, swapchain_vk_test), and no frame begins from the word to the detach.
     if (!test::open_session()) return;
@@ -940,12 +941,20 @@ TEST_CASE("a detach on its way (leave): no frame begins on the window going, unt
     {
         standin::Session session(*started, session_in(dir));
         std::string why;
-        ATLAS_REQUIRE(session.attach(std::make_unique<test::OffscreenWindow>(), size, why), why);
+        auto window = std::make_unique<test::OffscreenWindow>();
+        const test::OffscreenWindow& going = *window;
+        ATLAS_REQUIRE(session.attach(std::move(window), size, why), why);
         ATLAS_REQUIRE(session.bench(1, started->device->facts().choice, pills).empty());
         CHECK(draw(session, 2) == 2);
         session.leave();
         CHECK(draw(session, 3) == 0);
         CHECK(has(session.health(), "undrawn 3 (the window is going)"));
+        // nor is an output made for it: a resize posted before its destroy, the remake of a frame that came back out of
+        // date (jni/Bridge.cpp's resize and draw)
+        CHECK(going.made() == 1);
+        session.resize(wider);
+        session.remake();
+        CHECK(going.made() == 1);
         session.detach();
         // the word went with the window: the next one draws
         ATLAS_REQUIRE(session.attach(std::make_unique<test::OffscreenWindow>(), size, why), why);
