@@ -228,6 +228,7 @@ class Runs(unittest.TestCase):
             "fresh", "grant location", "launch", 'tap "Search or ask"', 'type "cafe de jaren"', "key enter",
             'tap "Café" 2', "tap 50% 0%", "longpress center", "swipe up", "zoom in", "turn 90", "back 2", "background",
             "close", "location amsterdam", "network off", "network slow", "network on", "shot after",
+            "location off", "location on",
         ])
         self.config({"ui": [TYPING], "ip": ["", "1: lo    inet 127.0.0.1/8 scope host lo\n17: wlan0    inet 10.0.2.16/24 scope global wlan0\n"]})
         code, calls, rows, out = self.run_flow(flow)
@@ -262,7 +263,10 @@ class Runs(unittest.TestCase):
         self.assertIn(["emu", "network", "delay", "edge"], calls)
         self.assertIn(["emu", "network", "speed", "full"], calls)
         self.assertIn(["emu", "network", "delay", "none"], calls)
-        self.assertEqual([r[4] for r in rows[1:]], ["ok"] * 21, rows)
+        # location off and on, as sent (round 1e's C10)
+        self.assertEqual(["cmd location set-location-enabled false", "cmd location set-location-enabled true"],
+                         [s for s in shells if s.startswith("cmd location")][-2:])
+        self.assertEqual([r[4] for r in rows[1:]], ["ok"] * 23, rows)
         self.assertEqual(rows[2][5], "Success")
         self.assertIn("LaunchState COLD, TotalTime 812", rows[4][5])
         self.assertTrue((out / "shots" / "20-after.png").is_file())
