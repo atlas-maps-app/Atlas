@@ -777,5 +777,13 @@ class Looks(unittest.TestCase):
         code, calls, rows, out = self.run_flow("launch\ntap center\nback\n")
         self.assertEqual(["ok", "failed", "failed"], [r[4] for r in rows[-3:]], rows)
 
+    def test_a_shot_without_its_picture_and_its_counts_says_both(self):
+        # (A4; reader T's finding 6)
+        self.config({"screencap": "fail", "counts": ["error"] * 3 + ["0\n0"]})
+        code, calls, rows, out = self.run_flow("shot after\n")
+        self.assertEqual("failed", rows[-1][4], rows)
+        self.assertIn("no picture: exec-out screencap -p failed: screencap failed", rows[-1][5])
+        self.assertIn("crash and ANR counts could not be read after this step", rows[-1][5])
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
