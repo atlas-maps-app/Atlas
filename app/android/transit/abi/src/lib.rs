@@ -933,6 +933,15 @@ pub unsafe extern "C" fn atlas_transit_plan(
     if t.is_null() {
         return NO_TIMETABLE;
     }
+    // The planner is this call's from here on, before its arrays are read: a stop said from now on is for this
+    // call's plan, and is kept while the query is read (which takes as long as its arrays are: an outline of a
+    // million corners is no moment). Where another call has the planner, this call is told so last, after what
+    // its own arguments say: the same call is refused the same way whatever else runs. A call refused below
+    // gives the planner back as it returns.
+    // SAFETY: an open timetable
+    let taken = unsafe { take(t, PLANNING) };
+    #[cfg(test)]
+    tests::reading();
     // SAFETY: the caller's arrays, each as long as it says
     let arrays = unsafe { (numbers(query, query_len), numbers(from_walks, from_walks_len), numbers(to_walks, to_walks_len), numbers(wishes, wishes_len)) };
     let (Some(q), Some(from), Some(to), Some(wishes)) = arrays else {
@@ -944,8 +953,7 @@ pub unsafe extern "C" fn atlas_transit_plan(
     if out.is_null() || !out.is_aligned() || cap < most(q) {
         return NO_ROOM;
     }
-    // SAFETY: an open timetable
-    let Some(taken) = (unsafe { take(t, PLANNING) }) else {
+    let Some(taken) = taken else {
         return BUSY;
     };
     // SAFETY: an open timetable, whose planner is this call's alone for as long as it has taken it; the file beside
@@ -966,10 +974,11 @@ pub unsafe extern "C" fn atlas_transit_plan(
 }
 
 /// Tells the plan under way on this timetable to stop, from any thread: it ends where it next looks (every
-/// `atlas_transit::plan::LOOK_EVERY` steps) and gives what it has, cut short by `CUT_STOPPED`. With no plan under
-/// way it does nothing, and nothing of it is kept: the word is for the plan that runs now, and the plan that
-/// begins afterwards runs whole. (So is the flag one number: only a plan under way can become one that is
-/// stopping, and a plan that ends leaves nobody at all.)
+/// `atlas_transit::plan::LOOK_EVERY` steps) and gives what it has, cut short by `CUT_STOPPED`. A plan is under way
+/// from the first line of its call, while its arrays are read too: a stop said then is kept, and the plan ends at
+/// its first look. With no call to plan under way it does nothing, and nothing of it is kept: the word is for the
+/// plan whose call has begun, and the plan that begins afterwards runs whole. (So is the flag one number: only a
+/// plan under way can become one that is stopping, and a plan that ends leaves nobody at all.)
 ///
 /// # Safety
 /// `t` is null or an open timetable.

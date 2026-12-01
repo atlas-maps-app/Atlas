@@ -202,7 +202,9 @@ size_t atlas_transit_answer_most(const int32_t *query, size_t query_len);
  * below zero, why there is no answer, the first of these that holds: ATLAS_TRANSIT_NO_TIMETABLE, _UNREADABLE,
  * _NO_ROOM, _BUSY. What a call's own arguments say comes before what another call is doing, so the same call is
  * refused the same way whatever else runs; a caller that gets _BUSY asks again when the other plan has returned
- * (or tells it to stop first). The answer is the caller's own when this returns.
+ * (or tells it to stop first). The answer is the caller's own when this returns. The timetable is a call's from
+ * its first line until it returns, while its arrays are read too: for those moments it is busy for another call
+ * even where this one is then refused for its own arguments.
  *
  * `query` holds the query's numbers, each at its place, ATLAS_TRANSIT_Q_NEEDED of them at least and
  * ATLAS_TRANSIT_Q_LEN at most (a longer query is refused: its sender reads another header than the library's):
@@ -313,9 +315,11 @@ int32_t atlas_transit_plan(atlas_transit *t, const int32_t *query, size_t query_
  * The plan ends soon (it looks every 1,024 steps of its search: within some milliseconds on a country's file,
  * wherever it is), and its answer is what it had by then, with ATLAS_TRANSIT_CUT_STOPPED at
  * ATLAS_TRANSIT_A_CUT_SHORT: for whoever no longer waits for the answer (a new destination was typed, the screen
- * was left, the pack is being swapped). The word is for the plan that runs when it is said. With no plan under way
- * it does nothing, and the plan that begins afterwards runs whole: to stop a plan that has not begun, do not begin
- * it. */
+ * was left, the pack is being swapped). The word is for the plan whose call is under way when it is said: from
+ * that call's first line, so also while its query is still read (the plan then ends at its first look, with no
+ * journey). With no call to plan under way it does nothing, and the plan that begins afterwards runs whole. One
+ * thread cannot see whether another's call has reached its first line: whoever must be sure that a plan it has
+ * asked for is stopped says so again until that call has returned, and begins no call it no longer wants. */
 void atlas_transit_stop(const atlas_transit *t);
 
 /* Gives a timetable's working memory back to the C library: the search's lists and the lists of the days asked

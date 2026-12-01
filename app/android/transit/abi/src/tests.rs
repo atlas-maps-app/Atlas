@@ -1447,6 +1447,94 @@ fn a_plan_is_stopped_from_another_thread() {
     assert!(stopped >= 100 && fewest * 4 < whole[A_STEPS_K], "{stopped} stopped, the soonest after {fewest},000 of {},000 steps", whole[A_STEPS_K]);
 }
 
+std::thread_local! {
+    /// What the thread's next call to plan does where it begins to read its arrays (`reading`): nothing, but in the
+    /// one test that holds a call there.
+    static AT_READING: std::cell::RefCell<Option<Box<dyn Fn()>>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Called by `atlas_transit_plan` where it begins to read its arrays, in a test's build alone.
+pub(crate) fn reading() {
+    AT_READING.with(|then| {
+        if let Some(then) = then.borrow().as_ref() {
+            then()
+        }
+    });
+}
+
+/// A stop said once a call to plan has begun is that call's, while its arrays are still being read too (an outline
+/// of a million corners is read for a while): the timetable is the call's from its first line. The call is held
+/// here where it begins to read (`reading`), the stop is said, and the call let go: its plan ends at its first
+/// look (the same number of steps each time), stopped, with nothing found, where it once ran whole because nobody
+/// had the planner yet when the word came. Meanwhile the timetable is busy for another plan and for its memory, and a call refused for its own
+/// arguments is refused for them first, as ever, and leaves the timetable to whoever has it. After it the next
+/// plan is whole; and a call that had the timetable and is refused for its own arguments gives it back.
+#[test]
+fn a_stop_said_while_a_call_reads_its_arrays_is_that_calls() {
+    use std::sync::mpsc::channel;
+    struct Shared(*mut AtlasTransit);
+    // SAFETY: the interface's own word: a stop from any thread, and a plan that meets a plan under way is refused
+    unsafe impl Sync for Shared {}
+    let b = bytes("utrecht-20261117.tt");
+    let tt = Timetable::open(&b).unwrap();
+    let t = Open::of(&b);
+    let shared = Shared(t.0);
+    let sent = send(&a_long_question(&tt));
+    let whole = t.plan(&sent);
+    assert!(whole.len() > A_HEAD + J_HEAD && whole[A_CUT_SHORT] == 0 && whole[A_STEPS_K] > 100, "{:?}", &whole[..A_HEAD.min(whole.len())]);
+    let mut first_look = None;
+    for round in 0..20 {
+        let got = std::thread::scope(|scope| {
+            // (the two ends this thread holds are the scope's own: where a check below fails, they go with it, and
+            // the call held is let go, which a panic through the interface could not be)
+            let ((there, is_there), (go, may_go)) = (channel::<()>(), channel::<()>());
+            let (shared, sent) = (&shared, &sent);
+            let planning = scope.spawn(move || {
+                AT_READING.with(|then| {
+                    *then.borrow_mut() = Some(Box::new(move || {
+                        let _ = there.send(());
+                        let _ = may_go.recv();
+                    }))
+                });
+                let got = plan_on(shared.0, sent);
+                AT_READING.with(|then| *then.borrow_mut() = None);
+                got
+            });
+            is_there.recv().unwrap();
+            // the call is under way and reads: the timetable is its own
+            // SAFETY (here and below): an open timetable; the flag is read by any thread, as an atomic is
+            assert_eq!(unsafe { &(*shared.0).doing }.load(Ordering::Acquire), PLANNING, "round {round}");
+            assert_eq!(plan_on(shared.0, sent), Err(BUSY));
+            assert_eq!(unsafe { atlas_transit_trim(shared.0) }, BUSY);
+            let mut out = [0i32; 4];
+            assert_eq!(unsafe { atlas_transit_plan(shared.0, sent.query.as_ptr(), Q_NEEDED - 1, null(), 0, null(), 0, null(), 0, out.as_mut_ptr(), 4) }, UNREADABLE);
+            assert_eq!(unsafe { atlas_transit_plan(shared.0, sent.query.as_ptr(), sent.query.len(), sent.from.as_ptr(), sent.from.len(), sent.to.as_ptr(), sent.to.len(), sent.wishes.as_ptr(), sent.wishes.len(), out.as_mut_ptr(), 4) }, NO_ROOM);
+            assert_eq!(unsafe { &(*shared.0).doing }.load(Ordering::Acquire), PLANNING, "round {round}");
+            unsafe { atlas_transit_stop(shared.0) };
+            go.send(()).unwrap();
+            planning.join().unwrap().unwrap()
+        });
+        assert_eq!((got[A_CUT_SHORT], got[A_JOURNEYS], got.len()), (CUT_STOPPED, 0, A_HEAD), "round {round}: {:?}", &got[..A_HEAD]);
+        // (its first look: the same place every time, since the word was there before the plan began, and far
+        // from the end)
+        assert_eq!(*first_look.get_or_insert(got[A_STEPS_K]), got[A_STEPS_K], "round {round}");
+        assert!(got[A_STEPS_K] * 4 < whole[A_STEPS_K], "round {round}: stopped after {},000 of {},000 steps", got[A_STEPS_K], whole[A_STEPS_K]);
+        // the timetable is nobody's again, and the plan after it is whole
+        assert_eq!(unsafe { &(*shared.0).doing }.load(Ordering::Acquire), IDLE);
+        assert_eq!(t.plan(&sent), whole);
+    }
+    // a call that had the timetable and is refused for its own arguments gives it back
+    let mut out = [0i32; 4];
+    // SAFETY: an open timetable; arrays with their lengths; room for four numbers
+    unsafe {
+        assert_eq!(atlas_transit_plan(t.0, sent.query.as_ptr(), Q_NEEDED - 1, null(), 0, null(), 0, null(), 0, out.as_mut_ptr(), 4), UNREADABLE);
+        assert_eq!((*t.0).doing.load(Ordering::Acquire), IDLE);
+        assert_eq!(atlas_transit_plan(t.0, sent.query.as_ptr(), sent.query.len(), sent.from.as_ptr(), sent.from.len(), sent.to.as_ptr(), sent.to.len(), sent.wishes.as_ptr(), sent.wishes.len(), out.as_mut_ptr(), 4), NO_ROOM);
+        assert_eq!((*t.0).doing.load(Ordering::Acquire), IDLE);
+    }
+    assert_eq!(t.plan(&sent), whole);
+}
+
 /// A number outside what the header says it is held to is taken as the nearest inside: the answer is the bound's
 /// own, number for number, and for each bound on a question where the number matters: a number inside gives
 /// another answer, where one can be had cheaply. That number is the one beside the bound where that is cheap (the
