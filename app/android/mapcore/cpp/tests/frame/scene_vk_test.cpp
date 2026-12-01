@@ -876,10 +876,11 @@ TEST_CASE("the world builds the cover's tiles on its workers, draws their visibl
     if (state.placed->view()) MESSAGE("snapped onto " << std::string(*state.placed->view()));
     CHECK(drawn > 0);
     CHECK(probe->built.load() > 0);
-    // Each tile published woke the frame loop (and each tile's sun bits), and the frame that first draws them fades
-    // them in.
+    // Each tile published woke the frame loop (and each tile's sun bits). The frame that first draws them draws them
+    // whole, over nothing (Cover's lay_under): no fade shows, so nothing animates for them (loadfacts, part 1).
     CHECK(wakes.load() >= probe->built.load());
-    CHECK(w.animating());
+    CHECK_FALSE(w.cover()->fading());
+    CHECK_FALSE(w.animating());
     CHECK(w.items()->live() > 0);
     for (const scene::CoverTile& t : w.cover()->tiles()) {
         CHECK(t.drawn != nullptr);
