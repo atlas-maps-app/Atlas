@@ -1409,6 +1409,9 @@ internal class NaturalParser(
                                 attribute(CHEAP, item.said)
                             } else {
                                 endWith()
+                                // "restaurants not too cheap open now": the sort word takes its "not", which lands on nothing
+                                // after it (Search's M6)
+                                negateNext = false
                                 step.sort = m.by
                                 step.sortSaid = item.said
                             }

@@ -573,6 +573,22 @@ class QueryParserTest {
         assertEquals(listOf(DayOfWeek.SUNDAY), find<Query.ClosedOn>(parse("winkels dicht op zondag", "nl").query).map { it.day })
     }
 
+    /**
+     * A sort word takes its "not", and nothing after it is negated by it (Search's M6): open now, cheapest first; and so
+     * in Utrecht, and with a terrace.
+     */
+    @Test
+    fun aSortWordTakesItsNot() {
+        for (line in listOf("restaurants not too cheap open now", "restaurants not too cheap in utrecht", "restaurants not too cheap with a terrace")) {
+            val q = parse(line).query
+            assertEquals("$line: cheapest first", listOf(SortBy.CHEAPEST), find<Query.Sort>(q).map { it.by })
+            assertTrue("$line: nothing negated: $q", find<Query.Not>(q).isEmpty() && "=no" !in filters(q).joinToString())
+        }
+        assertTrue("open now", find<Query.OpenAt>(parse("restaurants not too cheap open now").query).single().time == OpenTime.Now)
+        assertEquals("in utrecht", listOf("utrecht"), find<Query.InArea>(parse("restaurants not too cheap in utrecht").query).map { it.name })
+        assertTrue("with a terrace", "outdoor_seating=yes" in filters(parse("restaurants not too cheap with a terrace").query))
+    }
+
     /** Each way of [aTownNamedLikeAWordIsAPlace] goes from its start to its end (Search's S8: a way, not any way). */
     @Test
     fun aTownNamedLikeAWordIsAPlaceFromItsStartToItsEnd() {
