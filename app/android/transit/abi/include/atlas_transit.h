@@ -394,7 +394,12 @@ int32_t atlas_transit_trim(atlas_transit *t);
  * Steps are time. Where they were measured (one core of a desktop computer; a phone is slower) a second is some
  * 30 million steps, and the slowest of sixty questions across the Netherlands at 17:30 took 12 million. So the
  * planner's own 100,000,000 is seconds and ATLAS_TRANSIT_MAX_STEPS_K is minutes: atlas_transit_stop is how a plan
- * that nobody waits for is ended.
+ * that nobody waits for is ended. Reading a query's wishes is steps too, taken before the search: sixteen stops,
+ * lines or trips looked at are a step (a wish looks at all of the kind it names), and so are sixteen corners of an
+ * outline tried for a stop. So an outline as long as its caller made it is held by _Q_STEPS_K and ended by
+ * atlas_transit_stop as a search is; a plan ended there gives no journey (with some of its wishes it would answer
+ * another question) and says _CUT_STEPS or _CUT_STOPPED. What is not steps is reading the arrays themselves, once
+ * through each, and putting the walks of the two places in order: as long as what the caller passed.
  *
  * Of these figures, the labels' megabytes and those of the lists by stop, route and pattern are arithmetic on the
  * numbers below and on the Netherlands' counts, and the interface's test works them out. The days' lists, the

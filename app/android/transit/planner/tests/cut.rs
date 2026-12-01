@@ -817,6 +817,113 @@ fn a_plan_told_to_stop_ends_soon_and_says_so() {
     assert!(long >= 6 && most_after < 64 * LOOK_EVERY, "{long} long plans, {most_after} steps after");
 }
 
+/// A query's wishes are read before the search, and reading them is steps like the search's own: sixteen stops,
+/// lines or trips looked at are a step, and so are sixteen corners of an outline tried for a stop (an outline is
+/// as long as its caller makes it). So the cap on steps holds whatever is asked, and a plan told to stop ends
+/// while it reads its wishes as it ends while it searches. A reading that was ended leaves no journey: a search
+/// with some of the wishes would answer another question than was asked.
+#[test]
+fn reading_the_wishes_is_steps_and_a_stop_ends_it() {
+    use atlas_transit::query::{MAX_STEPS, MIN_STEPS};
+    use std::cell::Cell;
+    // (the header's sixteen, as a number of this test's own: the planner's is held to it)
+    const UNITS_A_STEP: u64 = 16;
+    let b = bytes("utrecht-20261117.tt");
+    let tt = Timetable::open(&b).unwrap();
+    let mut p = Planner::new(tt).unwrap();
+    let (stops, lines, trips) = (tt.stops() as u64, tt.lines() as u64, tt.trips() as u64);
+    let lats: Vec<i32> = (0..tt.stops()).map(|s| tt.stop(s).lat).collect();
+    let (south, north) = (*lats.iter().min().unwrap(), *lats.iter().max().unwrap());
+    let east = (0..tt.stops()).map(|s| tt.stop(s).lon).max().unwrap();
+    // a strip east of every stop, as an outline of `corners` corners: its long sides run the city's whole height
+    // less a little at either end, so most stops lie between its latitudes and each of those is tried against
+    // every corner, and none is inside
+    let (low, high) = (south + 20_000, north - 20_000);
+    let strip = |corners: usize| -> Vec<(i32, i32)> {
+        let side = corners / 2;
+        let up = (0..side).map(|i| (low + ((high - low) as i64 * i as i64 / (side as i64 - 1)) as i32, east + 100_000));
+        let down = (0..side).map(|i| (high - ((high - low) as i64 * i as i64 / (side as i64 - 1)) as i32, east + 200_000));
+        up.chain(down).collect()
+    };
+    let between = lats.iter().filter(|lat| (low..=high).contains(*lat)).count() as u64;
+    assert!(between > stops / 2 && between < stops, "{between} of {stops} stops between the strip's latitudes");
+    let never = |what: What| Wish { what, how: How::Never };
+    let (mut asked, mut with_journeys) = (0, 0);
+    for (i, (a, z)) in pairs(&tt, 12, 77).into_iter().enumerate() {
+        let mut q = Query::new(Place::Stop(a), Place::Stop(z), 0, 8 * 3600 + 600 * i as u32);
+        q.arrive_by = i % 3 == 2;
+        let plain = p.plan(&q);
+        assert!(!plain.cut_short, "pair {i}");
+        asked += 1;
+        with_journeys += !plain.journeys.is_empty() as u32;
+        // wishes that name nothing the file has, of each kind, and the strip: the answer is the plain one, and the
+        // steps are the plain search's and the reading's, to the step
+        let corners = 1000 + 2 * i;
+        let nothing = vec![
+            never(What::Stop { stop: tt.stops() + 5, through: i % 2 == 0 }),
+            never(What::Station { station: tt.stops() + 5, through: false }),
+            never(What::Line(tt.lines() + 5)),
+            never(What::Operator(1 << 30)),
+            never(What::Trip(tt.trips() + 5)),
+            never(What::Kind("no such kind".into())),
+            never(What::Area { area: Area::Outline(strip(corners)), through: i % 2 == 1 }),
+            never(What::Area { area: Area::Box { south: low, west: east + 100_000, north: high, east: east + 200_000 }, through: false }),
+        ];
+        let units = 2 * stops + 2 * lines + 2 * trips + between * (1 + corners as u64) + between;
+        q.wishes = nothing.clone();
+        let read = p.plan(&q);
+        assert_eq!((&read.journeys, read.cut_by), (&plain.journeys, 0), "pair {i}");
+        assert_eq!(read.steps, plain.steps + units / UNITS_A_STEP, "pair {i}: {units} units read");
+        // a wish to prefer what lies in the strip looks at every stop, not only those between its latitudes. (With
+        // it a trip that is preferred, so that every other trip costs, here nothing: the trips are looked at for
+        // the wish and gone over once more for what each route costs at the least. What a wish's reading counts by
+        // itself is held where the reading can be asked alone: src/plan/tests.rs, `what_reading_a_wish_counts`.)
+        let prefer = |what: What| Wish { what, how: How::Prefer(0) };
+        q.wishes = vec![prefer(What::Area { area: Area::Outline(strip(corners)), through: false }), prefer(What::Trip(tt.trips() + 5))];
+        let soft = p.plan(&q);
+        q.wishes = vec![prefer(What::Area { area: Area::Box { south: low, west: east + 100_000, north: high, east: east + 200_000 }, through: false }), prefer(What::Trip(tt.trips() + 5))];
+        let soft_box = p.plan(&q);
+        assert_eq!((&soft.journeys, soft.cut_by), (&soft_box.journeys, soft_box.cut_by), "pair {i}");
+        assert_eq!(soft.steps - (stops * (1 + corners as u64) + 2 * trips) / UNITS_A_STEP, soft_box.steps - (stops + 2 * trips) / UNITS_A_STEP, "pair {i}");
+
+        // An outline too long to read within the steps, and after it a wish that closes every stop: the plan ends
+        // at the first stop it tries, cut short by its steps, with no journey (the wish after it was never read,
+        // so nothing may be answered). The steps are the one stop's, and whatever a search that is over from its
+        // first moment still counts.
+        let long = 32 * MIN_STEPS as usize + 2 * i;
+        let a_stop = (1 + long as u64) / UNITS_A_STEP;
+        q.wishes = vec![never(What::Area { area: Area::Outline(strip(long)), through: false }), never(What::Area { area: Area::Box { south, west: i32::MIN, north, east }, through: false })];
+        q.limits.steps = MIN_STEPS;
+        let cut = p.plan(&q);
+        assert_eq!((cut.journeys.len(), cut.cut_short, cut.cut_by), (0, true, Answer::STEPS), "pair {i}");
+        assert!(cut.steps >= a_stop && cut.steps < a_stop + MIN_STEPS, "pair {i}: {} steps, a stop tried is {a_stop}", cut.steps);
+        // with steps enough both are read, and there is no journey where every stop is closed
+        q.limits.steps = MAX_STEPS;
+        let whole = p.plan(&q);
+        assert_eq!((whole.journeys.len(), whole.cut_by), (0, 0), "pair {i}");
+        assert!(whole.steps >= between * a_stop, "pair {i}: {} steps", whole.steps);
+        // told to stop, it ends as soon: it asks once, at the first stop tried, and says that it was stopped
+        let looks = Cell::new(0u32);
+        let stopped = p.plan_while(&q, &|| {
+            looks.set(looks.get() + 1);
+            false
+        });
+        assert_eq!((stopped.journeys.len(), stopped.cut_short, stopped.cut_by, looks.get()), (0, true, Answer::STOPPED, 1), "pair {i}");
+        assert!(stopped.steps >= a_stop && stopped.steps < a_stop + MIN_STEPS, "pair {i}: {} steps", stopped.steps);
+        // and the stop comes while the wishes are read, not after: the first wish alone, which closes nothing,
+        // and a plan told to stop gives nothing of what the plain question has
+        q.wishes.truncate(1);
+        let stopped = p.plan_while(&q, &|| false);
+        assert_eq!((stopped.journeys.len(), stopped.cut_by), (0, Answer::STOPPED), "pair {i}");
+        assert!(stopped.steps < a_stop + MIN_STEPS, "pair {i}: {} steps", stopped.steps);
+        // asked afterwards without the wishes: the plain answer
+        q.wishes.clear();
+        let after = p.plan(&q);
+        assert_eq!((&after.journeys, after.steps), (&plain.journeys, plain.steps), "pair {i}");
+    }
+    assert!(asked == 12 && with_journeys >= 8, "{with_journeys} of {asked} questions have a journey");
+}
+
 /// The answers to a fixed set of questions, folded into one number: the same on every platform, or something in the
 /// search depends on the machine.
 #[test]

@@ -1062,9 +1062,12 @@ impl<'a> Planner<'a> {
         (out, more)
     }
 
-    /// The wishes of a query, worked out.
-    pub(crate) fn prefs(&self, q: &Query) -> Prefs {
-        Prefs::of(&self.tt, &q.wishes, &self.ix.by_lat)
+    /// The wishes of a query, worked out; reading them is steps like the search's own.
+    fn prefs(&self, q: &Query, steps: &mut Steps) -> Prefs {
+        Prefs::of(&self.tt, &q.wishes, &self.ix.by_lat, &mut |taken| {
+            steps.add(taken);
+            !steps.over()
+        })
     }
 
     /// The days before and after the query's whose trips can matter to a search over these real seconds, and
@@ -1106,7 +1109,8 @@ impl<'a> Planner<'a> {
     pub fn plan_while(&mut self, q: &Query, go_on: &dyn Fn() -> bool) -> Answer {
 
         let ends = self.ends(q);
-        let prefs = self.prefs(q);
+        let mut steps = Steps::new(q.limits.steps.clamp(LEAST_STEPS, MAX_STEPS), go_on);
+        let prefs = self.prefs(q, &mut steps);
         let back = q.arrive_by;
         let (time, window, horizon) = q.held();
         let (earliest, latest) = q.followed();
@@ -1167,7 +1171,7 @@ impl<'a> Planner<'a> {
             max_rides,
             bag: if prefs.soft() { q.limits.bag.clamp(1, MAX_BAG) as usize } else { 1 },
             max_labels: (q.limits.labels.clamp(MIN_LABELS, MAX_LABELS) as usize).min(self.labels_most),
-            steps: Steps::new(q.limits.steps.clamp(LEAST_STEPS, MAX_STEPS), go_on),
+            steps,
             aimed: false,
             lazy: false,
             cut: false,

@@ -19,6 +19,47 @@ fn hm(h: u32, m: u32) -> u32 {
     h * 3600 + m * 60
 }
 
+/// What reading a wish counts, asked of the reading alone (`Prefs::of`, with a count of this test's own): sixteen
+/// stops, lines or trips looked at are a step, the header's number, written out here. A wish counts what it looks
+/// at, whatever it finds; where a trip costs, the trips are gone over once more, however many wishes made them
+/// cost; and what is left of one wish's sixteen counts with the next, so that the whole is told to the step.
+#[test]
+fn what_reading_a_wish_counts() {
+    let b = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/utrecht-20261117.tt")).unwrap();
+    let tt = Timetable::open(&b).unwrap();
+    let p = Planner::new(tt).unwrap();
+    let (stops, lines, trips) = (tt.stops() as u64, tt.lines() as u64, tt.trips() as u64);
+    // (steps told, whether a trip costs)
+    let read = |wishes: &[Wish]| {
+        let mut told = 0u64;
+        let prefs = Prefs::of(&tt, wishes, &p.ix.by_lat, &mut |steps| {
+            told += steps;
+            true
+        });
+        assert!(prefs.closed.is_none(), "nothing was closed, and the reading was not ended");
+        (told, prefs.trip_cost.is_some())
+    };
+    let wish = |what: What, how: How| Wish { what, how };
+    let (no_stop, no_line, no_trip) = (What::Stop { stop: tt.stops() + 5, through: false }, What::Line(tt.lines() + 5), What::Trip(tt.trips() + 5));
+    assert_eq!(read(&[]), (0, false));
+    assert_eq!(read(&[wish(no_stop.clone(), How::Avoid(60))]), (stops / 16, false));
+    assert_eq!(read(&[wish(no_line.clone(), How::Avoid(60))]), (lines / 16, false));
+    assert_eq!(read(&[wish(no_line.clone(), How::Prefer(60))]), (lines / 16, false));
+    // a trip the file does not have, never taken or avoided: the trips are looked at, and none costs
+    assert_eq!(read(&[wish(no_trip.clone(), How::Never)]), (trips / 16, false));
+    assert_eq!(read(&[wish(no_trip.clone(), How::Avoid(60))]), (trips / 16, false));
+    // preferred: every trip of the file costs, and the trips are gone over once more; once, for two such wishes
+    assert_eq!(read(&[wish(no_trip.clone(), How::Prefer(60))]), (2 * trips / 16, true));
+    assert_eq!(read(&[wish(no_trip.clone(), How::Prefer(60)), wish(no_trip.clone(), How::Prefer(30))]), (3 * trips / 16, true));
+    // what is left of a wish's sixteen counts with the next: of each kind one, and three wishes over the lines,
+    // whose steps each by itself are one fewer together
+    let all = [wish(no_stop, How::Never), wish(no_line.clone(), How::Never), wish(no_trip, How::Never)];
+    assert_eq!(read(&all), ((stops + lines + trips) / 16, false));
+    let thrice = [wish(no_line.clone(), How::Never), wish(no_line.clone(), How::Avoid(60)), wish(no_line, How::Prefer(60))];
+    assert_eq!(read(&thrice), (3 * lines / 16, false));
+    assert!(3 * lines / 16 > 3 * (lines / 16), "{lines} lines: nothing is left over");
+}
+
 /// The question asked with every cap on the steps from none to its need: for each, the answer's `cut_by`. And the
 /// need itself, with which it is whole.
 fn at_every_cap(p: &mut Planner, q: &Query) -> (std::vec::Vec<u32>, u64) {
@@ -201,7 +242,10 @@ fn the_least_a_route_costs_is_an_open_trips() {
         assert!(!a.cut_short && !a.journeys.is_empty(), "{what}");
         assert_eq!(a.journeys, e.journeys, "{what}");
         std::println!("{what}: {} steps with the closed five costing nothing, {} with them avoided too", a.steps, e.steps);
-        assert_eq!(a.steps, e.steps, "{what}");
+        // (reading the wishes is steps too, sixteen trips looked at a step, and once more over the trips for what
+        // each route costs at the least: what the five wishes more take to read is no step of the search)
+        let read = |q: &Query| (q.wishes.len() as u64 + 1) * tt.trips() as u64 / crate::query::UNITS_A_STEP;
+        assert_eq!(a.steps - read(&open), e.steps - read(&every), "{what}");
         let (said, _) = at_every_cap(&mut p, &open);
         assert_eq!(reading_on(&said), [], "{what}");
     }

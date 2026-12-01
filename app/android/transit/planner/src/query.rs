@@ -172,6 +172,8 @@ pub struct Limits {
     /// than this cap, so the cap times that is the most the labels take ([`MIN_LABELS`] to [`MAX_LABELS`]).
     pub labels: u32,
     /// Steps (a stop along a route, a walk, a trip looked at) a plan may take ([`MIN_STEPS`] to [`MAX_STEPS`]).
+    /// Reading the query's wishes is steps too, before the search: [`UNITS_A_STEP`] stops, lines or trips looked
+    /// at are one, and so are as many corners of an outline tried for a stop.
     pub steps: u64,
     /// Departures inside the window that each get a search of their own; and, asked for one moment, the later
     /// moments tried to see whether a journey can leave later.
@@ -373,13 +375,56 @@ fn add_cost(costs: &mut Option<Vec<u32>>, n: u32, i: u32, secs: u32) {
     }
 }
 
+/// The work of reading a query's wishes, counted with the search's own steps, so that the cap on them and a stop
+/// end it as they end a search: a stop, a line or a trip looked at is a unit, each corner of an outline tried for
+/// a stop one more, and [`UNITS_A_STEP`] units are a step (a step of the search is a label made or a trip read; a
+/// unit here is a comparison or a few sums). `count` is told the steps as they add up and says whether to go on.
+struct Tally<'c> {
+    units: u64,
+    count: &'c mut dyn FnMut(u64) -> bool,
+    over: bool,
+}
+
+/// How many units of reading wishes are a step.
+pub const UNITS_A_STEP: u64 = 16;
+/// How many units add up before they are told, at most (one thing looked at may be more by itself).
+const TOLD_EVERY: u64 = 1024 * UNITS_A_STEP;
+
+impl Tally<'_> {
+    /// `units` more; whether to go on.
+    #[inline]
+    fn took(&mut self, units: u64) -> bool {
+        if self.over {
+            return false;
+        }
+        self.units = self.units.saturating_add(units);
+        if self.units >= TOLD_EVERY {
+            self.tell();
+        }
+        !self.over
+    }
+
+    fn tell(&mut self) {
+        let steps = self.units / UNITS_A_STEP;
+        self.units %= UNITS_A_STEP;
+        if steps > 0 && !(self.count)(steps) {
+            self.over = true;
+        }
+    }
+}
+
 impl Prefs {
     /// Whether any wish costs seconds (then a stop keeps more than one label a round).
     pub fn soft(&self) -> bool {
         self.stop_cost.is_some() || self.pass_cost.is_some() || self.line_cost.is_some() || self.trip_cost.is_some()
     }
 
-    pub fn of(tt: &Timetable, wishes: &[Wish], by_lat: &[u32]) -> Prefs {
+    /// The wishes worked out. The work is counted ([`Tally`]): `count` is given steps and says whether to go on.
+    /// Where it says no, nothing more is read, and what is given back closes every stop: a search with some of
+    /// the wishes would answer another question than was asked, and with every stop closed it answers none.
+    pub fn of(tt: &Timetable, wishes: &[Wish], by_lat: &[u32], count: &mut dyn FnMut(u64) -> bool) -> Prefs {
+        let mut tally = Tally { units: 0, count, over: false };
+        let tally = &mut tally;
         let mut p = Prefs {
             closed: None,
             closed_through: None,
@@ -395,36 +440,48 @@ impl Prefs {
         // at most 64 wishes are read; more would be a caller's mistake, and each costs a pass over what it names
         for wish in wishes.iter().take(64) {
             match &wish.what {
-                What::Stop { stop, through } => p.stops(tt, wish.how, *through, |s| s == *stop, None),
-                What::Station { station, through } => p.stops(tt, wish.how, *through, |s| s == *station || tt.stop(s).parent == *station, None),
+                What::Stop { stop, through } => p.stops(tt, wish.how, *through, |s| s == *stop, None, (tally, 1)),
+                What::Station { station, through } => p.stops(tt, wish.how, *through, |s| s == *station || tt.stop(s).parent == *station, None, (tally, 1)),
                 What::Area { area, through } => {
                     let inside = |s: u32| {
                         let st = tt.stop(s);
                         st.place != 2 && area.contains(st.lat, st.lon)
                     };
-                    p.stops(tt, wish.how, *through, inside, Some((area.latitudes(), by_lat)))
+                    // (an outline is tried corner by corner for each stop looked at)
+                    let each = match area {
+                        Area::Outline(ring) => 1 + ring.len() as u64,
+                        _ => 1,
+                    };
+                    p.stops(tt, wish.how, *through, inside, Some((area.latitudes(), by_lat)), (tally, each))
                 }
-                What::Line(line) => p.lines(lines, wish.how, |l| l == *line),
-                What::Operator(op) => p.lines(lines, wish.how, |l| tt.line_operator(l) == *op),
-                What::Mode(mode) => p.lines(lines, wish.how, |l| Mode::of(tt.line_type(l)) == *mode),
-                What::Kind(kind) => p.trips(trips, wish.how, |t| tt.trip_text(t, TripText::Kind).eq_ignore_ascii_case(kind)),
-                What::Trip(trip) => p.trips(trips, wish.how, |t| t == *trip),
+                What::Line(line) => p.lines(lines, wish.how, |l| l == *line, tally),
+                What::Operator(op) => p.lines(lines, wish.how, |l| tt.line_operator(l) == *op, tally),
+                What::Mode(mode) => p.lines(lines, wish.how, |l| Mode::of(tt.line_type(l)) == *mode, tally),
+                What::Kind(kind) => p.trips(trips, wish.how, |t| tt.trip_text(t, TripText::Kind).eq_ignore_ascii_case(kind), tally),
+                What::Trip(trip) => p.trips(trips, wish.how, |t| t == *trip, tally),
                 What::NoWheelchair | What::WheelchairUnknown => {
                     let want = if wish.what == What::NoWheelchair { 2 } else { 0 };
-                    p.trips(trips, wish.how, |t| tt.trip(t).wheelchair == want);
+                    p.trips(trips, wish.how, |t| tt.trip(t).wheelchair == want, tally);
                     // a stop that doesn't say takes its station's word
                     let at = |s: u32| {
                         let st = tt.stop(s);
                         let w = if st.wheelchair == 0 && st.parent != crate::NONE { tt.stop(st.parent).wheelchair } else { st.wheelchair };
                         w == want
                     };
-                    p.stops(tt, wish.how, false, at, None);
+                    p.stops(tt, wish.how, false, at, None, (tally, 1));
                 }
-                What::NoBicycles => p.trips(trips, wish.how, |t| tt.trip(t).bicycles == 2),
-                What::BicyclesUnknown => p.trips(trips, wish.how, |t| tt.trip(t).bicycles == 0),
+                What::NoBicycles => p.trips(trips, wish.how, |t| tt.trip(t).bicycles == 2, tally),
+                What::BicyclesUnknown => p.trips(trips, wish.how, |t| tt.trip(t).bicycles == 0, tally),
             }
         }
-        let _ = stops;
+        if p.trip_cost.is_some() {
+            tally.took(trips as u64);
+        }
+        tally.tell();
+        if tally.over {
+            p.closed = Some(vec![u64::MAX; (stops as usize).div_ceil(64)]);
+            return p;
+        }
         if let Some(costs) = &p.trip_cost {
             let least = |r: u32| {
                 let route = tt.route(r);
@@ -435,8 +492,11 @@ impl Prefs {
         p
     }
 
-    fn stops(&mut self, tt: &Timetable, how: How, through: bool, is: impl Fn(u32) -> bool, within: Option<((i32, i32), &[u32])>) {
+    /// (`tally.1`: the units a stop looked at takes.)
+    fn stops(&mut self, tt: &Timetable, how: How, through: bool, is: impl Fn(u32) -> bool, within: Option<((i32, i32), &[u32])>, tally: (&mut Tally, u64)) {
         let n = tt.stops();
+        let (tally, units) = tally;
+        let mut is = |s: u32| tally.took(units) && is(s);
         match how {
             How::Never | How::Avoid(_) => {
                 let mut each = |s: u32| match how {
@@ -481,7 +541,10 @@ impl Prefs {
         }
     }
 
-    fn lines(&mut self, n: u32, how: How, is: impl Fn(u32) -> bool) {
+    fn lines(&mut self, n: u32, how: How, is: impl Fn(u32) -> bool, tally: &mut Tally) {
+        if !tally.took(n as u64) {
+            return;
+        }
         for l in 0..n {
             match how {
                 How::Never if is(l) => set_bit(&mut self.line_closed, n, l),
@@ -492,7 +555,10 @@ impl Prefs {
         }
     }
 
-    fn trips(&mut self, n: u32, how: How, is: impl Fn(u32) -> bool) {
+    fn trips(&mut self, n: u32, how: How, is: impl Fn(u32) -> bool, tally: &mut Tally) {
+        if !tally.took(n as u64) {
+            return;
+        }
         for t in 0..n {
             match how {
                 How::Never if is(t) => set_bit(&mut self.trip_closed, n, t),
