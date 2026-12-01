@@ -35,8 +35,8 @@ One artifact, `tester-<label>`:
 | `crash.txt`, `anr/` | the crash buffer and the ANR traces, when there were any |
 | `device.txt`, `flow.txt`, `run.log` | the device's facts and Atlas's version, the flow as sent, the runner's own log |
 
-A step's **result** is `ok`, `failed` (it did not do what it said: the detail says why), `crash` or `anr` (Atlas
-crashed or hung during it), or `skipped` (after a stop). **start** is when the step began, a whole UTC timestamp
+A step's **result** is `ok`, `failed` (it did not do what it said, or Atlas's crash and ANR counts could not be read
+after it: the detail says why), `crash` or `anr` (Atlas crashed or hung during it), or `skipped` (after a stop). **start** is when the step began, a whole UTC timestamp
 (date and time). **ms** is the step's action alone. For a `wait` it runs from the wait's first look at the screen to
 the look that found the text (or gave up), so it always holds at least one read of the screen (`uiautomator dump`,
 some hundreds of ms on the emulator): it is never about 0 ms, and the tester cannot time anything quicker than a
@@ -55,9 +55,10 @@ emulator, an install that failed, or Atlas's crash and ANR counts that could not
 end (then the run cannot say that Atlas did not crash, and the summary says from which step). At its end the run
 waits 10 s and reads the counts once more, since an ANR is written seconds after the input that hung: a crash or an
 ANR that only the end finds is a row of its own, `end`, with the steps it may have been in (the last, or those whose
-counts could not be read). A step whose counts could not be read is itself `failed`, so an `or stop` line stops there.
-The counts are read through two files the runner writes to `/data/local/tmp` and removes: the device must let adb's
-shell write there, as every emulator does.
+counts could not be read). A step whose counts could not be read is itself `failed`, but its line's `or stop` acts on
+what the step did (or a crash or an ANR in it), not on that look: the flow goes on. The counts are read through two
+files the runner writes to `/data/local/tmp` and removes: the device must let adb's shell write there, as every
+emulator does, and two runs on one device would share them (CI gives each run its own emulator).
 
 ## The lines
 

@@ -726,8 +726,10 @@ class Looks(unittest.TestCase):
         self.assertEqual([], list((self.dir / "devtmp").iterdir()))
 
     def test_a_log_of_more_than_a_mebibyte_counts_its_anr(self):
-        # Android's mksh has no builtin printf: a shell without one, and a log far past what one argument may hold
-        # (128 KiB on Linux, 1 MiB in all on macOS), with one ANR line in it (round 1e's point 3)
+        # a log far past what one argument may hold (128 KiB on Linux, 1 MiB in all on macOS), with one ANR line in it,
+        # counted by bash and the host's grep, with and without bash's builtin printf (round 1e's point 3): it holds
+        # that no log goes into an argument, as round 1d's line put it into printf's, which Android's mksh does not
+        # have built in; it runs neither mksh nor toybox's grep
         bash = shutil.which("bash")
         if not bash:
             self.skipTest("no bash to take printf's builtin from")

@@ -13,8 +13,9 @@ settings, svc, sendevent for two fingers, and the emulator's console (adb emu) f
 keeps a screenshot (shots/NN-<name>.png), when it started, how long its action took and whether it did what it said;
 steps.tsv has them all, summary.md the same as a table for the job's summary. A step that fails is recorded with its
 screenshot (and, for a text it did not find, the screen's texts in shots/NN-<name>.ui.xml) and the run goes on, unless
-its line ends "or stop". A crash or an ANR during a step marks that step; one the run's end finds where the counts
-could not be read after a step is a closing row of its own, naming the steps it may have been in. The device's log (logcat.txt), the crash
+its line ends "or stop" (which reads what the step did, a crash or an ANR in it). A crash or an ANR during a step
+marks that step; a step after which the counts could not be read is failed, though its stop lets the flow go on, and a
+crash or an ANR the run's end finds then is a closing row of its own, naming the steps it may have been in. The device's log (logcat.txt), the crash
 buffer (crash.txt) and the ANR traces (anr/) are kept beside them, with the device's facts (device.txt) and the runner's
 own log (run.log).
 
@@ -444,10 +445,15 @@ def counts_command(pkg, tmp="/data/local/tmp"):
 
     Each log goes to a file in tmp (the shell user's own folder on the device) and grep counts in the file: the log is
     never held as an argument, which Linux refuses past 128 KiB where printf is no builtin of the shell (Android's
-    mksh), so a long log counted 0 (the app maintainer, 30 November, round 1e's point 3). A logcat that fails, or a file
-    that cannot be written, fails its `if` and says so. What it needs of the shell is POSIX's: `if … then … else … fi`,
-    `>` and `;` (mksh(1): "Compound commands" and "Input/output redirection"); grep, logcat and rm are the device's
-    own tools. It costs a step one write of each log on the device, and nothing over adb but the two numbers."""
+    mksh), so a long log counted 0 (the app maintainer, 30 November, round 1e's point 3). A logcat that fails by its
+    exit status, or a file that cannot be opened, fails its `if` and says so: what it needs of the shell is POSIX's
+    `if … then … else … fi`, `>` and `;`, and POSIX's rule that a redirection that fails runs no command and gives a
+    status that is not 0, without ending the shell (XCU 2.8.1 and 2.8.2; mksh(1) states none of it); grep, logcat and
+    rm are the device's own tools. Not told: logcat -d checks each write but leaves its last buffered block (some
+    4 KiB) to the flush at its exit, whose failure it does not see, so a disk that fills within that block cuts the
+    newest lines and the status is still 0. The files' names are fixed: two runs on one device share them (CI runs
+    one per emulator). It costs a step one write of each log on the device; adb carries back the two numbers and
+    what logcat and grep say on stderr."""
     crash, log = f"{tmp}/atlas-tester-crash.txt", f"{tmp}/atlas-tester-log.txt"
     return (f"if logcat -d -b crash > {crash}; then grep -c -e '>>> {pkg} <<<' -e 'Process: {pkg}' {crash}; "
             f"else echo 'the crash log could not be read'; fi; "
