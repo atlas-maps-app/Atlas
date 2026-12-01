@@ -19,6 +19,7 @@
 #include <memory>
 #include <sstream>
 #include <system_error>
+#include <tuple>
 #include <utility>
 
 #if defined(__ANDROID__)
@@ -150,6 +151,43 @@ std::optional<std::uint32_t> Scene::find(tiles::TileKey key) const noexcept {
         if (tiles_[t]->key == key) return static_cast<std::uint32_t>(t);
     }
     return std::nullopt;
+}
+
+std::vector<tiles::Sha256Digest> contexts(std::span<const HeldTile> held, std::size_t own, std::int32_t dlat,
+                                          std::int32_t dlon) {
+    std::vector<tiles::Sha256Digest> chunks;
+    chunks.reserve(held.size());
+    for (const HeldTile& t : held) chunks.push_back(t.chunk);
+    std::vector<std::tuple<tiles::Sha256Digest, std::uint8_t, std::uint64_t>> near;
+    for (std::size_t i = 0; i < own; ++i) {
+        const tiles::GridBox& r = held[i].reach;
+        const tiles::Reach around{
+            .box = {.south = r.south - dlat, .west = r.west - dlon, .north = r.north + dlat, .east = r.east + dlon}};
+        near.clear();
+        for (std::size_t j = 0; j < held.size(); ++j) {
+            if (j != i && around.meets(held[j].reach)) near.emplace_back(held[j].chunk, held[j].level, held[j].live);
+        }
+        if (near.empty() && held[i].live == all_cells) continue;
+        std::ranges::sort(near);
+        tiles::Sha256 h;
+        // a tile's cells where it takes some alone (a tile taking every cell hashes as before the levels)
+        const auto cells = [&h](std::uint64_t live) {
+            if (live == all_cells) return;
+            std::array<std::byte, 8> word{};
+            for (std::size_t k = 0; k < word.size(); ++k) word.at(k) = static_cast<std::byte>(live >> (8 * k));
+            h.update(word);
+        };
+        h.update(held[i].chunk);
+        cells(held[i].live);
+        for (const auto& [chunk, level, live] : near) {
+            h.update(chunk);
+            const std::array<std::byte, 1> lv{static_cast<std::byte>(level)};
+            h.update(lv);
+            cells(live);
+        }
+        chunks[i] = h.finish();
+    }
+    return chunks;
 }
 
 std::vector<tiles::TileKey> halo_of(const tiles::Pack& pack, std::span<const tiles::TileKey> resident, double metres) {

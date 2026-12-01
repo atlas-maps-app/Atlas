@@ -126,7 +126,7 @@ public:
     /// Where tile `t`'s solids begin in the grid.
     [[nodiscard]] PrismId base(std::size_t t) const noexcept { return base_[t]; }
     /// Tile `t`'s chunk hash, or nothing: the disk cache's key for its bits (the scene's maker may hash into it the
-    /// chunks within the march's reach of the tile, which its bits depend on: SunGlobals).
+    /// chunks within the march's reach of the tile, which its bits depend on: contexts).
     [[nodiscard]] const tiles::Sha256Digest* chunk(std::size_t t) const noexcept {
         return t < chunks_.size() ? &chunks_[t] : nullptr;
     }
@@ -141,6 +141,24 @@ private:
     std::vector<tiles::Sha256Digest> chunks_;
     std::shared_ptr<const Grid> grid_;
 };
+
+/// A tile a scene holds, as the contexts take it: its chunk's reach (the grid's units), its chunk, the ladder level its
+/// part is made at, and the cells it takes (all_cells: every cell).
+struct HeldTile {
+    tiles::GridBox reach;
+    tiles::Sha256Digest chunk{};
+    std::uint8_t level = 0;
+    std::uint64_t live = all_cells;
+};
+
+/// What each of a scene's tiles is made against (its chunks: Scene::context reads them, the disk cache keys the bits
+/// by them), `held` in the scene's order, its pack's first `own`: such a tile's chunk and the cells it takes, and every
+/// other tile whose reach comes within `dlat`, `dlon` of its own (the march's reach, the grid's units) with its level
+/// and cells, its own pack's or another's, hashed; so its bits are made again where a window joins near it, a
+/// neighbouring cell's tile comes into the scene, or a place is drawn from another level. One with none near that
+/// takes every cell keeps its chunk, and so do the other packs' tiles (after `own`: they want no bits).
+[[nodiscard]] std::vector<tiles::Sha256Digest> contexts(std::span<const HeldTile> held, std::size_t own,
+                                                        std::int32_t dlat, std::int32_t dlon);
 
 /// The tiles a sun scene holds for `resident` tiles of `pack`: every chunk of their level whose reach comes within
 /// `metres` (the march's reach) of a resident tile's reach, the resident among them, in the pack's order. The scene's

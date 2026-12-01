@@ -19,7 +19,6 @@
 #include <memory>
 #include <optional>
 #include <span>
-#include <tuple>
 #include <unordered_map>
 #include <vector>
 
@@ -723,7 +722,6 @@ std::shared_ptr<const sun::Scene> SunGlobals::build(const Build& b, std::vector<
     }
     // The other packs' tiles after the pack's own, their solids alone (they want no bits), the march reaching their
     // tallest too. A tile that does not decode is left out (said), the scene made without it.
-    std::vector<tiles::Sha256Digest> chunks = own;
     std::vector<const Other*> held;
     for (const Other& o : b.others) {
         if (Part* k = take(Part::Kind::other, o.key, o.chunk, o.level, sun::all_cells)) {
@@ -743,7 +741,6 @@ std::shared_ptr<const sun::Scene> SunGlobals::build(const Build& b, std::vector<
             got.push_back(std::move(n));
             ++made;
         }
-        chunks.push_back(o.chunk);
         held.push_back(&o);
     }
     // The scene's decks, every tile's in the scene's order (as a whole build collects them), and their digests.
@@ -793,17 +790,9 @@ std::shared_ptr<const sun::Scene> SunGlobals::build(const Build& b, std::vector<
     for (std::size_t t = b.tiles.size(); t < got.size(); ++t) {
         for (const double h : got[t].tile->solids.h) tallest = pymath::max(tallest, h);
     }
-    // What each of the pack's tiles is made against (sun::Scene::context, the disk cache's key): its chunk and the
-    // cells it takes, and every other tile of the scene within the march's reach of it with its level and cells, its
-    // own pack's or another's, so its bits are made again where a window joins near it, a neighbouring cell's tile
-    // comes into the scene, or a place is drawn from another level.
-    struct Near {
-        tiles::GridBox reach;
-        tiles::Sha256Digest chunk;
-        std::uint8_t level = 0;
-        std::uint64_t live = sun::all_cells;
-    };
-    std::vector<Near> all;
+    // What each of the pack's tiles is made against (sun::contexts): every other tile of the scene within the march's
+    // reach of it, its own pack's or another's, with its level and cells.
+    std::vector<sun::HeldTile> all;
     all.reserve(got.size());
     for (const Asked& t : b.tiles) {
         const tiles::ChunkRef* c = p.chunks().find(tiles::TileKey::unpack(t.key));
@@ -813,37 +802,8 @@ std::shared_ptr<const sun::Scene> SunGlobals::build(const Build& b, std::vector<
         all.push_back({.reach = o->pack->pack.chunks().find(o->key)->reach.box, .chunk = o->chunk, .level = o->level});
     }
     const auto units = [](double k) { return static_cast<std::int32_t>(std::ceil((sun::reach / k) * 1e7)) + 1; };
-    const std::int32_t dlat = units(head->frame.kz);
-    const std::int32_t dlon = units(head->frame.kx);
-    std::vector<std::tuple<tiles::Sha256Digest, std::uint8_t, std::uint64_t>> near;
-    for (std::size_t i = 0; i < b.tiles.size(); ++i) {
-        const tiles::GridBox& r = all[i].reach;
-        const tiles::Reach around{
-            .box = {.south = r.south - dlat, .west = r.west - dlon, .north = r.north + dlat, .east = r.east + dlon}};
-        near.clear();
-        for (std::size_t j = 0; j < all.size(); ++j) {
-            if (j != i && around.meets(all[j].reach)) near.emplace_back(all[j].chunk, all[j].level, all[j].live);
-        }
-        if (near.empty() && all[i].live == sun::all_cells) continue;
-        std::ranges::sort(near);
-        tiles::Sha256 h;
-        // a tile's cells where it takes some alone (a tile taking every cell hashes as before the levels)
-        const auto cells = [&h](std::uint64_t live) {
-            if (live == sun::all_cells) return;
-            std::array<std::byte, 8> word{};
-            for (std::size_t k = 0; k < word.size(); ++k) word.at(k) = static_cast<std::byte>(live >> (8 * k));
-            h.update(word);
-        };
-        h.update(all[i].chunk);
-        cells(all[i].live);
-        for (const auto& [chunk, level, live] : near) {
-            h.update(chunk);
-            const std::array<std::byte, 1> lv{static_cast<std::byte>(level)};
-            h.update(lv);
-            cells(live);
-        }
-        chunks[i] = h.finish();
-    }
+    std::vector<tiles::Sha256Digest> chunks =
+        sun::contexts(all, b.tiles.size(), units(head->frame.kz), units(head->frame.kx));
     std::vector<std::shared_ptr<const sun::SunTile>> tiles;
     tiles.reserve(got.size());
     for (const Part& part : got) tiles.push_back(part.tile);
