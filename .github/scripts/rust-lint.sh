@@ -97,15 +97,16 @@ for dir in "${crates[@]}"; do
     kept=$(jq -r --arg l "$lint" '.metadata.atlas.unwritten_panics[$l] // ""' <<< "$package")
     held="$held, $lint $count (kept $kept)"
     if ! [[ "$kept" =~ ^[0-9]+$ ]]; then
-      echo "::error::$crate/Cargo.toml keeps no count of $lint ([package.metadata.atlas.unwritten_panics]); it is $count"
+      echo "::error::$crate/Cargo.toml keeps no count of $lint: write \`$lint = $count\` in it, under" \
+        "[package.metadata.atlas.unwritten_panics]"
       status=1
     elif [ "$count" -gt "$kept" ]; then
-      echo "::error::$crate: $count places of $lint, more than the $kept its Cargo.toml keeps: the new ones are among" \
-        "those listed above"
+      echo "::error::$crate: $count places of $lint, more than the $kept that $crate/Cargo.toml keeps: the new ones" \
+        "are among those listed above"
       status=1
     elif [ "$count" -lt "$kept" ]; then
-      echo "::error::$crate: $count places of $lint, fewer than the $kept its Cargo.toml keeps: lower it to $count" \
-        "([package.metadata.atlas.unwritten_panics])"
+      echo "::error::$crate: $count places of $lint, fewer than the $kept that $crate/Cargo.toml keeps: write" \
+        "\`$lint = $count\` there, under [package.metadata.atlas.unwritten_panics]"
       status=1
     fi
   done
