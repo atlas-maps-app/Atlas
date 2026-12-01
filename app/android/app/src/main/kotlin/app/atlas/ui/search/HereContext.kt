@@ -340,7 +340,9 @@ object PlaceZone {
      * Estevan from Minot and Monterrey from Laredo −5 in July (−6 all year; Winnipeg and Matamoros keep Chicago's),
      * Saint John from Calais and Fredericton from Houlton New York's (Moncton's, an hour ahead; Toronto keeps New
      * York's), Kupang and Atambua from Dili +9 (+8; Jayapura keeps +9), Pontianak from Kuching and Batam from Singapore
-     * +8 (+7; Makassar keeps +8), and Rio Branco from Cobija −4 (−5; Manaus keeps −4).
+     * +8 (+7; Makassar keeps +8), Rio Branco from Cobija −4 (−5; Manaus keeps −4), Samara from Oral +5 (+4;
+     * Yekaterinburg keeps +5), and Ponta Porã from Pedro Juan Caballero −3, Paraguay's all year since October 2024
+     * (−4; São Paulo keeps −3).
      */
     fun besidePhone(country: String, p: LatLon, phoneZone: ZoneId, now: Instant): ZoneId? {
         if (own(country, p) != null) return null
