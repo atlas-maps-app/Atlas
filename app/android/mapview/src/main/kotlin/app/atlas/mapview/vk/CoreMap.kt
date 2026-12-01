@@ -39,7 +39,7 @@ import java.util.concurrent.TimeoutException
 /**
  * One map's side of the core (plan-vector K11): the camera it hands the core at each vsync ([source], written into
  * [camera]'s buffer), the packs it hands over ([bind], [handPacks]), the moment ([moment]), the paper over it at the
- * start ([cover]), what the core said of the frames it presented (complete or not), the first frame's line, and the
+ * start ([cover]), what the core said of the frames it presented (whole and complete or not), the first frame's line, and the
  * debug panel's numbers ([panelLine]). The map (`MapController`) makes one while `MapEngine.core` is ready; the core
  * draws every place through it.
  *
@@ -53,23 +53,28 @@ internal class CoreMap(
     val texture: Boolean,
     /** Run on the main thread when what the map draws changed: a presented frame's completeness, the first picture. */
     private val onChange: Runnable,
-) {
+) : CorePicture {
     val camera = CameraState()
     val cover = StartCover()
 
-    /** Whether the last frame the core presented was complete. */
+    /** Whether the last frame the core presented was complete: final, every tile drawn and every fade done. */
     @Volatile
-    var complete = false
+    override var complete = false
         private set
 
-    /** The newest publication of the camera drawn into a complete frame (-1 for none). */
+    /** Whether the last frame the core presented was whole: every tile drawn, whatever still fades. */
     @Volatile
-    var completeRevision = -1L
+    override var whole = false
         private set
 
-    /** When the core presented its first complete frame (SystemClock.uptimeMillis), -1 until it has. */
+    /** The newest publication of the camera drawn into a whole frame (-1 for none). */
     @Volatile
-    var firstCompleteAt = -1L
+    var wholeRevision = -1L
+        private set
+
+    /** When the core presented its first whole frame (SystemClock.uptimeMillis), -1 until it has. */
+    @Volatile
+    var firstWholeAt = -1L
         private set
 
     /** Whether the moment handed over is a night one (the paper over the core at the start takes the night's). */
@@ -89,17 +94,19 @@ internal class CoreMap(
 
     /** The render thread's upcalls: the camera at each vsync, and each frame presented (allocation-free). */
     val source = MapCameraSource(
-        { _, done, revision ->
+        { _, done, drawn, revision ->
             val was = complete
-            val before = completeRevision
+            val wasWhole = whole
+            val before = wholeRevision
             complete = done
-            if (done) {
-                completeRevision = revision
-                if (firstCompleteAt < 0) firstCompleteAt = SystemClock.uptimeMillis()
+            whole = drawn
+            if (drawn) {
+                wholeRevision = revision
+                if (firstWholeAt < 0) firstWholeAt = SystemClock.uptimeMillis()
             }
-            // the start's paper waits for a complete picture of the camera published once the packs were known: while
-            // it is up, a newer complete picture is news to it, though the last was complete too
-            if (done != was || (done && revision != before && !cover.started)) main.post(onChange)
+            // the start's paper waits for a whole picture of the camera published once the packs were known: while it
+            // is up, a newer whole picture is news to it, though the last was whole too
+            if (done != was || drawn != wasWhole || (drawn && revision != before && !cover.started)) main.post(onChange)
             names.framePresented()
         },
         onOff = { reason ->

@@ -206,7 +206,7 @@ fun VkFactsScreen(config: CoreConfig, modifier: Modifier = Modifier, guardReset:
 /** A frame source with nothing to draw (the facts screen's window only lends its surface). */
 internal object IdleSource : FrameSource {
     override fun camera(vsyncNanos: Long, out: ByteBuffer): Boolean = false
-    override fun presented(frame: Long, nanos: Long, complete: Boolean) = Unit
+    override fun presented(frame: Long, nanos: Long, complete: Boolean, whole: Boolean) = Unit
 }
 
 @Composable

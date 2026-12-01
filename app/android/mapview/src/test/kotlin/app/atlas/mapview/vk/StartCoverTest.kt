@@ -15,6 +15,7 @@ class StartCoverTest {
         assertFalse(cover.update(0, coreReady = false))
         assertFalse(cover.update(5_000, coreReady = false))
         assertEquals(1f, cover.canvas)
+        assertFalse(cover.showing)
         assertFalse(cover.started)
     }
 
@@ -22,16 +23,20 @@ class StartCoverTest {
     fun theFadeStartsAtThePictureAndTakesItsTime() {
         val cover = StartCover()
         assertFalse(cover.update(0, coreReady = false))
-        // the first step starts the fade, however long the paper waited
+        // the first step starts the fade, however long the paper waited: the core's picture shows under it from now
         assertTrue(cover.update(4_000, coreReady = true))
         assertEquals(1f, cover.canvas)
+        assertTrue(cover.showing)
+        assertFalse(cover.started)
         var now = 4_000L
         var frames = 0
         while (cover.update(now + step, coreReady = true)) {
             now += step
             frames++
         }
+        // and shows alone 300 ms later
         assertTrue(cover.started)
+        assertTrue(cover.showing)
         assertEquals(0f, cover.canvas)
         // 300 ms of 16 ms frames
         assertEquals((StartCover.FADE_MS / step).toInt(), frames)

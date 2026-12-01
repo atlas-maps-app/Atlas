@@ -54,8 +54,9 @@ namespace atlas::jni {
 /// Native.worldHead take a terrain pack's kind (5). 35: Native.setHidden (the frame loop held while the app's window is
 /// hidden) and Native.updateScene (the map's scene updated without a frame while hidden, at each fix of the location
 /// followed). 36: Native.updateScene gone again (nothing called it: the screens' location stops at the window's
-/// ON_STOP, the event that hides; part 2b's point 6).
-inline constexpr jint abi = 36;
+/// ON_STOP, the event that hides; part 2b's point 6). 37: FrameSource.presented carries whether the frame's picture
+/// was whole beside whether it was complete (loadfacts: the start's paper fades from the first whole picture).
+inline constexpr jint abi = 37;
 
 /// The Kotlin class whose static natives the library registers.
 inline constexpr const char* native_class = "app/atlas/mapcore/Native";

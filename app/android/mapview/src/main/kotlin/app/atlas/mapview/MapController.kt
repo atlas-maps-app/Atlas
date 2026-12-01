@@ -419,8 +419,8 @@ internal class MapController(initial: MapState, private val scope: CoroutineScop
     }
 
     /**
-     * What the map says of its picture: the core's, complete and shown; or where it has no tiles at the camera's place,
-     * why ([placeStatus]). With no core in this process, that none runs.
+     * What the map says of its picture: the core's, whole and showing ([MapStatusRule.drawn]); or where it has no tiles
+     * at the camera's place, why ([placeStatus]). With no core in this process, that none runs.
      */
     private fun noteStatus() {
         // T2's honest state says what the map is, whatever the core says of its frames.
@@ -428,7 +428,7 @@ internal class MapController(initial: MapState, private val scope: CoroutineScop
         val c = core
         val status = when {
             c == null -> if (coreExpected) MapStatus.Loading(null) else MapStatus.NoData(NO_CORE)
-            else -> placeStatus() ?: if (c.complete && c.cover.started) MapStatus.Ready else MapStatus.Loading(null)
+            else -> placeStatus() ?: MapStatusRule.drawn(c, c.cover)
         }
         if (state.status != status) state.status = status
         val loading = status is MapStatus.Loading || status is MapStatus.Downloading
@@ -708,10 +708,10 @@ internal class MapController(initial: MapState, private val scope: CoroutineScop
         if (v.isEmpty) return
         val cam = state.camera
         val rest = !touching && animation?.isActive != true && lookAheadJob?.isActive != true
-        // the location's puck once the core's picture shows with nothing over it (the start's paper gone), as its labels,
-        // and nothing on the ground that the canvas draws over the core's picture (a route ribbon, an area: until the
-        // core has them)
-        val location = overlays.location.takeIf { c.cover.started && (!overlays.onGround || coreRoutes) }
+        // the location's puck once the core's picture shows (the start's paper fading from it), as its labels, and
+        // nothing on the ground that the canvas draws over the core's picture (a route ribbon, an area: until the core
+        // has them)
+        val location = overlays.location.takeIf { c.cover.showing && (!overlays.onGround || coreRoutes) }
         // the parts the core leaves out: the style's trees and soft shadows where its layers have none, and what the app's
         // diagnostics switch off (MapEngine.leftOut)
         val off = (if (MapLayer.TREES in style.layers) 0L else MapPart.TREES.bit) or
@@ -757,9 +757,9 @@ internal class MapController(initial: MapState, private val scope: CoroutineScop
     }
 
     /**
-     * The start's paper over the core ([CoreMap.cover]), stepped each frame from the core's first complete picture until
-     * it has faded out; nothing covers the core's picture after. Until that picture, and while a fade waits for the
-     * picture to be complete again, the paper is not drawn again: the core's frames say when it is ([coreChanged]).
+     * The start's paper over the core ([CoreMap.cover]), stepped each frame from the core's first whole picture until it
+     * has faded out; nothing covers the core's picture after. Until that picture, and while a fade waits for the picture
+     * to be whole again, the paper is not drawn again: the core's frames say when it is ([coreChanged]).
      */
     private fun stepCover() {
         val c = core ?: return
@@ -771,7 +771,7 @@ internal class MapController(initial: MapState, private val scope: CoroutineScop
                 if (coverReady(c)) c.cover.faded++ else c.cover.waited++
                 if (!advanceCover(c)) break
             }
-            // a fade waiting for the picture again: the core's next complete one steps it on
+            // a fade waiting for the picture again: the core's next whole one steps it on
             if (core === c && !c.cover.started) return@launch
             // the core's picture shows alone: the puck goes to the core with the camera, and the status says so
             publishCamera(force = true)
@@ -780,15 +780,25 @@ internal class MapController(initial: MapState, private val scope: CoroutineScop
         }
     }
 
-    /** Whether the core's picture is complete for the first camera published once the packs were known. */
-    private fun coverReady(c: CoreMap) = startRevision >= 0 && c.complete && c.completeRevision >= startRevision
+    /**
+     * Whether the core's picture is whole (every tile drawn, whatever still fades) for the first camera published once
+     * the packs were known.
+     */
+    private fun coverReady(c: CoreMap) = startRevision >= 0 && c.whole && c.wholeRevision >= startRevision
 
     /** One step of the start's paper; true while it still covers the core. */
     private fun advanceCover(c: CoreMap): Boolean {
         if (c.cover.started) return false
         val before = c.cover.canvas
+        val showing = c.cover.showing
         val due = c.cover.update(SystemClock.uptimeMillis(), coverReady(c))
         if (c.cover.canvas != before) canvasTick.intValue++
+        if (!showing && c.cover.showing) {
+            // the core's picture shows under the fading paper: the puck goes to the core with the camera (the labels,
+            // markers, routes and areas at the canvas's next draw, a step of the fade), and the status says so
+            publishCamera(force = true)
+            noteStatus()
+        }
         if (c.cover.started) {
             Log.i(
                 MapEngine.TAG,
@@ -801,19 +811,22 @@ internal class MapController(initial: MapState, private val scope: CoroutineScop
         return due
     }
 
-    /** The core's first complete picture since the app began: `vk first frame <ms> first|warm` (Appendix C), once. */
+    /**
+     * The core's first whole picture since the app began, the one the start's paper fades from: `vk first frame <ms>
+     * first|warm` (Appendix C), once.
+     */
     private fun logFirstFrame() {
         val c = core ?: return
-        val at = c.firstCompleteAt
+        val at = c.firstWholeAt
         if (at < 0 || !MapEngine.firstFrameLogged.compareAndSet(false, true)) return
         val from = MapEngine.startedAt.takeIf { it > 0 } ?: android.os.Process.getStartUptimeMillis()
         Log.i(MapEngine.TAG, "vk first frame ${at - from} ${if (MapEngine.firstLaunch) "first" else "warm"}")
     }
 
     /**
-     * The labels: the core draws them once its picture shows with nothing over it (fixed where they are on the map,
-     * growing and shrinking with it, ENGINE.md design point 8), the canvas over the start's paper until then; handed
-     * over off the main thread when that, the labels or their face change.
+     * The labels: the core draws them once its picture shows (the start's paper fading from it; fixed where they are
+     * on the map, growing and shrinking with it, ENGINE.md design point 8), the canvas over the start's paper until
+     * then; handed over off the main thread when that, the labels or their face change.
      */
     private fun sendLabels(c: CoreMap) {
         // what the world's names are drawn with (ENGINE.md step 5, "Names"): the core asks for them as its frames show them
@@ -824,7 +837,7 @@ internal class MapController(initial: MapState, private val scope: CoroutineScop
         if (look == null || look.density != density || look.face !== nameFace || look.globeFace !== globeFace || look.floorDp != floor) {
             c.names.look = app.atlas.mapview.vk.CoreNames.Look(density, nameFace, globeFace, floor)
         }
-        val draws = c.cover.started
+        val draws = c.cover.showing
         val labels = if (draws) overlays.labels else emptyList()
         val face = labelTypeface
         val sent = sentLabels
@@ -844,14 +857,14 @@ internal class MapController(initial: MapState, private val scope: CoroutineScop
     }
 
     /**
-     * The markers: the core draws them once its picture shows with nothing over it and nothing on the ground the canvas
-     * draws over its picture (a route, an area: the canvas draws those, and the markers over them, until the core draws
-     * them), so they move with the map in the same frame; the canvas until then. Handed over off the main thread when
+     * The markers: the core draws them once its picture shows (the start's paper fading from it) and nothing on the
+     * ground the canvas draws over its picture (a route, an area: the canvas draws those, and the markers over them,
+     * until the core draws them), so they move with the map in the same frame; the canvas until then. Handed over off the main thread when
      * that, the markers, the density or the night (a closed place's look, [Marker.faded]) change; the canvas lets go of
      * them once the core has them, so none are missing between.
      */
     private fun sendMarkers(c: CoreMap) {
-        val draws = c.cover.started && (!overlays.onGround || coreRoutes)
+        val draws = c.cover.showing && (!overlays.onGround || coreRoutes)
         val markers = if (draws) overlays.markers else emptyList()
         val night = c.night
         val sent = sentMarkers
@@ -886,13 +899,13 @@ internal class MapController(initial: MapState, private val scope: CoroutineScop
     }
 
     /**
-     * The routes and areas: the core draws them once its picture shows with nothing over it, on the street in the same
-     * frame as the map, under its labels, markers and puck; the canvas until then. Handed over off the main thread when
+     * The routes and areas: the core draws them once its picture shows (the start's paper fading from it), on the
+     * street in the same frame as the map, under its labels, markers and puck; the canvas until then. Handed over off the main thread when
      * that, the routes, the areas or the density change; the canvas lets go of them once the core has them, and the
      * markers and the puck follow them into the core.
      */
     private fun sendRoutes(c: CoreMap) {
-        val draws = c.cover.started
+        val draws = c.cover.showing
         val ov = overlays
         val routes = if (draws) ov.routes else emptyList()
         val areas = if (draws) ov.areas else emptyList()
@@ -1741,7 +1754,7 @@ internal class MapController(initial: MapState, private val scope: CoroutineScop
         val feature = featureOf
         // the building under the finger as the core drew it, where it draws the map (as a long press finds it), else
         // the ground it shows there: a building stands before the ground it hides
-        if (c != null && (building != null || ground != null || feature != null) && c.cover.started) {
+        if (c != null && (building != null || ground != null || feature != null) && c.cover.showing) {
             scope.launch {
                 val picked = withContext(Dispatchers.Default) { runCatching { c.pick(x, y) }.getOrNull() }
                 if (core !== c || closed) return@launch
@@ -1780,7 +1793,7 @@ internal class MapController(initial: MapState, private val scope: CoroutineScop
         val building = onLongPressBuilding
         // the building under the finger as the core drew it, where it draws the map: the first one the ray meets, which
         // may stand before the street point under the finger
-        if (c != null && building != null && c.cover.started) {
+        if (c != null && building != null && c.cover.showing) {
             scope.launch {
                 val picked = withContext(Dispatchers.Default) { runCatching { c.pick(x, y) }.getOrNull() }
                 if (core !== c || closed) return@launch

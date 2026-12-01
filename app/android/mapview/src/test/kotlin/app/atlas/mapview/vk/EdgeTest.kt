@@ -4,6 +4,7 @@ import app.atlas.geo.BBox
 import app.atlas.mapcore.MapCore
 import app.atlas.mapview.CountryTiles
 import app.atlas.mapview.MapEngine
+import app.atlas.mapview.MapStatus
 import app.atlas.mapview.vk.MapPlace.DRAWN
 import app.atlas.mapview.vk.MapPlace.NEAR
 import app.atlas.mapview.vk.MapPlace.WINDOWS
@@ -288,6 +289,28 @@ class EdgeTest {
         assertEquals(netherlands, MapEngine.countryAt(50.8514, 5.6910)) // Maastricht, in the box's south-east
         assertNull(MapEngine.countryAt(50.6292, 3.0573)) // Lille
         assertNull(MapEngine.countryAt(48.8566, 2.3522)) // Paris
+    }
+
+    @Test
+    fun aWholePictureWhoseTilesStillFadeIsReadyOnceItShows() {
+        val fading = object : CorePicture {
+            override val complete = false
+            override val whole = true
+        }
+        val cover = StartCover()
+        // the start's paper not yet fading from the picture: loading
+        assertEquals(MapStatus.Loading(null), MapStatusRule.drawn(fading, cover))
+        // its fade begun, the core's picture shows under it: ready, though tiles still fade in, and the paper too
+        cover.update(0, coreReady = true)
+        assertTrue(cover.showing)
+        assertFalse(cover.started)
+        assertEquals(MapStatus.Ready, MapStatusRule.drawn(fading, cover))
+        // a picture that still lacks a tile is loading
+        val lacking = object : CorePicture {
+            override val complete = false
+            override val whole = false
+        }
+        assertEquals(MapStatus.Loading(null), MapStatusRule.drawn(lacking, cover))
     }
 
     @Test

@@ -820,6 +820,7 @@ TEST_CASE("the countries' fades: a tile fades in over 0.18 s over what the frame
         int drawn = 0;
         int frames = 0;
         int fading_frames = 0;
+        int whole_frames = 0; // fading frames with every tile drawn
         std::size_t fading = 0;
         std::size_t held = 0;
         std::size_t under = 0;
@@ -863,6 +864,11 @@ TEST_CASE("the countries' fades: a tile fades in over 0.18 s over what the frame
             if (blended) {
                 CHECK_FALSE(map.complete());
                 CHECK(map.animating());
+                // every tile drawn, some at their fade: the picture is whole, the paper's to fade from
+                if (cover.missing() == 0 && cover.lacking() == 0) {
+                    ++whole_frames;
+                    CHECK(map.whole());
+                }
                 ++fading_frames;
                 fading_streets += drawn_triangles(map, "ground fading streets");
                 if (!first) {
@@ -881,6 +887,8 @@ TEST_CASE("the countries' fades: a tile fades in over 0.18 s over what the frame
                             drawn, frames, fading_frames, fading, least, held, under));
         CHECK(drawn == frames);
         CHECK(fading_frames > 0);
+        MESSAGE(std::format("{} of the fading frames whole", whole_frames));
+        CHECK(whole_frames > 0);
         CHECK(held == fading);
         CHECK(under > 0);
         // the app's map's streets off a bridge fade in with the rest of their tile, kept off the water as at rest

@@ -486,27 +486,30 @@ standin::MapCounts MapFrame::counts() const noexcept {
             .triangles = c.triangles};
 }
 
-bool MapFrame::complete() const noexcept {
-    if (!made()) return false;
-    // beyond the countries' reach, the world's picture (ENGINE.md step 5): final once every tile in view draws itself
-    // and has faded in (no frame waits for one meanwhile: its ancestors draw, down to the globe's resident levels)
+MapFrame::Picture MapFrame::picture() const noexcept {
+    if (!made()) return {};
+    // beyond the countries' reach, the world's picture (ENGINE.md step 5): whole once every tile in view draws itself,
+    // final once each has faded in too (no frame waits for one meanwhile: its ancestors draw, down to the globe's
+    // resident levels)
     const scene::WorldFrame* w = world_->world_frame();
-    const bool world_final = w == nullptr || (w->wanted == 0 && !w->fading);
+    const bool world_drawn = w == nullptr || w->wanted == 0;
+    const bool world_fading = w != nullptr && w->fading;
     const bool world_draws = w != nullptr && !w->draws.empty();
-    if (world_->active() == nullptr && world_->incoming() == nullptr) return world_draws && world_final;
-    // a switch waiting for the named pack's tiles (scene::World::incoming) is not the camera's final picture yet
-    if (world_->active() == nullptr || world_->incoming() != nullptr) return false;
-    // a cover of no tile is final only where it wants none and the world draws the camera: beyond the countries' reach
+    if (world_->active() == nullptr && world_->incoming() == nullptr)
+        return {.whole = world_draws && world_drawn, .fading = world_fading};
+    // a switch waiting for the named pack's tiles (scene::World::incoming) is not the camera's picture yet
+    if (world_->active() == nullptr || world_->incoming() != nullptr) return {};
+    // a cover of no tile is whole only where it wants none and the world draws the camera: beyond the countries' reach
     // (100 km over the canal ring, whose pack still holds the target) the world's picture is the whole one
-    // (and a part come back on is drawn once its top-ups are taken and faded in: Cover::lacking, Cover::fading)
+    // (and a part come back on is drawn once its top-ups are taken, then faded in: Cover::lacking, Cover::fading)
     const scene::Cover& cover = *world_->cover();
     // where the world lies under the cover up to its start (no country's levels at the place), the cover's tiles are
     // the picture, and the world under them holds it back no longer than they take: a place drawn before the world was
     // fetched stays final offline
-    if (!world_final && (!w->under || cover.tiles().empty())) return false;
-    if ((cover.tiles().empty() && !world_draws) || cover.missing() > 0 || cover.lacking() > 0 || cover.fading())
-        return false;
-    return world_->frames().weight(now()) >= 1.0;
+    const bool world_holds = w != nullptr && (!w->under || cover.tiles().empty());
+    if (world_holds && !world_drawn) return {};
+    return {.whole = !((cover.tiles().empty() && !world_draws) || cover.missing() > 0 || cover.lacking() > 0),
+            .fading = (world_holds && world_fading) || cover.fading() || world_->frames().weight(now()) < 1.0};
 }
 
 std::string_view MapFrame::drawn_pack() const noexcept {

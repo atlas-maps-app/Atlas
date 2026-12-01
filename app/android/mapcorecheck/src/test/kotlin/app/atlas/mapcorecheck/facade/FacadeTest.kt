@@ -137,7 +137,7 @@ class FacadeTest {
                 // Hosts have no surfaces: attach says so instead of drawing.
                 val source = object : FrameSource {
                     override fun camera(vsyncNanos: Long, out: ByteBuffer) = false
-                    override fun presented(frame: Long, nanos: Long, complete: Boolean) = Unit
+                    override fun presented(frame: Long, nanos: Long, complete: Boolean, whole: Boolean) = Unit
                 }
                 assertEquals(false, Native.attach(handle, Any(), 64, 64, source, CameraWriter.allocate()))
                 assertEquals("hosts have no surfaces", Native.lastError())
