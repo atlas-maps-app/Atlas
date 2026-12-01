@@ -252,6 +252,28 @@ void ReliefTiles::update(const view::View& view, const view::GroundFrame& frame,
         frame_.draws.push_back(draw);
     }
     frame_.wanted = wanted.size();
+    // the unders: with the rasters the frame takes, at most cap(), since a wanted raster's stand-in holds the layer it
+    // would. So the relief pass's layers, as many, hold all the frame draws. Over it an under goes, never a tile's own
+    // raster: the under whose nearest tile is farthest first, and its tiles are drawn flat until their own raster is up
+    {
+        std::vector<std::uint64_t> unders; // the unders kept, nearest first as the draws are
+        for (const ReliefDraw& d : frame_.draws) {
+            if (d.under.tile == nullptr) continue;
+            const std::uint64_t k = d.under.tile->key.packed();
+            if (!taken.contains(k) && std::ranges::find(unders, k) == unders.end()) unders.push_back(k);
+        }
+        const std::size_t room = cap() - std::min(cap(), taken.size());
+        if (unders.size() > room) {
+            unders.resize(room);
+            for (ReliefDraw& d : frame_.draws) {
+                if (d.under.tile == nullptr) continue;
+                const std::uint64_t k = d.under.tile->key.packed();
+                if (taken.contains(k) || std::ranges::find(unders, k) != unders.end()) continue;
+                d.under = {};
+                ++frame_.bare;
+            }
+        }
+    }
     for (const ReliefDraw& d : frame_.draws) {
         for (const ReliefPart* p : {&d.part, &d.under}) {
             if (p->tile == nullptr) continue;

@@ -804,6 +804,42 @@ TEST_CASE("the relief at its cap: a frame's rasters, its tiles' own and the coar
         MESSAGE("the coarse light to flat: " << differ(*coarse, *flat));
         MESSAGE("flat to each tile's own light, faded in: " << differ(*flat, *rest));
         MESSAGE("the coarse light to each tile's own: " << differ(*coarse, *rest));
+        // PROBE (a trial's, never lands): where the frames differ, in cells of 12 x 16 pixels, each the most a channel
+        // moves in the cell: '.' none, '1' to '9' up to 2, 4, 8, 12, 16, 24, 32, 48, more
+        const auto grid = [](const gpu::Pixels& a, const gpu::Pixels& b) {
+            std::string out = "\n";
+            for (std::uint32_t cy = 0; cy < a.height; cy += 16) {
+                for (std::uint32_t cx = 0; cx < a.width; cx += 12) {
+                    int most = 0;
+                    for (std::uint32_t y = cy; y < std::min(a.height, cy + 16); ++y) {
+                        for (std::uint32_t x = cx; x < std::min(a.width, cx + 12); ++x) {
+                            const std::size_t i = ((std::size_t{y} * a.width) + x) * 4;
+                            for (std::size_t k = 0; k < 3; ++k) {
+                                most = std::max(most, std::abs(int{a.rgba[i + k]} - int{b.rgba[i + k]}));
+                            }
+                        }
+                    }
+                    constexpr std::array<int, 9> steps{2, 4, 8, 12, 16, 24, 32, 48, 256};
+                    char c = '.';
+                    if (most > 0) {
+                        c = '9';
+                        for (std::size_t s = 0; s < steps.size(); ++s) {
+                            if (most <= steps.at(s)) {
+                                c = static_cast<char>('1' + s);
+                                break;
+                            }
+                        }
+                    }
+                    out += c;
+                }
+                out += '\n';
+            }
+            return out;
+        };
+        MESSAGE("PROBE coarse -> flat:" << grid(*coarse, *flat));
+        MESSAGE("PROBE flat -> own:" << grid(*flat, *rest));
+        MESSAGE("PROBE coarse -> own:" << grid(*coarse, *rest));
+        FAIL_CHECK("PROBE: the frame pair above (a trial's, never lands)");
     }
 
     // the switches lifted: the same picture (nothing was left in the coarse light)
