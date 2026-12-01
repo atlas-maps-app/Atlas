@@ -536,7 +536,7 @@ class WorldFetchTest {
         gh.down = true
         val before = gh.githubRequests.size
         // the guard: after 25 requests world-latest answers again, so a follow that never waits ends, and this test with it
-        val fetch = WorldFetch(world, latest, now = { if (gh.githubRequests.size - before >= 25) gh.down = false; clock }, drop = { drops++ })
+        val fetch = WorldFetch(world, latest, now = { if (gh.githubRequests.size - before >= 25) gh.down = false; clock }, drop = { drops++ }, client = tilesClient)
         val said = ArrayList<String>()
         val follow = launch { fetch.follow(MutableStateFlow(true), { said += it }, {}) }
         val asked = { gh.githubRequests.drop(before).count { it.url.encodedPath.endsWith("/world.json") } }
