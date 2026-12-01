@@ -717,11 +717,12 @@ private:
                      (a.z + ((ez * (u0 + u1)) / 2)) + (nrm.z * 0.15)},
                     face);
             };
-            // the wall as one cell (460 m away and beyond), then as ncol × nrow cells (nearer), when they differ
+            // the wall as one cell (460 m away and beyond), then as ncol × nrow cells (nearer), when they differ and
+            // its columns are within what their record holds (past them its walls draw it as its one cell near too)
             cell(Kind::wall, 0, 1, 0, 1);
             const int ncol = std::max(1, kt_int(elen / 9));
             const int nrow = std::max(1, std::min(3, kt_int((wall_top - y0) / 7)));
-            if (!lean_ && (ncol != 1 || nrow != 1)) {
+            if (!lean_ && (ncol != 1 || nrow != 1) && ncol <= tl::building::most_wall_cols) {
                 for (int r = 0; r < nrow; ++r) {
                     for (int c = 0; c < ncol; ++c) cell(Kind::cell, r, nrow, c, ncol);
                 }

@@ -588,12 +588,18 @@ bool walls(Builder& b, const Building& bl, std::uint16_t variant) {
             const double u1 = static_cast<double>(c + 1) / nc;
             return quad_at(a, bb, ya, yb, u0, u1);
         };
-        // a wall whose cells' slots would run past the item's last (Builder::slot) is drawn as its one cell near and
-        // far, as a wall of one cell is, so that each wall's cells keep a whole run (BuildingTile.cpp's heap_words)
+        // a wall whose columns pass what its cells' record holds (tl::building::most_wall_cols), as the sun has it, or
+        // whose cells' slots would run past the item's last (Builder::slot) is drawn as its one cell near and far, as a
+        // wall of one cell is, so that each wall's cells keep a whole run (BuildingTile.cpp's heap_words)
+        const bool past_cols = ncol > tl::building::most_wall_cols;
         const bool past_slots = std::uint64_t{b.near_slot} + (std::uint64_t(ncol) * std::uint64_t(nrow)) > 0xFFFFU;
-        if ((ncol == 1 && nrow == 1) || past_slots) {
+        if ((ncol == 1 && nrow == 1) || past_cols || past_slots) {
             b.edged(cell(0, 1, 0, 1), PrimKind::cell, static_cast<std::uint16_t>(variant | prim_flag::any | detailed),
                     face, one, Builder::slot(b.near_slot++), Builder::slot(b.far_slot++), {.edge = edge, .part = 0});
+            // the sun samples the cells of a wall past the slots, which it does not count: the walls after it read
+            // theirs past them
+            if (past_slots && !past_cols && (ncol != 1 || nrow != 1))
+                b.sample += static_cast<std::uint32_t>(ncol * nrow);
         } else {
             b.edged(cell(0, 1, 0, 1), PrimKind::cell, static_cast<std::uint16_t>(variant | prim_flag::far | detailed),
                     face, one, 0, Builder::slot(b.far_slot++), {.edge = edge, .part = 0});
