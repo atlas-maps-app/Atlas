@@ -1120,6 +1120,8 @@ impl<'a> Planner<'a> {
         let ends = self.ends(q);
         let mut steps = Steps::new(q.limits.steps.clamp(LEAST_STEPS, MAX_STEPS), go_on);
         let prefs = self.prefs(q, &mut steps);
+        // (a plan ended while its wishes are read does not know its question, and gives no journey of it)
+        let read = !steps.over();
         let back = q.arrive_by;
         let (time, window, horizon) = q.held();
         let (earliest, latest) = q.followed();
@@ -1263,7 +1265,7 @@ impl<'a> Planner<'a> {
         // given from the asked moment (arriving by: ending at it), and over a window it counts against a ride
         // whenever that leaves.
         let mut on_foot: Option<i32> = None;
-        if let (Place::Point { lat: a, lon: b }, Place::Point { lat: c, lon: d }) = (&q.from, &q.to) {
+        if let (Place::Point { lat: a, lon: b }, Place::Point { lat: c, lon: d }, true) = (&q.from, &q.to, read) {
             let mm = distance_mm(*a, *b, *c, *d);
             if mm <= 2 * q.reach_m.min(MAX_REACH_M) as u64 * 1000 {
                 let secs = (mm * 130 / 100).div_ceil(q.walk_mm_s.clamp(MIN_WALK_MM_S, MAX_WALK_MM_S) as u64) as i32;

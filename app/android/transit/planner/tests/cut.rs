@@ -924,6 +924,51 @@ fn reading_the_wishes_is_steps_and_a_stop_ends_it() {
     assert!(asked == 12 && with_journeys >= 8, "{with_journeys} of {asked} questions have a journey");
 }
 
+/// A plan ended while it reads its wishes gives no journey, the walk all the way neither. Between two points near
+/// enough the walk is an option whatever the wishes say, and it is found without a search: but a plan that was
+/// ended before it knew its question answers nothing of it, so that whoever reads the answer never shows a journey
+/// of a question that was not asked. (Read whole, the same wishes leave the walk.)
+#[test]
+fn a_plan_ended_while_it_reads_its_wishes_gives_no_walk_either() {
+    use atlas_transit::query::{MAX_STEPS, MIN_STEPS};
+    use atlas_transit::Spot;
+    let b = bytes("utrecht-20261117.tt");
+    let tt = Timetable::open(&b).unwrap();
+    let mut p = Planner::new(tt).unwrap();
+    let east = (0..tt.stops()).map(|s| tt.stop(s).lon).max().unwrap();
+    let (south, north) = ((0..tt.stops()).map(|s| tt.stop(s).lat).min().unwrap(), (0..tt.stops()).map(|s| tt.stop(s).lat).max().unwrap());
+    // an outline east of every stop, of more corners than the fewest steps read for one stop
+    let long = 32 * MIN_STEPS as usize;
+    let outline: Vec<(i32, i32)> = (0..long).map(|i| (south + ((north - south) as i64 * (i % (long / 2)) as i64 / (long as i64 / 2)) as i32, east + if i < long / 2 { 100_000 } else { 200_000 })).collect();
+    for (i, (a, _)) in pairs(&tt, 6, 78).into_iter().enumerate() {
+        // two points some 400 m apart, north to south, by a stop
+        let at = tt.stop(a);
+        let (from, to) = (Place::Point { lat: at.lat + 18_000, lon: at.lon }, Place::Point { lat: at.lat - 18_000, lon: at.lon });
+        let mut q = Query::new(from, to, 0, 8 * 3600 + 900 * i as u32);
+        q.arrive_by = i % 2 == 1;
+        let walks = |a: &Answer| a.journeys.iter().filter(|j| matches!(j.legs[..], [Leg::Walk { from: Spot::Origin, to: Spot::Destination, .. }])).count();
+        let plain = p.plan(&q);
+        assert_eq!((walks(&plain), plain.cut_by), (1, 0), "pair {i}");
+        // with the outline read whole the walk is there: no wish is about a walk
+        q.wishes = vec![Wish { what: What::Area { area: Area::Outline(outline.clone()), through: false }, how: How::Never }];
+        q.limits.steps = MAX_STEPS;
+        let whole = p.plan(&q);
+        assert_eq!((&whole.journeys, whole.cut_by), (&plain.journeys, 0), "pair {i}");
+        // ended by its steps while it reads: nothing
+        q.limits.steps = MIN_STEPS;
+        let cut = p.plan(&q);
+        assert_eq!((cut.journeys.len(), cut.cut_short, cut.cut_by), (0, true, Answer::STEPS), "pair {i}: {:?}", cut.journeys);
+        // told to stop while it reads: nothing
+        q.limits.steps = MAX_STEPS;
+        let stopped = p.plan_while(&q, &|| false);
+        assert_eq!((stopped.journeys.len(), stopped.cut_short, stopped.cut_by), (0, true, Answer::STOPPED), "pair {i}: {:?}", stopped.journeys);
+        // (a plan ended in its search, its wishes read, still has the walk: without wishes, told to stop at once)
+        q.wishes.clear();
+        let searching = p.plan_while(&q, &|| false);
+        assert_eq!((walks(&searching), searching.cut_by & Answer::STOPPED), (1, Answer::STOPPED), "pair {i}");
+    }
+}
+
 /// The answers to a fixed set of questions, folded into one number: the same on every platform, or something in the
 /// search depends on the machine.
 #[test]
