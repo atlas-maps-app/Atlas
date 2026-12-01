@@ -54,6 +54,7 @@ import org.robolectric.annotation.GraphicsMode
 import java.io.File
 import java.time.LocalDateTime
 import java.time.ZoneId
+import androidx.compose.ui.semantics.SemanticsProperties
 
 /**
  * One rule wherever a place is pinned or tiled by itself: a chain with a colour of its own on its sign ([signOf]), any
@@ -280,6 +281,31 @@ class SignEverywhereTest {
         val side = with(compose.density) { 40.dp.roundToPx() }
         for (t in compose.onAllNodes(SemanticsMatcher.keyIsDefined(TileMark), useUnmergedTree = true).fetchSemanticsNodes()) {
             assertEquals("${t.config[TileMark]}: a row's tile", side to side, t.size.width to t.size.height)
+        }
+    }
+
+    /**
+     * Groceries' nearby rows (the kit's [NearbyList]) wear the rule: a chain with a colour of its own on its sign in the
+     * row's 42 dp tile, no light, its letter not said; any other place on its kind's tile as on `app` (579703f6), which
+     * marks nothing, so a sign is the only tile with a mark: Albert Heijn's and Jumbo's.
+     */
+    @Test
+    fun groceriesNearbyRowsWearTheRule() {
+        show(Dest.Groceries("nearby"), places = shops)
+        val names = shops.map { it.tags["name"]!! }
+        compose.waitUntil(20_000) { names.all { compose.onAllNodes(hasText(it) and hasClickAction()).fetchSemanticsNodes().isNotEmpty() } }
+        capture("sign_groceries")
+        val signed = SemanticsMatcher("a sign's tile") { it.config.getOrNull(SemanticsProperties.TestTag)?.startsWith("sign:") == true }
+        val signs = compose.onAllNodes(signed, useUnmergedTree = true).fetchSemanticsNodes()
+        assertEquals(setOf("sign:albertheijn-1cf55d", "sign:jumbo-1cf55d"), signs.map { it.config[SemanticsProperties.TestTag] }.toSet())
+        assertEquals("one sign a chain", 2, signs.size)
+        val side = with(compose.density) { 42.dp.roundToPx() }
+        for (t in signs) assertEquals("${t.config[SemanticsProperties.TestTag]}: the row's tile", side to side, t.size.width to t.size.height)
+        // what a row says is its name first, and no sign's letter
+        for (n in names) {
+            val said = compose.onAllNodes(hasText(n) and hasClickAction()).fetchSemanticsNodes().single().config[SemanticsProperties.Text].map { it.text }
+            assertEquals("$n: what its row says first", n, said.first())
+            assertTrue("$n: no letter said: $said", said.none { it.length == 1 })
         }
     }
 
