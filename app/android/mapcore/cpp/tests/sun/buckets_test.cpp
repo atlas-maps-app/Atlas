@@ -2,9 +2,9 @@
 // giving one thread's bits, each tile handed on once when its last piece is done, windows tested only where asked;
 // the worker publishing the latest request, a run's tiles together at one time with one wake of the frame loop, a
 // named moment's tiles kept on disk and read back; the bits a frame draws, fading 300 ms over a swap; a run stopped
-// and a worker cancelled (the sun left out), nothing of their bits published; a tile's context, its level in it. The
-// host-tsan build runs these with ThreadSanitizer; the disk cache's files go to the build folder's scratch
-// (ATLAS_TEST_SCRATCH) and are removed.
+// and a worker cancelled (the sun left out), nothing of their bits published; a tile's context, its level in it; a pan
+// at a frame's cadence, its stale runs stopped and let end. The host-tsan build runs these with ThreadSanitizer; the
+// disk cache's files go to the build folder's scratch (ATLAS_TEST_SCRATCH) and are removed.
 #include "base/pymath/PyMath.hpp"
 #include "base/pymath/PyRandom.hpp"
 #include "style/Theme.hpp"
@@ -14,9 +14,11 @@
 
 #include <doctest/doctest.h>
 
+#include <algorithm>
 #include <atomic>
 #include <bit>
 #include <chrono>
+#include <cstdlib>
 #include <filesystem>
 #include <format>
 #include <map>
@@ -677,4 +679,191 @@ TEST_CASE("sun: a tile's context holds the ladder level it is made at, so its bi
     const TileJob job{.tile = 0};
     CHECK(bits_there(bits, *at0, job, bucket.key, 2.0));
     CHECK_FALSE(bits_there(bits, at3, job, bucket.key, 2.0));
+}
+
+namespace {
+
+/// A strip of `count` tiles drawn from PyRandom(7), tile k of `samples` samples at column 8400 + k of the Westerkerk's
+/// L14 row, within 200 m of (k km, 0): beyond the march's reach of one another, so that a tile's bits are its own
+/// whatever its scene holds, and only its context tells which neighbours the scene has.
+std::vector<std::shared_ptr<const SunTile>> strip_of(int count, int samples) {
+    pm::PyRandom rnd(7);
+    std::vector<std::shared_ptr<const SunTile>> out;
+    for (int k = 0; k < count; ++k) {
+        out.push_back(std::make_shared<const SunTile>(
+            drawn_tile(rnd, 8400 + static_cast<std::uint32_t>(k), 60, samples, 1000.0 * k)));
+    }
+    return out;
+}
+
+/// The scene of the strip's tiles [lo, hi), each tile's context its column and whether each neighbour is in the scene,
+/// as contexts hashes the chunks within the march's reach of a tile into its own.
+std::shared_ptr<const Scene> strip_scene(const std::vector<std::shared_ptr<const SunTile>>& strip, int lo, int hi) {
+    std::vector<std::shared_ptr<const SunTile>> parts;
+    std::vector<tl::Sha256Digest> chunks;
+    double maxh = 0.0;
+    for (int k = lo; k < hi; ++k) {
+        parts.push_back(strip[static_cast<std::size_t>(k)]);
+        for (const double h : parts.back()->solids.h) maxh = pm::max(maxh, h);
+        tl::Sha256Digest d{};
+        d[0] = static_cast<std::byte>(k & 0xFF);
+        d[1] = static_cast<std::byte>(k > lo ? 1 : 0);
+        d[2] = static_cast<std::byte>(k + 1 < hi ? 1 : 0);
+        d[7] = std::byte{1};
+        chunks.push_back(d);
+    }
+    return std::make_shared<const Scene>(std::move(parts), maxh, std::move(chunks));
+}
+
+} // namespace
+
+TEST_CASE("sun: a pan at a frame's cadence, a request each time its scene changes, with stale runs stopped and let "
+          "end: the tiles published during it, the longest a visible tile waits for its bits, the visible tiles "
+          "drawn by day, and the pan's end to all its bits there") {
+    // A strip of 40 tiles of 30,000 samples, the scene the eye's tile, 2 before it and 3 after it visible, and one more
+    // each side resident (8 tiles), the eye moving a tile along it every `per` frames of 60 a second for 24 tiles.
+    // As SunGlobals does at a frame whose scene changed: the tiles gone lose their bits, and the scene's tiles whose
+    // bits for the bucket and context are not there are asked for, the visible first, each group nearest the eye
+    // first. A step wants three tiles: the one come resident ahead, the one come visible ahead (a neighbour more), and
+    // the one left behind at the scene's edge (a neighbour fewer), the second of them visible.
+    constexpr int count = 40;
+    constexpr int scene_tiles = 8;
+    constexpr int visible = 6;
+    constexpr int steps = 24;
+    constexpr unsigned threads = 2;
+    const auto strip = strip_of(count, 30000);
+    const Bucket b = bucket_of(sun_vector(200.0, 6.0), false);
+    const auto ms_since = [](std::chrono::steady_clock::time_point from) {
+        return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - from).count();
+    };
+    // A tile's time on the run's threads, from a run of 8.
+    const auto timed = std::chrono::steady_clock::now();
+    (void)run_all(*strip_scene(strip, 0, scene_tiles), b, threads, false);
+    const double tile_ms = ms_since(timed) / scene_tiles;
+
+    struct Pan {
+        std::uint64_t requests = 0;
+        std::uint64_t published = 0; // tiles published during the pan
+        double longest_wait_ms = 0;  // the longest a visible tile was drawn without its bits for its context
+        int longest_wait_at = -1;    // where in the visible six (0 the farthest behind, 5 the farthest ahead)
+        std::uint64_t by_day = 0;    // visible tiles drawn by day (no bits), frame by frame, to the last one there
+        int most_by_day = 0;         // the most in one frame
+        double end_to_all_ms = 0;    // from the pan's last frame to its last scene's bits all there
+        std::uint64_t runs = 0;
+        std::uint64_t run_tiles = 0; // every run's, to the end
+        StaleStats stale;
+    };
+    const auto pan = [&](bool stop, int per) {
+        Pan p;
+        BitTiles bits;
+        const auto start = std::chrono::steady_clock::now();
+        const auto seconds = [start] {
+            return std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+        };
+        std::atomic<double> last_publish{0.0};
+        bits.on_publish([&] { last_publish.store(seconds()); });
+        Worker w(bits, threads, nullptr, seconds);
+        w.stop_stale(stop);
+        int lo = -1;
+        std::shared_ptr<const Scene> scene;
+        std::vector<double> since(count, -1.0); // when a visible tile was first drawn without its bits (-1: it is not)
+        const auto note_wait = [&](int k, double t, int at) {
+            const double waited = (t - since[static_cast<std::size_t>(k)]) * 1000.0;
+            if (waited > p.longest_wait_ms) {
+                p.longest_wait_ms = waited;
+                p.longest_wait_at = at;
+            }
+            since[static_cast<std::size_t>(k)] = -1.0;
+        };
+        const int frames = steps * per;
+        double pan_end = 0.0;
+        bool all_there = false;
+        for (int f = 0; !all_there; ++f) {
+            std::this_thread::sleep_until(start + std::chrono::duration_cast<std::chrono::steady_clock::duration>(
+                                                      std::chrono::duration<double>(f / 60.0)));
+            const int eye = 4 + (std::min(f, frames) / per);
+            if (eye - 3 != lo) {
+                const int was = lo;
+                lo = eye - 3;
+                for (int k = was; was >= 0 && k < was + scene_tiles; ++k) {
+                    if (k < lo) {
+                        bits.forget(strip[static_cast<std::size_t>(k)]->key); // gone from the scene
+                    }
+                    // a visible tile left behind unserved: its wait ends as it leaves the view
+                    if (k <= lo && since[static_cast<std::size_t>(k)] >= 0) note_wait(k, seconds(), 0);
+                }
+                scene = strip_scene(strip, lo, lo + scene_tiles);
+                std::vector<int> order(scene_tiles);
+                for (int i = 0; i < scene_tiles; ++i) order[static_cast<std::size_t>(i)] = i;
+                std::ranges::stable_sort(order, {}, [&](int i) {
+                    const bool seen = i >= 1 && i <= visible;
+                    return std::pair{!seen, std::abs(lo + i - eye)};
+                });
+                std::vector<TileJob> jobs;
+                const double t = seconds();
+                for (const int i : order) {
+                    const TileJob j{.tile = static_cast<std::uint32_t>(i), .windows = false};
+                    if (!bits_there(bits, *scene, j, b.key, t)) jobs.push_back(j);
+                }
+                if (!jobs.empty()) {
+                    w.request(scene, b, std::move(jobs));
+                    ++p.requests;
+                }
+            }
+            if (f == frames) {
+                pan_end = seconds();
+                p.published = w.run_tiles();
+            }
+            // What this frame draws its visible tiles with.
+            const double t = seconds();
+            int by_day = 0;
+            bool current_all = true;
+            for (int v = 0; v < visible; ++v) {
+                const int k = lo + 1 + v;
+                const auto view = bits.view(strip[static_cast<std::size_t>(k)]->key, t);
+                const bool current = view && view->now->context == scene->context(static_cast<std::size_t>(1 + v));
+                by_day += view ? 0 : 1;
+                current_all = current_all && current;
+                if (current && since[static_cast<std::size_t>(k)] >= 0) note_wait(k, t, v);
+                if (!current && since[static_cast<std::size_t>(k)] < 0) since[static_cast<std::size_t>(k)] = t;
+            }
+            p.by_day += static_cast<std::uint64_t>(by_day);
+            p.most_by_day = std::max(p.most_by_day, by_day);
+            if (f >= frames) {
+                bool scene_all = current_all;
+                for (int i = 0; scene_all && i < scene_tiles; ++i) {
+                    const auto view = bits.view(scene->tiles()[static_cast<std::size_t>(i)].key, t);
+                    scene_all = view && view->now->context == scene->context(static_cast<std::size_t>(i));
+                }
+                all_there = scene_all;
+                REQUIRE(t - pan_end < 20.0);
+            }
+        }
+        w.wait_idle();
+        p.end_to_all_ms = std::max(0.0, last_publish.load() - pan_end) * 1000.0;
+        p.runs = w.runs();
+        p.run_tiles = w.run_tiles();
+        p.stale = w.stale();
+        return p;
+    };
+
+    // A tile every 1, 3 and 10 frames: the worker's work of a step (three tiles) against its time, from far beyond it
+    // to well within it.
+    for (const int per : {1, 3, 10}) {
+        CAPTURE(per);
+        const Pan stopped = pan(true, per);
+        const Pan ended = pan(false, per);
+        const double load = 3.0 * tile_ms / (per * 1000.0 / 60.0);
+        MESSAGE(std::format(
+            "a tile every {} frames (a step's three tiles {:.1f} times its time; a tile {:.1f} ms on {} threads): "
+            "stopped / let end: requests {} / {}, runs {} / {}, tiles published during the pan {} / {}, made in all "
+            "{} / {}, longest visible wait {:.0f} ms (at {}) / {:.0f} ms (at {}), visible tiles drawn by day {} / {} "
+            "(most in a frame {} / {}), the pan's end to all there {:.0f} / {:.0f} ms; stopped: {} runs short, {} "
+            "left out",
+            per, load, tile_ms, threads, stopped.requests, ended.requests, stopped.runs, ended.runs, stopped.published,
+            ended.published, stopped.run_tiles, ended.run_tiles, stopped.longest_wait_ms, stopped.longest_wait_at,
+            ended.longest_wait_ms, ended.longest_wait_at, stopped.by_day, ended.by_day, stopped.most_by_day,
+            ended.most_by_day, stopped.end_to_all_ms, ended.end_to_all_ms, stopped.stale.stopped,
+            stopped.stale.left_out));
+    }
 }
