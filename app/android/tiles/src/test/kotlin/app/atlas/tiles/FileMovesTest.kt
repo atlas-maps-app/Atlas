@@ -95,4 +95,19 @@ class FileMovesTest {
         assertEquals("old", aside.readText())
         assertEquals("new", part.readText())
     }
+
+    /**
+     * A part that is not there moves nothing: the move throws, the old file is at its path, and it was never moved
+     * aside for a part that could not come (round 1e's C2).
+     */
+    @Test
+    fun aPartThatIsGoneMovesNothing() {
+        val target = File(dir, "f.atlas").apply { writeText("old") }
+        val asked = ArrayList<Pair<String, String>>()
+        val rename: (File, File) -> Boolean = { from, to -> asked += from.name to to.name; from.renameTo(to) }
+        assertTrue(runCatching { FileMoves.moveIn(File(dir, "f.atlas.part"), target, rename) }.exceptionOrNull() is IOException)
+        assertEquals("old", target.readText())
+        assertFalse(FileMoves.aside(target).exists())
+        assertEquals(emptyList<Any>(), asked.filter { it.first == target.name })
+    }
 }
