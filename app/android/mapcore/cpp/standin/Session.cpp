@@ -312,6 +312,7 @@ void Session::remake_output() {
         log::error("vk swapchain: {}", why);
         // Nothing to draw into: the frame goes, and with it the last of 10 bits (the old output went above), so the
         // colour stage closes; the next step that needs an output makes one (make_output), the stage opening for it.
+        // The app's map makes its frame afresh at the first frame into that one, as after an attach (renderer_due_).
         drop_renderer();
         close_colour();
         return;
@@ -329,6 +330,8 @@ void Session::remake_output() {
     if (renderer_) {
         auto retargeted = behind(gpu::Stage::pipelines, [&] { return renderer_->retarget(*output_); });
         if (!retargeted) {
+            // The frame goes, and the app's map makes it afresh at the next frame, as after an attach (renderer_due_):
+            // once, as there; refused again, the map is off for the session (draw_frame).
             log::error("vk retarget: {}", retargeted.error().text());
             drop_renderer();
         }

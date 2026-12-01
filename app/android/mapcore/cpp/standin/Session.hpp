@@ -188,7 +188,8 @@ public:
     /// waits for it, jni/Bridge.cpp): until the window goes (detach, or another attached), no frame begins, and the
     /// frame waiting for an image now gives it up within a slice of its wait (gpu::Output::give_up_when), its frame a
     /// skipped one, as at a timeout. The window's consumer may go only once the destroy callback that waits returns (a
-    /// TextureView's SurfaceTexture), so an image would come only after the acquire's whole bound.
+    /// TextureView's SurfaceTexture), so an image would come only after the acquire's whole bound. Nor is an output
+    /// made again for it meanwhile (remake_output): a resize posted before the destroy, or a stale frame's remake.
     void leave() noexcept { leaving_.store(true, std::memory_order_relaxed); }
     [[nodiscard]] bool attached() const noexcept { return window_ != nullptr; }
     /// The map moves, or has come to rest (the frame loop's word): the window is told its frames come at 120 a second
@@ -320,7 +321,9 @@ private:
     /// `made` is the output from now on, its acquires given up while the window is going (leave).
     void take_output(std::unique_ptr<gpu::Output> made);
     /// The output made again at its size, retiring the old one (gone once the new one is made or refused), and the
-    /// renderer retargeted; refused, the renderer goes, and the colour stage closes.
+    /// renderer retargeted; either refused, the renderer goes, and the colour stage closes; the app's map makes its
+    /// frame afresh at the next frame into an output, once (renderer_due_). Nothing while the window is going
+    /// (leave): the detach behind it lets go of the output, the app's map keeping its frame for the next window.
     void remake_output();
     /// The frame drawn is about to change (another configuration, its output made again, a new renderer): the frames
     /// stage ends with the old frame (its marker taken by the stage entered next, which behind does not leave for the
@@ -378,10 +381,11 @@ private:
     std::unique_ptr<StandIn> standin_;
     SessionMap* map_ = nullptr; // the app's map (mode 2), the façade's
     std::unique_ptr<gpu::Renderer> renderer_;
-    /// The map's renderer is made at its first frame (draw), not where its window is attached or the map switched
-    /// on: its pipelines take seconds on a slow device or with an empty cache, and the attach waits on the app's main
-    /// thread (an ANR on CI's emulator, 26 October). A renderer that cannot be made there turns the map off for the
-    /// session, which the frame loop tells the app (FrameSource.off).
+    /// The map's renderer is made at its first frame (draw), not where its window is attached, the map switched on or
+    /// a resize refused its frame or its output (remake_output): its pipelines take seconds on a slow device or with an
+    /// empty cache, and the attach waits on the app's main thread (an ANR on CI's emulator, 26 October). A renderer
+    /// that cannot be made there turns the map off for the session, which the frame loop tells the app
+    /// (FrameSource.off).
     bool renderer_due_ = false;
     /// The app's map's frame while no window is attached (keep_renderer): its targets gone with the window's output,
     /// the rest kept for the next window's first draw (make_renderer), which takes it as renderer_. Never both.
