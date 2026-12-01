@@ -228,9 +228,10 @@ TEST_CASE("marks: the levels written simplified hold a window's seams on its own
             load::count_marks(ring->view(), at.frame, seen);
             const gm::Split s = gm::split(r.poly, r.seam, tl::least_face(level.key.z));
             CHECK(s.paired);
-            // the annex of 2 m by 2 m keeps no area at either level's tolerance: it draws nothing there, its building
-            // does
-            CHECK(drawn(s) == (id == cut_id ? 2U : 1U));
+            // the annex of 2 m by 2 m is over level 13's least face and under level 12's: it draws nothing there, its
+            // building does
+            const bool annex_drawn = id == annex_id && level.key.z == load::coarse_level;
+            CHECK(drawn(s) == (id == cut_id || annex_drawn ? 2U : 1U));
             if (id == annex_id) CHECK(drawn(gm::split(r.poly, r.seam, 0.0)) + s.pieces.size() >= 2);
         }
         CHECK(seen.unpaired == 0);

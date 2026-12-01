@@ -178,11 +178,9 @@ struct Pt {
     double y;
 };
 
-/// The signed distance from p to a polygon's boundary, negative where SVG's nonzero rule fills it (its winding number
-/// about p is not 0).
-[[nodiscard]] double signed_distance(Pt p, std::span<const Pt> poly) {
-    double d = 1e300;
-    int winding = 0;
+/// A closed loop's part in a signed distance: the least distance from p to its edges into `d`, and its winding number
+/// about p added to `winding`.
+void loop_at(Pt p, std::span<const Pt> poly, double& d, int& winding) {
     for (std::size_t i = 0; i < poly.size(); ++i) {
         const Pt a = poly[i];
         const Pt b = poly[(i + 1) % poly.size()];
@@ -198,6 +196,14 @@ struct Pt {
         if (a.y <= p.y && b.y > p.y && c > 0) ++winding;
         if (a.y > p.y && b.y <= p.y && c < 0) --winding;
     }
+}
+
+/// The signed distance from p to a polygon's boundary, negative where SVG's nonzero rule fills it (its winding number
+/// about p is not 0).
+[[nodiscard]] double signed_distance(Pt p, std::span<const Pt> poly) {
+    double d = 1e300;
+    int winding = 0;
+    loop_at(p, poly, d, winding);
     return winding != 0 ? -d : d;
 }
 
@@ -225,6 +231,10 @@ struct Shape {
     double slack = 0;
     /// A window's frame: the band between its polygon grown by `stroke` and its glass's polygon, which it leaves out.
     std::vector<Pt> hole;
+    /// Where `poly` is a path of several subpaths, each one's end among its points (twin::Element::subpath_ends): an
+    /// n-gon whose ring has seams, its outer loop and its courtyards' (twin/building/BuildingTwin.cpp's outline_of).
+    /// Empty: one loop.
+    std::vector<std::size_t> ends;
     /// A window's glass: its paint and its path's box (CSS px), whose colour each pixel takes at its centre
     /// (window_glass_fs); `colour` is then its top's.
     bool glass = false;
@@ -232,6 +242,21 @@ struct Shape {
     float top = 0.0F;
     float bottom = 0.0F;
 };
+
+/// The signed distance from p to a shape's boundary: its polygon's, or, of a path of several subpaths, every
+/// loop's, negative where their winding numbers about p add up to other than 0 (SVG's nonzero rule over the whole
+/// path).
+[[nodiscard]] double signed_distance(Pt p, const Shape& sh) {
+    if (sh.ends.size() < 2) return signed_distance(p, sh.poly);
+    double d = 1e300;
+    int winding = 0;
+    std::size_t from = 0;
+    for (const std::size_t end : sh.ends) {
+        loop_at(p, std::span<const Pt>(sh.poly).subspan(from, end - from), d, winding);
+        from = end;
+    }
+    return winding != 0 ? -d : d;
+}
 
 /// Whether a polygon's distinct corners turn both ways (concave, or crossed).
 [[nodiscard]] bool turns_both_ways(std::span<const Pt> poly) {
@@ -543,7 +568,9 @@ void add_arches(std::vector<Shape>& out, const twin::ArchesDepth& ad, double den
             e->style.stroke.kind == twin::Paint::Kind::colour && std::abs(e->style.stroke_width - wall) < 1e-6F;
         sh.stroke = stroked ? static_cast<double>(e->style.stroke_width) * density / 2 : 0.0;
         sh.colour = e->style.fill.argb & 0xFF'FFFFU;
-        sh.sliver = (stroked || sh.poly.size() == 4) && turns_both_ways(sh.poly);
+        // a path of several subpaths is its loops, not one polygon of all its points
+        if (e->subpath_ends.size() > 1) sh.ends.assign(e->subpath_ends.begin(), e->subpath_ends.end());
+        sh.sliver = sh.ends.empty() && (stroked || sh.poly.size() == 4) && turns_both_ways(sh.poly);
         sh.ngon = !stroked && sh.poly.size() >= 5;
         if (e->sequence < depths.size()) {
             sh.depth = depths[e->sequence];
@@ -641,7 +668,7 @@ struct Raster {
             for (std::int64_t x = std::max<std::int64_t>(0, lo_x); x < std::min<std::int64_t>(w, hi_x); ++x) {
                 for (std::size_t s = 0; s < samples.size(); ++s) {
                     const Pt p{.x = static_cast<double>(x) + samples[s].x, .y = static_cast<double>(y) + samples[s].y};
-                    const double d = signed_distance(p, sh.poly);
+                    const double d = signed_distance(p, sh);
                     const bool in = slivers && !sh.sliver ? std::abs(d) <= 0.25 : d <= reach;
                     if (!in) continue;
                     // a window's frame leaves its glass out (shrunk as the frame grows)
@@ -1126,7 +1153,7 @@ struct Stroked {
                     for (std::size_t s = 0; s < samples.size(); ++s) {
                         const Pt p{.x = static_cast<double>(x) + samples[s].x,
                                    .y = static_cast<double>(y) + samples[s].y};
-                        if (!(signed_distance(p, sh.poly) <= grow)) continue;
+                        if (!(signed_distance(p, sh) <= grow)) continue;
                         const std::size_t i =
                             (((static_cast<std::size_t>(y) * w) + static_cast<std::size_t>(x)) * samples.size()) + s;
                         if (taken[i] != 0 || (path.lines && lined[i] != 0)) continue;
@@ -1589,7 +1616,7 @@ struct Compared {
                 for (std::size_t q = 0; q < n; ++q) {
                     const Pt p{.x = static_cast<double>(column) + samples[q].x,
                                .y = static_cast<double>(row) + samples[q].y};
-                    d = std::min(d, signed_distance(p, shapes[k].poly));
+                    d = std::min(d, signed_distance(p, shapes[k]));
                 }
                 if (d > 0.5 + shapes[k].stroke) continue;
                 double inside = 0;
