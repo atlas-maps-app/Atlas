@@ -535,7 +535,23 @@ class OfflineEvaluatorTest {
         val late = setOf("P2", "P3", "P4")
         for (line in listOf("bars open after midnight", "bars open na middernacht", "bars after midnight"))
             assertEquals(line, late, names(line))
-        assertEquals(listOf("closes after 00:00"), openChips("bars open after midnight"))
+        assertEquals(listOf("closes after 00:01"), openChips("bars open after midnight"))
+    }
+
+    /**
+     * After midnight is after it (Search's M8): the bars that close at 24:00 are not open after midnight; the one open
+     * until 01:00 is.
+     */
+    @Test
+    fun afterMidnightIsAfterIt() {
+        val bar = "amenity" to "bar"
+        val mem = MemoryPlaces(listOf(hoursPlace(1, bar, "Mo-Su 16:00-24:00"), hoursPlace(2, bar, "Mo-Su 20:00-24:00"), hoursPlace(3, bar, "Mo-Su 18:00-01:00")), country = null)
+        val at = EvalContext(location = LatLon(52.37, 4.88), now = Fixtures.saturday.withHour(10), hours = Nowhere)
+        for ((line, lang) in listOf("bars open after midnight" to "en", "bars ouverts après minuit" to "fr", "bars open na middernacht" to "nl")) {
+            assertEquals("$lang: $line", setOf("closes after 00:01"), hours(line, lang))
+            val names = OfflineEvaluator(mem).run(QueryParser.parse(line, lang, now = at.now).query, at).hits.mapNotNull { it.record.name() }.toSet()
+            assertEquals("$lang: $line", setOf("P3"), names)
+        }
     }
 
     /**

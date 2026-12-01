@@ -1329,7 +1329,7 @@ internal class NaturalParser(
                         is Meaning.Attribute -> { recognised++; attribute(m, item.said); lastWasRowNoun = false }
                         // "bars die voor 2 uur 's nachts sluiten": the night's word between a time and its verb says which
                         // two it is and waits with it; it is no time to be open at
-                        // "bars open after midnight": closing at or after midnight, not open at the lexicon's 01:00, and the
+                        // "bars open after midnight": closing after midnight (M8), not open at the lexicon's 01:00, and the
                         // open word before it with no time of its own is this one's (Search's H5)
                         is Meaning.Open -> if (Words.fold(item.raw) in AFTER_MIDNIGHT && cmp == null && change == null && until == null) {
                             recognised++
@@ -1340,7 +1340,8 @@ internal class NaturalParser(
                                 if (o.word == OpenTime.Now && o.raw.remove(openWord.said)) o.word = null
                             }
                             val said = Said.of(listOfNotNull(openWord?.said, item.said))
-                            val c = Cond.Change(ChangeKind.CLOSES, LocalTime.MIDNIGHT, AT_MINUTES, said, takeSoft(), ChangeSide.AT_OR_AFTER)
+                            // after midnight is after it: a closing at 24:00 is not one (Search's M8)
+                            val c = Cond.Change(ChangeKind.CLOSES, AFTER_MIDNIGHT_AT, AT_MINUTES, said, takeSoft(), ChangeSide.AT_OR_AFTER)
                             cond(c, i)
                             midnight = c to i
                             lastWasRowNoun = false
@@ -2367,8 +2368,12 @@ internal class NaturalParser(
         val EVENING = setOf("restaurant", "bar", "pub", "biergarten", "nightclub", "cinema", "theatre", "music_venue", "casino", "events_venue", "concert_hall")
         val NIGHT_KINDS = setOf("bar", "pub", "biergarten", "nightclub", "casino")
 
-        /** "After midnight" said: closing at or after it, not open at the lexicon's 01:00 (Search's H5). */
+        /**
+         * "After midnight" said: closing after it, not open at the lexicon's 01:00 (Search's H5); at or after the minute
+         * after it, so a closing at 24:00 is not one (Search's M8).
+         */
         val AFTER_MIDNIGHT = setOf("after midnight", "na middernacht", "nach mitternacht", "apres minuit")
+        val AFTER_MIDNIGHT_AT: LocalTime = LocalTime.of(0, 1)
 
         /** The Dutch words after which "dicht" is nearness, not closed (Search's M5). */
         val DICHT_NEAR = setOf("aan", "op")
