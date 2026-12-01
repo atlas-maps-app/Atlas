@@ -411,6 +411,35 @@ class ServicesTest {
     }
 
     /**
+     * A count of the regions made while a store is replaced is not kept (the app maintainer, 1 December, round 1e): the
+     * replace lets the old store go, which counts as a store gone ([Services.storesGone], 606422e2), so a count read
+     * before it and written after it ([Services.counted], as HereContext writes one) keeps nothing, nor one written
+     * during the move; the frames read the regions again. A count made after the replace is kept.
+     */
+    @Test
+    fun aCountMadeWhileAStoreIsReplacedIsNotKept() = runBlocking {
+        val root = TempFiles.dir("atlas-stores")
+        val target = pack(File(root, "places/region.db").apply { parentFile.mkdirs() }, 1L..3L, "Old")
+        val s = Services(RuntimeEnvironment.getApplication(), ServicesConfig(root = root, offline = true, mapEngine = false))
+        s.counted(s.placeStores.size, s.storesGone)
+        assertEquals("counted", 3, s.regionsCounted)
+        // a count read before the replace
+        val gone = s.storesGone
+        val size = s.placeStores.size
+        val next = pack(File(root, "region.db.part"), 101L..500L, "New")
+        s.replacingPlaceStore(target) {
+            s.counted(size, gone)
+            assertEquals("a count written during the move", -1, s.regionsCounted)
+            assertTrue(next.renameTo(target))
+        }
+        s.counted(size, gone)
+        assertEquals("a count written after the replace", -1, s.regionsCounted)
+        s.counted(s.placeStores.size, s.storesGone)
+        assertEquals("a count made after it", 400, s.regionsCounted)
+        s.close()
+    }
+
+    /**
      * A store moved aside and not moved in after it (a kill between a move's two steps) is found again at the sync:
      * beside none it is the good one, moved back and attached; beside its new file it goes (round 1e's point 5).
      */
