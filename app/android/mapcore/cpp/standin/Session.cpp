@@ -914,7 +914,15 @@ void Session::turn_off_session(std::string why) {
 }
 
 void Session::device_lost(bool unsubmitted) {
-    if (!started_.device || closed_ || !session_off_.empty()) return;
+    // Only a frame finds a loss today, and the teardown and rebuild run to their end on its thread, so none is found
+    // while they are under way; should one be (a test's: during_loss), it is the loss under way, and counts once.
+    if (losing_ || !started_.device || closed_ || !session_off_.empty()) return;
+    losing_ = true;
+    lose(unsubmitted);
+    losing_ = false;
+}
+
+void Session::lose(bool unsubmitted) {
 #if defined(ATLAS_TESTS)
     const std::int64_t span = loss_span_ns_;
 #else
@@ -934,6 +942,9 @@ void Session::device_lost(bool unsubmitted) {
     drop_renderer();
     drop_output();
     close_colour();
+#if defined(ATLAS_TESTS)
+    if (during_loss_) during_loss_("teardown");
+#endif
     const bool off = lost_ >= losses_off;
     if (!off) log::error("device lost ({} within {} minutes): rebuilding the device", lost_, loss_span_minutes);
     // Then the stand-in, the map's heaps, the pipeline cache and the lost device, behind the device stage, on the last
@@ -982,6 +993,9 @@ void Session::device_lost(bool unsubmitted) {
         return;
     }
     started_.device = std::move(*device);
+#if defined(ATLAS_TESTS)
+    if (during_loss_) during_loss_("rebuild");
+#endif
     gpu::Facts& facts = started_.device->facts();
     facts.profiles = profiles;
     facts.profiles_status = profiles_status;

@@ -308,6 +308,10 @@ public:
     }
     /// A test's span for losses in a row, in loss_span_ns's place: 0 makes every loss the first again.
     void set_loss_span(std::int64_t ns) noexcept { loss_span_ns_ = ns; }
+    /// A test's: `step` is called inside each loss of the device, with "teardown" once the lost device's frame and
+    /// output are let go of (the device not yet) and "rebuild" once the device is made again; a loss found there is
+    /// the one under way, and counts once.
+    void during_loss(std::function<void(std::string_view)> step) { during_loss_ = std::move(step); }
 #endif
 
 private:
@@ -385,10 +389,12 @@ private:
     [[nodiscard]] Drawn draw_frame(const style::CameraState& camera, const FrameTimes& times);
     /// The map off for this session, saying why (VkFacts' `vulkan.session:` line, and every bench call after).
     void turn_off_session(std::string why);
-    /// A loss of the device, found by a frame (a lost device, or a frame recorded and not submitted: `unsubmitted`):
-    /// the loss counted, what the lost device made let go of, then the device and what draws made again, or on the
-    /// losses_off-th loss in a row the map off.
+    /// A loss of the device, found by a frame (a lost device, or a frame recorded and not submitted: `unsubmitted`),
+    /// once: one found while it is torn down and made again is the same loss.
     void device_lost(bool unsubmitted);
+    /// device_lost's work: the loss counted, what the lost device made let go of, then the device and what draws made
+    /// again, or on the losses_off-th loss in a row the map off.
+    void lose(bool unsubmitted);
     [[nodiscard]] std::string time_pipelines();
 
     gpu::Started& started_;
@@ -433,8 +439,10 @@ private:
     std::uint32_t first_pipelines_ = 0;
     int lost_ = 0;                  // the device's losses in a row, each within the span of the one before
     std::int64_t last_loss_ns_ = 0; // when the last of them was found (now_ns)
+    bool losing_ = false;           // a loss is torn down and made again now (device_lost)
 #if defined(ATLAS_TESTS)
-    std::int64_t loss_span_ns_ = loss_span_ns; // set_loss_span's
+    std::int64_t loss_span_ns_ = loss_span_ns;          // set_loss_span's
+    std::function<void(std::string_view)> during_loss_; // during_loss's
 #endif
     /// The frames the renderer drew since it was made or remade (a configuration, a size): the frames stage guards its
     /// first 120.

@@ -1993,6 +1993,46 @@ TEST_CASE("three losses of the device in a row, each within five minutes of the 
     session.close();
 }
 
+TEST_CASE("a loss of the device found while the one before is torn down or made again is that loss, and counts once") {
+    if (!test::open_session()) return; // no Vulkan here
+    const Folder folder("loss-in-loss");
+    const fs::path& dir = folder.path();
+    if (!can_start(dir)) return;
+    auto started = gpu::start_guarded(start_in(dir));
+    ATLAS_REQUIRE(started.has_value(), started.error().reason);
+    frame::MapFrame map(2, nullptr, {.cache_dir = dir});
+    standin::Session session(*started, {.cache_file = dir / "pipelines.bin", .spirv = 42});
+    CHECK(session.map(&map).empty());
+    std::string why;
+    ATLAS_REQUIRE(session.attach(std::make_unique<test::OffscreenWindow>(), size, why), why);
+    map.set_theme(sunny());
+    const style::CameraState camera = home(0); // no pack: the frame alone
+    CHECK(session.draw(camera, {}).drawn);
+    std::uint32_t lost = 0;
+    for (const std::string_view step : {"teardown", "rebuild"}) {
+        CAPTURE(step);
+        // Another loss arrives at `step` of this one, once.
+        bool arrived = false;
+        session.during_loss([&](std::string_view at) {
+            if (at != step || arrived) return;
+            arrived = true;
+            session.lose_device();
+        });
+        session.lose_device();
+        session.during_loss({});
+        ++lost;
+        CHECK(arrived);
+        const std::string health = session.health();
+        CHECK_MESSAGE(health.find(std::format(" lost {} undrawn ", lost)) != std::string::npos, health);
+        CHECK(session.drawing());
+        CHECK(map.made());
+        CHECK(session.draw(camera, {}).drawn);
+    }
+    const std::vector<std::string> messages = started->instance->messages().take();
+    CHECK_MESSAGE(messages.empty(), (messages.empty() ? std::string() : messages.front()));
+    session.close();
+}
+
 namespace {
 
 /// The other size of the windows below: wider than it is tall (a phone turned).
