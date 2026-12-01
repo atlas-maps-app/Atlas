@@ -86,6 +86,15 @@ interface ChargerProvider : Provider {
     fun answersOffline(): Boolean = false
 
     /**
+     * Whether [near] for [radiusM] around [center], asked now, would send a request. A source switched off is counted as
+     * held back only where it would. By default every ask is one: a server asked each time (the phone online).
+     */
+    fun wouldSend(center: LatLon, radiusM: Double): Boolean = true
+
+    /** [wouldSend] for [along]'s corridor: by default every ask of a line is one. */
+    fun wouldSendAlong(points: List<LatLon>, corridorM: Double): Boolean = points.isNotEmpty()
+
+    /**
      * Every charger within [corridorM] of the line through [points] that passes [filters], in order along it. Its
      * [ChargerFilters.maxResults] caps only what a source's server is asked for in one request (Open Charge Map, AFDC),
      * never the corridor's answer: a long route can pass thousands, and the far end needs them as much as the start.
@@ -94,30 +103,37 @@ interface ChargerProvider : Provider {
      */
     suspend fun along(points: List<LatLon>, corridorM: Double, filters: ChargerFilters = ChargerFilters()): List<Place> {
         if (points.isEmpty()) return emptyList()
-        val step = (corridorM * 1.6).coerceAtLeast(1_000.0)
-        val centres = ArrayList<LatLon>()
-        centres.add(points.first())
-        var carried = 0.0
-        for (i in 1 until points.size) {
-            val a = points[i - 1]
-            val b = points[i]
-            val d = Geo.distance(a, b)
-            var t = step - carried
-            while (t <= d) {
-                centres.add(Geo.interpolate(a, b, t / d))
-                t += step
-            }
-            carried = (carried + d) % step
-        }
-        if (centres.last() != points.last()) centres.add(points.last())
-        // Circles this wide cover the whole corridor, even halfway between two centres.
-        val radius = kotlin.math.hypot(corridorM, step / 2)
+        val (centres, radius) = corridorCircles(points, corridorM)
         val found = ArrayList<Place>()
         val each = filters.copy(maxResults = Int.MAX_VALUE)
         for (c in centres) found += near(c, radius, each)
         // The circles reach past the corridor between centres; keep only what lies within it.
         return inCorridor(points, corridorM, found)
     }
+}
+
+/**
+ * The circles [ChargerProvider.along]'s default asks [ChargerProvider.near] for: their centres, spaced along the line
+ * through [points] (not empty), and the one radius that covers the corridor of [corridorM] even halfway between two.
+ */
+internal fun corridorCircles(points: List<LatLon>, corridorM: Double): Pair<List<LatLon>, Double> {
+    val step = (corridorM * 1.6).coerceAtLeast(1_000.0)
+    val centres = ArrayList<LatLon>()
+    centres.add(points.first())
+    var carried = 0.0
+    for (i in 1 until points.size) {
+        val a = points[i - 1]
+        val b = points[i]
+        val d = Geo.distance(a, b)
+        var t = step - carried
+        while (t <= d) {
+            centres.add(Geo.interpolate(a, b, t / d))
+            t += step
+        }
+        carried = (carried + d) % step
+    }
+    if (centres.last() != points.last()) centres.add(points.last())
+    return centres to kotlin.math.hypot(corridorM, step / 2)
 }
 
 /** The common `charger:id` for a place from [source] with its own [id]. */

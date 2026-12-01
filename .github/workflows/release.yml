@@ -3,7 +3,8 @@
 # times slower and kept the CPU busy at rest on the emulator, 16 October), with the timings overlay kept; any other tag
 # is the release build. The APK is signed
 # with the release key when the repository has it as secrets (ATLAS_KEYSTORE_BASE64, ATLAS_KEYSTORE_PASSWORD,
-# ATLAS_KEY_ALIAS, ATLAS_KEY_PASSWORD), otherwise with the debug key, and the notes say which.
+# ATLAS_KEY_ALIAS, ATLAS_KEY_PASSWORD), otherwise with the debug key, and the notes say which. An alpha is published
+# before its tests run here; any other tag after them (the Build step says why).
 name: Release
 
 on:
@@ -106,7 +107,12 @@ jobs:
           ATLAS_VERSION_CODE: ${{ github.run_number }}
         run: |
           export ATLAS_VERSION="${TAG#v}"
-          case "$TAG" in *alpha*) TASK=assembleBench ;; *) TASK=assembleRelease ;; esac
+          # An alpha is tagged by the nightly on the newest commit of app that Core and Android built green, so its
+          # tests have passed. Run again here, every module's at once with the APK's build, they failed four of the
+          # alphas from 30 to 41 on a test that had passed on the same commit, and three of those have no APK (30, 39
+          # and 41). So an alpha builds and publishes, and its tests run in the last step, which holds nothing back
+          # (30 November 2026). Any other tag runs them first, as before.
+          case "$TAG" in *alpha*) ./gradlew assembleBench --stacktrace; exit 0 ;; esac
           # :mapcorecheck's tests build the map core for this machine with LLVM's clang and libc++, which android.yml's
           # mapcorecheck job installs to run them on every push; a release leaves them out (a tag from before them has
           # none). So it does :likeness's: they draw the canal ring from its pack, which android.yml's test jobs fetch,
@@ -114,7 +120,7 @@ jobs:
           skip=()
           if [ -d mapcorecheck ]; then skip=(-x :mapcorecheck:test); fi
           if [ -d likeness ]; then skip+=(-x :likeness:testDebugUnitTest); fi
-          ./gradlew test "$TASK" "${skip[@]}" --stacktrace
+          ./gradlew test assembleRelease "${skip[@]}" --stacktrace
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
@@ -128,3 +134,35 @@ jobs:
           printf '%s\n\nThe APK (%s build) is %s. The map is drawn by the Atlas engine from OpenStreetMap data (© OpenStreetMap contributors, ODbL); routing by BRouter.\n' \
             "$(git tag -l --format='%(contents)' "$TAG")" "$KIND" "$SIGNED" > "$RUNNER_TEMP/notes.md"
           gh release create "$TAG" "$APK" --title "Atlas $TAG" --notes-file "$RUNNER_TEMP/notes.md" --verify-tag $PRE
+      - name: An alpha's tests, after its APK is out
+        id: tests
+        # Every module's tests at once, as this workflow ran them before it published (the Build step says why they
+        # moved). They hold nothing back: a red here is a finding for the test's owner and a line for the release
+        # keeper, with the APK already published. No key and no password is given to this step.
+        continue-on-error: true
+        timeout-minutes: 30
+        env:
+          TAG: ${{ github.event.inputs.tag || github.ref_name }}
+          ATLAS_VERSION_CODE: ${{ github.run_number }}
+        run: |
+          case "$TAG" in *alpha*) ;; *) exit 0 ;; esac
+          export ATLAS_VERSION="${TAG#v}"
+          skip=()
+          if [ -d mapcorecheck ]; then skip=(-x :mapcorecheck:test); fi
+          if [ -d likeness ]; then skip+=(-x :likeness:testDebugUnitTest); fi
+          if ! ./gradlew test "${skip[@]}" --continue --stacktrace; then
+            echo "::warning title=An alpha's tests failed after its release::The APK is published. The failing test is named in this step's log: a finding for its owner."
+            exit 1
+          fi
+      # What failed, with its output, as android.yml keeps it for the app's tests: alpha 41's two asserts were a line
+      # number with nothing beside it.
+      - name: Keep the reports of an alpha's tests that failed
+        if: always() && steps.tests.outcome == 'failure'
+        continue-on-error: true
+        uses: actions/upload-artifact@v7
+        with:
+          name: atlas-reports-alpha
+          path: |
+            app/android/**/build/reports/tests/
+            app/android/**/build/test-results/
+          if-no-files-found: ignore

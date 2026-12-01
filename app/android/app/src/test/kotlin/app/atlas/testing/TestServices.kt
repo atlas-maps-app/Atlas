@@ -34,18 +34,33 @@ fun testServices(
     stores: List<PlaceSource>? = null,
     /** A router of a test's own, in place of the routing data's. */
     router: app.atlas.route.Router? = null,
+    /** Overpass's servers in place of the public ones (a mock's). */
+    overpass: List<String>? = null,
+    /**
+     * A network of the test's own ([TestNetwork]): the app then reads it as the phone's, online where it says so. Without
+     * one the app is offline. The guard still holds every name but this machine's.
+     */
+    network: app.atlas.services.Connectivity? = null,
 ): Services = Services(
     context,
     ServicesConfig(
         root = root,
         demoLocation = if (demo) Services.WESTERKERK else null,
-        offline = true,
+        offline = network == null,
+        connectivity = network,
         mapEngine = false,
         placeStores = stores ?: if (places) listOf(Fixtures.amsStore) else emptyList(),
         clock = clock,
         router = router,
+        overpassEndpoints = overpass,
     ),
 )
+
+/** A network a test sets as it goes: online on Wi-Fi to begin with. */
+class TestNetwork(online: Boolean = true, metered: Boolean = false) : app.atlas.services.Connectivity {
+    override val online = kotlinx.coroutines.flow.MutableStateFlow(online)
+    override val metered = kotlinx.coroutines.flow.MutableStateFlow(metered)
+}
 
 /**
  * The test run's temporary folders and files, deleted when the test JVM exits: folders with what they hold (deleteOnExit

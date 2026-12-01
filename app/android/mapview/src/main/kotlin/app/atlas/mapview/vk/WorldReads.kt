@@ -184,15 +184,19 @@ class WorldReads(
             keep: (R, ByteArray) -> Unit,
             failed: (R, Throwable) -> Unit,
         ) {
-            // RED: the base's loop (a failed range ends the step, and nothing waits)
+            waits.keepOnly(runs.mapTo(HashSet(), pack))
             var made = requests
             for (r in runs) {
                 if (made >= REQUESTS_PER_STEP || clock() - started > STEP_MS) break
-                val got = runCatching { fetch(r) }.getOrElse {
-                    failed(r, it)
-                    break
-                }
+                val p = pack(r)
+                if (!waits.ready(p, clock())) continue
                 made++
+                val got = runCatching { fetch(r) }.getOrElse {
+                    waits.failed(p, clock())
+                    failed(r, it)
+                    continue
+                }
+                waits.fetched(p)
                 keep(r, got)
             }
         }

@@ -325,12 +325,13 @@ internal val ROW_TILE = 40.dp
 
 /**
  * A chain's place on its own sign, in the colours it has in the street, its logo or its letter, with its status light
- * ([signOf]); [faded] as [KindTile]. The letter is not said: the row says the name.
+ * ([signOf]); [faded] as [KindTile]; [corner] its rounding, a row's 0.3 of its side. The letter is not said: the row
+ * says the name.
  */
 @Composable
-internal fun SignTile(brand: Brand, tone: Tone?, modifier: Modifier = Modifier, size: Dp = ROW_TILE, faded: Boolean = tone == Tone.CLOSED) {
+internal fun SignTile(brand: Brand, tone: Tone?, modifier: Modifier = Modifier, size: Dp = ROW_TILE, faded: Boolean = tone == Tone.CLOSED, corner: Dp = size * 0.3f) {
     Box(modifier.size(size).clearAndSetSemantics { tileMark = "sign:${brand.id}" }) {
-        BrandSign(brand, brand.name, size, Modifier.closed(faded), shape = RoundedCornerShape(size * 0.3f))
+        BrandSign(brand, brand.name, size, Modifier.closed(faded), shape = RoundedCornerShape(corner))
         if (tone != null && tone != Tone.UNKNOWN) StatusLight(tone, Modifier.align(Alignment.BottomEnd).offset(x = 3.dp, y = 3.dp))
     }
 }

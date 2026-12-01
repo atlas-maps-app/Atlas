@@ -73,7 +73,6 @@ import app.atlas.ui.kit.SheetStop
 import app.atlas.ui.kit.backdropSource
 import app.atlas.ui.kit.rememberSheetState
 import app.atlas.ui.kit.rememberSpeechInput
-import app.atlas.ui.kit.markOf
 import app.atlas.ui.kit.rememberNow
 import app.atlas.ui.search.SearchSheetModel
 import app.atlas.ui.search.SearchSheet
@@ -86,6 +85,7 @@ import app.atlas.ui.search.SearchViewModel
 import app.atlas.ui.search.bandBetween
 import app.atlas.ui.search.walkLines
 import app.atlas.ui.search.sheetMarkers
+import app.atlas.ui.search.signPin
 import app.atlas.ui.search.SEARCH_SHEET_STOPS
 import app.atlas.ui.search.typedMarkers
 import app.atlas.ui.search.bandOver
@@ -274,8 +274,7 @@ fun HomeScreen(args: Dest.Home, nav: Navigator) {
             // An opened place's pin, chosen, as the Place board draws it: in place of its marker among the others.
             opened?.let { p ->
                 removeAll { it.place?.key == p.key }
-                val (symbol, colour) = markOf(p, country)
-                add(Marker(p.key, p.location, symbol, colour.toLong() and 0xFFFFFFFFL, MarkerStyle.PIN, selected = true, priority = 1_000, place = p))
+                add(openedPin(p, country))
             }
         }
     }
@@ -522,3 +521,6 @@ internal fun mapIsNight(style: MapStyle, time: Instant, at: LatLon): Boolean = w
 
 /** amsterdam.py's weather_theme: night once the sun is more than 2° under the horizon. */
 private const val NIGHT_BELOW = -2.0
+
+/** An opened place's pin on the Map home, chosen, as the place's page pins it ([signPin]), over any other. */
+internal fun openedPin(p: Place, country: String?): Marker = signPin(p, country, selected = true, priority = 1_000)

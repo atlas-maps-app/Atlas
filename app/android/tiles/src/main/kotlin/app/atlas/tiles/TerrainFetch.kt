@@ -25,7 +25,7 @@ import kotlin.math.sinh
 class TerrainFetch(
     private val dir: File,
     private val latest: String = TERRAIN_LATEST,
-    client: OkHttpClient = Http.client,
+    client: OkHttpClient,
     private val now: () -> Long = System::currentTimeMillis,
     private val drop: () -> Unit = {},
 ) {
@@ -54,6 +54,10 @@ class TerrainFetch(
     // each region's index asked for and not had, by region and release, and when: not again within INDEX_AGAIN_MS
     private val asked = HashMap<String, Long>()
 
+    // why terrain.json was not had at the last start, where the phone's terrain went on without it; null where it was
+    @Volatile
+    private var missed: String? = null
+
     /** Whether terrain.json was asked for a day ago or more (or never, or the clock went back): [start] asks again. */
     fun due(): Boolean {
         val at = runCatching { File(dir, ASKED).readText().trim().toLong() }.getOrNull() ?: return true
@@ -77,6 +81,7 @@ class TerrainFetch(
                 WorldFetch.fetchFile(client, latest + JSON, json, -1, null, JSON) { TerrainList.read(it.readText(), scheme) }
                 File(dir, ASKED).writeText("$at\n")
             }
+            missed = fetched.exceptionOrNull()?.let { it.message ?: it.toString() }
             val phone = terrain ?: onPhone()
             if (fetched.isFailure && phone != null) {
                 // the phone's terrain goes on until terrain-latest answers
@@ -218,9 +223,10 @@ class TerrainFetch(
     /**
      * The terrain's files for the life of the process, as [WorldFetch.follow]: [start] once the phone is [online], then
      * again each day (terrain.json at most once a day), what failed tried again once the phone is online, [firstWait]
-     * on, doubling to [longestWait], or at once where the phone loses its network and comes back meanwhile. [said] gets
-     * the `vk terrain` lines, [landed] is called as the terrain on the phone changes. Blocking calls: run it off the
-     * main thread. Never returns.
+     * on, doubling to [longestWait], or at once where the phone loses its network and comes back meanwhile. A start that
+     * could not have terrain.json, the phone's terrain going on, waits as one that failed: terrain.json is still due.
+     * [said] gets the `vk terrain` lines, [landed] is called as the terrain on the phone changes. Blocking calls: run it
+     * off the main thread. Never returns.
      */
     suspend fun follow(
         online: StateFlow<Boolean>,
@@ -239,11 +245,15 @@ class TerrainFetch(
                     said("$JSON of ${t.list.release} (${t.list.regions.size} regions, ${t.indexes.size} indexes kept) on the phone")
                     landed()
                 }
-                wait = firstWait
-                while (!due()) delay(WorldFetch.DUE_CHECK_MS)
-                continue
+                if (!due()) {
+                    wait = firstWait
+                    while (!due()) delay(WorldFetch.DUE_CHECK_MS)
+                    continue
+                }
+                said("${t.list.release} goes on, $JSON not had: $missed")
+            } else {
+                said("not on the phone yet: ${started.exceptionOrNull()?.message}")
             }
-            said("not on the phone yet: ${started.exceptionOrNull()?.message}")
             withTimeoutOrNull(wait) {
                 online.first { !it }
                 online.first { it }
