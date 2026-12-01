@@ -15,7 +15,7 @@ sealed interface Place {
     data class Walks(val walks: List<Walk>) : Place
 }
 
-/** A stop and the seconds on foot between it and a place. */
+/** A stop and the seconds on foot between it and a place; seconds below 0 are taken as 0. */
 data class Walk(val stop: Int, val seconds: Int)
 
 /** How a wish counts. */
@@ -49,7 +49,7 @@ sealed interface What {
     data object NoBicycles : What
     data object BicyclesUnknown : What
 
-    /** Within [radiusM] metres of a point. */
+    /** Within [radiusM] metres of a point; a radius below 0 is taken as 0, the point itself. */
     data class Circle(val lat: Int, val lon: Int, val radiusM: Int, val passing: Boolean = false) : What
     data class Box(val south: Int, val west: Int, val north: Int, val east: Int, val passing: Boolean = false) : What
 
@@ -70,7 +70,12 @@ sealed interface What {
     data class Kind(val name: String) : What
 }
 
-/** A wish: [what] is never used, or each use of it (or, preferred, of anything else) costs [seconds]. */
+/**
+ * A wish: [what] is never used, or each use of it (or, preferred, of anything else) costs [seconds]. Seconds below 0
+ * are taken as 0, and they count for [Wire.MAX_PENALTY] at the most. A query has [Wire.MAX_WISHES] wishes at the
+ * most: one with more is not planned ([NoAnswer.UNREADABLE]), since planned without some of them it would be
+ * answered for another question.
+ */
 data class Wish(val what: What, val how: How, val seconds: Int = 0)
 
 /**
@@ -144,7 +149,8 @@ data class Query(
             is Place.Walks -> {
                 q[at] = Wire.P_WALKS
                 val pairs = IntArray(place.walks.size * 2)
-                place.walks.forEachIndexed { i, w -> pairs[2 * i] = w.stop; pairs[2 * i + 1] = w.seconds }
+                // (seconds below 0, which the library refuses a query for, are the nearest inside: 0)
+                place.walks.forEachIndexed { i, w -> pairs[2 * i] = w.stop; pairs[2 * i + 1] = w.seconds.coerceAtLeast(0) }
                 return pairs
             }
         }
@@ -166,7 +172,7 @@ data class Query(
                 What.WheelchairUnknown -> Wire.W_WHEELCHAIR_UNKNOWN to emptyList<Int>()
                 What.NoBicycles -> Wire.W_NO_BICYCLES to emptyList<Int>()
                 What.BicyclesUnknown -> Wire.W_BICYCLES_UNKNOWN to emptyList<Int>()
-                is What.Circle -> Wire.W_CIRCLE to listOf(bit(w.passing), w.lat, w.lon, w.radiusM)
+                is What.Circle -> Wire.W_CIRCLE to listOf(bit(w.passing), w.lat, w.lon, w.radiusM.coerceAtLeast(0))
                 is What.Box -> Wire.W_BOX to listOf(bit(w.passing), w.south, w.west, w.north, w.east)
                 is What.Outline -> Wire.W_OUTLINE to (listOf(bit(w.passing)) + w.corners.flatMap { listOf(it.first, it.second) })
                 // the bytes of the name in UTF-8, a number each
@@ -174,7 +180,8 @@ data class Query(
             }
             out += kind
             out += wish.how.code
-            out += wish.seconds
+            // (as a walk's seconds and a circle's radius: below 0 the library refuses the query, and here it is 0)
+            out += wish.seconds.coerceAtLeast(0)
             out += follows.size
             out += follows
         }

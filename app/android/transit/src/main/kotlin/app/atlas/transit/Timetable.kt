@@ -73,9 +73,13 @@ enum class NoAnswer {
     CLOSED,
 
     /**
-     * The query could not be read: a wish of no known kind or cut off, a place of no known kind, a time below 0, a
-     * moment or a window past its most (`abi/include/atlas_transit.h` says what is refused; every other number
-     * outside its bounds is taken as the nearest inside).
+     * The query could not be read. Of what a [Query] can say that is: a time below 0, a moment or a window past
+     * its most ([Wire.MAX_QUERY_TIME], [Wire.MAX_WINDOW]), a kind's name that is no text, and two things this side
+     * refuses itself, with the count in [Planned.Refused.said]: more than [Wire.MAX_WISHES] wishes, and an outline
+     * of more than [What.Outline.MOST_CORNERS] corners. Every other number outside its bounds is taken as the
+     * nearest inside: by the library, and by this side where the library would refuse the query (a wish's or a
+     * walk's seconds below 0, a circle's radius below 0: 0). `abi/include/atlas_transit.h` lists all the library
+     * refuses under "What is refused"; the rest of it no [Query] can say.
      */
     UNREADABLE,
 
@@ -238,13 +242,17 @@ class Timetable private constructor(private var handle: Long, val bounds: Bounds
      * closing, the query could not be read), and then nothing was planned: never an answer to part of the
      * question. An answer that a cap cut short, that [stop] ended, or that asks past the file's days says so
      * ([Answer.cutBy], [Answer.stopped], [Answer.outside]). A query with an outline of more corners than
-     * [What.Outline.MOST_CORNERS] is not handed to the planner: it could not be read. Nothing is thrown, where
+     * [What.Outline.MOST_CORNERS], or with more than [Wire.MAX_WISHES] wishes, is not handed to the planner: it
+     * could not be read. Nothing is thrown, where
      * memory is short neither: [NoAnswer.NO_MEMORY] then, and the timetable goes on.
      */
     fun plan(query: Query): Planned {
         // the call is made: a word to stop said from here on is for this plan, while its numbers are made too
         val made = said()
         return orNoMemory {
+            if (query.wishes.size > Wire.MAX_WISHES) {
+                return Planned.Refused(NoAnswer.UNREADABLE, "${query.wishes.size} wishes: ${Wire.MAX_WISHES} at the most")
+            }
             for (wish in query.wishes) {
                 val corners = (wish.what as? What.Outline)?.corners?.size ?: continue
                 if (corners > What.Outline.MOST_CORNERS) {

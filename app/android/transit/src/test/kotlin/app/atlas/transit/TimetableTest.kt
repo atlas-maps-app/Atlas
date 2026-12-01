@@ -263,6 +263,49 @@ class TimetableTest {
     }
 
     /**
+     * This side builds no query that the library refuses whole for a number of its own. A wish's seconds, a walk's
+     * seconds and a circle's radius below 0 are taken as 0, the nearest inside, as every number outside its bounds
+     * is: the answer is that of 0. (The library refuses each of the three; they came from here as they were, and a
+     * slider that read -1 left the whole question unanswered.) More wishes than the library takes are refused
+     * here, with the count: planned without some of its wishes, a question would get another question's answer.
+     */
+    @Test
+    fun numbersBelowZeroAreTakenAsZeroAndTooManyWishesAreRefused() {
+        Host.open(Host.data("edges")).use { t ->
+            with(Host) {
+                val (wa, wz) = t.stopById("WA") to t.stopById("WZ")
+                val wacht = Query(Place.Stop(wa), Place.Stop(wz), day = 0, time = hm(7, 55))
+                val plain = t.plan(wacht).answered!!
+                assertTrue(plain.journeys.isNotEmpty())
+                fun same(what: String, asked: Query, zero: Query): Answer {
+                    val got = t.plan(asked)
+                    assertTrue("$what: ${(got as? Planned.Refused)?.said}", got is Planned.Answered)
+                    assertEquals(what, t.plan(zero).answered!!.journeys, got.answered!!.journeys)
+                    return got.answered!!
+                }
+                for (below in listOf(-1, -86_400, Int.MIN_VALUE)) {
+                    for (how in listOf(How.AVOID, How.PREFER, How.NEVER)) {
+                        fun wished(seconds: Int) = wacht.copy(wishes = listOf(Wish(What.Mode(3), how, seconds), Wish(What.NoBicycles, How.AVOID, 60)))
+                        same("a wish's seconds $below, $how", wished(below), wished(0))
+                    }
+                    fun walked(seconds: Int) = wacht.copy(from = Place.Walks(listOf(Walk(wa, seconds))), to = Place.Walks(listOf(Walk(wz, seconds))))
+                    assertTrue(same("a walk's seconds $below", walked(below), walked(0)).journeys.isNotEmpty())
+                    // (a circle of no radius about the stop asked for is that stop: closed, there is no journey)
+                    val (lat, lon) = t.number(Wire.N_STOP_LAT, wz) to t.number(Wire.N_STOP_LON, wz)
+                    fun circled(radius: Int) = wacht.copy(wishes = listOf(Wish(What.Circle(lat, lon, radius), How.NEVER)))
+                    assertEquals(0, same("a circle's radius $below", circled(below), circled(0)).journeys.size)
+                }
+                // the most wishes are planned; one more is not, and the count is said
+                fun many(n: Int) = t.plan(wacht.copy(wishes = List(n) { Wish(What.NoBicycles, How.AVOID, 1) }))
+                assertEquals(64, Wire.MAX_WISHES)
+                assertEquals(plain.journeys.map { it.depart to it.arrive }, many(Wire.MAX_WISHES).answered!!.journeys.map { it.depart to it.arrive })
+                val more = many(Wire.MAX_WISHES + 1) as Planned.Refused
+                assertEquals(NoAnswer.UNREADABLE to "65 wishes: 64 at the most", more.why to more.said)
+            }
+        }
+    }
+
+    /**
      * Nothing is thrown where memory is short. Asked for the answer's array or a name's bytes with its heap full,
      * the JVM throws an OutOfMemoryError, and so may this side as it makes the query's numbers or the answer's
      * lists: a plan then has no answer and says why ([NoAnswer.NO_MEMORY]), a name is empty, and the timetable

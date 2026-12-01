@@ -242,9 +242,10 @@ size_t atlas_transit_answer_most(const int32_t *query, size_t query_len);
  * An answer that met _Q_OPTIONS, _Q_DEPARTURES, _Q_BAG, _Q_LABELS or _Q_STEPS_K says that it was cut short, and by
  * which. The moment and its window are what is asked about: a query whose _Q_TIME or _Q_WINDOW passes its bound is
  * refused (ATLAS_TRANSIT_UNREADABLE), since taken as the nearest inside it would be answered for another moment
- * than was asked. For no other number is a query refused as too large or too small: each is held to a least and a
- * most, and one outside is taken as the nearest inside. ATLAS_TRANSIT_MAX_DAY and what follows it below are those
- * bounds, with what the largest cost.
+ * than was asked. For no other number of `query` is a query refused as too large or too small: each is held to a
+ * least and a most, and one outside is taken as the nearest inside. ATLAS_TRANSIT_MAX_DAY and what follows it below
+ * are those bounds, with what the largest cost. (Of the walks and the wishes some numbers below 0 are refused:
+ * "What is refused" below has every case.)
  *
  * `from_walks`, `to_walks`: for a place of kind ATLAS_TRANSIT_P_WALKS, pairs of a stop and the seconds on foot to
  * it (or from it), from whoever knows the streets. A pair of ATLAS_TRANSIT_MAX_WALK_S seconds or more, or of no
@@ -266,6 +267,21 @@ size_t atlas_transit_answer_most(const int32_t *query, size_t query_len);
  *   ATLAS_TRANSIT_W_OUTLINE   1 or 0; then latitude and longitude of each corner
  *   ATLAS_TRANSIT_W_KIND      the bytes of a kind's name in UTF-8, a number each ("Intercity")
  * ATLAS_TRANSIT_MAX_WISHES at most.
+ *
+ * What is refused. A query is refused whole (ATLAS_TRANSIT_UNREADABLE), with nothing planned, for each of these
+ * and for nothing else; no plan is made without a part of its question that was not understood:
+ *   any of the four arrays that has numbers and cannot be read (no pointer, or one that is no number's place);
+ *   `query`: fewer numbers than ATLAS_TRANSIT_Q_NEEDED or more than ATLAS_TRANSIT_Q_LEN; a place of no known
+ *            kind; _Q_TIME below 0 or above ATLAS_TRANSIT_MAX_QUERY_TIME; _Q_WINDOW above ATLAS_TRANSIT_MAX_WINDOW;
+ *   `from_walks`, `to_walks`, for a place of kind ATLAS_TRANSIT_P_WALKS: an odd count of numbers; a pair's
+ *            seconds below 0;
+ *   `wishes`: more than ATLAS_TRANSIT_MAX_WISHES of them; a wish cut off (fewer numbers left than its head has,
+ *            or than its head says follow); seconds below 0; a count of numbers that follow below 0; a how or a
+ *            what of no known kind; a what followed by another count of numbers than its kind has (an outline:
+ *            none, or an odd count after its first); a "1 or 0" that is neither; a circle's radius below 0; of a
+ *            kind's name a number that is no byte, or bytes that are no UTF-8.
+ * So three numbers below 0 are refused where every other number outside its bounds is taken as the nearest
+ * inside: a walk's seconds, a wish's seconds, a circle's radius. A caller that wants them taken as 0 writes 0.
  *
  * An answer: ATLAS_TRANSIT_A_HEAD numbers, then each journey, by departure. Of the head:
  *   ATLAS_TRANSIT_A_JOURNEYS    how many journeys follow
