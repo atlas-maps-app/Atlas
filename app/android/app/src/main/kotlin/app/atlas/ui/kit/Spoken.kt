@@ -52,7 +52,7 @@ object Milestones {
  * a share. Read again at each change of [fraction], so a milestone held back by the 10 s comes with the next move.
  */
 @Composable
-fun rememberSpokenPercent(fraction: Float?, clock: () -> Long): Int? {
+fun rememberSpokenPercent(fraction: Float?, clock: () -> Long = LocalWaitClock.current): Int? {
     val held = remember { SpokenHolder() }
     if (fraction == null) return null
     val next = Milestones.next(held.last, fraction, clock())
