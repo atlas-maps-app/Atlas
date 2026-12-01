@@ -55,6 +55,10 @@ import java.io.File
 import java.time.LocalDateTime
 import java.time.ZoneId
 import androidx.compose.ui.semantics.SemanticsProperties
+import app.atlas.ui.home.HomeHighlights
+import app.atlas.ui.home.Highlight
+import app.atlas.ui.home.HighlightKind
+import app.atlas.places.Brands
 
 /**
  * One rule wherever a place is pinned or tiled by itself: a chain with a colour of its own on its sign ([signOf]), any
@@ -168,6 +172,33 @@ class SignEverywhereTest {
         // the board's dark pin, as before
         assertMark("Bram Ladage", pins.getValue(bram.key), bram, 0xFF14161B)
         assertMark("Snackbar Ali", pins.getValue(ali.key), ali, 0xFF14161B)
+    }
+
+    /**
+     * The Map home's branch pin: a chain with a colour of its own on its sign's colour and id, as [signPin]; any other as
+     * on `app` (579703f6): the highlight's brown, and the brand's id where [Brands.forTags] knows one. Every one keeps the
+     * highlight's id, priority, no badge, its brand style and its kind's symbol.
+     */
+    @Test
+    fun theMapHomesBranchPinWearsTheRule() {
+        fun branch(p: Place) = HomeHighlights.markers(listOf(Highlight(HighlightKind.BRANCH, p)), nl).single()
+        for (p in shops) {
+            val m = branch(p)
+            val name = p.tags["name"]!!
+            assertEquals("$name: id", "hl:branch:${p.key}", m.id)
+            assertEquals("$name: priority", HighlightKind.BRANCH.priority, m.priority)
+            assertNull("$name: badge", m.badge)
+            assertEquals("$name: style", MarkerStyle.BRAND, m.style)
+            assertEquals("$name: symbol", markOf(p, nl).first, m.symbol)
+            assertEquals("$name: place", p, m.place)
+        }
+        assertSign("Albert Heijn", branch(ah), ah, "albertheijn-1cf55d")
+        assertSign("Jumbo", branch(jumbo), jumbo, "jumbo-1cf55d")
+        val brown = HighlightKind.BRANCH.colour!!
+        assertEquals("Ekoplaza: colour", brown, branch(eko).colour)
+        assertEquals("Ekoplaza: logo", Brands.forTags(eko.tags, nl)!!.id, branch(eko).logo)
+        assertEquals("Buurtsuper: colour", brown, branch(buurt).colour)
+        assertNull("Buurtsuper: logo", branch(buurt).logo)
     }
 
     // the pictures
