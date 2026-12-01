@@ -3,9 +3,9 @@
 // the heading's cone bright on its left edge and clear on its right, the accuracy's circle on the street (each pixel
 // well inside it 13 % of the blue over the frame, each well outside untouched, as the frame's own rays meet the
 // street), and nothing without the location; an old position (its look old) the same in grey wherever the blue is,
-// and a circle alone (the dot off the view) in its look too; the parts decided as the canvas decides them (no circle
-// under 20 dp, no puck off the view). With ATLAS_LOCATION_PPM naming a folder, each configuration's frame is written
-// there.
+// and a circle alone (the dot off the view) in its look too, its edge still 1 dp wide; the parts decided as the
+// canvas decides them (no circle under 20 dp, no puck off the view). With ATLAS_LOCATION_PPM naming a folder, each
+// configuration's frame is written there.
 #include "base/pymath/PyMath.hpp"
 #include "frame/FrameBuilder.hpp"
 #include "frame/PassRegistry.hpp"
@@ -280,6 +280,49 @@ TEST_CASE("the location's puck drawn: the dot, its ring, the heading's cone and 
             rgba = draw(side);
             CHECK(overlays->parts(0) == passes::Overlays::accuracy);
             CHECK(overlays->location(0).flags[0] == (look == style::camera_look::old ? 2U : 0U));
+            // its edge keeps its 1 dp (the density, the puck drawn or not): on the target's row, the pixel nearest
+            // the edge holds the tint's 35 % over the fill there, as the shader covers them (its `inside`, the
+            // pixel's distance from the edge in px, from the frame's rays a pixel apart either way)
+            CHECK(overlays->location(0).dot[2] == doctest::Approx(density));
+            const std::string_view name = look == style::camera_look::old ? "old" : "live";
+            const Rgb& tint = look == style::camera_look::old ? grey : blue;
+            const auto metres = [&](double px, double py) {
+                const auto hit = street_at(view.camera(), px, py);
+                return hit ? pymath::hypot(hit->x - aside.x, hit->z - aside.z) : -1.0;
+            };
+            const std::uint32_t y = cy;
+            std::uint32_t x = 0;
+            double inside = 1e9;
+            for (std::uint32_t i = 0; i + 1 < frame_width; ++i) {
+                const double d = metres(i + 0.5, y + 0.5);
+                if (d < 0.0) continue;
+                const double step =
+                    std::fabs(metres(i + 1.5, y + 0.5) - d) + std::fabs(metres(i + 0.5, y + 1.5) - d); // its fwidth
+                if (const double in = (150.0 - d) / step; std::fabs(in) < std::fabs(inside)) {
+                    x = i;
+                    inside = in;
+                }
+            }
+            const double line = 0.35 * std::clamp((0.5 * density) - std::fabs(inside) + 0.5, 0.0, 1.0);
+            const double fill = 0.13 * std::clamp(inside + 0.5, 0.0, 1.0);
+            const Rgb want = tint_over(line, tint_over(fill, background, tint), tint);
+            MESSAGE(std::format("{} {}, the dot off the view: the edge at {}, {} ({:.2f} px in) {}, want {}",
+                                gpu::name_of(config), name, x, y, inside, text_of(at(x, y)), text_of(want)));
+            CHECK_MESSAGE(near(at(x, y), want, 2.0), gpu::name_of(config) << " " << name);
+            if (&config == &configs.front() && x >= 20 && x + 20 <= frame_width && y >= 7 && y + 7 <= frame_height) {
+                // the pixels about it, a picture for a reader: 40 x 14, a row a line, rrggbb each
+                std::string crop;
+                for (std::uint32_t j = y - 7; j < y + 7; ++j) {
+                    crop += '\n';
+                    for (std::uint32_t i = x - 20; i < x + 20; ++i) {
+                        const Rgb c = at(i, j);
+                        crop += std::format("{:02x}{:02x}{:02x}", static_cast<int>(c[0]), static_cast<int>(c[1]),
+                                            static_cast<int>(c[2]));
+                    }
+                }
+                MESSAGE(std::format("{} {}: the pixels about the edge at {}, {}:{}", gpu::name_of(config), name, x, y,
+                                    crop));
+            }
         }
         // without the location, nothing
         style::CameraState plain = camera;
