@@ -27,9 +27,7 @@ internal class StartCover {
      * Whether the paper's fade has begun: the core's picture shows under it from then on, so what the core draws over
      * the map (the puck, labels, markers, routes) passes to it, and the map is ready where the picture is whole.
      */
-    @Volatile
-    var showing: Boolean = false
-        private set
+    val showing: Boolean get() = started // the red trial (loadfacts-red): today's gates wait for the paper to go
 
     /** The frames the paper was drawn again for while it waited for the core's picture (its `vk cover gone` line's). */
     var waited = 0
@@ -59,7 +57,6 @@ internal class StartCover {
         // waited for the picture again jump by the wait
         val step = if (fading && !paused) dt else 0L
         fading = true
-        showing = true
         paused = false
         canvas = max(0f, canvas - step.toFloat() / FADE_MS)
         return canvas > 0f

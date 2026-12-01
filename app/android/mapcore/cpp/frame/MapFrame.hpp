@@ -9,13 +9,13 @@
 // profile's rules light it (the theme's TONE on for the regions' rules, off for the living map's, as the port's
 // Regions.load and the living map's load set Amsterdam.TONE). A number it does not know leaves the choice to the world.
 //
-// After a frame it tells whether the picture was whole (the pack drawn, every tile the cover wants resident and drawn:
-// the start's paper fades from one) and complete (whole, and every fade-in and the frame's blend done: the final
-// picture) and whether more frames are due at the same camera (World::animating: a fade or the frame's blend under
-// way); a tile published wakes the frame loop at rest (World::set_wake, the wake given here), and so does a new
-// moment's light once lit ahead (FrameBuilder::set_wake: the frame that takes the moment), so the loop draws until the
-// picture is final and then rests (D1: at rest the map draws nothing). Render thread only, but the world's clock and
-// the wake, which its workers and the buildings' light call.
+// After a frame it tells whether the picture was complete (the pack drawn, every tile the cover wants resident and
+// drawn, every fade-in and the frame's blend done: the app's transitional rule and its first-frame line wait for one)
+// and whether more frames are due at the same camera (World::animating: a fade or the frame's blend under way); a tile
+// published wakes the frame loop at rest (World::set_wake, the wake given here), and so does a new moment's light once
+// lit ahead (FrameBuilder::set_wake: the frame that takes the moment), so the loop draws until the picture is final and
+// then rests (D1: at rest the map draws nothing). Render thread only, but the world's clock and the wake, which its
+// workers and the buildings' light call.
 //
 // Every world made holds the passes' own providers of set 1's globals (frame::Pass::providers, made with the map's
 // resources: their fonts) and K17a's noise fields and byte tables (fx::FieldCache), kept under the app's cache.
@@ -196,16 +196,10 @@ public:
         if (world_) world_->set_landing(landing);
     }
 
-    /// Whether the last frame's picture was whole: every tile the view wants drawn by itself (the pack drawn, every
-    /// tile the cover wants resident and drawn, its parts' top-ups taken; beyond the countries' reach every world tile
-    /// in view), whatever still fades. The start's paper fades from it (loadfacts, 1 December 2026).
-    [[nodiscard]] bool whole() const noexcept { return picture().whole; }
-    /// Whether the last frame's picture was complete: whole, and no fade left (a world tile or a cover tile fading in,
-    /// a part come back on, the frame's blend): the final picture at rest.
-    [[nodiscard]] bool complete() const noexcept {
-        const Picture p = picture();
-        return p.whole && !p.fading;
-    }
+    /// Whether the last frame's picture was complete.
+    [[nodiscard]] bool complete() const noexcept;
+    /// The red trial (loadfacts-red): today's rule, no whole picture apart from the complete one.
+    [[nodiscard]] bool whole() const noexcept { return complete(); }
     /// Whether the last frame left the picture mid-transition (a fade, the frame's blend, or a pass's own fade such as
     /// a label's or a canal name's: FrameBuilder::fading): another is due at the same camera, so none stops part-faded
     /// when the gesture ends on its first frame.
@@ -268,13 +262,6 @@ public:
     [[nodiscard]] fx::FieldCache* fields() noexcept { return fields_; }
 
 private:
-    /// The last frame's picture: whether every tile the view wants is drawn (whole), and whether a fade still changes
-    /// it (fading), as complete() and whole() read them, so the rule exists once.
-    struct Picture {
-        bool whole = false;
-        bool fading = false;
-    };
-    [[nodiscard]] Picture picture() const noexcept;
     /// Seconds on the world's clock (its workers read it too).
     [[nodiscard]] double now() const noexcept;
     /// Opens `pack` in the world; "" or why not.

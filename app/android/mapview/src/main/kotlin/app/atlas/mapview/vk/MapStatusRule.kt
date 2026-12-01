@@ -19,5 +19,5 @@ internal object MapStatusRule {
      * loading until then.
      */
     fun drawn(picture: CorePicture, cover: StartCover): MapStatus =
-        if (picture.whole && cover.showing) MapStatus.Ready else MapStatus.Loading(null)
+        if (picture.complete && cover.started) MapStatus.Ready else MapStatus.Loading(null) // the red trial: today's rule
 }
