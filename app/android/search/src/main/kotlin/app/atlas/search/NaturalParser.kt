@@ -611,6 +611,8 @@ internal class NaturalParser(
         var goesAt: Pair<LocalTime, Said>? = null
         // "winkels die voor 18 uur sluiten": a time before or after, waiting for its verb at the end
         var waitsForVerb: Triple<LocalTime, Said, Boolean>? = null
+        // "bars na middernacht open": the closing "after midnight" made, and where, for the open word after it (Search's M2)
+        var midnight: Pair<Cond.Change, Int>? = null
         var builtWord = false
         var counted = false
         // "per neighbourhood": what a count is told by
@@ -1331,7 +1333,22 @@ internal class NaturalParser(
                                 if (o.word == OpenTime.Now && o.raw.remove(openWord.said)) o.word = null
                             }
                             val said = Said.of(listOfNotNull(openWord?.said, item.said))
-                            cond(Cond.Change(ChangeKind.CLOSES, LocalTime.MIDNIGHT, AT_MINUTES, said, takeSoft(), ChangeSide.AT_OR_AFTER), i)
+                            val c = Cond.Change(ChangeKind.CLOSES, LocalTime.MIDNIGHT, AT_MINUTES, said, takeSoft(), ChangeSide.AT_OR_AFTER)
+                            cond(c, i)
+                            midnight = c to i
+                            lastWasRowNoun = false
+                        } else if (m.time == OpenTime.Now && !negateNext && midnight?.let { (_, at) -> (at + 1 until i).all { items[it].role() == Meaning.Role.FILLER } } == true) {
+                            // "bars na middernacht open", "Bars, die nach Mitternacht geöffnet haben": the open word after
+                            // its time is that time's, as the one before it is ("bars open after midnight"), never a
+                            // second "open now" (Search's M2)
+                            recognised++
+                            val (c, _) = midnight!!
+                            val whole = Cond.Change(c.kind, c.at, c.window, Said.of(listOf(c.said, item.said)), c.soft, c.side)
+                            for (list in listOf(pendingConds, current.conds, step.subject.conds)) {
+                                val k = list.indexOfFirst { it === c }
+                                if (k >= 0) list[k] = whole
+                            }
+                            midnight = null
                             lastWasRowNoun = false
                         } else if (waitsForVerb != null && night(item) && verbNext(i)) {
                             recognised++

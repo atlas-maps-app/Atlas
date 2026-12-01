@@ -514,6 +514,24 @@ class OfflineEvaluatorTest {
         assertEquals(listOf("closes after 00:00"), openChips("bars open after midnight"))
     }
 
+    /**
+     * An open word after its time is that time's word, never a second "open now" (Search's M2): each line reads as "bars
+     * open after midnight" reads, a closing after midnight and no "open now".
+     */
+    @Test
+    fun anOpenWordAfterItsTimeIsThatTimesWord() {
+        val twin = hours("bars open after midnight", "en")
+        assertTrue("$twin", twin.single().startsWith("closes after 00:0"))
+        for ((line, lang) in listOf(
+            "bars na middernacht open" to "nl", "bars die na middernacht open zijn" to "nl", "Bars nach Mitternacht geöffnet" to "de",
+            "Bars, die nach Mitternacht geöffnet haben" to "de", "Kneipen die nach Mitternacht offen haben" to "de",
+        )) {
+            val read = hours(line, lang)
+            assertFalse("$lang: $line: $read", "open now" in read)
+            assertEquals("$lang: $line", twin, read)
+        }
+    }
+
     @Test
     fun aBranchWithoutHoursKeepsItsBrandsUnconfirmed() {
         fun branch(id: Long, lon: Double, hours: String?) = app.atlas.model.Place(
