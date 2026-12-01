@@ -1479,8 +1479,8 @@ pub(crate) fn reading() {
 /// A stop said once a call to plan has begun is that call's, while its arrays are still being read too (an outline
 /// of a million corners is read for a while): the timetable is the call's from its first line. The call is held
 /// here where it begins to read (`reading`), the stop is said, and the call let go: its plan ends at its first
-/// look (the same number of steps each time), stopped, with nothing found, where it once ran whole because nobody
-/// had the planner yet when the word came. Meanwhile the timetable is busy for another plan and for its memory, and a call refused for its own
+/// look, which is as it begins (not a step taken), stopped, with nothing found, where it once ran whole because
+/// nobody had the planner yet when the word came. Meanwhile the timetable is busy for another plan and for its memory, and a call refused for its own
 /// arguments is refused for them first, as ever, and leaves the timetable to whoever has it. After it the next
 /// plan is whole; and a call that had the timetable and is refused for its own arguments gives it back.
 #[test]
@@ -1496,7 +1496,6 @@ fn a_stop_said_while_a_call_reads_its_arrays_is_that_calls() {
     let sent = send(&a_long_question(&tt));
     let whole = t.plan(&sent);
     assert!(whole.len() > A_HEAD + J_HEAD && whole[A_CUT_SHORT] == 0 && whole[A_STEPS_K] > 100, "{:?}", &whole[..A_HEAD.min(whole.len())]);
-    let mut first_look = None;
     for round in 0..20 {
         let got = std::thread::scope(|scope| {
             // (the two ends this thread holds are the scope's own: where a check below fails, they go with it, and
@@ -1529,10 +1528,8 @@ fn a_stop_said_while_a_call_reads_its_arrays_is_that_calls() {
             planning.join().unwrap().unwrap()
         });
         assert_eq!((got[A_CUT_SHORT], got[A_JOURNEYS], got.len()), (CUT_STOPPED, 0, A_HEAD), "round {round}: {:?}", &got[..A_HEAD]);
-        // (its first look: the same place every time, since the word was there before the plan began, and far
-        // from the end)
-        assert_eq!(*first_look.get_or_insert(got[A_STEPS_K]), got[A_STEPS_K], "round {round}");
-        assert!(got[A_STEPS_K] * 4 < whole[A_STEPS_K], "round {round}: stopped after {},000 of {},000 steps", got[A_STEPS_K], whole[A_STEPS_K]);
+        // (its first look is as it begins, before a wish is read: the word was there before the plan began)
+        assert_eq!((got[A_STEPS_K], got[A_SEARCHES]), (0, 0), "round {round}: stopped after {},000 of {},000 steps", got[A_STEPS_K], whole[A_STEPS_K]);
         // the timetable is nobody's again, and the plan after it is whole
         assert_eq!(unsafe { &(*shared.0).doing }.load(Ordering::Acquire), IDLE);
         assert_eq!(t.plan(&sent), whole);
@@ -1547,6 +1544,70 @@ fn a_stop_said_while_a_call_reads_its_arrays_is_that_calls() {
         assert_eq!((*t.0).doing.load(Ordering::Acquire), IDLE);
     }
     assert_eq!(t.plan(&sent), whole);
+}
+
+/// One plan held where its call begins to read its arrays (`reading`), a stop said then, and the call let go: the
+/// plan's answer.
+fn told_to_stop_while_it_reads(t: *mut AtlasTransit, sent: &Sent) -> Vec<i32> {
+    use std::sync::mpsc::channel;
+    struct Shared(*mut AtlasTransit);
+    // SAFETY: the interface's own word: a stop from any thread
+    unsafe impl Sync for Shared {}
+    let shared = Shared(t);
+    std::thread::scope(|scope| {
+        let ((there, is_there), (go, may_go)) = (channel::<()>(), channel::<()>());
+        let shared = &shared;
+        let planning = scope.spawn(move || {
+            AT_READING.with(|then| {
+                *then.borrow_mut() = Some(Box::new(move || {
+                    let _ = there.send(());
+                    let _ = may_go.recv();
+                }))
+            });
+            let got = plan_on(shared.0, sent);
+            AT_READING.with(|then| *then.borrow_mut() = None);
+            got
+        });
+        is_there.recv().unwrap();
+        // SAFETY: an open timetable
+        unsafe { atlas_transit_stop(shared.0) };
+        go.send(()).unwrap();
+        planning.join().unwrap().unwrap()
+    })
+}
+
+/// A stop said while a call reads its arrays ends that call's plan as it begins, however short the plan is: a plan
+/// looks once before it reads a wish, and not first after the 1,024 steps that lie between two looks. So the
+/// answer is `CUT_STOPPED` with no journey and not a step taken, whatever was asked. Two questions that showed
+/// otherwise while the first look came after 1,024 steps: on the small feed, from one stop to another, the whole
+/// plan is a few hundred steps, and it never looked (it came back whole, cut short by nothing, as if no word had
+/// been said); between two points 400 m apart in Utrecht the walk all the way is an option, and the plan, stopped
+/// at a look in its search, gave it. After each the timetable is nobody's, and the same question is answered
+/// whole.
+#[test]
+fn a_stop_said_while_a_call_reads_ends_the_shortest_plan_as_it_begins() {
+    let (small, utrecht) = (bytes("tiny.tt"), bytes("utrecht-20261117.tt"));
+    let tiny = Timetable::open(&small).unwrap();
+    let stop = |id: &str| (0..tiny.stops()).find(|s| tiny.stop_text(*s, StopText::Id) == id).unwrap();
+    let short = Query::new(Place::Stop(stop("A")), Place::Stop(stop("E")), 0, hm(6, 0));
+    let steps = atlas_transit::Planner::new(tiny).unwrap().plan(&short).steps;
+    assert!((100..atlas_transit::plan::LOOK_EVERY).contains(&steps), "the short question takes {steps} steps");
+    let tt = Timetable::open(&utrecht).unwrap();
+    let by = (0..tt.stops()).map(|s| tt.stop(s)).find(|s| s.kind == 0).unwrap();
+    let near = Query::new(Place::Point { lat: by.lat + 18_000, lon: by.lon }, Place::Point { lat: by.lat - 18_000, lon: by.lon }, 0, hm(8, 0));
+    for (what, b, q) in [("a plan of fewer steps than lie between two looks", &small, short), ("a walk all the way", &utrecht, near)] {
+        let t = Open::of(b);
+        let sent = send(&q);
+        let whole = t.plan(&sent);
+        assert!(whole[A_JOURNEYS] >= 1 && whole[A_CUT_SHORT] == 0, "{what}: {:?}", &whole[..A_HEAD]);
+        for round in 0..5 {
+            let got = told_to_stop_while_it_reads(t.0, &sent);
+            assert_eq!((got[A_CUT_SHORT], got[A_JOURNEYS], got[A_STEPS_K], got.len()), (CUT_STOPPED, 0, 0, A_HEAD), "{what}, round {round}: {:?}", &got[..A_HEAD]);
+            // SAFETY: an open timetable; the flag is read by any thread, as an atomic is
+            assert_eq!(unsafe { &(*t.0).doing }.load(Ordering::Acquire), IDLE, "{what}, round {round}");
+            assert_eq!(t.plan(&sent), whole, "{what}, round {round}");
+        }
+    }
 }
 
 /// A number outside what the header says it is held to is taken as the nearest inside: the answer is the bound's

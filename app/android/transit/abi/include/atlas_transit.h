@@ -323,12 +323,14 @@ int32_t atlas_transit_plan(atlas_transit *t, const int32_t *query, size_t query_
                            size_t wishes_len, int32_t *out, size_t cap);
 
 /* Tells the plan under way on this timetable to stop: from any thread, at any time while the timetable is open.
- * The plan ends soon (it looks every 1,024 steps of its search: within some milliseconds on a country's file,
- * wherever it is; but for a wish with an outline of very many corners, see "Steps are time" below), and its answer
+ * The plan ends soon (it looks once as it begins, and then every 1,024 steps: within some milliseconds on a
+ * country's file, wherever it is; but for a wish with an outline of very many corners, see "Steps are time" below),
+ * and its answer
  * is what it had by then, with ATLAS_TRANSIT_CUT_STOPPED at ATLAS_TRANSIT_A_CUT_SHORT: for whoever no longer waits
  * for the answer (a new destination was typed, the screen was left, the pack is being swapped). The word is for
  * the plan whose call is under way when it is said: from that call's first line, so also while its query is still
- * read (the plan then ends at its first look, with no journey). With no call to plan under way it does nothing,
+ * read (the plan then ends as it begins: at its first look, before it reads a wish, with no journey and not a step
+ * taken, however few steps the whole plan would have been). With no call to plan under way it does nothing,
  * and the plan that begins afterwards runs whole. One thread cannot see whether another's call has reached its
  * first line: whoever must be sure that a plan it has asked for is stopped says so again until that call has
  * returned, and begins no call it no longer wants. */

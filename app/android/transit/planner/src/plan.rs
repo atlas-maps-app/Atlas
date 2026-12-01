@@ -393,7 +393,7 @@ const LEAST_STEPS: u64 = 0;
 #[cfg(test)]
 mod tests;
 
-/// A plan looks whether to go on every so many steps ([`Planner::plan_while`]).
+/// A plan looks whether to go on as it begins, and then every so many steps ([`Planner::plan_while`]).
 pub const LOOK_EVERY: u64 = 1024;
 
 /// A search's steps: how many it took, how many it may take, and whoever may tell it to stop. Every loop over the
@@ -1081,7 +1081,9 @@ impl<'a> Planner<'a> {
 
     /// The wishes of a query, worked out; reading them is steps like the search's own.
     fn prefs(&self, q: &Query, steps: &mut Steps) -> Prefs {
-        Prefs::of(&self.tt, &q.wishes, &self.ix.by_lat, &mut |taken| {
+        // (told to stop before the first of them, none is read)
+        let wishes: &[crate::Wish] = if steps.over() { &[] } else { &q.wishes };
+        Prefs::of(&self.tt, wishes, &self.ix.by_lat, &mut |taken| {
             steps.add(taken);
             !steps.over()
         })
@@ -1123,16 +1125,22 @@ impl<'a> Planner<'a> {
         self.plan_while(q, &|| true)
     }
 
-    /// Plans for as long as `go_on` says so. It is asked every [`LOOK_EVERY`] steps, wherever the search is; once
-    /// it says no, the search ends at the next place it reads its steps (as it does when they pass their cap),
-    /// and the answer is what it has by then, cut short, with [`Answer::STOPPED`] to say why. For a plan nobody
-    /// waits for any more: a new destination was typed, the screen was left.
+    /// Plans for as long as `go_on` says so. It is asked once as the plan begins, before a wish is read (told no
+    /// there, the plan reads nothing, searches nothing and takes no step), and then every [`LOOK_EVERY`] steps,
+    /// wherever the search is; once it says no, the search ends at the next place it reads its steps (as it does
+    /// when they pass their cap), and the answer is what it has by then, cut short, with [`Answer::STOPPED`] to
+    /// say why. For a plan nobody waits for any more: a new destination was typed, the screen was left.
     pub fn plan_while(&mut self, q: &Query, go_on: &dyn Fn() -> bool) -> Answer {
 
         let ends = self.ends(q);
         let mut steps = Steps::new(q.limits.steps.clamp(LEAST_STEPS, MAX_STEPS), go_on);
+        // One look as the plan begins, before a wish is read: a word said before this (while whoever asks for the
+        // plan was still reading the question, as the C interface's call does) is heard here, and not first after
+        // `LOOK_EVERY` steps, which a short plan never takes and within which a search may have found a journey.
+        steps.look();
         let prefs = self.prefs(q, &mut steps);
-        // (a plan ended while its wishes are read does not know its question, and gives no journey of it)
+        // (a plan ended while its wishes are read does not know its question, and gives no journey of it; one
+        // ended before them has read none, and has not taken a step)
         let read = !steps.over();
         let back = q.arrive_by;
         let (time, window, horizon) = q.held();
@@ -1153,7 +1161,9 @@ impl<'a> Planner<'a> {
                 }
                 continue;
             }
-            if !self.days.iter().any(|l| l.day == d) {
+            // (a plan that is over before its search reads no day's trips: it makes no list, which is a pass over
+            // every trip of the file and no step)
+            if read && !self.days.iter().any(|l| l.day == d) {
                 if self.days.len() >= KEPT_DAYS {
                     // make room: a day this search does not touch goes
                     if let Some(old) = self.days.iter().position(|l| l.day < day + off_lo || l.day > day + off_hi) {
@@ -1221,7 +1231,10 @@ impl<'a> Planner<'a> {
         let cap = q.limits.departures.clamp(1, MAX_DEPARTURES) as usize;
         let mut searches = 0u32;
         let mut journeys: Vec<Journey> = Vec::new();
-        if s.weigh {
+        if !read {
+            // Over before its search (ended while it read its wishes, or told to stop as it began): nothing is
+            // searched. The working memory is as the plan before left it, and nothing of it is this plan's.
+        } else if s.weigh {
             // Wishes that cost, weighed. First the plain search from the window's far end, as if nothing cost
             // (one label a stop, the earliest; the cost is only carried along): its journeys are the fastest of
             // each number of rides, and they say what anything else must beat. Whatever has no fewer rides than
@@ -1268,7 +1281,7 @@ impl<'a> Planner<'a> {
         }
         let followed = (s.short.unwrap_or(s.limit) - start - window).clamp(0, MAX_HORIZON as i32) as u32;
         journeys.append(&mut s.kept);
-        for f in s.w.found.iter() {
+        for f in s.w.found.iter().filter(|_| read) {
             if let Some(j) = s.journey(f) {
                 journeys.push(j);
             }
@@ -1374,7 +1387,7 @@ impl<'a> Planner<'a> {
         }
         debug_assert_eq!(cut, why != 0);
         debug_assert!(keep.iter().all(|j| j.legs.len() <= Answer::most(q.limits.options, q.max_rides).1), "a journey of more legs than an answer has room for");
-        let answer = Answer { journeys: keep, cut_short: cut, cut_by: why, horizon: followed, searches, labels: s.w.labels.len() as u32, steps: s.steps.taken, later: s.later_most, outside };
+        let answer = Answer { journeys: keep, cut_short: cut, cut_by: why, horizon: followed, searches, labels: if read { s.w.labels.len() as u32 } else { 0 }, steps: s.steps.taken, later: s.later_most, outside };
         self.given = (s.max_labels, s.steps.most);
         if self.days.len() > KEPT_DAYS {
             // this search read more days than are kept from one plan to the next (every list here is one it

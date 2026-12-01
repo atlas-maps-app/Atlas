@@ -758,7 +758,8 @@ fn a_full_bag_says_so() {
     assert!(asked[0] > 200 && lost[0] > 20, "{asked:?} {lost:?}");
 }
 
-/// A plan can be told to stop. It asks every `LOOK_EVERY` steps whether to go on; told no, it ends where it next
+/// A plan can be told to stop. It asks as it begins, and then every `LOOK_EVERY` steps, whether to go on; told no, it
+/// ends where it next
 /// reads its steps, gives what it has, and says that it was stopped: by a bit of its own, and by no cap's, since
 /// it met none. It does not ask again. The same question asked afterwards is answered whole.
 #[test]
@@ -769,7 +770,7 @@ fn a_plan_told_to_stop_ends_soon_and_says_so() {
     let tt = Timetable::open(&b).unwrap();
     let mut p = Planner::new(tt).unwrap();
     let stops = served(&tt);
-    let (mut long, mut most_after) = (0, 0u64);
+    let (mut long, mut most_after, mut left) = (0, 0u64, 0u32);
     for (i, (a, z)) in pairs(&tt, 12, 311).into_iter().enumerate() {
         // two hours with wishes that cost, and every option asked for: the longest kind of plan
         let (sa, sz) = (tt.stop(a), tt.stop(z));
@@ -798,11 +799,18 @@ fn a_plan_told_to_stop_ends_soon_and_says_so() {
             });
             // asked `looks` times and once more, and not again
             assert_eq!(asked.get(), looks + 1, "pair {i}, told to stop at look {looks}");
+            // (told to stop as it begins, after a plan that left its journeys and labels in the working memory:
+            // nothing of them, and nothing done)
+            if looks == 0 {
+                left = left.max(again.labels);
+                assert_eq!((got.journeys.len(), got.steps, got.searches, got.labels), (0, 0, 0, 0), "pair {i}");
+            }
             assert_eq!((got.cut_short, got.cut_by), (true, Answer::STOPPED), "pair {i}, told to stop at look {looks}");
-            // it ended soon: within the steps to the look that said no, and what a loop under way still counts
-            let after = got.steps.saturating_sub((looks + 1) * LOOK_EVERY);
+            // it ended soon: within the steps to the look that said no (the first look is at the plan's beginning,
+            // each later one `LOOK_EVERY` steps on at the least), and what a loop under way still counts
+            let after = got.steps.saturating_sub(looks * LOOK_EVERY);
             most_after = most_after.max(after);
-            assert!(got.steps >= (looks + 1) * LOOK_EVERY && got.steps < whole.steps / 2, "pair {i}, told to stop at look {looks}: {} steps of {}", got.steps, whole.steps);
+            assert!(got.steps >= looks * LOOK_EVERY && got.steps < whole.steps / 2, "pair {i}, told to stop at look {looks}: {} steps of {}", got.steps, whole.steps);
             // and what it has can be made
             for j in got.journeys.iter() {
                 assert_eq!(impossible(&p, &q, j), None, "pair {i}, told to stop at look {looks}\n{j:?}");
@@ -812,9 +820,9 @@ fn a_plan_told_to_stop_ends_soon_and_says_so() {
         let after = p.plan(&q);
         assert_eq!((&after.journeys, after.steps, after.cut_by), (&whole.journeys, whole.steps, 0), "pair {i}");
     }
-    println!("{long} long plans told to stop: at most {most_after} steps after the look that said no");
-    // (29,587 here: what the loops under way count before each reads that the search is over)
-    assert!(long >= 6 && most_after < 64 * LOOK_EVERY, "{long} long plans, {most_after} steps after");
+    println!("{long} long plans told to stop: at most {most_after} steps after the look that said no; the plan before one told to stop as it began left {left} labels at the most");
+    // (29,742 here: what the loops under way count before each reads that the search is over)
+    assert!(long >= 6 && most_after < 64 * LOOK_EVERY && left > 0, "{long} long plans, {most_after} steps after, {left} labels left");
 }
 
 /// A query's wishes are read before the search, and reading them is steps like the search's own: sixteen stops,
@@ -902,20 +910,22 @@ fn reading_the_wishes_is_steps_and_a_stop_ends_it() {
         let whole = p.plan(&q);
         assert_eq!((whole.journeys.len(), whole.cut_by), (0, 0), "pair {i}");
         assert!(whole.steps >= between * a_stop, "pair {i}: {} steps", whole.steps);
-        // told to stop, it ends as soon: it asks once, at the first stop tried, and says that it was stopped
+        // told to stop once it has begun, it ends as soon: it asks as it begins and again at the first stop
+        // tried, and says that it was stopped
         let looks = Cell::new(0u32);
         let stopped = p.plan_while(&q, &|| {
             looks.set(looks.get() + 1);
-            false
+            looks.get() == 1
         });
-        assert_eq!((stopped.journeys.len(), stopped.cut_short, stopped.cut_by, looks.get()), (0, true, Answer::STOPPED, 1), "pair {i}");
+        assert_eq!((stopped.journeys.len(), stopped.cut_short, stopped.cut_by, looks.get()), (0, true, Answer::STOPPED, 2), "pair {i}");
         assert!(stopped.steps >= a_stop && stopped.steps < a_stop + MIN_STEPS, "pair {i}: {} steps", stopped.steps);
         // and the stop comes while the wishes are read, not after: the first wish alone, which closes nothing,
         // and a plan told to stop gives nothing of what the plain question has
         q.wishes.truncate(1);
-        let stopped = p.plan_while(&q, &|| false);
+        let begun = Cell::new(false);
+        let stopped = p.plan_while(&q, &|| !begun.replace(true));
         assert_eq!((stopped.journeys.len(), stopped.cut_by), (0, Answer::STOPPED), "pair {i}");
-        assert!(stopped.steps < a_stop + MIN_STEPS, "pair {i}: {} steps", stopped.steps);
+        assert!(stopped.steps >= a_stop && stopped.steps < a_stop + MIN_STEPS, "pair {i}: {} steps", stopped.steps);
         // asked afterwards without the wishes: the plain answer
         q.wishes.clear();
         let after = p.plan(&q);
@@ -932,6 +942,7 @@ fn reading_the_wishes_is_steps_and_a_stop_ends_it() {
 fn a_plan_ended_while_it_reads_its_wishes_gives_no_walk_either() {
     use atlas_transit::query::{MAX_STEPS, MIN_STEPS};
     use atlas_transit::Spot;
+    use std::cell::Cell;
     let b = bytes("utrecht-20261117.tt");
     let tt = Timetable::open(&b).unwrap();
     let mut p = Planner::new(tt).unwrap();
@@ -958,15 +969,81 @@ fn a_plan_ended_while_it_reads_its_wishes_gives_no_walk_either() {
         q.limits.steps = MIN_STEPS;
         let cut = p.plan(&q);
         assert_eq!((cut.journeys.len(), cut.cut_short, cut.cut_by), (0, true, Answer::STEPS), "pair {i}: {:?}", cut.journeys);
-        // told to stop while it reads: nothing
+        // told to stop while it reads (at its first look after the one it begins with): nothing
         q.limits.steps = MAX_STEPS;
-        let stopped = p.plan_while(&q, &|| false);
+        let begun = Cell::new(false);
+        let stopped = p.plan_while(&q, &|| !begun.replace(true));
         assert_eq!((stopped.journeys.len(), stopped.cut_short, stopped.cut_by), (0, true, Answer::STOPPED), "pair {i}: {:?}", stopped.journeys);
-        // (a plan ended in its search, its wishes read, still has the walk: without wishes, told to stop at once)
+        // (the first stop's corners were tried: it was the reading that ended)
+        assert!(stopped.steps >= MIN_STEPS, "pair {i}: {} steps", stopped.steps);
+        // (a plan ended in its search, its wishes read, still has the walk: without wishes, told to stop at the
+        // first look after its beginning)
         q.wishes.clear();
-        let searching = p.plan_while(&q, &|| false);
+        let begun = Cell::new(false);
+        let searching = p.plan_while(&q, &|| !begun.replace(true));
         assert_eq!((walks(&searching), searching.cut_by & Answer::STOPPED), (1, Answer::STOPPED), "pair {i}");
+        // and told to stop before it begins, it gives nothing of the question at all, the walk neither
+        let unbegun = p.plan_while(&q, &|| false);
+        assert_eq!((unbegun.journeys.len(), unbegun.cut_short, unbegun.cut_by), (0, true, Answer::STOPPED), "pair {i}: {:?}", unbegun.journeys);
     }
+}
+
+/// A plan looks once as it begins, before it reads a wish: told to stop there, it has asked once and done nothing.
+/// It reads no wish (an outline of any length costs it nothing), makes no day's list (each a pass over every trip
+/// of the file, and no step), searches nothing and gives no journey: not a step, not a search, not a label,
+/// whatever is asked and whatever the plan before left. (The first look came after `LOOK_EVERY` steps before: a
+/// plan of fewer never asked, and was answered whole as if nobody had spoken; one that had a journey within them
+/// gave it.) A plan that goes on reads its wishes and makes its lists as ever.
+#[test]
+fn a_plan_told_to_stop_as_it_begins_has_done_nothing() {
+    use atlas_transit::file::StopText;
+    use atlas_transit::plan::LOOK_EVERY;
+    use std::cell::Cell;
+    // the small feed, from one stop to another: a plan of fewer steps than lie between two looks
+    let b = bytes("tiny.tt");
+    let tt = Timetable::open(&b).unwrap();
+    let stop = |id: &str| (0..tt.stops()).find(|s| tt.stop_text(*s, StopText::Id) == id).unwrap();
+    let mut q = Query::new(Place::Stop(stop("A")), Place::Stop(stop("E")), 0, 6 * 3600);
+    let mut p = Planner::new(tt).unwrap();
+    let asked = Cell::new(0u32);
+    let stopped = p.plan_while(&q, &|| {
+        asked.set(asked.get() + 1);
+        false
+    });
+    let nothing = |a: &Answer| (a.journeys.len(), a.cut_short, a.cut_by, a.steps, a.searches, a.labels);
+    assert_eq!((nothing(&stopped), asked.get()), ((0, true, Answer::STOPPED, 0, 0, 0), 1));
+    assert_eq!(p.day_lists(), (0, 0), "a plan told to stop as it begins made a day's list");
+    let whole = p.plan(&q);
+    assert!(!whole.journeys.is_empty() && whole.cut_by == 0 && (100..LOOK_EVERY).contains(&whole.steps), "{} steps", whole.steps);
+    assert!(p.day_lists().0 >= 1);
+    // after a plan that found journeys, with wishes that cost or without: nothing of that plan's is this one's,
+    // and the next is whole again
+    let mut costly = q.clone();
+    (costly.weigh, costly.wishes) = (false, vec![Wish { what: What::Mode(Mode::Bus), how: How::Avoid(240) }, Wish { what: What::Mode(Mode::Rail), how: How::Avoid(60) }]);
+    let before = p.plan(&costly);
+    println!("the small feed, stop to stop: {} steps; with wishes that cost {} steps", whole.steps, before.steps);
+    assert!(!before.journeys.is_empty() && before.cut_by == 0);
+    for asked in [&costly, &q] {
+        assert_eq!(nothing(&p.plan_while(asked, &|| false)), (0, true, Answer::STOPPED, 0, 0, 0));
+    }
+    assert_eq!((&p.plan(&costly), &p.plan(&q)), (&before, &whole));
+    // a wish with an outline of 100,000 corners east of every stop, which is 6,250 steps for each stop it is tried
+    // for: told to stop as it begins, the plan counts not a step, and a new planner makes no list for it
+    let lats = || (0..tt.stops()).map(|s| tt.stop(s).lat);
+    let (south, north, east) = (lats().min().unwrap(), lats().max().unwrap(), (0..tt.stops()).map(|s| tt.stop(s).lon).max().unwrap());
+    let outline = (0..100_000i64).map(|i| (south + ((north - south) as i64 * (i % 50_000) / 50_000) as i32, east + if i < 50_000 { 100_000 } else { 200_000 })).collect();
+    q.wishes = vec![Wish { what: What::Area { area: Area::Outline(outline), through: false }, how: How::Never }];
+    let mut fresh = Planner::new(tt).unwrap();
+    let with = fresh.plan_while(&q, &|| false);
+    assert_eq!((nothing(&with), fresh.day_lists()), ((0, true, Answer::STOPPED, 0, 0, 0), (0, 0)));
+    // told to stop at the next look, the wish's reading has begun (one stop's corners at the least), and there
+    // it ends; read whole, the wish closes nothing and the answer is the plain one
+    let begun = Cell::new(false);
+    let reading = fresh.plan_while(&q, &|| !begun.replace(true));
+    assert!(reading.journeys.is_empty() && reading.cut_by == Answer::STOPPED && (6_250..12_500).contains(&reading.steps) && reading.searches == 0, "{} steps", reading.steps);
+    let read = fresh.plan(&q);
+    // (6,250 steps for each stop the outline is tried for: nine of the feed's, which is 56,250)
+    assert!(read.journeys == whole.journeys && read.cut_by == 0 && read.steps > whole.steps + 6_250 && (read.steps - whole.steps) % 6_250 == 0, "{} steps", read.steps);
 }
 
 /// The answers to a fixed set of questions, folded into one number: the same on every platform, or something in the

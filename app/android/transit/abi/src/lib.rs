@@ -979,10 +979,11 @@ pub unsafe extern "C" fn atlas_transit_plan(
     answer.len() as i32
 }
 
-/// Tells the plan under way on this timetable to stop, from any thread: it ends where it next looks (every
-/// `atlas_transit::plan::LOOK_EVERY` steps) and gives what it has, cut short by `CUT_STOPPED`. A plan is under way
-/// from the first line of its call, while its arrays are read too: a stop said then is kept, and the plan ends at
-/// its first look. With no call to plan under way it does nothing, and nothing of it is kept: the word is for the
+/// Tells the plan under way on this timetable to stop, from any thread: it ends where it next looks (as it begins,
+/// and then every `atlas_transit::plan::LOOK_EVERY` steps) and gives what it has, cut short by `CUT_STOPPED`. A
+/// plan is under way from the first line of its call, while its arrays are read too: a stop said then is kept,
+/// and the plan ends as it begins, at its first look: before it reads a wish, with no journey and no step taken.
+/// With no call to plan under way it does nothing, and nothing of it is kept: the word is for the
 /// plan whose call has begun, and the plan that begins afterwards runs whole. (So is the flag one number: only a
 /// plan under way can become one that is stopping, and a plan that ends leaves nobody at all.)
 ///
