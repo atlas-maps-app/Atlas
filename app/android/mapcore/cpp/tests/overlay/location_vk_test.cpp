@@ -2,8 +2,10 @@
 // location, on every configuration and route the host's Vulkan has: the blue dot at the fix, the white ring about it,
 // the heading's cone bright on its left edge and clear on its right, the accuracy's circle on the street (each pixel
 // well inside it 13 % of the blue over the frame, each well outside untouched, as the frame's own rays meet the
-// street), and nothing without the location; the parts decided as the canvas decides them (no circle under 20 dp, no
-// puck off the view). With ATLAS_LOCATION_PPM naming a folder, each configuration's frame is written there.
+// street), and nothing without the location; an old position (its look old) the same in grey wherever the blue is,
+// and a circle alone (the dot off the view) in its look too; the parts decided as the canvas decides them (no circle
+// under 20 dp, no puck off the view). With ATLAS_LOCATION_PPM naming a folder, each configuration's frame is written
+// there.
 #include "base/pymath/PyMath.hpp"
 #include "frame/FrameBuilder.hpp"
 #include "frame/PassRegistry.hpp"
@@ -22,6 +24,8 @@
 #include <cstdlib>
 #include <format>
 #include <memory>
+#include <string>
+#include <string_view>
 #include <vector>
 
 #if !defined(__ANDROID__)
@@ -84,12 +88,17 @@ using Rgb = std::array<double, 3>;
 
 const Rgb background{std::round(0.25 * 255.0), std::round(0.5 * 255.0), std::round(0.75 * 255.0)};
 const Rgb blue{46.0, 91.0, 255.0};
+/// An old position's grey, #6C717B, wherever a live one is blue.
+const Rgb grey{108.0, 113.0, 123.0};
 
-/// The blue at opacity `a` over `under`.
-Rgb tint_over(double a, const Rgb& under) {
-    return {(blue[0] * a) + (under[0] * (1.0 - a)), (blue[1] * a) + (under[1] * (1.0 - a)),
-            (blue[2] * a) + (under[2] * (1.0 - a))};
+/// `tint` (the blue unless named) at opacity `a` over `under`.
+Rgb tint_over(double a, const Rgb& under, const Rgb& tint = blue) {
+    return {(tint[0] * a) + (under[0] * (1.0 - a)), (tint[1] * a) + (under[1] * (1.0 - a)),
+            (tint[2] * a) + (under[2] * (1.0 - a))};
 }
+
+/// A colour as a reader reads it.
+std::string text_of(const Rgb& c) { return std::format("({:.0f}, {:.0f}, {:.0f})", c[0], c[1], c[2]); }
 
 /// The frame's camera as FrameBuilder::derive makes it without a ladder (the target at the frame's origin).
 view::View view_of(const style::CameraState& cam) {
@@ -165,7 +174,7 @@ TEST_CASE("the location's puck drawn: the dot, its ring, the heading's cone and 
             ATLAS_REQUIRE_OR_RETURN(std::vector<std::uint8_t>{}, pixels.has_value(), pixels.error().text());
             return pixels->rgba;
         };
-        const auto rgba = draw(camera);
+        auto rgba = draw(camera); // and each later look's, which `at` reads
         ATLAS_REQUIRE(rgba.size() == std::size_t{frame_width} * frame_height * 4);
         if (const std::string out = environment("ATLAS_LOCATION_PPM"); !out.empty()) {
             const gpu::Pixels px{.width = frame_width, .height = frame_height, .rgba = rgba};
@@ -200,40 +209,78 @@ TEST_CASE("the location's puck drawn: the dot, its ring, the heading's cone and 
         const Rgb under = tint_over(0.13, background);
         CHECK_MESSAGE(near(cone_at(-25.0 * deg), tint_over(0.4, under), 3.0), gpu::name_of(config));
         CHECK_MESSAGE(near(cone_at(25.0 * deg), under, 2.0), gpu::name_of(config));
-        // the accuracy: beyond the puck's box, each pixel well inside the circle on the street 13 % of the blue over
-        // the frame, each well outside it the frame's own colour
-        std::size_t inside = 0;
-        std::size_t outside = 0;
-        std::size_t wrong = 0;
-        for (std::uint32_t y = 0; y < frame_height; ++y) {
-            for (std::uint32_t x = 0; x < frame_width; ++x) {
-                const double px = x + 0.5;
-                const double py = y + 0.5;
-                if (std::fabs(px - dot->x) < 46.0 * density && std::fabs(py - dot->y) < 46.0 * density) continue;
-                const auto hit = street_at(view.camera(), px, py);
-                const auto next = street_at(view.camera(), px + 1.0, py + 1.0);
-                Rgb want = background;
-                if (hit && next) {
-                    const double d = pymath::hypot(hit->x, hit->z);
-                    const double step = pymath::hypot(next->x - hit->x, next->z - hit->z); // metres a pixel or so
-                    if (std::fabs(d - 100.0) < 3.0 * step) continue;                       // the edge and its line
-                    if (d < 100.0) {
-                        want = under;
-                        ++inside;
+        // the accuracy: beyond the puck's box, each pixel well inside the circle on the street the tint's 13 % over
+        // the frame (`fill`), each well outside it the frame's own colour
+        const auto accuracy = [&](const Rgb& fill, std::string_view look) {
+            std::size_t inside = 0;
+            std::size_t outside = 0;
+            std::size_t wrong = 0;
+            for (std::uint32_t y = 0; y < frame_height; ++y) {
+                for (std::uint32_t x = 0; x < frame_width; ++x) {
+                    const double px = x + 0.5;
+                    const double py = y + 0.5;
+                    if (std::fabs(px - dot->x) < 46.0 * density && std::fabs(py - dot->y) < 46.0 * density) continue;
+                    const auto hit = street_at(view.camera(), px, py);
+                    const auto next = street_at(view.camera(), px + 1.0, py + 1.0);
+                    Rgb want = background;
+                    if (hit && next) {
+                        const double d = pymath::hypot(hit->x, hit->z);
+                        const double step = pymath::hypot(next->x - hit->x, next->z - hit->z); // metres a pixel or so
+                        if (std::fabs(d - 100.0) < 3.0 * step) continue;                       // the edge and its line
+                        if (d < 100.0) {
+                            want = fill;
+                            ++inside;
+                        } else {
+                            ++outside;
+                        }
                     } else {
                         ++outside;
                     }
-                } else {
-                    ++outside;
+                    if (!near(at(x, y), want, 2.0)) ++wrong;
                 }
-                if (!near(at(x, y), want, 2.0)) ++wrong;
             }
+            MESSAGE(
+                std::format("{} {}: the dot at {:.1f}, {:.1f}; {} pixels inside the accuracy, {} outside it, {} wrong",
+                            gpu::name_of(config), look, dot->x, dot->y, inside, outside, wrong));
+            CHECK(inside > 10000);
+            CHECK(outside > 10000);
+            CHECK_MESSAGE(wrong == 0, gpu::name_of(config) << " " << look);
+        };
+        accuracy(under, "live");
+        // an old position (its look old): the same puck and circle, grey wherever the live one is blue, the ring
+        // white; its flags the heading and the look
+        style::CameraState old = camera;
+        old.location.look = style::camera_look::old;
+        rgba = draw(old);
+        CHECK(overlays->parts(0) == (passes::Overlays::accuracy | passes::Overlays::puck));
+        CHECK(overlays->location(0).flags[0] == 3U);
+        MESSAGE(std::format("{} old: the dot {}, 17 px left of it {}, the cone 25 degrees left {} and right {}",
+                            gpu::name_of(config), text_of(at(cx, cy)), text_of(at(cx - 17, cy)),
+                            text_of(cone_at(-25.0 * deg)), text_of(cone_at(25.0 * deg))));
+        CHECK_MESSAGE(near(at(cx, cy), grey, 1.0), gpu::name_of(config));
+        CHECK_MESSAGE(near(at(cx - 17, cy), Rgb{255.0, 255.0, 255.0}, 1.0), gpu::name_of(config));
+        const Rgb grey_under = tint_over(0.13, background, grey);
+        CHECK_MESSAGE(near(cone_at(-25.0 * deg), tint_over(0.4, grey_under, grey), 3.0), gpu::name_of(config));
+        CHECK_MESSAGE(near(cone_at(25.0 * deg), grey_under, 2.0), gpu::name_of(config));
+        accuracy(grey_under, "old");
+        // a fix off the view whose circle reaches into it (220 m right of the target, 150 m of accuracy): the circle
+        // alone, in its look
+        const view::Vec3& right = view.camera().right();
+        const double run = pymath::hypot(right.x, right.z);
+        const view::Vec3 aside{220.0 * right.x / run, 0.0, 220.0 * right.z / run};
+        const auto off = view.device_proj(aside);
+        ATLAS_REQUIRE(off.has_value());
+        ATLAS_REQUIRE(off->x > static_cast<double>(frame_width) + (40.0 * density)); // the puck's 40 dp off the view
+        style::CameraState side = camera;
+        side.location.latitude = lat0 - (aside.z / ground.kz);
+        side.location.longitude = lon0 + (aside.x / ground.kx);
+        side.location.accuracy = 150.0F;
+        for (const std::uint32_t look : {style::camera_look::live, style::camera_look::old}) {
+            side.location.look = look;
+            rgba = draw(side);
+            CHECK(overlays->parts(0) == passes::Overlays::accuracy);
+            CHECK(overlays->location(0).flags[0] == (look == style::camera_look::old ? 2U : 0U));
         }
-        MESSAGE(std::format("{}: the dot at {:.1f}, {:.1f}; {} pixels inside the accuracy, {} outside it",
-                            gpu::name_of(config), dot->x, dot->y, inside, outside));
-        CHECK(inside > 10000);
-        CHECK(outside > 10000);
-        CHECK(wrong == 0);
         // without the location, nothing
         style::CameraState plain = camera;
         plain.flags = style::camera_flag::rest;
