@@ -185,6 +185,37 @@ fn one_search_holds_a_list_for_every_day_it_touches_and_sixteen_are_kept() {
     assert_eq!(p.day_lists(), (28, 16));
 }
 
+/// Of the lists a search read beyond the sixteen kept, the earliest are given up and the latest stay: the asked
+/// day's and those after it among them. And what was given up is made again by the next plan that reads those
+/// days, every time: twelve lists for the widest question asked again and again, each a pass over every trip of
+/// the file before the search, which is no step. A plan told to stop as it begins makes none.
+#[test]
+fn the_latest_days_lists_stay_and_those_given_up_are_made_again() {
+    let b = bytes();
+    let tt = Timetable::open(&b).unwrap();
+    let mut p = Planner::new(tt).unwrap();
+    assert_eq!(p.days_kept(), (vec![], 0));
+    // day 26 at 03:00, the widest: days 2 to 29 are read, each list made
+    let q = widest(&tt, "WN", "WB", 26, hm(3, 0));
+    let first = ask(&mut p, &q);
+    assert_eq!(p.days_kept(), ((14..=29).collect(), 28), "the latest sixteen of days 2 to 29 stay");
+    // asked again: the twelve given up are made again, and again
+    for _ in 0..3 {
+        assert_eq!(ask(&mut p, &q), first);
+        assert_eq!(p.days_kept(), ((14..=29).collect(), 12));
+    }
+    // a plan told to stop as it begins reads no day: it makes no list, and those kept stay
+    let stopped = p.plan_while(&q, &|| false);
+    assert_eq!((stopped.cut_by, stopped.steps, p.days_kept()), (atlas_transit::Answer::STOPPED, 0, ((14..=29).collect(), 0)));
+    // a question that reads sixteen days or fewer makes each of its lists once, and finds them there afterwards
+    // (day 5 at 07:00 with a day followed: days 0 to 6)
+    let near = query(&tt, "WA", "WB", 5, hm(7, 0));
+    let once = ask(&mut p, &near);
+    assert_eq!(p.days_kept().1, 7);
+    assert_eq!(ask(&mut p, &near), once);
+    assert_eq!(p.days_kept().1, 0);
+}
+
 /// A service day the file does not have is taken to run as the file's own days do: from the earliest first
 /// departure until the latest last arrival. Until the arrival, not until the bus leaves its last stop again, which
 /// this feed has it do half an hour later and which nobody can ride: asked in that half hour, nothing of the day

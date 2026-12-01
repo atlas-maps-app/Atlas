@@ -586,7 +586,8 @@ impl DayTrips {
 
 /// How many days' lists a planner keeps from one plan to the next, at the most. One search holds a list for every
 /// day of the file it touches, as many as that is ([`MAX_OFFSETS`] says how many it can be), and where they are
-/// more than this the earliest are given up as the plan ends. A file's latest first departure and its longest
+/// more than this the earliest are given up as the plan ends, and made again by the next plan that reads their
+/// days, at every such plan (each a pass over every trip, and no step). A file's latest first departure and its longest
 /// trip decide how many days a search touches: the Netherlands' make it five (six in a file with a night the
 /// clock changes), and no file passes this number unless the two come to some thirteen days together.
 /// tests/weeks.rs counts them on a file that makes it 28.
@@ -701,6 +702,8 @@ pub struct Planner<'a> {
     given: (usize, u64),
     /// How many days' lists the last plan's search had at once ([`Planner::day_lists`]).
     days_held: usize,
+    /// How many days' lists the last plan made ([`Planner::days_kept`]).
+    days_made: usize,
 }
 
 impl Answer {
@@ -1008,7 +1011,7 @@ impl<'a> Planner<'a> {
         }
         odd.sort_unstable();
         odd.shrink_to_fit();
-        Ok(Planner { tt, ix: Index { by_lat, back_first, back, rules_by_to, rule_from, rule_to, bound, max_time, runs, hop, odd, own_change, waits, waits_at, waiting, wait_reach }, days: Vec::new(), work: Work::default(), labels_most, given: (0, 0), days_held: 0 })
+        Ok(Planner { tt, ix: Index { by_lat, back_first, back, rules_by_to, rule_from, rule_to, bound, max_time, runs, hop, odd, own_change, waits, waits_at, waiting, wait_reach }, days: Vec::new(), work: Work::default(), labels_most, given: (0, 0), days_held: 0, days_made: 0 })
     }
 
     /// Gives back the memory a planner works with: the search's lists, which it keeps from one plan to the next so
@@ -1161,6 +1164,7 @@ impl<'a> Planner<'a> {
         // own are), the answer lacks them, and says so.
         let mut day_lists = [usize::MAX; MAX_OFFSETS];
         let mut outside = day < 0 || day >= self.tt.days() as i32;
+        self.days_made = 0;
         for off in off_lo..=off_hi {
             let d = day + off;
             if d < 0 || d >= self.tt.days() as i32 {
@@ -1180,6 +1184,7 @@ impl<'a> Planner<'a> {
                     }
                 }
                 self.days.push(DayTrips::of(&self.tt, d));
+                self.days_made += 1;
             }
         }
         self.days_held = self.days.len();
@@ -1420,6 +1425,17 @@ impl<'a> Planner<'a> {
     /// is said of them at [`KEPT_DAYS`] and in the interface's header.
     pub fn day_lists(&self) -> (usize, usize) {
         (self.days_held, self.days.len())
+    }
+
+    /// The days whose lists the planner keeps now, the earliest first, and how many lists the last plan made: one
+    /// for each day its search read and the planner had no list of, each a pass over every trip of the file that
+    /// is no step and that no word to stop ends. For the tests, which hold by it which lists stay from one plan
+    /// to the next ([`KEPT_DAYS`]: the latest) and that those given up are made again by the next plan that
+    /// reads their days.
+    pub fn days_kept(&self) -> (Vec<i32>, usize) {
+        let mut days: Vec<i32> = self.days.iter().map(|l| l.day).collect();
+        days.sort_unstable();
+        (days, self.days_made)
     }
 }
 

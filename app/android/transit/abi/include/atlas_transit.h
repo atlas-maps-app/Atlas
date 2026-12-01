@@ -426,7 +426,8 @@ int32_t atlas_transit_trim(atlas_transit *t);
  *   is published (its latest first departure is at 30:55 and its longest trip takes 16.8 hours; six in a file
  *   with a night the clock changes), and 28 at the most, in a file whose first departures and trips are the
  *   longest the format has, twelve days each. From one plan to the next sixteen days' lists are kept at the
- *   most (of a plan that held more, the earliest are given up as it ends), until atlas_transit_trim or
+ *   most (of a plan that held more, the earliest are given up as it ends, and made again by the next plan that
+ *   reads their days: see "Steps are time"), until atlas_transit_trim or
  *   atlas_transit_close: 25 to 27 MB for the Netherlands once questions have gone over three weeks, 1.6 to
  *   1.7 MB a day, so that 28 days of that size were 44 to 47 MB while the one plan ran;
  * - the lists that grow as a search goes, which `memory_most` does not count, so that a label can cost more than
@@ -490,7 +491,12 @@ int32_t atlas_transit_trim(atlas_transit *t);
  * numbers can make it, 1,073,741,823 corners, it is 67 million steps, two seconds and more by the measure
  * above, for each stop tried before a stop is heard or the cap is seen. What is not steps is reading the arrays
  * themselves, once through each, and putting the walks of the two places in order: as long as what the caller
- * passed.
+ * passed. And the lists of the days' trips are not steps. A plan makes one for each day its search reads and the
+ * timetable holds none of: a pass over every trip of the file for each, after the plan's first look and before
+ * its search, which no cap ends and no atlas_transit_stop (a plan told to stop as it begins makes none). A file
+ * like the Netherlands' pays that once for a day, five or six lists at the first plan about it. A file whose
+ * search reads more days than the sixteen a timetable keeps pays it at every plan: the lists given up as one
+ * plan ends are made again by the next that reads their days, twelve of them where a search reads 28.
  *
  * Of these figures, the labels' megabytes and those of the lists by stop, route and pattern are arithmetic on the
  * numbers below and on the Netherlands' counts, and the interface's test works them out. The days' lists, the
