@@ -26,14 +26,16 @@ import java.security.MessageDigest
  * Not what the tables of the day put in a store (the app maintainer, 30 November, round 1e's points 1 and 2):
  * - The places are filed under rules of the test's own ([OWN]), by category ids that `categories.json` never names.
  *   So the category column, its lookup and stat rows under [StoreSchema.CATEGORY_KEY] and its `_c` tokens are pinned,
- *   by rules that never change, and `categories.json` reaches none of them; a store is filed anew when, and only
- *   when, `categories.json` changes ([Filing], [StoreRefile]).
+ *   by rules that never change, and `categories.json` reaches none of them. A store is filed anew when its filing's
+ *   fingerprint changes (what is no place, and each leaf's id, rule, symbol and names: [Filing], [StoreRefile]), not
+ *   on any change of `categories.json`: a colour or a family's name changes nothing.
  * - The dictionary's strings are dumped by their text, not their ids, wherever an id stands (the place's columns, its
  *   tags, the lookup and stat rows, the streets, the kind tokens): a string interned or not before another (a symbol
  *   two places share, or no longer share, after a `kinds.tsv` edit) moves no other's row. The ids OSM's commonest
  *   values are seeded with are pinned by id, as they never move.
- * - A place's symbol (`kinds.tsv`, `symbols.json`) is left out, with the dictionary's strings that are only symbols:
- *   the reader takes a kind's symbol from the tables of the day.
+ * - A place's symbol (`kinds.tsv`, `symbols.json`) is left out, with the dictionary's strings that are only symbols.
+ *   For a place whose preset the kinds draw, the reader takes the symbol from the tables of the day; any other place
+ *   shows the symbol stored when it was written, and nothing files it anew for `symbols.json`.
  * - The typo vocabulary keeps its tables' shape and the words of the places' own names and tags; what the kinds'
  *   names add (`kind_names.tsv`, the presets' translated names, the cuisines' names) is taken out.
  *
@@ -204,8 +206,8 @@ class StoreBytesTest {
                 "pin this hash under it in the writer's own commit, touching no older version's line. Where only this test's dump " +
                 "changed, pin it anew in a commit that touches nothing else under search/src/main. " +
                 "A change of kinds.tsv, symbols.json, kind_names.tsv, the presets' names or categories.json alone must not reach " +
-                "this test: the reader takes a kind's symbol from the tables of the day, a store is filed anew when categories.json " +
-                "changes, and nothing repairs the rest. Where one does reach it, the dump takes in what it must leave out. " +
+                "this test: the reader takes a drawn kind's symbol from the tables of the day, a store is filed anew when its filing's " +
+                "fingerprint changes, and nothing repairs the rest. Where one does reach it, the dump takes in what it must leave out. " +
                 "The hash now: $hash. Each table now:\n" + tables.entries.joinToString("\n") { (t, d) -> "  $t ${sha(d).take(12)} (${d.lines().size} lines)" },
             StoreSchema.BYTES[StoreSchema.VERSION], hash,
         )
