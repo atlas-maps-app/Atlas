@@ -30,6 +30,7 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.lang.management.ManagementFactory
 import java.time.Instant
 import java.time.ZoneId
 import java.util.Collections
@@ -61,6 +62,20 @@ class NavSessionTest {
     }
 
     private val scope = CoroutineScope(Dispatchers.Unconfined)
+
+    /** How many threads wait to enter [monitor]'s lock (BLOCKED on it). */
+    private fun blockedOn(monitor: Any): Int {
+        val id = System.identityHashCode(monitor)
+        return ManagementFactory.getThreadMXBean().dumpAllThreads(false, false)
+            .count { it.threadState == Thread.State.BLOCKED && it.lockInfo?.identityHashCode == id }
+    }
+
+    /** Waits until [done], at most 10 s. */
+    private fun until(what: String, done: () -> Boolean) {
+        val end = System.currentTimeMillis() + 10_000
+        while (!done() && System.currentTimeMillis() < end) Thread.sleep(5)
+        assertTrue("timed out: $what", done())
+    }
     private val start = Instant.parse("2026-10-14T08:00:00Z")
 
     private fun session(
@@ -227,7 +242,9 @@ class NavSessionTest {
     /**
      * A repeat or a summary that waited for a fix holding the session says nothing once the trip was stopped meanwhile
      * (the app maintainer, 23 November 2026, batch 7 point 5): neither asked whether it was, so the old instruction was
-     * spoken after Stop, once the fix let go. On 9b2df0a3 Stop could not come between, the main thread waiting.
+     * spoken after Stop, once the fix let go. On 9b2df0a3 Stop could not come between, the main thread waiting. Stop
+     * comes once both wait to enter the session (30 November 2026, batch 8 point 2: it could come before either had
+     * asked, so a question asked before the lock passed most runs).
      */
     @Test
     fun aRepeatAndASummaryThatWaitedForAFixSayNothingAfterStop() {
@@ -255,6 +272,7 @@ class NavSessionTest {
         assertTrue("a fix looked for a landmark", asked.await(10, TimeUnit.SECONDS))
         s.repeat()
         s.summary()
+        until("the repeat and the summary wait to enter the session") { blockedOn(s) >= 2 }
         s.stop()
         letGo.countDown()
         feed.join(10_000)
@@ -265,10 +283,131 @@ class NavSessionTest {
     }
 
     /**
+     * The cue a fix made as Stop came is not played (the app maintainer, 30 November 2026, batch 8 point 2): the fix
+     * that held the session, looking its next step's landmark up for the cue's words, played the cue once it had it,
+     * after Stop had returned, asking nothing. The fix's lookup is held till Stop has returned.
+     */
+    @Test
+    fun aCueTheFixMadeAsStopCameIsNotPlayed() {
+        val asked = CountDownLatch(1)
+        val letGo = CountDownLatch(1)
+        val answered = AtomicBoolean(false)
+        val held = FeatureLookup { _, _ ->
+            if (asked.count > 0L) {
+                asked.countDown()
+                letGo.await(5, TimeUnit.SECONDS)
+                answered.set(true)
+            }
+            emptyList()
+        }
+        val voice = RecordingVoice()
+        val s = session(Mode.BIKE, voice, features = held)
+        val fixes = Simulator(s.view.value.route, start = start).fixes().toList()
+        val feed = thread {
+            for (f in fixes) {
+                s.onFix(f)
+                if (answered.get()) break
+            }
+        }
+        assertTrue("a fix looked for a landmark", asked.await(10, TimeUnit.SECONDS))
+        s.stop()
+        val atStop = synchronized(voice.cues) { voice.cues.size }
+        letGo.countDown()
+        feed.join(10_000)
+        assertFalse("the feed ended", feed.isAlive)
+        assertEquals("nothing played after Stop: ${synchronized(voice.cues) { voice.cues.drop(atStop) }}", atStop, voice.cues.size)
+    }
+
+    /**
+     * A repeat that looks the next maneuver's landmark up itself says nothing where Stop came while it looked (the app
+     * maintainer, 30 November 2026, batch 8 point 2): it asked before the lookup, which waits on a store's lock while
+     * the store is filed anew, so Stop pressed meanwhile still heard the old instruction. The repeat's lookup is held
+     * till the test lets it go, the fixes before it taken up to the first that looks a landmark up itself.
+     */
+    @Test
+    fun aRepeatThatLookedItsLandmarkUpAsStopCameSaysNothing() {
+        val route = session(Mode.BIKE).view.value.route
+        val fixes = Simulator(route, start = start).fixes().toList()
+        // how many fixes come before the first that looks a landmark up: the repeat after them looks the next one up
+        val looked = AtomicBoolean(false)
+        val probe = session(Mode.BIKE, features = FeatureLookup { _, _ -> looked.set(true); emptyList() })
+        val before = fixes.indexOfFirst { probe.onFix(it); looked.get() }
+        assertTrue("a fix looks a landmark up, after another: $before", before > 0)
+        val feed = Thread.currentThread()
+        val asked = CountDownLatch(1)
+        val letGo = CountDownLatch(1)
+        // the repeat's own lookup, off the feed's thread, held till the test lets it go
+        val held = FeatureLookup { _, _ ->
+            if (Thread.currentThread() != feed && asked.count > 0L) {
+                asked.countDown()
+                letGo.await(10, TimeUnit.SECONDS)
+            }
+            emptyList()
+        }
+        val voice = RecordingVoice()
+        val job = SupervisorJob()
+        val s = session(Mode.BIKE, voice, features = held, scope = CoroutineScope(Dispatchers.Default + job))
+        fixes.take(before).forEach(s::onFix)
+        s.repeat()
+        try {
+            assertTrue("the repeat looked its landmark up", asked.await(10, TimeUnit.SECONDS))
+            s.stop()
+        } finally {
+            letGo.countDown()
+        }
+        runBlocking { withTimeout(10_000) { job.children.forEach { it.join() } } }
+        val said = synchronized(voice.cues) { voice.cues.filterIsInstance<Cue.Speak>().map { it.id } }
+        assertFalse("$said", said.any { it.startsWith("repeat") })
+    }
+
+    /**
+     * Stop returns once a cue being handed to the voice is handed on, never while it is (the app maintainer,
+     * 30 November 2026, batch 8 point 2): a repeat that asked before Stop and handed its cue on after it returned spoke
+     * after Stop. The voice here holds the repeat's cue as it is handed on; Stop waits for it, and nothing comes after.
+     */
+    @Test
+    fun stopReturnsOnceTheCueBeingHandedOnIs() {
+        val handing = CountDownLatch(1)
+        val letGo = CountDownLatch(1)
+        val inner = RecordingVoice()
+        val voice = object : Voice by inner {
+            override fun play(cue: Cue) {
+                if (cue is Cue.Speak && cue.id.startsWith("repeat") && handing.count > 0L) {
+                    handing.countDown()
+                    letGo.await(10, TimeUnit.SECONDS)
+                }
+                inner.play(cue)
+            }
+        }
+        val job = SupervisorJob()
+        val s = session(Mode.BIKE, voice, scope = CoroutineScope(Dispatchers.Default + job))
+        Simulator(s.view.value.route, start = start).fixes().take(3).forEach(s::onFix)
+        s.repeat()
+        var stopping: Thread? = null
+        try {
+            assertTrue("the repeat hands its cue on", handing.await(10, TimeUnit.SECONDS))
+            val t = thread { s.stop() }
+            stopping = t
+            until("Stop waits or returns") { t.state == Thread.State.BLOCKED || !t.isAlive }
+            assertEquals("Stop waits while a cue is handed on", Thread.State.BLOCKED, t.state)
+        } finally {
+            letGo.countDown()
+        }
+        stopping!!.join(10_000)
+        val atStop = synchronized(inner.cues) { inner.cues.size }
+        runBlocking { withTimeout(10_000) { job.children.forEach { it.join() } } }
+        assertTrue("the repeat spoke before Stop returned", synchronized(inner.cues) { inner.cues.any { it is Cue.Speak && it.id.startsWith("repeat") } })
+        assertEquals("nothing played after Stop", atStop, inner.cues.size)
+    }
+
+    /**
      * A repeat and a summary wait on one of IO's threads, not Default's (the app maintainer, 23 November 2026, batch 7
      * point 5): Default has as many threads as cores, so a few presses while a fix held the session stalled the
      * windows, the search and all else there. Here every one of Default's threads is held, and both are said all the
      * same. A thread's name cannot tell the two: IO's threads are Default's pool's, each a `DefaultDispatcher-worker`.
+     * Default is full however many of its threads the test itself held: on a runner of two cores where another
+     * coroutine holds one, the test holds the other (30 November 2026, batch 8 point 2: it asserted it held two at
+     * least, and failed there), and where others hold them all, none.
      */
     @Test
     fun aRepeatAndASummaryAreSaidThoughEveryOneOfDefaultsThreadsIsHeld() {
@@ -289,7 +428,7 @@ class NavSessionTest {
                 if (!started.await(500, TimeUnit.MILLISECONDS)) break
                 held++
             }
-            assertTrue("Default's threads held: $held", held in 2 until 512)
+            assertTrue("Default full, $held of its threads held by the test", held < 512)
             s.repeat()
             s.summary()
             val end = System.currentTimeMillis() + 5_000

@@ -94,6 +94,17 @@ class NavSession(
     var finished = false
         private set
 
+    /**
+     * Held while a cue is handed to [voice] and while [stop] says the trip is [finished] and stops the voice: so
+     * nothing is said once [stop] has returned (the app maintainer, 30 November 2026, batch 8 point 2, Navigation's
+     * rule: a lock for speaking alone, never the session's, so that Stop waits on no landmark's lookup). [Voice.play]
+     * hands the cue on and returns without waiting for the speech, so Stop waits on no sentence either.
+     */
+    private val speaking = Any()
+
+    /** Runs [say] under [speaking] unless the trip was stopped. */
+    private inline fun speak(say: () -> Unit) = synchronized(speaking) { if (!finished) say() }
+
     /** Follows [fixes] until they end or the session stops. */
     fun start(fixes: Flow<Fix>) {
         feed?.cancel()
@@ -116,7 +127,8 @@ class NavSession(
             when (cue) {
                 is Cue.Reroute -> reroute(cue.from)
                 is Cue.Arrived -> Unit
-                else -> voice.play(cue)
+                // asked once the cue is made: Stop may have come while the fix looked its landmark up
+                else -> speak { voice.play(cue) }
             }
         }
         tacho?.let { t ->
@@ -194,27 +206,37 @@ class NavSession(
      * lock waits while the store is filed anew (the app maintainer, 19 November 2026, batch 6 B10). It waits on one of
      * IO's threads, not Default's, and says nothing where the trip was stopped meanwhile (23 November 2026, batch 7
      * point 5: Default has as many threads as cores, so a few presses during such a fix stalled the windows, the
-     * search and all else there; and a repeat pressed before Stop spoke the old instruction after it).
+     * search and all else there; and a repeat pressed before Stop spoke the old instruction after it). Whether it
+     * was is asked once the cues are made, under [speaking] (30 November 2026, batch 8 point 2: it was asked before
+     * the repeat's own lookup, so Stop pressed while that lookup waited, or a new trip begun meanwhile, still heard
+     * the old instruction).
      */
     fun repeat() {
         scope.launch(Dispatchers.IO) {
             val cues = synchronized(this@NavSession) { if (finished) null else navigator.repeat() } ?: return@launch
-            if (cues.isEmpty()) voice.repeat() else cues.forEach(voice::play)
+            speak { if (cues.isEmpty()) voice.repeat() else cues.forEach(voice::play) }
         }
     }
 
     /** Says the distance and time to go and the arrival time: in [scope], on IO's threads, as [repeat] does. */
     fun summary() {
         scope.launch(Dispatchers.IO) {
-            synchronized(this@NavSession) { if (finished) emptyList() else navigator.summary() }.forEach(voice::play)
+            val cues = synchronized(this@NavSession) { if (finished) emptyList() else navigator.summary() }
+            speak { cues.forEach(voice::play) }
         }
     }
 
+    /**
+     * Ends the trip: once it returns nothing more is said, since a cue being handed to the voice is let finish first
+     * and none is handed on after ([speaking]); the voice stops what it was saying.
+     */
     fun stop() {
-        finished = true
+        synchronized(speaking) {
+            finished = true
+            voice.stop()
+        }
         feed?.cancel()
         rerouteJob?.cancel()
-        voice.stop()
     }
 
     companion object {
