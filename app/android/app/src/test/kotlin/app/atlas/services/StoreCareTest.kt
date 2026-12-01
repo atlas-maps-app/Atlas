@@ -304,11 +304,12 @@ class StoreCareTest {
     }
 
     /**
-     * A stop while the parks wait for the network leaves at once and writes nothing to the log: the cancellation is
-     * no failure of a step (round 1e's point 6; the reader S1's 2a, which caught it as one, passed every test).
+     * A stop while the parks wait for the network ends the job and writes nothing to the log: the cancellation is no
+     * failure of a step (round 1e's point 6; the reader S1's 2a, which caught it as one, passed every test). It ends
+     * within [ended]'s wait; how soon is not measured.
      */
     @Test
-    fun aStopWhileTheParksWaitLeavesAtOnceAndSaysNothing() {
+    fun aStopWhileTheParksWaitEndsTheJobAndSaysNothing() {
         val s = store("q")
         val online = MutableStateFlow(false)
         val c = care(online, keep = { _, _ -> keeps.incrementAndGet() })
@@ -319,6 +320,33 @@ class StoreCareTest {
         assertEquals(0, keeps.get())
         assertTrue(reached.toString(), reached.isEmpty())
         s.close()
+    }
+
+    /**
+     * A stop while the store is being filed anew says nothing either (round 1e's C7): the refile cannot be cancelled,
+     * runs on into the store closed after the stop, and fails there; that failure is the stop's, not the step's. The
+     * refile is held at the store's own lock (reached here from outside `:search`), so the stop and the close come while
+     * it is under way.
+     */
+    @Test
+    fun aStopWhileTheStoreIsFiledAnewEndsTheJobAndSaysNothing() {
+        val s = store("r", mapOf(FILED to "other rules"))
+        val lock = PlaceStore::class.java.getDeclaredField("lock").apply { isAccessible = true }.get(s) as java.util.concurrent.locks.ReentrantLock
+        val c = care(keep = { _, _ -> keeps.incrementAndGet() })
+        lock.lock()
+        val job = try {
+            c.start(s)
+            waitFor("the filing anew waits for the store") { lock.hasQueuedThreads() }
+            c.stop(s).also { s.close() }
+        } finally {
+            lock.unlock()
+        }
+        ended(job)
+        assertEquals(emptyList<String>(), warnings())
+        assertEquals(0, keeps.get())
+        assertEquals(0, changed.get())
+        assertTrue(reached.toString(), reached.isEmpty())
+        PlaceStore.open(s.file!!, refile = false).use { assertTrue("not filed anew", it.needsRefile) }
     }
 
     @Test

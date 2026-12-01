@@ -9,6 +9,8 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -61,7 +63,9 @@ class StoreCare(
 
     /**
      * Runs one step of [store]'s job: everything but a cancellation ends the step, is written to the log and reaches
-     * no handler (S3: an Error of a keep included).
+     * no handler (S3: an Error of a keep included). A step whose job was stopped while it ran failed by the stop (the
+     * refile cannot be cancelled, and runs on into the store [stop] let close): that is no failure of the step, and the
+     * job ends without a word (round 1e's C7).
      */
     private suspend fun step(store: PlaceStore, what: String, block: suspend () -> Unit) {
         try {
@@ -69,6 +73,7 @@ class StoreCare(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Throwable) {
+            currentCoroutineContext().ensureActive()
             Log.w(TAG, "$what of ${store.file}: ${e.javaClass.name}: ${e.message}")
         }
     }
