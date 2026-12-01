@@ -684,6 +684,38 @@ TEST_CASE("tiles: a style's values, typed; one missing or of another kind is the
     }
 }
 
+TEST_CASE("tiles: a tradition's empty detail is none, as Python's truth reads it (read_tradition's truthy)") {
+    namespace v = atlas::test::values;
+    // the test pack's style with `tradition`, as a region's pack carries it whole
+    const auto typed = [](v::ValueBytes tradition) -> Result<Style> {
+        std::vector<v::Field> tables = atlas::test::style_tables();
+        tables.emplace_back("tradition", std::move(tradition));
+        auto read = read_style(atlas::test::style_bytes(tables));
+        if (!read) return std::unexpected(read.error());
+        return Style::of(*read);
+    };
+    // "boards": {} and "base_band": {}: P.get('boards') is falsy, so the renderer draws neither; the pack opens
+    const auto empty = typed(v::map({{"eaves", v::real(0.4)}, {"boards", v::map({})}, {"base_band", v::map({})}}));
+    ATLAS_REQUIRE(empty);
+    ATLAS_REQUIRE(empty->kit);
+    CHECK(empty->kit->eaves == 0.4);
+    CHECK(!empty->kit->boards);
+    CHECK(!empty->kit->band);
+    // with their values, each is read
+    const auto full = typed(v::map({{"boards", v::map({{"spacing", v::real(0.2)}, {"corner", v::text("#3A2E24")}})},
+                                    {"base_band", v::map({{"h", v::real(0.6)}, {"colour", v::text("#5C5A55")}})}}));
+    ATLAS_REQUIRE(full);
+    ATLAS_REQUIRE(full->kit);
+    ATLAS_REQUIRE(full->kit->boards);
+    CHECK(full->kit->boards->spacing == 0.2);
+    CHECK(full->kit->boards->corner == StyleRgb{0x3A2E24});
+    ATLAS_REQUIRE(full->kit->band);
+    CHECK(full->kit->band->h == 0.6);
+    CHECK(full->kit->band->colour == StyleRgb{0x5C5A55});
+    // a detail that is there but not a map is still the pack's error
+    CHECK(!typed(v::map({{"boards", v::list({})}})));
+}
+
 TEST_CASE("tiles: a style's colours are #RRGGBB or #RGB") {
     CHECK(style_rgb("#6F695F") == StyleRgb{0x6F695F});
     CHECK(style_rgb("#eaf2fa") == StyleRgb{0xEAF2FA});
