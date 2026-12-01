@@ -27,6 +27,11 @@ internal object StoreSchema {
      * brings a new [VERSION] and its hash in the writer's own commit, and touches no older version's line; a version's
      * hash that is already pinned changes only where StoreBytesTest's dump itself changed, in a commit that touches
      * nothing else under search/src/main (the app maintainer, 1 December 2026, round 1e's B2).
+     *
+     * Version 5's hash is of the writer's rows as round 1e lands them. A store written before by an earlier writer of 5
+     * may differ: known is 1a68229f, after which a box more than 214.7 degrees east or west of its pin no longer has a
+     * wrong edge. No new version was made for it (the app maintainer's decision, 1 December 2026); schema 6 refuses
+     * those stores.
      */
     val BYTES: Map<Int, String> = mapOf(
         5 to "c8c51dde3a59d1e6f459395b42247583b4a9d43ad2d079a35f645b1cf9d5721e",
