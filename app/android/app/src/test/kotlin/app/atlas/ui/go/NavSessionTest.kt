@@ -37,6 +37,7 @@ import java.util.Collections
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.concurrent.thread
 
 /**
@@ -68,6 +69,18 @@ class NavSessionTest {
         val id = System.identityHashCode(monitor)
         return ManagementFactory.getThreadMXBean().dumpAllThreads(false, false)
             .count { it.threadState == Thread.State.BLOCKED && it.lockInfo?.identityHashCode == id }
+    }
+
+    /**
+     * Whether a thread is blocked on the lock [holder] holds, in the coroutine of [NavSession]'s [what] (its frames are
+     * `NavSession$<what>$1`'s: [NavSession.speak] is inline).
+     */
+    private fun waitsBehind(holder: Thread?, what: String): Boolean {
+        holder ?: return false
+        val inIt = "${NavSession::class.java.name}\$$what"
+        return ManagementFactory.getThreadMXBean().dumpAllThreads(false, false).any { info ->
+            info.threadState == Thread.State.BLOCKED && info.lockOwnerId == holder.id && info.stackTrace.any { it.className.startsWith(inIt) }
+        }
     }
 
     /** Waits until [done], at most 10 s. */
@@ -244,7 +257,11 @@ class NavSessionTest {
      * (the app maintainer, 23 November 2026, batch 7 point 5): neither asked whether it was, so the old instruction was
      * spoken after Stop, once the fix let go. On 9b2df0a3 Stop could not come between, the main thread waiting. Stop
      * comes once both wait to enter the session (30 November 2026, batch 8 point 2: it could come before either had
-     * asked, so a question asked before the lock passed most runs).
+     * asked, so a question asked before the lock passed most runs). Since point 2 what holds here is the question
+     * [NavSession] asks in its speaking lock as each hands its cues on: the repeat's and the summary's own questions in
+     * the session's lock are a shortcut, and either may go and this still passes (1 December 2026, batch 8 M6, reader
+     * Q's F2: harmless). [aSummaryWaitingToSpeakAsStopComesSaysNothing] holds the speaking lock's question where Stop
+     * comes while a summary waits for that lock.
      */
     @Test
     fun aRepeatAndASummaryThatWaitedForAFixSayNothingAfterStop() {
@@ -398,6 +415,49 @@ class NavSessionTest {
         runBlocking { withTimeout(10_000) { job.children.forEach { it.join() } } }
         assertTrue("the repeat spoke before Stop returned", synchronized(inner.cues) { inner.cues.any { it is Cue.Speak && it.id.startsWith("repeat") } })
         assertEquals("nothing played after Stop", atStop, inner.cues.size)
+    }
+
+    /**
+     * A summary waiting to hand its cues on as Stop comes says nothing (the app maintainer, 1 December 2026, batch 8
+     * M6, reader Q's F3 and F5): the summary asks whether the trip was stopped, and asks it in the speaking lock once
+     * it has the lock, not before it waits for it. The voice holds the repeat's cue in play, so the repeat holds the
+     * lock; the summary waits for it; Stop comes from inside the held play, on the repeat's thread; then the play goes
+     * on. No seam: the threads' states say who waits behind whom.
+     */
+    @Test
+    fun aSummaryWaitingToSpeakAsStopComesSaysNothing() {
+        val handing = CountDownLatch(1)
+        val letGo = CountDownLatch(1)
+        val repeating = AtomicReference<Thread>()
+        val inside = AtomicReference<() -> Unit>()
+        val inner = RecordingVoice()
+        val voice = object : Voice by inner {
+            override fun play(cue: Cue) {
+                if (cue is Cue.Speak && cue.id.startsWith("repeat") && handing.count > 0L) {
+                    repeating.set(Thread.currentThread())
+                    handing.countDown()
+                    letGo.await(10, TimeUnit.SECONDS)
+                    inside.get()?.invoke()
+                }
+                inner.play(cue)
+            }
+        }
+        fun said() = synchronized(inner.cues) { inner.cues.filterIsInstance<Cue.Speak>().map { it.id } }
+        val job = SupervisorJob()
+        val s = session(Mode.BIKE, voice, scope = CoroutineScope(Dispatchers.Default + job))
+        Simulator(s.view.value.route, start = start).fixes().take(3).forEach(s::onFix)
+        s.repeat()
+        try {
+            assertTrue("the repeat hands its cue on", handing.await(10, TimeUnit.SECONDS))
+            s.summary()
+            until("the summary waits for the lock the repeat holds, or was said") { waitsBehind(repeating.get(), "summary") || "summary" in said() }
+            inside.set { s.stop() }
+        } finally {
+            letGo.countDown()
+        }
+        runBlocking { withTimeout(10_000) { job.children.forEach { it.join() } } }
+        assertTrue("stopped", s.finished)
+        assertFalse("${said()}", "summary" in said())
     }
 
     /**
