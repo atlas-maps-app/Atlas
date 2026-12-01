@@ -360,3 +360,24 @@ fn reading_on_for_what_a_vehicle_waits_for_goes_over_a_days_turn() {
     std::println!("a costly arrival of the day before, and the day's own within the wait: {need} steps, rows of caps that say reading on: {runs:?}");
     assert_eq!(runs.iter().max(), Some(&3), "{runs:?}");
 }
+
+/// A reading that ended at a trip of the least cost is over, and over a day's turn too: the days after it are
+/// read (a later service day may have an earlier bus), but not for a cheaper trip, and steps that run out there
+/// say nothing of one. On the night line of tests/data/weeks, leaving Nacht A at 00:20 with two hours' horizon
+/// and the day before's 24:30 avoided: that bus (00:30) is boarded and the reading goes on; the day before's
+/// 25:30 (01:30) costs nothing and ends it. The day's own buses are read after it all the same. One cap says
+/// reading on, the one that ends the search as the 00:30 is boarded; the one that ends it as the 01:30 is read
+/// does not, though the next day's head comes after it.
+#[test]
+fn a_reading_that_ended_at_the_least_is_over_at_the_next_days_head() {
+    let b = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/weeks.tt")).unwrap();
+    let tt = Timetable::open(&b).unwrap();
+    let mut p = Planner::new(tt).unwrap();
+    let mut q = Query::new(Place::Stop(stop(&tt, "XA")), Place::Stop(stop(&tt, "XB")), 30, hm(0, 20));
+    (q.weigh, q.max_rides, q.limits.options, q.limits.bag, q.limits.horizon) = (false, 16, 1024, 16, 7200);
+    q.wishes = avoid_ids(&tt, &["X1b"]);
+    let (said, need) = at_every_cap(&mut p, &q);
+    let runs = reading_on(&said);
+    std::println!("a costly night bus, then one that costs nothing, then the next day: {need} steps, rows of caps that say reading on: {runs:?}");
+    assert_eq!(runs.iter().max(), Some(&1), "{runs:?}");
+}
