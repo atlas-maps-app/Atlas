@@ -9,7 +9,7 @@
 
 use super::*;
 use crate::file::{StopText, TripText};
-use crate::{How, Place, Query, What, Wish};
+use crate::{How, Mode, Place, Query, What, Wish};
 
 fn waits() -> std::vec::Vec<u8> {
     std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/waits.tt")).unwrap()
@@ -58,6 +58,24 @@ fn what_reading_a_wish_counts() {
     let thrice = [wish(no_line.clone(), How::Never), wish(no_line.clone(), How::Avoid(60)), wish(no_line, How::Prefer(60))];
     assert_eq!(read(&thrice), (3 * lines / 16, false));
     assert!(3 * lines / 16 > 3 * (lines / 16), "{lines} lines: nothing is left over");
+    // a wish by the kind of vehicle and one by the operator look at every line, as one that names a line does
+    assert_eq!(read(&[wish(What::Mode(Mode::Bus), How::Avoid(60))]), (lines / 16, false));
+    assert_eq!(read(&[wish(What::Operator(1 << 30), How::Avoid(60))]), (lines / 16, false));
+    // A wish about wheelchairs looks at every trip and then at every stop (a stop that does not say takes its
+    // station's word), and one about bicycles at every trip. Where a trip is found to cost, the trips are gone
+    // over once more: whether one is, is the file's to say, and is read from it here.
+    for (what, costs) in [
+        (What::NoWheelchair, (0..tt.trips()).any(|t| tt.trip(t).wheelchair == 2)),
+        (What::WheelchairUnknown, (0..tt.trips()).any(|t| tt.trip(t).wheelchair == 0)),
+    ] {
+        assert_eq!(read(&[wish(what.clone(), How::Avoid(60))]), ((trips + stops + if costs { trips } else { 0 }) / 16, costs), "{what:?}");
+    }
+    for (what, costs) in [(What::NoBicycles, (0..tt.trips()).any(|t| tt.trip(t).bicycles == 2)), (What::BicyclesUnknown, (0..tt.trips()).any(|t| tt.trip(t).bicycles == 0))] {
+        assert_eq!(read(&[wish(what.clone(), How::Avoid(60))]), ((trips + if costs { trips } else { 0 }) / 16, costs), "{what:?}");
+    }
+    // (the stops of a wheelchair wish are a sixteenth of them in steps, and seen in the count: not lost in what
+    // is left over of the trips')
+    assert!(stops >= 16 && (trips + stops) / 16 > trips / 16);
 }
 
 /// The question asked with every cap on the steps from none to its need: for each, the answer's `cut_by`. And the
