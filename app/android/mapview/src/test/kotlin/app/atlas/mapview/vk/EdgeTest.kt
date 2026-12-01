@@ -6,10 +6,16 @@ import app.atlas.mapview.CountryTiles
 import app.atlas.mapview.MapController
 import app.atlas.mapview.MapEngine
 import app.atlas.mapview.MapStatus
+import app.atlas.mapview.MapWait
+import app.atlas.mapview.NoDataWhy
+import app.atlas.mapview.WaitCause
+import app.atlas.mapview.WaitSource
 import app.atlas.mapview.vk.MapPlace.DRAWN
 import app.atlas.mapview.vk.MapPlace.NEAR
 import app.atlas.mapview.vk.MapPlace.WINDOWS
 import app.atlas.mapview.vk.MapPlace.WORLD
+import app.atlas.render.data.HostEnd
+import app.atlas.render.data.OverpassEnd
 import app.atlas.tiles.WorldIndex
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
@@ -318,16 +324,19 @@ class EdgeTest {
     fun whereTheCoreHasNoTilesTheMapSaysWhatThePlaceAndTheWindowsAre() {
         val none: () -> MapStatus? = { null }
         assertNull(MapStatusRule.place(DRAWN, { true }, { true }, none))
-        assertEquals(MapStatus.NoData(MapController.ZOOM_IN), MapStatusRule.place(NEAR, { true }, { true }, none))
+        assertEquals(MapStatus.NoData(MapController.ZOOM_IN, NoDataWhy.ZOOM_IN), MapStatusRule.place(NEAR, { true }, { true }, none))
         assertEquals(MapStatus.Downloading(MapController.WORLD, -1, -1), MapStatusRule.place(WORLD, { true }, { true }, none))
-        assertEquals(MapStatus.NoData(MapController.WORLD_OFFLINE), MapStatusRule.place(WORLD, { false }, { true }, none))
-        assertEquals(MapStatus.NoData(MapController.NO_DATA), MapStatusRule.place(WINDOWS, { true }, { false }, none))
+        assertEquals(
+            MapStatus.NoData(MapController.WORLD_OFFLINE, NoDataWhy.WORLD_OFFLINE),
+            MapStatusRule.place(WORLD, { false }, { true }, none),
+        )
+        assertEquals(MapStatus.NoData(MapController.NO_DATA, NoDataWhy.NO_DATA), MapStatusRule.place(WINDOWS, { true }, { false }, none))
         assertNull(MapStatusRule.place(WINDOWS, { true }, { true }, none))
         // the windows' place: offline, a pack coming, or what the windows do
         val since = 1_000L
         fun windows(s: Windows.Status?, online: Boolean = true, coming: MapEngine.PackComing? = null) =
             MapStatusRule.windows(online, { coming }, { "Netherlands" }, { s })
-        assertEquals(MapStatus.NoData("offline, and this area is not on the phone yet"), windows(null, online = false))
+        assertEquals(MapStatus.NoData("offline, and this area is not on the phone yet", NoDataWhy.OFFLINE), windows(null, online = false))
         val paris = MapEngine.PackComing("Paris", 48.8, 2.2, 48.9, 2.5, 4_200_000L, 10_000_000L)
         assertEquals(MapStatus.Downloading("Paris", 4_200_000L, 10_000_000L), windows(Windows.Status.Idle, coming = paris))
         assertEquals(MapStatus.Downloading("Netherlands", -1, -1), windows(Windows.Status.Fetching(since, tiles = true)))
@@ -341,6 +350,60 @@ class EdgeTest {
         assertEquals(MapStatus.Loading("Netherlands"), windows(Windows.Status.Waiting(since + 150_000L, refused = false)))
         assertEquals(MapStatus.Loading("Netherlands"), windows(Windows.Status.Waiting(since + 86_400_000L, refused = true)))
         assertNull(windows(Windows.Status.Idle))
+    }
+
+    @Test
+    fun whatTheMapWaitsForIsSaidBesideItAsFacts() {
+        // the core's picture, until it is whole and shows; nothing once ready
+        assertEquals(MapWait(MapWait.Phase.PICTURE), MapStatusRule.drawnWait(MapStatus.Loading(null)))
+        assertNull(MapStatusRule.drawnWait(MapStatus.Ready))
+        // the place: nothing comes where the core draws it or beyond the windows' reach; the world's map, on its way or
+        // with the first connection
+        val none: () -> MapWait? = { null }
+        assertNull(MapStatusRule.placeWait(DRAWN, { true }, none))
+        assertNull(MapStatusRule.placeWait(NEAR, { true }, none))
+        assertEquals(MapWait(MapWait.Phase.WORLD), MapStatusRule.placeWait(WORLD, { true }, none))
+        assertEquals(MapWait(MapWait.Phase.WORLD, cause = WaitCause.OFFLINE), MapStatusRule.placeWait(WORLD, { false }, none))
+        assertNull(MapStatusRule.placeWait(WINDOWS, { true }, none))
+        // the windows' place: offline, a pack coming, or what the windows do, every time on the windows' clock
+        fun wait(s: Windows.Status?, online: Boolean = true, coming: MapEngine.PackComing? = null) =
+            MapStatusRule.windowsWait(online, { coming }, { s })
+        assertEquals(MapWait(MapWait.Phase.OFFLINE, cause = WaitCause.OFFLINE), wait(null, online = false))
+        val paris = MapEngine.PackComing("Paris", 48.8, 2.2, 48.9, 2.5, 4_200_000L, 10_000_000L)
+        assertEquals(MapWait(MapWait.Phase.PACK, bytes = 4_200_000L, totalBytes = 10_000_000L), wait(Windows.Status.Idle, coming = paris))
+        assertEquals(
+            MapWait(MapWait.Phase.GETTING, source = WaitSource.TILES, sinceMs = 1_000L, stepSinceMs = 1_000L),
+            wait(Windows.Status.Fetching(1_000L, tiles = true)),
+        )
+        assertEquals(
+            MapWait(MapWait.Phase.GETTING, source = WaitSource.PACKS, sinceMs = 1_000L, stepSinceMs = 3_000L, failures = 1),
+            wait(Windows.Status.Fetching(3_000L, source = WaitSource.PACKS, waitSince = 1_000L, failures = 1)),
+        )
+        assertEquals(
+            MapWait(MapWait.Phase.GETTING, source = WaitSource.OVERPASS, sinceMs = 1_000L, stepSinceMs = 4_000L, bytes = 65_536L),
+            wait(Windows.Status.Fetching(4_000L, waitSince = 1_000L, bytes = 65_536L)),
+        )
+        assertEquals(
+            MapWait(MapWait.Phase.BUILDING, sinceMs = 1_000L, stepSinceMs = 9_000L),
+            wait(Windows.Status.Building(9_000L, waitSince = 1_000L)),
+        )
+        val others = listOf(
+            HostEnd("a.example", OverpassEnd.BUSY, 502, "HTTP 502"),
+            HostEnd("b.example", OverpassEnd.NO_ANSWER, null, "timeout"),
+        )
+        assertEquals(
+            MapWait(
+                MapWait.Phase.WAITING, cause = WaitCause.LOST, sinceMs = 1_000L, host = "c.example", turn = 3, others = others,
+                failures = 2, nextTryMs = 601_000L,
+            ),
+            wait(
+                Windows.Status.Waiting(
+                    601_000L, refused = false, cause = WaitCause.LOST, waitSince = 1_000L, failures = 2, host = "c.example", turn = 3,
+                    others = others,
+                ),
+            ),
+        )
+        assertNull(wait(Windows.Status.Idle))
     }
 
     @Test

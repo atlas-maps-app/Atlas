@@ -244,6 +244,9 @@ fun AtlasMap(
             }
         }
         if (honest != null) HonestMap(honest)
+        // what the map waits for, drawn by whoever provides the slot (App's chip; nothing by default), over the core's
+        // picture and under the canvas's own drawing (its line, the location, the markers)
+        LocalMapWait.current(this, state.wait, contentPadding)
     }
 }
 

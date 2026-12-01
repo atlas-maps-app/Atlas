@@ -100,7 +100,7 @@ class AtlasMapCoreTest {
         // map's status says why.
         MapEngine.coreStateForTests(CoreState.None)
         compose.waitForIdle()
-        assertEquals(MapStatus.NoData(MapController.NO_CORE), state.status)
+        assertEquals(MapStatus.NoData(MapController.NO_CORE, NoDataWhy.NO_CORE), state.status)
         compose.onNodeWithText(VK_HONEST).assertDoesNotExist()
     }
 

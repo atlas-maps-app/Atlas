@@ -259,6 +259,7 @@ internal class MapController(initial: MapState, private val scope: CoroutineScop
     private fun noteHonest() {
         val why = honestReason ?: return
         if (state.status != MapStatus.NoData(why)) state.status = MapStatus.NoData(why)
+        if (state.wait != null) state.wait = null
         if (state.loading) state.loading = false
     }
 
@@ -421,17 +422,28 @@ internal class MapController(initial: MapState, private val scope: CoroutineScop
 
     /**
      * What the map says of its picture: the core's, whole and showing ([MapStatusRule.drawn]); or where it has no tiles
-     * at the camera's place, why ([placeStatus]). With no core in this process, that none runs.
+     * at the camera's place, why ([placeStatus]). With no core in this process, that none runs. Beside it, what the map
+     * waits for there ([MapState.wait]), from the same facts.
      */
     private fun noteStatus() {
         // T2's honest state says what the map is, whatever the core says of its frames.
         if (honestReason != null) return noteHonest()
         val c = core
-        val status = when {
-            c == null -> if (coreExpected) MapStatus.Loading(null) else MapStatus.NoData(NO_CORE)
-            else -> placeStatus() ?: MapStatusRule.drawn(c, c.cover)
+        // what the windows do and the pack coming here, each read once for the status and the wait alike
+        val windows by lazy { MapEngine.windowsNow?.status }
+        val coming by lazy { packComingHere() }
+        val status: MapStatus
+        val wait: MapWait?
+        if (c == null) {
+            status = if (coreExpected) MapStatus.Loading(null) else MapStatus.NoData(NO_CORE, NoDataWhy.NO_CORE)
+            wait = if (coreExpected) MapWait(MapWait.Phase.PICTURE) else null
+        } else {
+            val there = placeStatus({ windows }, { coming })
+            status = there ?: MapStatusRule.drawn(c, c.cover)
+            wait = if (there != null) placeWait({ windows }, { coming }) else MapStatusRule.drawnWait(status)
         }
         if (state.status != status) state.status = status
+        if (state.wait != wait) state.wait = wait
         val loading = status is MapStatus.Loading || status is MapStatus.Downloading
         if (state.loading != loading) state.loading = loading
     }
@@ -441,22 +453,33 @@ internal class MapController(initial: MapState, private val scope: CoroutineScop
      * do ([windowStatus]), or no map data where none will come; beyond it the way to the map; beyond the levels' reach
      * the world on its way, or to come with the first connection. Null where the core draws the place.
      */
-    private fun placeStatus(): MapStatus? =
-        MapStatusRule.place(place, online = { MapEngine.online() }, windowsOn = { MapEngine.windows() != null }, windows = ::windowStatus)
+    private fun placeStatus(windows: () -> Windows.Status?, coming: () -> MapEngine.PackComing?): MapStatus? =
+        MapStatusRule.place(
+            place,
+            online = { MapEngine.online() },
+            windowsOn = { MapEngine.windows() != null },
+            windows = { windowStatus(windows, coming) },
+        )
+
+    /** What the map waits for where the core has no tiles at the camera's place, beside [placeStatus]. */
+    private fun placeWait(windows: () -> Windows.Status?, coming: () -> MapEngine.PackComing?): MapWait? =
+        MapStatusRule.placeWait(place, online = { MapEngine.online() }) {
+            if (place == MapPlace.WINDOWS) MapStatusRule.windowsWait(MapEngine.online(), coming, windows) else null
+        }
 
     /**
      * What the map is where the core draws a place whose window has not come yet ([MapPlace.WINDOWS]):
-     * [MapStatusRule.windows] of the connection, the pack coming here ([MapEngine.packComing]), the place's country and
-     * what the windows do now; null elsewhere.
+     * [MapStatusRule.windows] of the connection, the pack coming here ([coming]: [MapEngine.packComing]'s), the place's
+     * country and what the windows do now ([windows]); null elsewhere.
      */
-    private fun windowStatus(): MapStatus? {
+    private fun windowStatus(windows: () -> Windows.Status?, coming: () -> MapEngine.PackComing?): MapStatus? {
         if (place != MapPlace.WINDOWS) return null
         val target = state.camera.target
         return MapStatusRule.windows(
             MapEngine.online(),
-            coming = ::packComingHere,
+            coming = coming,
             country = { MapEngine.countryAt(target.lat, target.lon)?.name },
-            status = { MapEngine.windowsNow?.status },
+            status = windows,
         )
     }
 

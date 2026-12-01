@@ -2,6 +2,11 @@ package app.atlas.mapview.vk
 
 import app.atlas.mapcore.MapCore
 import app.atlas.mapcore.UserEdit
+import app.atlas.mapview.WaitCause
+import app.atlas.mapview.WaitSource
+import app.atlas.render.data.HostEnd
+import app.atlas.render.data.OverpassEnd
+import app.atlas.render.data.OverpassFailure
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -1174,6 +1179,9 @@ class WindowsTest {
         assertFalse(windows.step(core))
         val waiting = windows.status as Windows.Status.Waiting
         assertFalse(waiting.refused)
+        // a failure no server typed (MapData's post until it throws :render's code): OTHER, never busy
+        assertEquals(WaitCause.OTHER, waiting.cause)
+        assertNull(waiting.host)
         assertEquals(Windows.RETRY_MS, windows.remaining(waiting))
         now += Windows.RETRY_MS / 2
         assertEquals(Windows.RETRY_MS / 2, windows.remaining(waiting))
@@ -1187,5 +1195,84 @@ class WindowsTest {
         core.refusal = "not a window"
         assertFalse(windows.step(core))
         assertTrue((windows.status as Windows.Status.Waiting).refused)
+        assertEquals(WaitCause.CORE_REFUSED, (windows.status as Windows.Status.Waiting).cause)
+    }
+
+    @Test
+    fun theStatusSaysWhereTheDataComesFromHowFarWhyItDidNotComeAndWhenItIsTriedAgain() {
+        val core = Core()
+        core.wanted = listOf(w)
+        val start = now
+        val seen = ArrayList<Windows.Status>()
+        val bytes = ArrayList<Long>()
+        var fail: Exception? = null
+        lateinit var ws: Windows
+        ws = Windows(
+            dir,
+            // the answer comes in three writes of 64 KB, the status read after each; then it ends as [fail] says, or whole
+            fetch = { _, file ->
+                seen += ws.status
+                file.outputStream().use { o ->
+                    repeat(3) {
+                        o.write(ByteArray(65_536))
+                        o.flush()
+                        bytes += (ws.status as Windows.Status.Fetching).bytes
+                    }
+                }
+                fail?.let { throw it }
+                file.writeBytes(answer("2026-10-22T11:59:00Z"))
+            },
+            clock = { now },
+            // Atlas's packs hold nothing of it, two seconds later
+            packs = { _, _ -> seen += ws.status; now += 2_000L; null },
+        )
+        // every server of the round failed, each its own way: the last one's end is the cause, the others' beside it
+        val others = listOf(
+            HostEnd("a.example", OverpassEnd.BUSY, 502, "HTTP 502"),
+            HostEnd("b.example", OverpassEnd.NO_ANSWER, null, "timeout"),
+        )
+        val last = HostEnd("c.example", OverpassEnd.LOST, null, "unexpected end of stream")
+        fail = OverpassFailure(others + last, null, "every server failed")
+        assertFalse(ws.step(core))
+        // Atlas's packs named while they are asked, then Overpass, the wait's start kept at the step
+        assertEquals(Windows.Status.Fetching(start, source = WaitSource.PACKS, waitSince = start), seen[0])
+        assertEquals(Windows.Status.Fetching(start + 2_000L, source = WaitSource.OVERPASS, waitSince = start, bytes = 0L), seen[1])
+        // the bytes of the answer written so far, read as they are written
+        assertEquals(listOf(65_536L, 131_072L, 196_608L), bytes)
+        assertEquals(
+            Windows.Status.Waiting(
+                start + Windows.RETRY_MS, refused = false, cause = WaitCause.LOST, waitSince = start, failures = 1, host = "c.example",
+                turn = 3, others = others,
+            ),
+            ws.status,
+        )
+        // the next try: the wait began where it did, one failure behind it; every server resting this time
+        now = start + Windows.RETRY_MS + 1
+        val at = now
+        seen.clear()
+        fail = OverpassFailure(emptyList(), 15 * 60 * 1000L, "every server failed lately: the first is asked again in 15 min")
+        assertFalse(ws.step(core))
+        assertEquals(Windows.Status.Fetching(at, source = WaitSource.PACKS, waitSince = start, failures = 1), seen[0])
+        val resting = ws.status as Windows.Status.Waiting
+        assertEquals(WaitCause.RESTING, resting.cause)
+        assertEquals(2, resting.failures)
+        assertNull(resting.host)
+        assertEquals(0, resting.turn)
+        // tried again when the first server is asked again, not at the doubled wait (10 min) that would ask none
+        assertEquals(at + 15 * 60 * 1000L, resting.until)
+        now = at + 2 * Windows.RETRY_MS + 1
+        seen.clear()
+        assertFalse(ws.step(core))
+        assertTrue(seen.isEmpty())
+        // the data comes: built, and the wait is over; the next window's wait begins afresh
+        now = at + 15 * 60 * 1000L + 1
+        fail = null
+        assertTrue(ws.step(core))
+        assertEquals(Windows.Status.Idle, ws.status)
+        core.wanted = listOf(MapCore.Window(14, 8415, 5383))
+        seen.clear()
+        val next = now
+        assertTrue(ws.step(core))
+        assertEquals(Windows.Status.Fetching(next, source = WaitSource.PACKS, waitSince = next), seen[0])
     }
 }

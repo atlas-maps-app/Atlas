@@ -3,6 +3,9 @@ package app.atlas.mapview.vk
 import app.atlas.mapview.MapController
 import app.atlas.mapview.MapEngine
 import app.atlas.mapview.MapStatus
+import app.atlas.mapview.MapWait
+import app.atlas.mapview.NoDataWhy
+import app.atlas.mapview.WaitCause
 
 /** What the core said of its last frame's picture ([CoreMap], from each frame it presented). */
 internal interface CorePicture {
@@ -23,6 +26,9 @@ internal object MapStatusRule {
     fun drawn(picture: CorePicture, cover: StartCover): MapStatus =
         if (picture.whole && cover.showing) MapStatus.Ready else MapStatus.Loading(null)
 
+    /** What the map waits for where the core draws the camera's place ([drawn] said [status]): its picture, until ready. */
+    fun drawnWait(status: MapStatus): MapWait? = if (status == MapStatus.Ready) null else MapWait(MapWait.Phase.PICTURE)
+
     /**
      * What the map is where the core has no tiles at the camera's place ([place]): within the windows' reach what they
      * do ([windows]), or no map data where none will come ([windowsOn] false: no windows in this process); beyond it the
@@ -32,10 +38,26 @@ internal object MapStatusRule {
     fun place(place: MapPlace, online: () -> Boolean, windowsOn: () -> Boolean, windows: () -> MapStatus?): MapStatus? =
         when (place) {
             MapPlace.DRAWN -> null
-            MapPlace.WINDOWS -> windows() ?: if (!windowsOn()) MapStatus.NoData(MapController.NO_DATA) else null
-            MapPlace.NEAR -> MapStatus.NoData(MapController.ZOOM_IN)
-            MapPlace.WORLD -> if (online()) MapStatus.Downloading(MapController.WORLD, -1, -1) else MapStatus.NoData(MapController.WORLD_OFFLINE)
+            MapPlace.WINDOWS -> windows() ?: if (!windowsOn()) MapStatus.NoData(MapController.NO_DATA, NoDataWhy.NO_DATA) else null
+            MapPlace.NEAR -> MapStatus.NoData(MapController.ZOOM_IN, NoDataWhy.ZOOM_IN)
+            MapPlace.WORLD -> if (online()) {
+                MapStatus.Downloading(MapController.WORLD, -1, -1)
+            } else {
+                MapStatus.NoData(MapController.WORLD_OFFLINE, NoDataWhy.WORLD_OFFLINE)
+            }
         }
+
+    /**
+     * What the map waits for where the core has no tiles at the camera's place ([place], as [MapStatusRule.place] says
+     * it): within the windows' reach what they wait for ([windows]); beyond the levels' reach the world's map, on its way
+     * or with the first connection ([online]). Null where the core draws the place (then [drawnWait]) and where nothing
+     * comes: no map data, or a nearer view to take.
+     */
+    fun placeWait(place: MapPlace, online: () -> Boolean, windows: () -> MapWait?): MapWait? = when (place) {
+        MapPlace.DRAWN, MapPlace.NEAR -> null
+        MapPlace.WINDOWS -> windows()
+        MapPlace.WORLD -> MapWait(MapWait.Phase.WORLD, cause = if (online()) null else WaitCause.OFFLINE)
+    }
 
     /**
      * What the map is where the core draws a place whose window has not come yet: not on the phone, offline; its place's
@@ -44,7 +66,7 @@ internal object MapStatusRule {
      * it, or wait to try again after it did not come (never Ready: loadfacts); null while they rest.
      */
     fun windows(online: Boolean, coming: () -> MapEngine.PackComing?, country: () -> String?, status: () -> Windows.Status?): MapStatus? {
-        if (!online) return MapStatus.NoData("offline, and this area is not on the phone yet")
+        if (!online) return MapStatus.NoData(OFFLINE, NoDataWhy.OFFLINE)
         coming()?.let { return MapStatus.Downloading(it.name, it.done, it.bytes) }
         val where = country() ?: "this area"
         return when (val s = status()) {
@@ -55,4 +77,32 @@ internal object MapStatusRule {
             Windows.Status.Idle, null -> null
         }
     }
+
+    /**
+     * What the map waits for where the core draws a place whose window has not come yet, the facts beside
+     * [MapStatusRule.windows]: offline, the connection; the place's pack coming, its bytes; else what the windows do
+     * ([status]): the source fetched, the bytes of its answer, building, or the wait after a failure, why and until when.
+     * Every time on the windows' clock. Null where the windows rest.
+     */
+    fun windowsWait(online: Boolean, coming: () -> MapEngine.PackComing?, status: () -> Windows.Status?): MapWait? {
+        if (!online) return MapWait(MapWait.Phase.OFFLINE, cause = WaitCause.OFFLINE)
+        coming()?.let { return MapWait(MapWait.Phase.PACK, bytes = it.done, totalBytes = it.bytes) }
+        return when (val s = status()) {
+            is Windows.Status.Fetching -> MapWait(
+                MapWait.Phase.GETTING, source = s.source, sinceMs = s.waitSince, stepSinceMs = s.since, bytes = s.bytes,
+                failures = s.failures,
+            )
+            is Windows.Status.Building -> MapWait(
+                MapWait.Phase.BUILDING, sinceMs = s.waitSince, stepSinceMs = s.since, failures = s.failures,
+            )
+            is Windows.Status.Waiting -> MapWait(
+                MapWait.Phase.WAITING, cause = s.cause, sinceMs = s.waitSince, host = s.host, turn = s.turn, others = s.others,
+                code = s.code, failures = s.failures, nextTryMs = s.until,
+            )
+            Windows.Status.Idle, null -> null
+        }
+    }
+
+    /** The map's words where it is offline and the place is not on the phone (the pill's are [Windows.line]'s). */
+    const val OFFLINE = "offline, and this area is not on the phone yet"
 }

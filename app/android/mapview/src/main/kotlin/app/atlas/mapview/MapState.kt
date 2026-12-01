@@ -49,6 +49,13 @@ class MapState(initial: CameraPosition) {
         internal set
 
     /**
+     * What the map waits for at the camera's place, as facts with no words ([MapWait]: what, since when, how far, why,
+     * the next try); null where it waits for nothing. Beside [status]; App's chip makes its words from it.
+     */
+    var wait: MapWait? by mutableStateOf<MapWait?>(null)
+        internal set
+
+    /**
      * The short names of the sources of the relief the map draws ("Copernicus", "AHN": ENGINE.md part 6, step 2), which
      * the map's credit line adds while it draws them; empty where it draws none. Read again once a second at most.
      */
