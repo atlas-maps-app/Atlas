@@ -206,7 +206,9 @@ public:
     /// is seen (its features all beyond the view, or none): let go of as not drawn, it was asked for again the next
     /// frame and built again, again and again while the heaps were full (Alkmaar from 5 km, its finest tiles).
     [[nodiscard]] std::span<const std::uint32_t> kept() const noexcept { return kept_; }
-    /// Whether a tile drawn is still fading in (its fade below 1), or a part come back on on one (CoverTile::topped).
+    /// Whether a tile is drawn below its full weight over what it takes over from (its fade below 1, lay_under), or a
+    /// part come back on fades in on one (CoverTile::topped): what the picture still changes by. A tile drawn whole
+    /// from its first frame, over nothing the frame before drew there, is not fading however young.
     [[nodiscard]] bool fading() const noexcept { return fading_; }
     /// The range of the dither's levels pass `pass` (its place in the registry) draws entry `t` with
     /// (shared/fade.slang, fade_word): its place's, offset.w to scale.w, or for a pass come back on that fades in on it

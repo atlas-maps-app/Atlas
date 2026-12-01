@@ -836,12 +836,11 @@ TEST_CASE("the countries' fades: a tile fades in over 0.18 s over what the frame
             ++frames;
             drawn += s.drawn ? 1 : 0;
             const gpu::Pixels now = read();
-            bool fades = false;   // a tile whose fade the picture waits for
-            bool blended = false; // a tile drawn at its fade
+            bool blended = false; // a tile drawn at its fade, over what it takes over from: the picture waits for it
             for (const scene::CoverTile& t : cover.tiles()) {
                 if (t.fade >= 1.0F) continue;
-                fades = true;
-                if (t.place.scale.w >= 1.0F) continue; // drawn whole: it took over from nothing
+                // drawn whole: it took over from nothing, so its fade changes no pixel and nothing waits for it
+                if (t.place.scale.w >= 1.0F) continue;
                 blended = true;
                 ++fading;
                 least = std::min(least, t.place.scale.w);
@@ -861,11 +860,9 @@ TEST_CASE("the countries' fades: a tile fades in over 0.18 s over what the frame
                             : 0;
             }
             under += cover.with_under().size() - cover.tiles().size();
-            if (fades) {
+            if (blended) {
                 CHECK_FALSE(map.complete());
                 CHECK(map.animating());
-            }
-            if (blended) {
                 ++fading_frames;
                 fading_streets += drawn_triangles(map, "ground fading streets");
                 if (!first) {
@@ -914,6 +911,80 @@ TEST_CASE("the countries' fades: a tile fades in over 0.18 s over what the frame
             CHECK(gpu::write_ppm(*first, (fs::path(out) / "tile_fade_first.ppm").string()));
             CHECK(gpu::write_ppm(last, (fs::path(out) / "tile_fade_last.ppm").string()));
         }
+    }
+    std::error_code ec;
+    fs::remove_all(guard, ec);
+}
+
+TEST_CASE("the countries' fades: a place panned back into view draws its resident tiles whole, over nothing the frame "
+          "before drew there, and is complete in that first frame") {
+    const std::string tiles_dir = environment("ATLAS_TILES_DIR");
+    if (tiles_dir.empty()) {
+        MESSAGE("ATLAS_TILES_DIR is not set: the countries' fades are not drawn here");
+        return;
+    }
+    if (!test::open_session()) return;
+    const fs::path guard = fs::temp_directory_path() / std::format("atlas-tile-pan-{}", ::getpid());
+    auto started = start_world(guard);
+    if (!started) {
+        // a Vulkan without a window system (CI's arm64 lavapipe) skips, as the map's other sessions do
+        if (auto instance = test::open_instance({}); instance) test::cannot_present(*instance, started.error().reason);
+        return;
+    }
+    {
+        frame::MapFrame map(2, [] {}, {.cache_dir = guard, .clear = green_clear});
+        standin::Session session(*started, {.cache_file = guard / "pipelines.bin", .spirv = 42});
+        std::vector<frame::MapPack> packs;
+        packs.push_back(canal_ring(tiles_dir));
+        CHECK(map.set_packs(std::move(packs)).find("grachten listed") != std::string::npos);
+        CHECK(session.map(&map).empty());
+        std::string why;
+        ATLAS_REQUIRE(session.attach(std::make_unique<KeptWindow>(), size, why), why);
+        map.set_theme(sunny());
+        // the ground alone, straight down from 1.2 km: a view of 0.44 by 0.78 km inside one L14 tile of the canal ring
+        // (1.49 by 1.49 km), the middle of (8414, 5384), then the middle of its neighbour east (8415, 5384)
+        style::CameraState here = camera(52.3689, 4.8889, 0.0, 0.0, 1'200.0);
+        here.pack_id = 1;
+        for (unsigned bit = 8; bit <= 40; ++bit) here.parts |= std::uint64_t{1} << bit;
+        here.parts |= style::camera_part::canopy | style::camera_part::setts | style::camera_part::ground_text |
+                      style::camera_part::quays;
+        style::CameraState east = here;
+        east.longitude = 4.9109;
+        const tiles::TileKey here_key(14, 8414, 5384);
+        const tiles::TileKey east_key(14, 8415, 5384);
+        const scene::Cover& cover = *map.world()->cover();
+        // complete and at rest (at most four minutes)
+        const auto rest = [&](const style::CameraState& cam) {
+            const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(240);
+            for (int frames = 1; std::chrono::steady_clock::now() < until; ++frames) {
+                const standin::Drawn s = session.draw(cam, {});
+                if (s.stale) session.remake();
+                if (map.complete() && !map.animating() && frames > 2) return;
+            }
+        };
+        const auto only = [&](tiles::TileKey k) {
+            return !cover.tiles().empty() &&
+                   std::ranges::all_of(cover.tiles(), [k](const scene::CoverTile& c) { return c.drawn->key == k; });
+        };
+        rest(here);
+        CHECK(map.complete());
+        CHECK(only(here_key));
+        rest(east);
+        CHECK(map.complete());
+        CHECK(only(east_key));
+        // back: the tile is still resident, and the frame before drew neither it nor anything over or under it there
+        CHECK(session.draw(here, {}).drawn);
+        CHECK(only(here_key));
+        CHECK(cover.missing() == 0);
+        CHECK(cover.lacking() == 0);
+        CHECK(cover.with_under().size() == cover.tiles().size());
+        // younger than its fade, and drawn whole: the picture as it stays
+        CHECK(std::ranges::all_of(cover.tiles(),
+                                  [](const scene::CoverTile& c) { return c.fade < 1.0F && c.place.scale.w >= 1.0F; }));
+        MESSAGE(std::format("the first frame back: {} tiles, fading {}, complete {}, animating {}",
+                            cover.tiles().size(), cover.fading(), map.complete(), map.animating()));
+        CHECK_FALSE(cover.fading());
+        CHECK(map.complete());
     }
     std::error_code ec;
     fs::remove_all(guard, ec);

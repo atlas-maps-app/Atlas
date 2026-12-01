@@ -133,14 +133,12 @@ void Cover::draw(const ResidentTile& tile, std::uint64_t cells, const view::View
                              .weight = static_cast<float>(pymath::max(0.0, (seconds - t.since) / fade_seconds_)),
                              .handle = tile.handle});
         }
-        if (!shown->tops.empty()) fading_ = true;
     }
     shown->drawn = true;
     std::uint64_t topped = 0;
     for (const Top& t : shown->tops) topped |= std::uint64_t{1} << t.pass;
     const double fade =
         fade_seconds_ > 0 ? pymath::max(0.0, pymath::min(1.0, (seconds - shown->since) / fade_seconds_)) : 1.0;
-    if (fade < 1.0) fading_ = true;
     const view::Vec3 target = view.camera().spec().target;
     const view::Placement p = frames.place(tile.frame, tile.origin, target, seconds);
     const Box box = box_of(tile.reach.box, tile.reach.top_cm, tile.frame);
@@ -233,6 +231,10 @@ void Cover::update(const view::View& view, const view::Frames& frames, const Cov
     if (!spots_.empty()) count_triangles(residency);
     for (std::size_t p = 0; p < drawn_count_; ++p) emit(p, view, frames, frustum, residency, seconds);
     lay_under(view, frames, frustum, residency, seconds);
+    // what the picture still changes by: a tile drawn below its full weight over what it takes over from, or a part
+    // come back on fading in on one; a tile drawn whole from its first frame (lay_under) is the picture as it stays,
+    // however young, and nothing waits for its fade
+    fading_ = !tops_.empty() || std::ranges::any_of(tiles_, [](const CoverTile& t) { return t.place.scale.w < 1.0F; });
     for (std::size_t i = 0; i < drawn_tiles_; ++i) {
         if (residency.lacks(*tiles_[i].drawn)) ++lacking_;
     }
@@ -657,7 +659,7 @@ void Cover::lay_under(const view::View& view, const view::Frames& frames, const 
             }
         }
         // where the frame before drew nothing it takes over from (the map's first picture, a place panned into view)
-        // it is drawn whole from its first frame on, as before the fades; its fade is still the picture's to wait for
+        // it is drawn whole from its first frame on, as before the fades, and nothing waits for its fade (fading())
         if (under.empty()) {
             if (shown != shown_.end()) shown->whole = true;
             tiles_[i].place.scale.w = 1.0F;
