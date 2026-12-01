@@ -29,10 +29,11 @@ import java.security.MessageDigest
  *   by rules that never change, and `categories.json` reaches none of them. A store is filed anew when its filing's
  *   fingerprint changes (what is no place, and each leaf's id, rule, symbol and names: [Filing], [StoreRefile]), not
  *   on any change of `categories.json`: a colour or a family's name changes nothing.
- * - The dictionary's strings are dumped by their text, not their ids, wherever an id stands (the place's columns, its
- *   tags, the lookup and stat rows, the streets, the kind tokens): a string interned or not before another (a symbol
- *   two places share, or no longer share, after a `kinds.tsv` edit) moves no other's row. The ids OSM's commonest
- *   values are seeded with are pinned by id, as they never move.
+ * - The dictionary's strings, keys and values, are dumped by their text, not their ids, wherever an id stands (the
+ *   place's columns, its tags' keys and values, the lookup and stat rows' keys and values, the streets, the kind
+ *   tokens): a string interned or not before another (a symbol two places share, or no longer share, after a
+ *   `kinds.tsv` edit) moves no other's row. The ids OSM's commonest keys and values are seeded with are pinned by id,
+ *   as they never move; a pseudo-key ([StoreSchema.CATEGORY_KEY] and the like) is its number.
  * - A place's symbol (`kinds.tsv`, `symbols.json`) is left out, with the dictionary's strings that are only symbols.
  *   For a place whose preset the kinds draw, the reader takes the symbol from the tables of the day; any other place
  *   shows the symbol stored when it was written, and nothing files it anew for `symbols.json`.
@@ -117,20 +118,21 @@ class StoreBytesTest {
         val symbols = s.stmt("SELECT DISTINCT symbol FROM place") { st -> buildSet { while (st.step()) add(st.getLong(0)) } }
         val used = HashSet<Long>()
         fun value(id: Long): String = if (id <= 0) id.toString() else { used += id; "'" + (values[id] ?: "?$id") + "'" }
-        // a tags blob as it is held: each tag's key id, then its value by its string or inline with its length
+        fun key(id: Long): String = if (id <= 0) id.toString() else "'" + (keys[id] ?: "?$id") + "'"
+        // a tags blob as it is held: each tag's key by its string, then its value by its string or inline with its length
         fun tags(blob: ByteArray): String {
             val src = ByteSource(blob)
             val parts = ArrayList<String>()
             while (src.hasMore) {
                 val k = src.varint()
                 val code = src.varint()
-                parts += if (code and 1L == 1L) "$k=${code ushr 1}:'${src.string((code ushr 1).toInt())}'" else "$k=#${value(code ushr 1)}"
+                parts += if (code and 1L == 1L) "${key(k)}=${code ushr 1}:'${src.string((code ushr 1).toInt())}'" else "${key(k)}=#${value(code ushr 1)}"
             }
             return parts.joinToString(" ")
         }
         fun token(term: String): String = KIND_TOKEN.matchEntire(term)?.let { m -> m.groupValues[1] + value(m.groupValues[2].toLong()) } ?: term
         for (t in StoreSchema.TABLES + "meta") {
-            if (t == "tagvalue" || t == "word" || t == "gram") continue
+            if (t == "tagkey" || t == "tagvalue" || t == "word" || t == "gram") continue
             out[t] = if (t.endsWith("_fts")) {
                 s.exec("CREATE VIRTUAL TABLE IF NOT EXISTS temp.v_$t USING fts5vocab(main, $t, 'row')")
                 val words = s.stmt("SELECT term FROM temp.v_$t ORDER BY term") { st -> buildList { while (st.step()) add(st.getText(0)) } }
@@ -153,6 +155,7 @@ class StoreBytesTest {
                                 st.isNull(i) -> "null"
                                 c == "place.symbol" -> "(a symbol)"
                                 c in BLOBS -> tags(st.getBlob(i))
+                                c in KEYS -> key(st.getLong(i))
                                 c in VALUES -> value(st.getLong(i))
                                 else -> cell(st, i)
                             }
@@ -162,7 +165,10 @@ class StoreBytesTest {
                 (listOf(cols.joinToString("|")) + rows.sorted()).joinToString("\n")
             }
         }
-        // the dictionary: the seeded ids by id, the rest by their strings, but those that are only symbols
+        // the dictionary: the seeded ids by id, the rest by their strings, but the values that are only symbols
+        val seededKeys = Dictionaries.COMMON_KEYS.size.toLong()
+        out["tagkey"] = (keys.filterKeys { it <= seededKeys }.toSortedMap().map { (id, k) -> "$id|'$k'" } +
+            keys.filterKeys { it > seededKeys }.values.sorted().map { "'$it'" }).joinToString("\n")
         val seeded = Dictionaries.COMMON_VALUES.size.toLong()
         out["tagvalue"] = (values.filterKeys { it <= seeded }.toSortedMap().map { (id, v) -> "$id|'$v'" } +
             values.filterKeys { it > seeded && (it !in symbols || it in used) }.values.sorted().map { "'$it'" }).joinToString("\n")
@@ -232,7 +238,26 @@ class StoreBytesTest {
         assertTrue(one.getValue("lookup"), one.getValue("lookup").lines().any { it.startsWith("${StoreSchema.CATEGORY_KEY}|'pinned-eat'|") })
         assertTrue(one.getValue("stat"), "${StoreSchema.CATEGORY_KEY}|'pinned-eat'|2" in one.getValue("stat").lines())
         assertTrue(one.getValue("place_fts"), one.getValue("place_fts").lines().any { it.startsWith("_c'pinned-eat' ") })
-        // no id stands for a string anywhere it is dumped: the kind tokens are their strings
+        // no bare positive number stands where a dictionary's string does (round 1e, B4): the place's preset,
+        // category, brand and source, the lookup's and the stat's key and value, the street's city and country, and
+        // a key in a tags blob
+        fun cells(column: String): List<String> {
+            val (t, c) = column.split(".")
+            val lines = one.getValue(t).lines()
+            val at = lines.first().split("|").indexOf(c)
+            assertTrue("$column in ${lines.first()}", at >= 0)
+            return lines.drop(1).map { it.split("|")[at] }
+        }
+        val bare = Regex("[1-9][0-9]*")
+        for (column in VALUES + KEYS) for (v in cells(column)) assertTrue("$column: $v", !bare.matches(v))
+        val bareKey = Regex("(^| )[0-9]+=(#|[0-9]+:')")
+        for (column in BLOBS) for (v in cells(column)) assertTrue("$column: $v", !bareKey.containsMatchIn(v))
+        assertTrue(one.getValue("place"), cells("place.tags").any { "'name'=" in it })
+        // the keys of the lookup and stat rows are their strings (or a pseudo-key's number), as are the tags' keys, and
+        // the kind tokens are their strings
+        for (t in listOf("lookup", "stat")) assertTrue(one.getValue(t), one.getValue(t).lines().drop(1).all { it.startsWith("'") || it.startsWith("-") })
+        assertTrue(one.getValue("lookup"), one.getValue("lookup").lines().any { it.startsWith("'amenity'|'cafe'|") })
+        assertTrue(one.getValue("place"), one.getValue("place").lines().drop(1).any { "'name'=" in it })
         assertTrue(one.getValue("place_fts"), one.getValue("place_fts").lines().none { KIND_TOKEN.matches(it.substringBefore(' ')) })
     }
 
@@ -271,6 +296,9 @@ class StoreBytesTest {
 
         /** The dictionary's columns, given as the strings their ids stand for. */
         val VALUES = setOf("place.preset", "place.category", "place.brand", "place.source", "lookup.v", "stat.v", "street.city", "street.country")
+
+        /** The dictionary's key columns, given as the keys' strings (a pseudo-key as its number). */
+        val KEYS = setOf("lookup.k", "stat.k")
 
         /** The tags blobs, given tag by tag. */
         val BLOBS = setOf("place.tags", "place.extra")
