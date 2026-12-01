@@ -578,17 +578,17 @@ impl DayTrips {
 /// How many days' lists a planner keeps from one plan to the next, at the most. One search holds a list for every
 /// day of the file it touches, as many as that is ([`MAX_OFFSETS`] says how many it can be), and where they are
 /// more than this the earliest are given up as the plan ends. A file's latest first departure and its longest
-/// trip decide how many days a search touches: the Netherlands' make it six (seven in a file with a night the
-/// clock changes), and no file passes this number unless the two come to some twelve days together.
-/// tests/weeks.rs counts them on a file that makes it 29.
+/// trip decide how many days a search touches: the Netherlands' make it five (six in a file with a night the
+/// clock changes), and no file passes this number unless the two come to some thirteen days together.
+/// tests/weeks.rs counts them on a file that makes it 28.
 const KEPT_DAYS: usize = 16;
 
 /// How many service days one search may read. A trip ends under 2 × 2^20 s after its service day began (its first
 /// departure and its time under way are each under 2^20: the format), a query follows journeys over three days at
-/// most (a day's window and two days on), and a day may begin two hours off where the clock changes: 28 days
-/// between the earliest service day that can matter and the latest, 29 in all.
+/// most (a day's window and two days on), and a day may begin two hours off where the clock changes: 27 days
+/// between the earliest service day that can matter and the latest, 28 in all ([`Planner::offsets`]).
 const MAX_OFFSETS: usize = 32;
-const _: () = assert!((2 * MAX_TIME as usize + MAX_WINDOW as usize + MAX_HORIZON as usize + 2 * 7200) / 86_400 + 2 <= MAX_OFFSETS);
+const _: () = assert!((2 * MAX_TIME as usize + MAX_WINDOW as usize + MAX_HORIZON as usize + 2 * 7200) / 86_400 + 1 <= MAX_OFFSETS);
 
 /// A stop in a round: the first label of the bag of those who arrived there by a ride (0) and of those ready to
 /// board (1), and the earliest time of any such label with that many rides or fewer. Together, so that a route's
@@ -1089,11 +1089,15 @@ impl<'a> Planner<'a> {
 
     /// The days before and after the query's whose trips can matter to a search over these real seconds, and
     /// whether that is all of them: of more than [`MAX_OFFSETS`] the latest are read (which no file and query
-    /// can ask for as the format and the query's bounds stand: see there).
+    /// can ask for as the format and the query's bounds stand: see there). From the first day whose last moment
+    /// (no trip's time passes `max_time`) is no sooner than the search's first second, to the last that has begun
+    /// by its last second: to the second where every day has 86,400, and where the clock changes a day more at
+    /// either end wherever the two hours reach it.
     pub(crate) fn offsets(&self, earliest: i32, latest: i32) -> (i32, i32, bool) {
         // (where the clock changes, a day begins up to two hours off its 86,400 s)
         let slack = if self.ix.odd.is_empty() { 0 } else { 7200 };
-        let lo = (earliest - slack - self.ix.max_time).div_euclid(DAY);
+        // (rounded up: the day before that one ends before the search begins, and none of its trips is for it)
+        let lo = -(self.ix.max_time + slack - earliest).div_euclid(DAY);
         let hi = (latest + slack).div_euclid(DAY);
         let first = lo.max(hi - (MAX_OFFSETS as i32 - 1));
         (first, hi, first == lo)

@@ -431,3 +431,44 @@ fn a_closed_trip_past_the_limit_takes_no_step() {
         assert_eq!(a.steps - read(&near), e.steps - read(&all), "{what}");
     }
 }
+
+/// The days a search reads begin with the first whose last moment is no sooner than the search's first second,
+/// and end with the last that has begun by its last second. (The first was rounded down: wherever the search did
+/// not begin in the very second of the day a file's trips can end at, the day before the first that can matter was
+/// read too. No trip of it can be boarded, so no journey was wrong; a list of its trips was made and kept for it,
+/// and at the most days a search may read the answer said days were left out of which none could matter.) A day
+/// too few loses journeys, a day too many costs a list: held to the second, by the days themselves. Where a
+/// file has a day the clock changes on, a day begins up to two hours off, and one day more may be read at
+/// either end, never one fewer, whichever day is asked about.
+#[test]
+fn the_days_a_search_reads_are_those_that_can_matter() {
+    for (name, plain) in [("waits.tt", true), ("weeks.tt", true), ("autumn.tt", false)] {
+        let b = std::fs::read(std::format!("{}/tests/data/{name}", env!("CARGO_MANIFEST_DIR"))).unwrap();
+        let tt = Timetable::open(&b).unwrap();
+        let p = Planner::new(tt).unwrap();
+        let most = p.ix.max_time;
+        assert_eq!(p.ix.odd.is_empty(), plain, "{name}");
+        let mut seen = (0, 0);
+        for days in -2..=2 {
+            for by in [-7201, -7200, -3601, -3600, -1, 0, 1, 3599, 3600, 7200, 7201, DAY / 2] {
+                // the search's first second about the second a day's trips can end at, and its last about a day's first
+                for (earliest, latest) in [(most + days * DAY + by, most + (days + 3) * DAY), (-DAY, days * DAY + by)] {
+                    let (lo, hi, every) = p.offsets(earliest, latest);
+                    assert!(every, "{name}: {earliest} to {latest}");
+                    for day in 0..tt.days() as i32 {
+                        let first = (-64..64).find(|&off| p.zero(day, off) + most >= earliest).unwrap();
+                        let last = (-64..64).rev().find(|&off| p.zero(day, off) <= latest).unwrap();
+                        if plain {
+                            assert_eq!((lo, hi), (first, last), "{name}, day {day}: {earliest} to {latest}");
+                        } else {
+                            assert!((lo == first || lo == first - 1) && (hi == last || hi == last + 1), "{name}, day {day}: {earliest} to {latest}: {lo} to {hi}, and {first} to {last} can matter");
+                            seen = (seen.0 + (lo == first) as u32, seen.1 + (lo < first) as u32);
+                        }
+                    }
+                }
+            }
+        }
+        // (with the clock's change both are met: the day more is read only where the two hours reach it)
+        assert!(plain || seen.0 > 0 && seen.1 > 0, "{name}: {seen:?}");
+    }
+}

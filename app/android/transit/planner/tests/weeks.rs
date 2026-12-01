@@ -150,7 +150,7 @@ fn a_night_bus_is_the_day_befores_or_the_days_own() {
 }
 
 /// The lists of the days' trips. One search holds a list for every day of the file it touches, and on this file
-/// it touches the most a file can make it touch: 29 (the format's longest first departure and longest time under
+/// it touches the most a file can make it touch: 28 (the format's longest first departure and longest time under
 /// way, a window of a day, two days followed past it, asked at an hour at which they reach a day more). From one
 /// plan to the next a planner keeps sixteen at the most, whatever the plan before read.
 #[test]
@@ -159,29 +159,30 @@ fn one_search_holds_a_list_for_every_day_it_touches_and_sixteen_are_kept() {
     let tt = Timetable::open(&b).unwrap();
     let mut p = Planner::new(tt).unwrap();
     assert_eq!(p.day_lists(), (0, 0));
-    // day 26 at 03:00: the long bus of 25 days before could still be under way by the planner's bound (its first
-    // departure and its longest time are 24 days and 6 hours together), and the journeys followed end three days on
+    // day 26 at 03:00: the long bus of 24 days before could still be under way by the planner's bound (its first
+    // departure and its longest time are 24 days and 6 hours together: until 06:00; the one of 25 days before
+    // could not, and its day is not read), and the journeys followed end three days on
     let q = widest(&tt, "WN", "WB", 26, hm(3, 0));
     let first = ask(&mut p, &q);
     assert_eq!(first.len(), 1);
-    assert_eq!(p.day_lists(), (29, 16), "the lists a search of the widest reach held, and those kept after it");
+    assert_eq!(p.day_lists(), (28, 16), "the lists a search of the widest reach held, and those kept after it");
     // asked again it answers the same, reads again what it gave up, and keeps no more
     assert_eq!(ask(&mut p, &q), first);
-    assert_eq!(p.day_lists(), (29, 16));
+    assert_eq!(p.day_lists(), (28, 16));
     // a question about other days: the lists kept give way to its own, one for one. (Day 5 at 07:00 with a day
     // followed touches days 0 to 6; the days before the file's first have no list.)
     assert_eq!(ask(&mut p, &query(&tt, "WA", "WB", 5, hm(7, 0))), [(hm(8, 0) as i32, hm(8, 30) as i32, "K1a".to_string(), 5)]);
     assert_eq!(p.day_lists(), (16, 16));
-    // and the widest again, from those: never more than its own 29
+    // and the widest again, from those: never more than its own 28
     assert_eq!(ask(&mut p, &q), first);
-    assert_eq!(p.day_lists(), (29, 16));
+    assert_eq!(p.day_lists(), (28, 16));
     // given back, all of them; the next plan reads its own again
     p.trim();
     assert_eq!(p.day_lists().1, 0);
     assert_eq!(ask(&mut p, &query(&tt, "WA", "WB", 5, hm(7, 0))).len(), 1);
     assert_eq!(p.day_lists(), (7, 7));
     assert_eq!(ask(&mut p, &q), first);
-    assert_eq!(p.day_lists(), (29, 16));
+    assert_eq!(p.day_lists(), (28, 16));
 }
 
 /// A service day the file does not have is taken to run as the file's own days do: from the earliest first
