@@ -273,8 +273,8 @@ TEST_CASE(
     CHECK(t.g.cut.streaks == 2);
 }
 
-TEST_CASE(
-    "ground: a dash pattern whose period is not over 0 is refused, and a line no tile could walk is counted at once") {
+TEST_CASE("ground: dash_turns and turns_upto count a walk to at most the most plus one, never walking a line no tile "
+          "could walk") {
     // dash_turns: the walk's turns, at most `most` + 1, without walking a line far longer than the most
     const std::vector<geo::P2> line{{0.0, 0.0}, {1e8, 0.0}};
     CHECK(geo::dash_turns(line, 3.0, 9.0, 1000) == 1001);
