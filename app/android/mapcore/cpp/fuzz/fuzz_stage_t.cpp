@@ -10,8 +10,8 @@
 // bounds and without running without bound: no tag's value, no height and no length may end the process. The pack the
 // writer writes must open, and each tile in it decode. The walls and the sun's samples must count the same windows,
 // each window's sample where the walls number it (windows_agree); a tile's railings take at most
-// geometry::most_tile_railing_pieces. Seeds: fuzz/corpus/fuzz_stage_t (fuzz_load's seeds and crash inputs, a big road's
-// lanes and widths, a bridge's railings, and every input that crashed it).
+// geometry::most_tile_railing_pieces. Seeds: fuzz/corpus/fuzz_stage_t (fuzz_load's seeds, the five real buildings
+// among them, and crash inputs, a big road's lanes and widths, a bridge's railings, and every input that crashed it).
 #include "base/arena.hpp"
 #include "base/assert.hpp"
 #include "fuzz/scenes.hpp"
