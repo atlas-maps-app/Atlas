@@ -119,8 +119,10 @@ class PackCountries(
      * 18 November 2026, batch 5 A6: a typed search's hits read it for each kilometre cell), and again once it was
      * written since, as its time and length say (19 November 2026, batch 6 A1: a download names its pack at its end,
      * so a region asked while its routing came named none for the run); where there is no file, or it does not read,
-     * nothing is kept, and the next ask looks again. The list's copies as [of] reads them. Stats the file: off the main
-     * thread.
+     * what was kept says, under its old stamp, and the next ask looks again (23 November 2026, batch 7 point 4: nothing
+     * was kept, so [recheck] passed the store by, and the read once the file came back had nothing to compare with: no
+     * [generation], and the kilometres asked meanwhile kept no country for the run). The list's copies as [of] reads
+     * them. Stats the file: off the main thread.
      */
     fun ofStore(store: PlaceSource): String? {
         val id = (store as? PlaceStore)?.file?.nameWithoutExtension ?: return null
@@ -132,14 +134,20 @@ class PackCountries(
             val meta = runCatching { regions.get(id) }.getOrNull()
             val found = meta?.packId.orEmpty()
             synchronized(packs) {
-                if (meta != null) {
-                    packs[store] = found
-                    stamps[store] = stamp
+                when {
+                    meta != null -> {
+                        packs[store] = found
+                        stamps[store] = stamp
+                        if (was != null && was != found) generation++
+                        found
+                    }
+                    // it did not read (away for a moment as it is saved, or cut short): what was kept stays, its stamp
+                    // the old one, and nothing is counted; where another ask kept what it read meanwhile, that stays,
+                    // counted where it differs (it had nothing to compare with, this ask holding what was kept)
+                    was != null -> packs.putIfAbsent(store, was)?.also { if (it != was) generation++ } ?: was
+                    else -> null
                 }
-                if (was != null && was != found) generation++
-            }
-            meta ?: return null
-            found
+            } ?: return null
         }
         return pack.ifEmpty { null }?.let { of(it) }
     }

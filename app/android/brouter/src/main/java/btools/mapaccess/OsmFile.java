@@ -34,6 +34,22 @@ final public class OsmFile {
   private int indexsize;
   protected byte elevationType = 3;
 
+  // ATLAS begin: a square of a cell source (CellSource.java), read cell by cell instead of from a file
+  private CellSource.Square square;
+
+  public OsmFile(CellSource.Square square, int lonDegree, int latDegree) {
+    this.lonDegree = lonDegree;
+    this.latDegree = latDegree;
+    this.square = square;
+    divisor = 32;
+    cellsize = 1000000 / divisor;
+    indexsize = divisor * divisor * 4;
+    filename = square.name();
+    elevationType = square.elevationType();
+    microCaches = new MicroCache[divisor * divisor];
+  }
+  // ATLAS end
+
   public OsmFile(PhysicalFile rafile, int lonDegree, int latDegree, DataBuffers dataBuffers) throws IOException {
     this.lonDegree = lonDegree;
     this.latDegree = latDegree;
@@ -103,6 +119,9 @@ final public class OsmFile {
   }
 
   public int getDataInputForSubIdx(int subIdx, byte[] iobuffer) throws IOException {
+    // ATLAS begin
+    if (square != null) return square.read(subIdx, iobuffer);
+    // ATLAS end
     int startPos = getPosIdx(subIdx - 1);
     int endPos = getPosIdx(subIdx);
     int size = endPos - startPos;
@@ -122,6 +141,11 @@ final public class OsmFile {
     byte[] ab = dataBuffers.iobuffer;
     int asize = getDataInputForSubIdx(subIdx, ab);
 
+    // ATLAS begin: a cell no region lists is a border (NodesCache.getSegmentFor gives null), not empty land
+    if (asize == CellSource.NOT_LISTED) {
+      return null;
+    }
+    // ATLAS end
     if (asize == 0) {
       return MicroCache.emptyCache();
     }
