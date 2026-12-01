@@ -716,6 +716,7 @@ class Looks(unittest.TestCase):
                                       'echo "ANR in app.atlas (app.atlas/.MainActivity)"; echo "error: logcat read failure" >&2; exit 1\n')
         self.assertEqual([1], nums, said)
         self.assertIn("the log could not be read", said)
+        self.assertEqual([], list((self.dir / "devtmp").iterdir()), "no file left after a failed main log")
         nums, said = self.counts_line('case "$*" in *crash*) echo "--------- beginning of crash"; echo ">>> app.atlas <<<";; '
                                       '*) echo "ANR in app.atlas (app.atlas/.MainActivity)"; echo "ANR in app.atlas again";; esac\n')
         self.assertEqual([1, 2], nums, said)
@@ -759,6 +760,16 @@ class Looks(unittest.TestCase):
         self.config({"counts": ["0\n0"], "start": {"out": "Error: Activity not started", "rc": 1}})
         code, calls, rows, out = self.run_flow("launch or stop\ntap center\n")
         self.assertEqual(["failed", "skipped"], [r[4] for r in rows[-2:]], rows)
+
+    def test_the_counts_line_is_the_one_the_runner_sends(self):
+        # the device's folder and the runner's call are held (A2; reader T's finding 2, wrong version A)
+        code, calls, rows, out = self.run_flow("launch\n")
+        asks = [s for s in self.shells(calls) if "logcat -d -b crash" in s]
+        self.assertTrue(asks)
+        self.assertEqual(tester.counts_command("app.atlas"), asks[0])
+        for f in ("/data/local/tmp/atlas-tester-crash.txt", "/data/local/tmp/atlas-tester-log.txt"):
+            self.assertIn(f"> {f};", asks[0])
+            self.assertIn(f"rm -f", asks[0])
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
