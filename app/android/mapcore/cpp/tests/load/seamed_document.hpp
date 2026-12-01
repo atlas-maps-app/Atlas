@@ -36,6 +36,7 @@ inline constexpr std::int64_t annex_id = 40; // an outline of 40 m by 30 m and, 
 struct M {
     double east;
     double north;
+    constexpr M(double e, double n) noexcept : east(e), north(n) {}
 };
 
 /// A closed way's geometry: its corners and its first again.

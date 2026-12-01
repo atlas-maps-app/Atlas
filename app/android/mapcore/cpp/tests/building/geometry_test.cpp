@@ -66,7 +66,7 @@ struct Fixture {
 [[nodiscard]] std::vector<std::uint8_t> seams_of(const tl::Tile& tile) {
     const tl::RingView r = tile.layer(tl::LayerId::building)->ring(tl::building::ring, 0);
     std::vector<std::uint32_t> every(r.size());
-    std::iota(every.begin(), every.end(), 0U);
+    std::ranges::iota(every, 0U);
     std::vector<std::uint8_t> out;
     gm::seams_at(r, every, out);
     return out;

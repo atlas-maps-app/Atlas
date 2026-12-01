@@ -15,16 +15,16 @@ namespace gm = atlas::geometry;
 using gm::V2;
 using Kinds = std::vector<std::uint8_t>;
 using Edges = std::vector<std::uint32_t>;
-constexpr std::uint8_t P = gm::seam_kind::piece;
-constexpr std::uint8_t C = gm::seam_kind::court;
+constexpr std::uint8_t kp = gm::seam_kind::piece;
+constexpr std::uint8_t kc = gm::seam_kind::court;
 
 // two boxes of 100 m² joined by a seam between pieces (edges 1 and 6)
 const std::vector<V2> two = {{0, 0},   {10, 0},  {20, 10}, {20, 0},  {30, 0},
                              {30, 10}, {20, 10}, {10, 0},  {10, 10}, {0, 10}};
-const Kinds two_kinds = {0, P, 0, 0, 0, 0, P, 0, 0, 0};
+const Kinds two_kinds = {0, kp, 0, 0, 0, 0, kp, 0, 0, 0};
 // a box of 100 m² round a courtyard of 4 m², joined from the box's first corner (edges 0 and 5)
 const std::vector<V2> yard = {{0, 0}, {4, 4}, {4, 6}, {6, 6}, {6, 4}, {4, 4}, {0, 0}, {10, 0}, {10, 10}, {0, 10}};
-const Kinds yard_kinds = {C, 0, 0, 0, 0, C, 0, 0, 0, 0};
+const Kinds yard_kinds = {kc, 0, 0, 0, 0, kc, 0, 0, 0, 0};
 
 } // namespace
 
@@ -72,7 +72,7 @@ TEST_CASE("split: a piece a level has turned inside out draws nothing, its neigh
     CHECK(s.off == Kinds{0, 1, 1, 1, 1, 1, 1, 0, 0, 0});
     // a piece of no area at all: its two corners left on one line
     const std::vector<V2> flat = {{0, 0}, {10, 0}, {20, 10}, {30, 10}, {20, 10}, {10, 0}, {10, 10}, {0, 10}};
-    const gm::Split f = gm::split(flat, Kinds{0, P, 0, 0, P, 0, 0, 0}, 0.0);
+    const gm::Split f = gm::split(flat, Kinds{0, kp, 0, 0, kp, 0, 0, 0}, 0.0);
     ATLAS_REQUIRE(f.pieces.size() == 2);
     CHECK(f.pieces[0].drawn);
     CHECK_FALSE(f.pieces[1].drawn);
@@ -92,7 +92,7 @@ TEST_CASE("split: a courtyard that no longer encloses ground is left out of its 
     // the same from a corner of the courtyard: the outer ring is the walk of the largest area, wherever the ring starts
     const std::vector<V2> from_yard = {{6, 6},   {4, 6},  {4, 4}, {0, 0}, {10, 0},
                                        {10, 10}, {0, 10}, {0, 0}, {4, 4}, {6, 4}};
-    s = gm::split(from_yard, Kinds{0, 0, C, 0, 0, 0, 0, C, 0, 0}, 0.0);
+    s = gm::split(from_yard, Kinds{0, 0, kc, 0, 0, 0, 0, kc, 0, 0}, 0.0);
     ATLAS_REQUIRE(s.pieces.size() == 1);
     CHECK(s.pieces[0].edges == Edges{3, 4, 5, 6});
     CHECK(s.pieces[0].courtyard);
@@ -110,7 +110,7 @@ TEST_CASE("split: more than two marked edges on the same two points pair inside 
     // the seam to the courtyard run there, back, and there again before the courtyard, then back
     const std::vector<V2> twice = {{0, 0}, {4, 4}, {0, 0}, {4, 4},  {4, 6},   {6, 6},
                                    {6, 4}, {4, 4}, {0, 0}, {10, 0}, {10, 10}, {0, 10}};
-    const gm::Split s = gm::split(twice, Kinds{C, C, C, 0, 0, 0, 0, C, 0, 0, 0, 0}, 0.0);
+    const gm::Split s = gm::split(twice, Kinds{kc, kc, kc, 0, 0, 0, 0, kc, 0, 0, 0, 0}, 0.0);
     CHECK(s.paired);
     ATLAS_REQUIRE(s.pieces.size() == 1);
     CHECK(s.pieces[0].edges == Edges{2, 3, 4, 5, 6, 7, 8, 9, 10, 11});
@@ -128,15 +128,15 @@ TEST_CASE("split: marks that do not pair give the ring as one flat piece, nothin
         CHECK(s.pieces[0].drawn);
     };
     // a seam marked there and not back
-    gm::Split s = gm::split(yard, Kinds{C, 0, 0, 0, 0, 0, 0, 0, 0, 0}, 0.0);
+    gm::Split s = gm::split(yard, Kinds{kc, 0, 0, 0, 0, 0, 0, 0, 0, 0}, 0.0);
     flat_whole(s, yard.size());
     CHECK(s.off == Kinds{1, 0, 0, 0, 0, 0, 0, 0, 0, 0});
     // there as a courtyard's and back as a piece's
-    s = gm::split(yard, Kinds{C, 0, 0, 0, 0, P, 0, 0, 0, 0}, 0.0);
+    s = gm::split(yard, Kinds{kc, 0, 0, 0, 0, kp, 0, 0, 0, 0}, 0.0);
     flat_whole(s, yard.size());
     CHECK(s.off == Kinds{1, 0, 0, 0, 0, 1, 0, 0, 0, 0});
     // a mark on an edge that is no seam's
-    s = gm::split(two, Kinds{0, P, 0, P, 0, 0, P, 0, 0, 0}, 0.0);
+    s = gm::split(two, Kinds{0, kp, 0, kp, 0, 0, kp, 0, 0, 0}, 0.0);
     flat_whole(s, two.size());
     // a ring without a mark is itself, a wall on every edge; so is one whose kinds are not one an edge
     s = gm::split(two, Kinds{}, 0.0);
@@ -144,7 +144,7 @@ TEST_CASE("split: marks that do not pair give the ring as one flat piece, nothin
     CHECK(s.paired);
     CHECK_FALSE(s.pieces[0].courtyard);
     CHECK(s.off.empty());
-    s = gm::split(two, Kinds{0, P, 0}, 5'000.0);
+    s = gm::split(two, Kinds{0, kp, 0}, 5'000.0);
     ATLAS_REQUIRE(s.pieces.size() == 1);
     CHECK(s.pieces[0].drawn);
     CHECK(s.off.empty());

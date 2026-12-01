@@ -159,6 +159,7 @@ TEST_CASE("load: a building whose cleaned ring's centroid lies in the next windo
         }
         const std::string name = std::format("{}{} of {}", c.relation ? "r" : "w", c.id, c.region);
         CAPTURE(name);
+        ATLAS_REQUIRE(doc.has_value(), c.region);
         Held mine;
         Held next;
         window_of(*doc, c, {load::window_level, c.x, c.y}, mine);

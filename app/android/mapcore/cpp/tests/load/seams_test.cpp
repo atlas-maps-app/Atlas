@@ -168,7 +168,7 @@ void walk(const tl::Tile& tile, const tl::Frame& frame, Seams& out) {
             const std::string name = std::format("{}{}{}", id == tl::LayerId::part ? "p:" : "", relation ? "r" : "w",
                                                  l->integer(tl::building::id, i));
             every.resize(ring.size());
-            std::iota(every.begin(), every.end(), 0U);
+            std::ranges::iota(every, 0U);
             gm::seams_at(ring, every, seam);
             std::vector<load::V2> poly;
             poly.reserve(ring.size());
@@ -189,7 +189,7 @@ void walk(const tl::Tile& tile, const tl::Frame& frame, Seams& out) {
                 const load::V2 own = gm::centroid(poly);
                 if (!seam.empty()) {
                     const load::V2 once = gm::corner_mean(poly, seam);
-                    const double lean = std::hypot(own.x - once.x, own.z - once.z);
+                    const double lean = atlas::pymath::hypot(own.x - once.x, own.z - once.z);
                     if (lean > 1.0) ++out.leaning;
                     if (lean > out.most_lean) {
                         out.most_lean = lean;

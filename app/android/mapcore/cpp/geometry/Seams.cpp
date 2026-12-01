@@ -71,7 +71,7 @@ Split split_xz(std::span<const double> xz, std::span<const std::uint8_t> seam, d
     const auto whole = [&](bool paired) {
         Piece p;
         p.edges.resize(n);
-        std::iota(p.edges.begin(), p.edges.end(), 0U);
+        std::ranges::iota(p.edges, 0U);
         p.courtyard = seamed;
         out.off.clear();
         if (seamed) {
