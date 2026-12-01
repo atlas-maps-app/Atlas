@@ -277,13 +277,16 @@ size_t atlas_transit_answer_most(const int32_t *query, size_t query_len);
  *                               and nobody is shown its answer. _CUT_OUTSIDE: the asked day is not one of the
  *                               file's days, or the seconds asked about (the moment with its window and its
  *                               horizon) reach a day the file does not have, before its first or after its last,
- *                               at a time of day at which the file's trips are under way. What runs then is not
- *                               in the answer, which is never whole and empty for a day the file does not have:
- *                               an app says that the timetable ends (or begins) there, and a newer file knows
- *                               more. The journeys given are good, and with no other bit they are all the file
- *                               has. (It goes by the query and the file alone: with the planner's own horizon of
- *                               a day, every question on a file's last day says it from the morning on, and
- *                               every one arriving by a time of its first day.)
+ *                               at a time of day at which the file's trips are under way. The bit is about the
+ *                               question's reach, not about journeys known to be missing: it says that the
+ *                               asked seconds reach a service day this file does not have, and whether anything
+ *                               would have run then the file cannot say. What runs then is not in the answer,
+ *                               which is never whole and empty for a day the file does not have: an app says
+ *                               that the timetable ends (or begins) there, and a newer file knows more. The
+ *                               journeys given are good, and with no other bit they are all the file has. It
+ *                               goes by the query and the file alone: with the planner's own horizon of a day,
+ *                               every question on a file's last day carries it from the morning on, and every
+ *                               one arriving by a time of its first day.
  *   ATLAS_TRANSIT_A_HORIZON     how long past the asked moment journeys were followed, in seconds
  *   ATLAS_TRANSIT_A_SEARCHES, _A_LABELS, _A_STEPS_K, _A_LATER   what the search did, for a timing overlay
  *   ATLAS_TRANSIT_A_SPARE       0; nothing yet

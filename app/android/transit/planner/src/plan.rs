@@ -771,6 +771,8 @@ pub struct Answer {
     /// No cap and nothing the search did: every journey of the answer is good, and where it is not `cut_short`
     /// it is all the file has. It goes by the query and the file alone, so with a horizon of a day (the
     /// planner's own) every question of a file's last day has it, and every one arriving by a time of its first.
+    /// It is about the question's reach, not about journeys known to be missing: whether anything would have run
+    /// on a day the file does not have, the file cannot say.
     pub outside: bool,
 }
 
