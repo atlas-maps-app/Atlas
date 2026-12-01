@@ -19,6 +19,7 @@
 #include <functional>
 #include <limits>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -729,7 +730,7 @@ TEST_CASE("tiles: a dash pattern whose period is not over 0 is refused, as dashe
                                {"lines_day", v::text("#F2F1EC")},
                                {"lines_night", v::text("#5A5E6A")},
                                {"lines_width", v::real(0.18)},
-                               {"lane_dash", std::move(dash)}});
+                               {"lane_dash", dash}});
         }
         auto read = read_style(atlas::test::style_bytes(tables));
         if (!read) return std::unexpected(read.error());
@@ -765,8 +766,11 @@ TEST_CASE("tiles: a tradition's boards whose spacing is not over 0 are refused, 
     };
     const auto ok = typed(0.2);
     ATLAS_REQUIRE(ok);
-    ATLAS_REQUIRE(ok->kit && ok->kit->boards);
-    CHECK(ok->kit->boards->spacing == 0.2);
+    const std::optional<KitStyle>& kit = ok->kit;
+    ATLAS_REQUIRE(kit.has_value());
+    const std::optional<KitBoards>& boards = kit->boards;
+    ATLAS_REQUIRE(boards.has_value());
+    CHECK(boards->spacing == 0.2);
     for (const double spacing : {0.0, -0.2, -0.0}) {
         CAPTURE(spacing);
         const auto refused = typed(spacing);

@@ -78,7 +78,7 @@ public:
     [[nodiscard]] std::array<double, 2> dash(const std::optional<Value>& t, std::string_view table,
                                              std::string_view key) {
         const std::array<double, 2> d = pair(t, table, key);
-        if (t && !(d[0] >= 0 && d[1] >= 0 && d[0] + d[1] > 0)) fail(Fault::bad_value, table, key);
+        if (t && (d[0] < 0 || d[1] < 0 || d[0] + d[1] <= 0)) fail(Fault::bad_value, table, key);
         return d;
     }
 

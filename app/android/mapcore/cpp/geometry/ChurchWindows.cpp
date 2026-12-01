@@ -50,7 +50,11 @@ std::optional<Bays> bays_of(V2 a, V2 b, double y0, double top, std::uint32_t mos
 /// A window's transoms as the renders step them (y += 1.5 from the sill while under the spring), at most `most`.
 std::uint32_t transoms_of(const Bays& b, std::uint32_t most) {
     std::uint32_t n = 0;
-    for (double y = b.ys + 1.5; y < b.ye && n < most; y += 1.5) ++n;
+    double y = b.ys + 1.5;
+    while (y < b.ye && n < most) {
+        ++n;
+        y += 1.5;
+    }
     return n;
 }
 

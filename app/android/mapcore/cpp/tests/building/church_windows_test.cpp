@@ -51,7 +51,11 @@ namespace {
 // a window's transoms as the renders step them: y += 1.5 from the sill while under the spring
 std::uint32_t stepped(double ys, double ye) {
     std::uint32_t n = 0;
-    for (double y = ys + 1.5; y < ye; y += 1.5) ++n;
+    double y = ys + 1.5;
+    while (y < ye) {
+        ++n;
+        y += 1.5;
+    }
     return n;
 }
 } // namespace
