@@ -347,14 +347,17 @@ object PlaceZone {
      * went with Kaliningrad's own part ([ISLANDS], [elsewhere]), not with the clause: no zone of Russia's elsewhere
      * keeps +2.
      *
-     * Where the country keeps a zone with the phone's offsets and the place does not, the phone's is read all the same:
-     * Skagway from Whitehorse reads −7 all year (Alaska's −9 and −8; Phoenix keeps −7), Blagoveshchensk from Heihe +8
-     * (+9; Irkutsk keeps +8), Estevan from Minot and Monterrey from Laredo −5 in July (−6 all year; Winnipeg and
-     * Matamoros keep Chicago's), Saint John from Calais and Fredericton from Houlton New York's (Moncton's, an hour
-     * ahead; Toronto keeps New York's), Kupang and Atambua from Dili +9 (+8; Jayapura keeps +9), Pontianak from Kuching
-     * and Batam from Singapore +8 (+7; Makassar keeps +8), Rio Branco from Cobija −4 (−5; Manaus keeps −4), Samara from
-     * Oral +5 (+4; Yekaterinburg keeps +5), and Ponta Porã from Pedro Juan Caballero −3, Paraguay's all year since
-     * October 2024 (−4; São Paulo keeps −3).
+     * The first clause costs where the country keeps the phone's offsets in one zone and the place keeps another: the
+     * phone's clock is read where the country keeps it elsewhere, an hour or two off. Skagway from Whitehorse reads −7
+     * all year (Alaska's −9 and −8; Phoenix keeps −7), Blagoveshchensk from Heihe +8 (+9; Irkutsk keeps +8), Estevan
+     * from Minot and Monterrey from Laredo −5 in July (−6 all year; Winnipeg and Matamoros keep Chicago's), Saint John
+     * from Calais and Fredericton from Houlton New York's (Moncton's, an hour ahead; Toronto keeps New York's), Kupang
+     * and Atambua from Dili +9 (+8; Jayapura keeps +9), Pontianak from Kuching and Batam from Singapore +8 (+7;
+     * Makassar keeps +8), Rio Branco from Cobija −4 (−5; Manaus keeps −4), Samara from Oral +5 (+4; Yekaterinburg keeps
+     * +5), and Ponta Porã from Pedro Juan Caballero −3, Paraguay's all year since October 2024 (−4; São Paulo keeps
+     * −3); two hours off, Rubtsovsk from Semey +5 (+7; Yekaterinburg keeps +5), and Korsakov and Yuzhno-Sakhalinsk from
+     * Wakkanai +9 (+11; Yakutsk keeps +9). The list is not whole (1 December 2026, batch 8 M9, reader Q's F8): any
+     * place near a phone over a border reads so where its country keeps the phone's offsets in a zone elsewhere.
      */
     fun besidePhone(country: String, p: LatLon, phoneZone: ZoneId, now: Instant): ZoneId? {
         if (own(country, p) != null) return null
