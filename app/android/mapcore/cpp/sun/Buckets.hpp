@@ -332,7 +332,9 @@ private:
     bool busy_ = false;
     std::atomic<bool> cancelled_{false}; ///< the run under way stops (cancel; cleared as a request is taken)
     std::atomic<bool> stale_{false};     ///< the run under way winds up (a newer request; cleared as one is taken)
+#if defined(ATLAS_TESTS)
     std::atomic<bool> stop_stale_{true}; ///< a newer request makes the run under way stale (stop_stale)
+#endif
     /// When the first request after the one under way came (none: none came yet).
     std::optional<std::chrono::steady_clock::time_point> newer_;
     std::uint64_t runs_ = 0;

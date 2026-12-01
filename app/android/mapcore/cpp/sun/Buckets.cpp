@@ -640,7 +640,11 @@ void Worker::request(std::shared_ptr<const Scene> scene, const Bucket& bucket, s
                      unsigned threads) {
     {
         const std::lock_guard lock(mutex_);
+#if defined(ATLAS_TESTS)
         const bool stops = busy_ && stop_stale_.load(std::memory_order_relaxed);
+#else
+        const bool stops = busy_;
+#endif
         next_ = Request{.scene = std::move(scene),
                         .bucket = bucket,
                         .jobs = std::move(jobs),
