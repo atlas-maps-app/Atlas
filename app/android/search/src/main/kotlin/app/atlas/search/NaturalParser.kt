@@ -1448,6 +1448,8 @@ internal class NaturalParser(
                             until == null && change == null && lastInClause(i)) {
                             recognised++
                             endWith()
+                            // "winkels die niet opengaan": not opening is closed now, as "shops that don't open" is (Search's M7)
+                            if (negateNext) { negateNext = false; closedNext = true }
                             openNow(i, item.said)
                             lastWasRowNoun = false
                         } else {

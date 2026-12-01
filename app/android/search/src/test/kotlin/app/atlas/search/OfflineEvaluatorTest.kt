@@ -673,6 +673,14 @@ class OfflineEvaluatorTest {
         }
     }
 
+    /** A negated verb of opening, with no time, is closed now (Search's M7), as "shops that don't open" reads. */
+    @Test
+    fun aNegatedVerbOfOpeningIsClosedNow() {
+        assertEquals(setOf("not open now"), hours("shops that don't open", "en"))
+        for ((line, lang) in listOf("winkels die niet opengaan" to "nl", "Läden die nicht aufmachen" to "de", "cafés die niet open gaan" to "nl"))
+            assertEquals("$lang: $line", setOf("not open now"), hours(line, lang))
+    }
+
     /** The night's clock and the day's meet at noon (Search's S8): "before 11:59" is the night's, "before 12:00" the day's. */
     @Test
     fun theNightsClockEndsAtNoon() {
