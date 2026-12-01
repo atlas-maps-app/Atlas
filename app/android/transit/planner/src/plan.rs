@@ -935,9 +935,13 @@ impl<'a> Planner<'a> {
                 // a route's trips never overtake, so its last trip ends last; a bound, not a promise
                 for t in [route.first_trip, route.first_trip + route.trips - 1] {
                     let times = tt.trip_times(t);
-                    let end = tt.time(times, route.stops - 1).1;
-                    longest = longest.max(end.saturating_sub(times.0));
-                    over = over.max(end);
+                    // A last stop has two times as any stop has, and a feed may have a trip leave it after it
+                    // arrived. A trip is under way until it arrives there: that is the file's last moment of a
+                    // service day (`runs`). The bound on any time a trip has (`max_time`) takes the later of the
+                    // two, which the search may read.
+                    let (arrives, leaves) = tt.time(times, route.stops - 1);
+                    longest = longest.max(leaves.saturating_sub(times.0));
+                    over = over.max(arrives);
                 }
             }
         }

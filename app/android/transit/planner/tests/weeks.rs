@@ -122,3 +122,33 @@ fn one_search_holds_a_list_for_every_day_it_touches_and_sixteen_are_kept() {
     assert_eq!(ask(&mut p, &q), first);
     assert_eq!(p.day_lists(), (29, 16));
 }
+
+/// A service day the file does not have is taken to run as the file's own days do: from the earliest first
+/// departure until the latest last arrival. Until the arrival, not until the bus leaves its last stop again, which
+/// this feed has it do half an hour later and which nobody can ride: asked in that half hour, nothing of the day
+/// before the file's first could still be under way, and the answer does not say that its days pass the file's.
+#[test]
+fn a_day_the_file_lacks_runs_until_the_last_arrival_and_no_longer() {
+    let b = bytes();
+    let tt = Timetable::open(&b).unwrap();
+    let mut p = Planner::new(tt).unwrap();
+    // The long bus of the day before the file's first would be in at B 24 days and 5:45 hours after that day
+    // began: on day 23 at 05:45, and the feed has it leave there at 06:15. (Of the days before the file's first
+    // that one runs latest, and a day followed from day 23 passes no day after the file's last.)
+    let mut outside = |time: u32, arrive_by: bool| {
+        let mut q = query(&tt, "WA", "WB", 23, time);
+        q.arrive_by = arrive_by;
+        let a = p.plan(&q);
+        assert!(!a.cut_short);
+        // (the short bus of that morning or, arriving by a time before it, of the morning before)
+        assert_eq!(a.journeys.len(), 1, "{q:?}");
+        a.outside
+    };
+    assert!(outside(hm(5, 30), false), "a bus of the day before the file's first would still be under way");
+    assert!(outside(hm(5, 45), false), "and at the second it would be in");
+    for time in [hm(5, 45) + 1, hm(6, 0), hm(6, 15), hm(6, 15) + 1, hm(9, 0)] {
+        assert!(!outside(time, false), "at {time} s every bus of a day the file lacks would be in");
+    }
+    // arriving by a time, the seconds asked about lie before it: they reach back into the bus's last hours
+    assert!(outside(hm(9, 0), true));
+}
