@@ -1,0 +1,352 @@
+package app.atlas.transit
+
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.locks.ReentrantLock
+import java.util.concurrent.locks.ReentrantReadWriteLock
+import kotlin.concurrent.read
+import kotlin.concurrent.withLock
+
+/** Why a file gave no timetable. */
+enum class Why {
+    /** The planner's library did not load: the app goes on without public transport. */
+    NO_LIBRARY,
+
+    /** The path is empty, too long, or no file is there that may be read. */
+    NO_FILE,
+
+    /** Not a regular file, an empty one, or the system would not map it. */
+    NOT_MAPPED,
+    NO_MEMORY,
+
+    /** Not a timetable file, or cut short before its table. */
+    NOT_A_TIMETABLE,
+
+    /** A version this library does not read. */
+    BAD_VERSION,
+
+    /** A section missing, there twice, outside the file, or of the wrong length. */
+    BAD_SECTION,
+
+    /** A number that points outside what it names, or passes a bound. */
+    BAD_RECORD,
+
+    /** The file does not say which days it covers. */
+    BAD_DAYS,
+
+    /** A timetable, but what a plan on it needs at the least would pass [Bounds.memoryMost]. */
+    TOO_LARGE,
+
+    /** A reason this side has no name for. */
+    UNKNOWN;
+
+    internal companion object {
+        fun of(code: Int): Why = when (code) {
+            Native.NO_PATH, Native.NO_FILE -> NO_FILE
+            Native.NOT_MAPPED -> NOT_MAPPED
+            Native.NO_MEMORY -> NO_MEMORY
+            Wire.NOT_A_TIMETABLE -> NOT_A_TIMETABLE
+            Wire.BAD_VERSION -> BAD_VERSION
+            Wire.BAD_SECTION -> BAD_SECTION
+            Wire.BAD_RECORD -> BAD_RECORD
+            Wire.BAD_DAYS -> BAD_DAYS
+            Wire.TOO_LARGE -> TOO_LARGE
+            else -> UNKNOWN
+        }
+    }
+}
+
+/** What opening a file gave: the timetable, or why there is none. Nothing is thrown either way. */
+sealed interface Opened {
+    class Open(val timetable: Timetable) : Opened
+
+    /** [said] is a line for a log: the reason's number, or why the library did not load. */
+    class Refused(val why: Why, val said: String) : Opened
+
+    /** The timetable, or null where there is none. */
+    val opened: Timetable? get() = (this as? Open)?.timetable
+}
+
+/** Why a plan gave no answer. A plan that finds no journey gives an answer, with none: it is not among these. */
+enum class NoAnswer {
+    /** The timetable is closed or closing. */
+    CLOSED,
+
+    /**
+     * The query could not be read: a wish of no known kind or cut off, a place of no known kind, a time below 0, a
+     * moment or a window past its most (`abi/include/atlas_transit.h` says what is refused; every other number
+     * outside its bounds is taken as the nearest inside).
+     */
+    UNREADABLE,
+
+    /** Another plan on the timetable was under way. [Timetable] lets no plan meet another, so this is a fault to write down. */
+    BUSY,
+
+    /** No memory for the query's numbers or the answer's. */
+    NO_MEMORY,
+
+    /** A reason this side has no name for, or an answer whose numbers do not read: the two sides are not of one build. */
+    UNKNOWN;
+
+    internal companion object {
+        fun of(code: Int): NoAnswer = when (code) {
+            Wire.NO_TIMETABLE -> CLOSED
+            Wire.UNREADABLE -> UNREADABLE
+            Wire.BUSY -> BUSY
+            Native.NO_MEMORY_TO_PLAN -> NO_MEMORY
+            else -> UNKNOWN
+        }
+    }
+}
+
+/** What a plan gave: the answer, or why there is none (and then nothing was planned). Nothing is thrown either way. */
+sealed interface Planned {
+    class Answered(val answer: Answer) : Planned
+
+    /** [said] is a line for a log. */
+    class Refused(val why: NoAnswer, val said: String) : Planned
+
+    /** The answer, or null where there is none. */
+    val answered: Answer? get() = (this as? Answered)?.answer
+}
+
+/**
+ * An open timetable: a country's public transport, planned on the phone.
+ *
+ * **Its file.** [open] maps the file into native memory, where it stays until [close]; the bytes must not change
+ * meanwhile. So a timetable is never rewritten where it lies: a new one is written beside the old, under another
+ * name, held to its size and hash, and renamed over it; and the old timetable is closed before that rename, the new
+ * one opened after it. (A mapped file rewritten in place changes under the planner; cut short, reading it is a
+ * fault that ends the app.) [open] checks the file's form, not who made it.
+ *
+ * **Threads.** Every function may be called from any thread. Numbers and names are read at any time, during a plan
+ * too. One plan runs at a time on a timetable: a second waits for the first. [stop] ends the plan under way from
+ * another thread and keeps those that wait from beginning, and [close] does so by itself and waits until the plan
+ * has ended; after [close] every function answers
+ * as for nothing: no answer, no names, [Wire.NONE]. Open and the first plans on a day take a moment and memory
+ * for a country's file: not on the thread that draws.
+ *
+ * **Memory.** A timetable keeps its working memory from one plan to the next, as large as the largest plan so far
+ * made it and no larger than its [bounds] allow: [trim] gives it back when the screen is left or the system asks
+ * for memory, and the next plan makes it again. An answer's numbers are the call's own: nothing of an answer stays
+ * with the timetable.
+ */
+class Timetable private constructor(private var handle: Long, val bounds: Bounds) : AutoCloseable {
+    /** Held shared by every call into the library, and alone by the close: no call meets it. */
+    private val life = ReentrantReadWriteLock()
+
+    /**
+     * One plan at a time: the library refuses a second as busy, and here it waits. A giving back of the working
+     * memory holds it too, for its moment: the library refuses a plan that meets one.
+     */
+    private val planning = ReentrantLock()
+
+    /**
+     * The words to stop, counted, and the plan whose call is in the library: the count that plan read as its
+     * call was made, or [NO_PLAN]. Both under [gate]; [returned] is told when a call has come back.
+     *
+     * The library hears a word to stop only from its call's first line on, and no thread can see another's call
+     * reach that line. So [stop] does not rely on one word. A plan reads the count as its call is made; a word
+     * said since is for it. Before it enters the library it looks again, under the gate, and either finds a word
+     * and does not begin, or says that it is in the library from here on: and to a plan that has said so, [stop]
+     * says its word until the call has returned.
+     */
+    private val gate = ReentrantLock()
+    private val returned = gate.newCondition()
+    private var words = 0L
+    private var under = NO_PLAN
+
+    /** One close at a time. */
+    private val closing = Any()
+
+    /** Set as a close begins: a plan that has not begun by then begins no more. */
+    @Volatile
+    private var closed = false
+
+    /**
+     * For this module's tests, which hold what [stop] promises where a word would be lost: run on the planning
+     * thread once its call counts as in the library and before it is there; how many times [stop] has said its
+     * word to the library; and whether a plan waits its turn.
+     */
+    @Volatile
+    internal var beforeTheCall: (() -> Unit)? = null
+    internal val wordsSaid = AtomicInteger()
+    internal val waiting: Boolean get() = planning.hasQueuedThreads()
+
+    private inline fun <T> read(nothing: T, call: (Long) -> T): T = life.read { if (handle == 0L) nothing else call(handle) }
+
+    /**
+     * A number of the timetable: [what] says which ([Wire.N_STOPS] and its neighbours), [id] is the stop, line,
+     * route or trip, [at] the place along a route where one is asked for. [Wire.NONE] where there is none (the
+     * header says which three numbers have -1 as a value of their own).
+     */
+    fun number(what: Int, id: Int = 0, at: Int = 0): Int =
+        read(if (what == Wire.N_DAY_OF) Wire.NO_DAY else Wire.NONE) { Native.number(it, what, id, at) }
+
+    /** A name of the timetable ([Wire.T_STOP_NAME] and its neighbours); empty where there is none. */
+    fun text(what: Int, id: Int = 0, at: Int = 0): String = read(null) { Native.text(it, what, id, at) }.decoded()
+
+    /** A line of the file's description of itself, by its key ("feed_version", "timezone"); empty where it has none. */
+    fun meta(key: String): String = read(null) { Native.meta(it, key.toByteArray(Charsets.UTF_8)) }.decoded()
+
+    /** How many stops, lines, routes and trips: each is named by a number below its count. */
+    val stops: Int get() = number(Wire.N_STOPS)
+    val lines: Int get() = number(Wire.N_LINES)
+    val routes: Int get() = number(Wire.N_ROUTES)
+    val trips: Int get() = number(Wire.N_TRIPS)
+
+    /** The file's first day as YYYYMMDD (day 0), and how many days it covers. */
+    val firstDay: Int get() = number(Wire.N_FIRST_DAY)
+    val days: Int get() = number(Wire.N_DAYS)
+
+    /** The day a date (YYYYMMDD) is, which may lie outside the file's days; null for a number that is no date. */
+    fun dayOf(date: Int): Int? = number(Wire.N_DAY_OF, date).takeIf { it != Wire.NO_DAY }
+
+    /**
+     * Plans. An answer, which may have no journey; or why there is none ([NoAnswer]: the timetable is closed or
+     * closing, the query could not be read), and then nothing was planned: never an answer to part of the
+     * question. An answer that a cap cut short, that [stop] ended, or that asks past the file's days says so
+     * ([Answer.cutBy], [Answer.stopped], [Answer.outside]).
+     */
+    fun plan(query: Query): Planned {
+        val numbers = query.numbers(bounds)
+        return planned(numbers.query, numbers.fromWalks, numbers.toWalks, numbers.wishes)
+    }
+
+    /** The same by the numbers that cross (the header's arrays), for whoever holds this side to the library's. */
+    internal fun planned(query: IntArray, fromWalks: IntArray?, toWalks: IntArray?, wishes: IntArray?): Planned {
+        val why = IntArray(1)
+        val answer = plan(query, fromWalks, toWalks, wishes, why) ?: return Planned.Refused(NoAnswer.of(why[0]), "reason ${why[0]}")
+        val read = Answer.of(answer) ?: return Planned.Refused(NoAnswer.UNKNOWN, "an answer of ${answer.size} numbers that does not read")
+        return Planned.Answered(read)
+    }
+
+    /**
+     * The answer's numbers as they cross, or null with the reason in `why[0]`: the library's, [Wire.NO_TIMETABLE]
+     * for a timetable that is closed or closing, or [Native.NO_MEMORY_TO_PLAN].
+     */
+    internal fun plan(query: IntArray, fromWalks: IntArray?, toWalks: IntArray?, wishes: IntArray?, why: IntArray = IntArray(1)): IntArray? {
+        why[0] = Wire.NO_TIMETABLE
+        // the call is made: a word to stop said from here on is for this plan
+        val made = gate.withLock { words }
+        return planning.withLock {
+            read(null) {
+                if (closed) return@read null
+                // in the library from here on, or not at all
+                val begins = gate.withLock { (words == made).also { none -> if (none) under = made } }
+                if (!begins) return@read Answer.stoppedUnbegun()
+                try {
+                    beforeTheCall?.invoke()
+                    Native.plan(it, query, fromWalks, toWalks, wishes, why)
+                } finally {
+                    gate.withLock {
+                        under = NO_PLAN
+                        returned.signalAll()
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * Stops every plan whose call to [plan] was made before this one to [stop], from any thread: for whoever no
+     * longer waits (a new destination was typed, the screen was left). The word is never lost. A plan that waits its
+     * turn does not begin; the plan under way ends within milliseconds; each gives an answer that says
+     * [Answer.stopped] (unless it had ended already), and nobody is shown it. This returns once the plan that was
+     * under way has returned: those milliseconds. A plan whose call is made afterwards runs whole, and with no
+     * plan's call made this does nothing.
+     */
+    fun stop() {
+        read(Unit) { open ->
+            var interrupted = false
+            gate.withLock {
+                val word = ++words
+                // The plan in the library whose call was made before this word is told, and told again until its
+                // call has returned: a word said before the library took the call is lost there, and nothing
+                // shows from here whether it was. (A plan that entered after this word is none of this word's.)
+                while (under != NO_PLAN && under < word) {
+                    Native.stop(open)
+                    wordsSaid.incrementAndGet()
+                    try {
+                        returned.awaitNanos(SAID_AGAIN_AFTER_NS)
+                    } catch (e: InterruptedException) {
+                        interrupted = true // the word is said to its end whoever interrupts; passed on after
+                    }
+                }
+            }
+            if (interrupted) Thread.currentThread().interrupt()
+        }
+    }
+
+    /**
+     * Gives the working memory back (the index made at open stays). False, and nothing done, while a plan is under
+     * way or the timetable is closed: stop the plan first, or ask again. It does not wait for a plan, and a plan
+     * that begins meanwhile waits for it.
+     */
+    fun trim(): Boolean {
+        if (!planning.tryLock()) return false
+        try {
+            return read(false) { Native.trim(it) == 1 }
+        } finally {
+            planning.unlock()
+        }
+    }
+
+    /**
+     * Closes the timetable and lets its file go. The plan under way is told to stop, and this returns once it and
+     * every other call has returned: after it the file may be replaced. A second close does nothing.
+     */
+    override fun close() {
+        synchronized(closing) {
+            val open = life.read { handle }
+            if (open == 0L) return
+            closed = true
+            val alone = life.writeLock()
+            var interrupted = false
+            // The word to stop is for the plan that runs when it is said, so it is said again until the plan has
+            // ended: one that had just begun when the first word came would otherwise run whole, and this wait
+            // with it. (The handle is good here: only a close ends it, and this is the one close.)
+            while (true) {
+                Native.stop(open)
+                try {
+                    if (alone.tryLock(20, TimeUnit.MILLISECONDS)) break
+                } catch (e: InterruptedException) {
+                    interrupted = true // a close is finished whoever interrupts it; the word is passed on after
+                }
+            }
+            try {
+                handle = 0
+                Native.close(open)
+            } finally {
+                alone.unlock()
+                if (interrupted) Thread.currentThread().interrupt()
+            }
+        }
+    }
+
+    companion object {
+        /**
+         * Opens the timetable in the file at [path]. Its checks are made and what the planner needs is worked out
+         * once: a moment, and 4 to 6 MB, for a country. Where the library does not load, the file is no timetable
+         * it reads, or a plan on it would need more than [bounds] allow, there is none, and [Opened.Refused] says
+         * why; nothing is thrown.
+         */
+        fun open(path: String, bounds: Bounds = Bounds.PHONE): Opened = open(path, bounds, Native.library)
+
+        internal fun open(path: String, bounds: Bounds, library: Library): Opened {
+            library.load()?.let { return Opened.Refused(Why.NO_LIBRARY, it) }
+            val why = IntArray(1)
+            val handle = Native.open(path.toByteArray(Charsets.UTF_8), bounds.memoryMost, why)
+            if (handle == 0L) return Opened.Refused(Why.of(why[0]), "reason ${why[0]}")
+            return Opened.Open(Timetable(handle, bounds))
+        }
+
+        /** No plan's call is in the library ([under]): no count of words is below zero. */
+        private const val NO_PLAN = -1L
+
+        /** How long [stop] waits for the plan it told before it tells it again: a millisecond. */
+        private const val SAID_AGAIN_AFTER_NS = 1_000_000L
+
+        private fun ByteArray?.decoded(): String = if (this == null) "" else String(this, Charsets.UTF_8)
+    }
+}
