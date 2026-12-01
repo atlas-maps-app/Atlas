@@ -17,9 +17,9 @@ name: Android
 on:
   push:
     branches: [main, app]
-    paths: ['app/android/**', '.github/workflows/android.yml']
+    paths: ['app/android/**', '.github/workflows/android.yml', '.github/scripts/**']
   pull_request:
-    paths: ['app/android/**', '.github/workflows/**']
+    paths: ['app/android/**', '.github/workflows/**', '.github/scripts/**']
   schedule:
     # nightly: every check over the work branch's tip, which keeps the caches of a push to it
     - cron: '23 2 * * *'
