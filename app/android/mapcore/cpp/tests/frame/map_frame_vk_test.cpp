@@ -1924,6 +1924,75 @@ TEST_CASE("a frame that never ran: the frame of a camera's step fails to begin (
     session.close();
 }
 
+TEST_CASE("three losses of the device in a row, each within five minutes of the one before, turn the map off for the "
+          "session, its world's heaps and its device let go of; a loss after a longer rest is the first again, and the "
+          "health tells a frame recorded and not submitted from a lost device") {
+    if (!test::open_session()) return; // no Vulkan here
+    const Folder folder("losses");
+    const fs::path& dir = folder.path();
+    if (!can_start(dir)) return;
+    auto started = gpu::start_guarded(start_in(dir));
+    ATLAS_REQUIRE(started.has_value(), started.error().reason);
+    frame::MapFrame map(2, nullptr, {.cache_dir = dir});
+    standin::Session session(*started, {.cache_file = dir / "pipelines.bin", .spirv = 42});
+    CHECK(session.map(&map).empty());
+    std::string why;
+    ATLAS_REQUIRE(session.attach(std::make_unique<test::OffscreenWindow>(), size, why), why);
+    map.set_theme(sunny());
+    const style::CameraState camera = home(0); // no pack: the frame alone
+    // A frame drawn, then one recorded whose submit fails: made again as after a lost device (Session's draw_frame).
+    const auto unsent = [&] {
+        CHECK(session.draw(camera, {}).drawn);
+        session.fail_next_submit();
+        const standin::Drawn d = session.draw(camera, {});
+        CHECK_FALSE(d.drawn);
+        CHECK(d.rebuilt);
+    };
+    const auto health_has = [&](std::string_view part) {
+        const std::string health = session.health();
+        CHECK_MESSAGE(health.find(part) != std::string::npos, health);
+    };
+
+    // A lost device, then a frame not submitted: two in a row, the map made again after each, the second told apart.
+    CHECK(session.draw(camera, {}).drawn);
+    session.lose_device();
+    CHECK(map.made());
+    health_has(" lost 1 undrawn ");
+    unsent();
+    CHECK(session.drawing());
+    CHECK(map.made());
+    health_has(" lost 2 (1 unsubmitted) undrawn ");
+
+    // The span passed before the third (a test's span of 0, which any rest passes): it is the first again, and the map
+    // stays on.
+    session.set_loss_span(0);
+    unsent();
+    session.set_loss_span(standin::Session::loss_span_ns);
+    CHECK(session.drawing());
+    CHECK(session.off_reason().empty());
+    health_has(" lost 3 (2 unsubmitted) undrawn ");
+
+    // Two more within the span: the third in a row turns the map off, after the same teardown as the first two (the
+    // world's heaps, the cache and the device let go of), and nothing is made again.
+    unsent();
+    CHECK(session.drawing());
+    CHECK(map.made());
+    unsent();
+    CHECK(session.off_reason() ==
+          "device lost 3 times, each within 5 minutes of the one before: the map is off for this session");
+    CHECK_FALSE(session.drawing());
+    CHECK_FALSE(map.made());
+    CHECK(started->device == nullptr);
+    health_has(" lost 5 (4 unsubmitted) undrawn ");
+    CHECK_FALSE(session.draw(camera, {}).drawn);
+    health_has("(the map is off: device lost 3 times");
+    const std::string facts = session.facts();
+    CHECK_MESSAGE(facts.find("vulkan: off for this session (device lost 3 times") != std::string::npos, facts);
+    const std::vector<std::string> messages = started->instance->messages().take();
+    CHECK_MESSAGE(messages.empty(), (messages.empty() ? std::string() : messages.front()));
+    session.close();
+}
+
 namespace {
 
 /// The other size of the windows below: wider than it is tall (a phone turned).
