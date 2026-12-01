@@ -32,8 +32,14 @@ add_library(atlastransit SHARED atlastransit.cpp)
 target_include_directories(atlastransit PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../abi/include")
 target_compile_features(atlastransit PRIVATE cxx_std_17)
 set_target_properties(atlastransit PROPERTIES CXX_EXTENSIONS OFF CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON)
-# C++ as C (atlastransit.cpp's head): nothing that would ask for the C++ library or an unwinder.
-target_compile_options(atlastransit PRIVATE -Wall -Wextra -Werror -fno-exceptions -fno-rtti)
+# C++ as C (atlastransit.cpp's head): nothing that would ask for the C++ library or an unwinder. A warning fails the
+# build under Clang, which is the NDK's compiler, CI's for a host (ATLAS_HOST_CXX) and a Mac's own. A host build with
+# another compiler (GCC, where a job sets none: release.yml's tests) shows its warnings and goes on: the file has
+# not been held to a compiler nobody here builds with, and a release must not stop at a warning of one.
+target_compile_options(atlastransit PRIVATE -Wall -Wextra -fno-exceptions -fno-rtti)
+if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+    target_compile_options(atlastransit PRIVATE -Werror)
+endif()
 target_link_libraries(atlastransit PRIVATE atlas_transit_abi)
 
 if(CMAKE_SYSTEM_NAME STREQUAL "Android")
@@ -42,7 +48,10 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Android")
     # library would want (dl, log, m), and the planner has none of it.
     target_link_options(atlastransit PRIVATE -nostdlib++ -Wl,--as-needed -Wl,--gc-sections -Wl,-z,max-page-size=16384
         "-Wl,--version-script=${CMAKE_CURRENT_SOURCE_DIR}/exports.map")
-    set_target_properties(atlastransit PROPERTIES LINK_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/exports.map")
+    # (the link is made again when the names it may give change, and when the judgment of it does: a stricter
+    # Linked.cmake judges the library of a build folder that is already there, not only the next one linked)
+    set_target_properties(atlastransit PROPERTIES
+        LINK_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/exports.map;${CMAKE_CURRENT_SOURCE_DIR}/Linked.cmake")
     # What the linked library asks for and gives, held after every link (batch 6, I7 d): a build whose library asks
     # for more than the C library, or gives a name that is not the interface's, fails here, on every machine and
     # on CI, which builds the library with the APKs.

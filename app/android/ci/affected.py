@@ -12,7 +12,8 @@ SPIR-V locks; the build's configuration or third-party code picks every entry. E
 tests of :mapcorecheck that cover its area (the engine's references among them). A Kotlin module picks its own unit
 tests and those of each module that depends on it. The transit planner (app/android/transit) picks its own: the
 packer's check, the crate's tests, the two checks of its C interface, and the module's JVM tests against its host
-build (:transit, which the Rust's pin and the engine's cmake/Rust.cmake pick too). Prints the commands; runs nothing.
+build (:transit, which the Rust's pin, the engine's cmake/Rust.cmake and the tools' pins, mapcore/tools.properties,
+pick too). Prints the commands; runs nothing.
 
 Python 3's standard library only.
 """
@@ -200,6 +201,10 @@ def main():
                 # the building traditions the core embeds (CMakeLists.txt's atlas_embed_data) and reads typed
                 names.add("load/tradition_test")
                 gradle_changed.add("mapcore")
+            elif rel == Path("mapcore/tools.properties"):
+                # the NDK's and CMake's pins: mapcore's, and so its dependents'; and the planner's module's, which
+                # reads them too (transit/build.gradle.kts) and depends on no module
+                gradle_changed.update(["mapcore", "transit"])
             elif rel.parts[0] == "ci":
                 other.append(path)
             elif rel.parts[0] == "transit":

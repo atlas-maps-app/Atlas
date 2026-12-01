@@ -71,6 +71,36 @@ android {
     }
 }
 
+// What the linked library asks of the phone and gives the linker is judged as it is linked (jni/CMakeLists.txt runs
+// jni/Linked.cmake after every link), and the judgment leaves its word beside the build: linked.txt. Each native
+// build is asked for that word here, so a link nobody judged fails the build as a refused one does: no word, or one
+// older than the library. (Found by the folders AGP builds into, <build>/cxx/<type>/<hash>/<ABI> and
+// <build>/intermediates/cxx/<type>/<hash>/obj/<ABI>: where no library is found there, that fails too, so the
+// question cannot go unasked. A library the judgment refuses is put aside as it is refused, so none without its
+// word stays behind in a folder of an older configuration.)
+val linkedWords = layout.buildDirectory.dir("cxx")
+val linkedLibraries = layout.buildDirectory.dir("intermediates/cxx")
+tasks.matching { it.name.startsWith("buildCMake") }.configureEach {
+    val words = linkedWords
+    val libraries = linkedLibraries
+    doLast {
+        val (type, abi) = Regex("^buildCMake(\\w+)\\[([^\\]]+)]").find(name)?.destructured
+            ?: error("$name: not a native build's name as this build file knows them (buildCMake<type>[<ABI>]…)")
+        val built = libraries.get().asFile.resolve(type).listFiles().orEmpty()
+            .map { it.name to it.resolve("obj/$abi/libatlastransit.so") }.filter { it.second.isFile }
+        check(built.isNotEmpty()) {
+            "$name: no libatlastransit.so under ${libraries.get().asFile}/$type/*/obj/$abi, so what it links to cannot be asked for"
+        }
+        for ((hash, library) in built) {
+            val word = words.get().asFile.resolve("$type/$hash/$abi/linked.txt")
+            check(word.isFile && word.lastModified() >= library.lastModified()) {
+                "$library was linked and not judged (jni/Linked.cmake, which jni/CMakeLists.txt runs after every link): " +
+                    if (word.isFile) "$word is older than the library" else "there is no $word"
+            }
+        }
+    }
+}
+
 val osName: String = providers.systemProperty("os.name").get().lowercase()
 val isMac = osName.contains("mac")
 val home: String = providers.systemProperty("user.home").get()
