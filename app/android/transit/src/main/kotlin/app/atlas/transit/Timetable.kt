@@ -157,8 +157,11 @@ class Timetable private constructor(private var handle: Long, val bounds: Bounds
      * said since is for it. Before it enters the library it looks again, under the gate, and either finds a word
      * and does not begin, or says that it is in the library from here on: and to a plan that has said so, [stop]
      * says its word until the call has returned.
+     *
+     * The gate is fair: whoever has waited for it longest has it next. A stop gives it up between two words, and
+     * the plan that has come back and stands before it, to say so, is then let in before the stop has it again.
      */
-    private val gate = ReentrantLock()
+    private val gate = ReentrantLock(true)
     private val returned = gate.newCondition()
     private var words = 0L
     private var under = NO_PLAN
@@ -173,16 +176,20 @@ class Timetable private constructor(private var handle: Long, val bounds: Bounds
     /**
      * For this module's tests, which hold what [stop] promises where a word would be lost: run on the planning
      * thread once its call counts as in the library and before it is there; how many times [stop] has said its
-     * word to the library; and whether a plan waits its turn.
+     * word to the library, and what is run on the stopping thread after each word, before it waits; and whether a
+     * plan waits its turn.
      */
     @Volatile
     internal var beforeTheCall: (() -> Unit)? = null
+    internal val wordsSaid = AtomicInteger()
+
+    @Volatile
+    internal var afterAWord: (() -> Unit)? = null
+    internal val waiting: Boolean get() = planning.hasQueuedThreads()
 
     /** For this module's tests: run before a name or a line of the file's description is read. */
     @Volatile
     internal var beforeAName: (() -> Unit)? = null
-    internal val wordsSaid = AtomicInteger()
-    internal val waiting: Boolean get() = planning.hasQueuedThreads()
 
     private inline fun <T> read(nothing: T, call: (Long) -> T): T = life.read { if (handle == 0L) nothing else call(handle) }
 
@@ -329,10 +336,17 @@ class Timetable private constructor(private var handle: Long, val bounds: Bounds
                 while (under != NO_PLAN && under < word) {
                     Native.stop(open)
                     wordsSaid.incrementAndGet()
+                    afterAWord?.invoke()
                     try {
                         returned.awaitNanos(SAID_AGAIN_AFTER_NS)
                     } catch (e: InterruptedException) {
                         interrupted = true // the word is said to its end whoever interrupts; passed on after
+                        // A wait that finds its thread interrupted throws before it lets the gate go. The gate is
+                        // given up here all the same, between two words: the plan that is back stands before it
+                        // (and holds the timetable for every plan that waits, and for a close), and a stop that
+                        // is interrupted before each of its waits would otherwise keep it there for good.
+                        gate.unlock()
+                        gate.lock()
                     }
                 }
             }

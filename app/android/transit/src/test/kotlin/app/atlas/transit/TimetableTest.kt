@@ -1022,6 +1022,78 @@ class TimetableTest {
         assertTrue("of 12 closes $met ended a plan with others waiting", met >= 6)
     }
 
+    /**
+     * A stop that is interrupted again and again lets the plan it waits for return: between two words it gives up
+     * what that plan needs to say that it is back, whoever interrupts and however often. A plan is held on its way
+     * into the library until a stop waits for it, and let go: it is told, ends, and its call returns while the
+     * interrupts still come; then the stop returns, its thread interrupted still.
+     *
+     * Interrupted before every one of its waits (the first six rounds: the stopping thread interrupts itself
+     * after each word), a stop never waited at all, since a wait that finds its thread interrupted throws before
+     * it lets go: the plan, back from the library, stood before what the stop held for as long as the interrupts
+     * came, and with it every plan that waited its turn and any close. Two threads that interrupt without a pause
+     * (the last six rounds) did not show that: an interrupt missed the moment often enough, and the plan was back
+     * within milliseconds.
+     */
+    @Test
+    fun aStopInterruptedAllTheWhileLetsItsPlanReturn() {
+        Host.open(Host.data("utrecht-20261117")).use { t ->
+            val q = Host.aLongQuestion(t)
+            val whole = t.plan(q).answered!!
+            var slowest = 0L
+            repeat(12) { round ->
+                val everyWait = round < 6
+                val said = t.wordsSaid.get()
+                val go = CountDownLatch(1)
+                t.beforeTheCall = {
+                    t.beforeTheCall = null
+                    go.await(20, TimeUnit.SECONDS)
+                }
+                var first: Planned? = null
+                val a = thread { first = t.plan(q) }
+                val held = came { t.beforeTheCall == null }
+                if (everyWait) t.afterAWord = { Thread.currentThread().interrupt() }
+                var kept = false
+                val stopper = thread {
+                    t.stop()
+                    kept = Thread.interrupted()
+                }
+                val waits = came { t.wordsSaid.get() != said }
+                val storm = AtomicBoolean(!everyWait)
+                val struck = AtomicInteger()
+                val interrupters = (0 until 2).map {
+                    thread {
+                        while (storm.get()) {
+                            stopper.interrupt()
+                            struck.incrementAndGet()
+                        }
+                    }
+                }
+                val stormed = everyWait || came { struck.get() > 1000 }
+                val from = System.nanoTime()
+                go.countDown()
+                // the plan returns while the interrupts still come
+                val returned = came(10) { !a.isAlive }
+                slowest = maxOf(slowest, System.nanoTime() - from)
+                val stopped = returned && came(10) { !stopper.isAlive }
+                t.afterAWord = null
+                storm.set(false)
+                interrupters.forEach { it.join() }
+                a.join()
+                stopper.join()
+                assertTrue(
+                    "round $round: the plan was held ($held), a stop waited for it ($waits), the interrupts came ($stormed); " +
+                        "the plan returned while they came ($returned), then the stop ($stopped), its thread interrupted still ($kept)",
+                    held && waits && stormed && returned && stopped && kept,
+                )
+                val one = first!!.answered!!
+                assertTrue("round $round", one.stopped || one.journeys == whole.journeys)
+                assertEquals(whole.journeys, t.plan(q).answered!!.journeys)
+            }
+            println("12 stops interrupted all the while: the plan they waited for returned within ${slowest / 1_000_000} ms at the most")
+        }
+    }
+
     /** After a close every function answers as for nothing, and none reaches the library. */
     @Test
     fun afterACloseEveryFunctionAnswersAsForNothing() {
