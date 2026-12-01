@@ -771,5 +771,11 @@ class Looks(unittest.TestCase):
             self.assertIn(f"> {f};", asks[0])
             self.assertIn(f"rm -f", asks[0])
 
+    def test_every_unread_step_in_a_row_failed(self):
+        # not only the first of them (A3; reader T's finding 3, wrong version B)
+        self.config({"counts": ["0\n0"] + ["error"] * 6 + ["0\n0"]})
+        code, calls, rows, out = self.run_flow("launch\ntap center\nback\n")
+        self.assertEqual(["ok", "failed", "failed"], [r[4] for r in rows[-3:]], rows)
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
