@@ -9,7 +9,8 @@
 // samples (the sun's samples of the cells it does not draw passed over); the windows' bounds
 // (tl::building::most_levels, most_window_cols, most_tile_windows), which a building's walls and their sun samples keep
 // alike: levels no building has (201, 2^31 - 1, -7) as unmapped, a wall 140 km long without windows, and a tile's
-// windows stopped at the most a frame draws.
+// windows stopped at the most a frame draws; and a tile's kit boards and roof courses stopped at most_tile_boards and
+// most_tile_courses (houses 73 km long, roofs 242 km high).
 #include "base/arena.hpp"
 #include "base/pymath/PyMath.hpp"
 #include "geometry/Walls.hpp"
@@ -36,6 +37,7 @@
 #include <limits>
 #include <map>
 #include <optional>
+#include <string_view>
 #include <vector>
 
 namespace gm = atlas::geometry;
@@ -484,4 +486,112 @@ TEST_CASE(
     for (const gm::WindowWall& w : walls.at(0)) {
         if (w.elen > 1000 && w.cols > 0) CHECK(std::uint64_t{w.levels} * w.cols == 1'046'600);
     }
+}
+
+namespace {
+
+/// A tile of a tradition's kit (atlas::test::building::kit_tile's columns): three houses in the kit, each `long_m`
+/// metres east to west and `deep_m` north to south, `roof_h` metres of roof over 10 m of walls (none: flat), and a
+/// house of 10 × 8 m after them with 4 m of roof; all of `flags` (the kit's, and its boards' or none) and roofs of
+/// tiles; each walked clockwise, 20 m apart north to south (about 147 grid units a metre east, 90 north, here).
+[[nodiscard]] TileBytes kit_row_tile(double long_m, double deep_m, std::optional<double> roof_h, std::uint64_t flags) {
+    TileBytes t;
+    std::vector<Ring> rings;
+    rings.reserve(4);
+    for (int i = 0; i < 3; ++i) {
+        rings.push_back(atlas::test::building::rect_cw(0, 1800 * i,
+                                                       static_cast<std::int32_t>(std::lround(147 * long_m)),
+                                                       static_cast<std::int32_t>(std::lround(90 * deep_m))));
+    }
+    rings.push_back(atlas::test::building::rect_cw(0, 1800 * 3, 1470, 720));
+    const std::optional<std::string_view> roof = roof_h ? std::optional<std::string_view>("gabled") : std::nullopt;
+    const double h = 10.0 + roof_h.value_or(0.0);
+    const double small_h = roof_h ? 14.0 : 10.0;
+    LayerBytes b;
+    b.id = static_cast<std::uint8_t>(tl::LayerId::building);
+    b.cells = {0, 0, 0, 0};
+    b.columns = {
+        {"index", tl::Codec::delta, col::delta({0, 1, 2, 3})},
+        {"id", tl::Codec::delta, col::delta({700, 701, 702, 703})},
+        {"ring", tl::Codec::geom, col::geom(rings)},
+        {"h", tl::Codec::centi, col::centi({h, h, h, small_h})},
+        {"min", tl::Codec::centi, col::centi({0.0, 0.0, 0.0, 0.0})},
+        {"roof_h", tl::Codec::centi,
+         col::centi({roof_h, roof_h, roof_h, roof_h ? std::optional<double>(4.0) : std::nullopt})},
+        {"levels", tl::Codec::nvarz, col::nvarz({3, 3, 3, 3})},
+        {"roof", tl::Codec::str, col::str(t, {roof, roof, roof, roof})},
+        {"wall_rgb", tl::Codec::varu, col::varu({0xB8432F, 0xB8432F, 0xB8432F, 0xB8432F})},
+        {"roof_rgb", tl::Codec::varu, col::varu({0x4A4E54, 0x4A4E54, 0x4A4E54, 0x4A4E54})},
+        {"mat_draw", tl::Codec::str, col::str(t, {"wood", "wood", "wood", "wood"})},
+        {"rmat_draw", tl::Codec::str, col::str(t, {"roof_tiles", "roof_tiles", "roof_tiles", "roof_tiles"})},
+        {"kind", tl::Codec::str, col::str(t, {"home", "home", "home", "home"})},
+        {"flags", tl::Codec::varu, col::varu({flags, flags, flags, flags})},
+        {"tag:building", tl::Codec::str, col::str(t, {"house", "house", "house", "house"})},
+    };
+    t.layers = {b};
+    return t;
+}
+
+/// The kit tile's buildings as stage T makes them, its tradition's eaves and boards (0.2 m) given.
+[[nodiscard]] gm::TileBuildings kit_buildings(TileBytes t) {
+    tl::RenderHead head;
+    head.frame = tl::Frame{.lat0 = 52.374, .lon0 = 4.884, .kx = 67'908.9, .kz = 111'318.8};
+    atlas::Arena arena(1U << 22U, atlas::Growth::grows, "kit bounds test");
+    tl::TileDecoder decoder;
+    const std::vector<std::byte> raw = t.encode();
+    auto tile = decoder.decode(raw, arena);
+    ATLAS_REQUIRE_OR_RETURN(gm::TileBuildings{}, tile.has_value(), tl::describe(tile.error()));
+    return gm::build_buildings(
+        {.tile = &*tile,
+         .head = &head,
+         .level = 0,
+         .region = {.kit_eaves = 0.45, .kit_boards = tl::KitBoards{.spacing = 0.2, .corner = 0xF1EEE6}},
+         .kind = 1});
+}
+
+} // namespace
+
+TEST_CASE("buildings: a tile's kit walls take at most most_tile_boards boards, the walls past it none") {
+    // three boarded houses 1 m deep, their long walls some 0.175 of the most each (a house 0.35), then a small one:
+    // the third house's first long wall fits, its second does not, and from it every wall still to come has none
+    const double long_m = 0.35 * gm::most_tile_boards * 0.2 / 2.0;
+    const gm::TileBuildings g =
+        kit_buildings(kit_row_tile(long_m, 1.0, std::nullopt, tl::building::flag_kit | tl::building::flag_kit_boards));
+    std::uint64_t kept = 0;
+    std::size_t first_cut = g.kit_walls.size();
+    for (std::size_t i = 0; i < g.kit_walls.size(); ++i) {
+        const gm::KitWall& w = g.kit_walls[i];
+        if (w.boards == 0 && first_cut == g.kit_walls.size()) first_cut = i;
+        if (i > first_cut) CHECK(w.boards == 0);
+        kept += w.boards;
+    }
+    MESSAGE(std::format("{} kit walls, {} boards kept of at most {}, {} walls cut from the {}th", g.kit_walls.size(),
+                        kept, gm::most_tile_boards, g.boards_cut, first_cut));
+    REQUIRE(g.kit_walls.size() == 16);
+    CHECK(kept <= gm::most_tile_boards);
+    // the third house's second long wall: the tenth wall or the eleventh, by where its ring begins
+    REQUIRE((first_cut == 10 || first_cut == 11));
+    CHECK(g.boards_cut == g.kit_walls.size() - first_cut);
+    // it would have passed the most: its boards, int(elen / spacing)
+    const gm::KitWall& cut = g.kit_walls[first_cut];
+    CHECK(atlas::pymath::hypot(cut.ex, cut.ez) > 1000.0);
+    CHECK(kept + static_cast<std::uint64_t>(atlas::pymath::hypot(cut.ex, cut.ez) / 0.2) > gm::most_tile_boards);
+}
+
+TEST_CASE("buildings: a tile's kit roofs take at most most_tile_courses courses, the slopes past it none") {
+    // three gabled kit roofs of tiles some 242 km high (a slope's courses some 0.175 of the most, a roof's 0.35), then
+    // a small one: the third roof's first slope fits, its second does not, and from it every slope still to come has
+    // none, its record left out
+    const double roof_h = 0.175 * gm::most_tile_courses * 0.33;
+    const gm::TileBuildings g = kit_buildings(kit_row_tile(20.0, 8.0, roof_h, tl::building::flag_kit));
+    std::uint64_t kept = 0;
+    for (const gm::RoofCourses& c : g.courses) kept += c.k;
+    MESSAGE(std::format("{} slopes of courses, {} courses of at most {}, {} slopes cut", g.courses.size(), kept,
+                        gm::most_tile_courses, g.courses_cut));
+    REQUIRE(!g.courses.empty());
+    CHECK(kept <= gm::most_tile_courses);
+    CHECK(g.courses.size() == 5);
+    CHECK(g.courses_cut == 3);
+    // the slopes are alike: the next would have passed the most
+    CHECK(kept + g.courses.front().k > gm::most_tile_courses);
 }

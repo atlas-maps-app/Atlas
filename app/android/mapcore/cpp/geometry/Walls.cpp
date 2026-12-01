@@ -19,11 +19,13 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdint>
 #include <memory>
 #include <span>
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <vector>
 
 namespace atlas::geometry {
 
@@ -806,6 +808,33 @@ struct Block {
     return n;
 }
 
+/// Keeps a tile's kit walls' boards and its kit roofs' courses within the most it takes, in the walk's order: from the
+/// first wall whose boards (slope whose courses) would take the tile past most_tile_boards (most_tile_courses), every
+/// one after it has none, a wall keeping its record for its eaves' shadow, a slope's record left out. Counts the walls
+/// and the slopes cut in `boards_cut` and `courses_cut`.
+void bound_kit(std::vector<KitWall>& walls, std::vector<RoofCourses>& courses, std::uint32_t& boards_cut,
+               std::uint32_t& courses_cut) {
+    std::uint64_t boards = 0;
+    for (KitWall& w : walls) {
+        if (w.boards == 0) continue;
+        if (boards_cut > 0 || w.boards > most_tile_boards - boards) {
+            w.boards = 0;
+            ++boards_cut;
+            continue;
+        }
+        boards += w.boards;
+    }
+    std::uint64_t k = 0;
+    std::erase_if(courses, [&](const RoofCourses& r) {
+        if (courses_cut > 0 || r.k > most_tile_courses - k) {
+            ++courses_cut;
+            return true;
+        }
+        k += r.k;
+        return false;
+    });
+}
+
 /// Lays `bl`'s roof `rh` high over its ring (0: flat): the walls' top, and a skillion's slope.
 void lay_roof(Building& bl, double rh) {
     bl.rh = rh;
@@ -1281,6 +1310,7 @@ TileBuildings build_buildings(const BuildingInput& in) {
     }
     out.samples = samples;
     out.windows = number_windows(made.window_walls, out.windows_cut);
+    bound_kit(made.kit_walls, made.courses, out.boards_cut, out.courses_cut);
     out.faces = std::move(made.faces);
     out.items = std::move(made.items);
     out.item_facades = std::move(made.item_facades);

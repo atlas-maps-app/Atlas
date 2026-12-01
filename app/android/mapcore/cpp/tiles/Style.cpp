@@ -471,6 +471,8 @@ Result<Style> Style::of(const StyleTables& tables) {
             if (const std::optional<Value> boards = detail("boards")) {
                 kit.boards = KitBoards{.spacing = r.number(boards, "tradition.boards", "spacing"),
                                        .corner = r.colour(boards, "tradition.boards", "corner")};
+                // a wall's boards are its length over the spacing: none over 0 is refused, as a dash's period is
+                if (!(kit.boards->spacing > 0.0)) r.fail(Fault::bad_value, "tradition.boards", "spacing");
             }
             s.kit = kit;
         }

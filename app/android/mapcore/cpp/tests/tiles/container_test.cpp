@@ -749,3 +749,28 @@ TEST_CASE("tiles: a dash pattern whose period is not over 0 is refused, as dashe
         if (!refused) CHECK(refused.error().fault == Fault::bad_value);
     }
 }
+
+TEST_CASE("tiles: a tradition's boards whose spacing is not over 0 are refused, as a wall's would be numberless") {
+    namespace v = atlas::test::values;
+    // the test pack's style with a tradition whose timber boards are `spacing` apart
+    const auto typed = [](double spacing) -> Result<Style> {
+        std::vector<v::Field> tables = atlas::test::style_tables();
+        tables.emplace_back("tradition", v::map({{"eaves", v::real(0.45)},
+                                                 {"boards", v::map({{"materials", v::list({v::text("wood")})},
+                                                                    {"spacing", v::real(spacing)},
+                                                                    {"corner", v::text("#F1EEE6")}})}}));
+        auto read = read_style(atlas::test::style_bytes(tables));
+        if (!read) return std::unexpected(read.error());
+        return Style::of(*read);
+    };
+    const auto ok = typed(0.2);
+    ATLAS_REQUIRE(ok);
+    ATLAS_REQUIRE(ok->kit && ok->kit->boards);
+    CHECK(ok->kit->boards->spacing == 0.2);
+    for (const double spacing : {0.0, -0.2, -0.0}) {
+        CAPTURE(spacing);
+        const auto refused = typed(spacing);
+        CHECK_FALSE(refused);
+        if (!refused) CHECK(refused.error().fault == Fault::bad_value);
+    }
+}
