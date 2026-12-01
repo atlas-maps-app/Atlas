@@ -1813,6 +1813,46 @@ fn a_timetable_gives_its_working_memory_back() {
     assert_eq!(out[..n as usize], whole);
 }
 
+/// The bits of an answer's `A_CUT_SHORT` are of three kinds, and `CUT_CAPS` is the caps' and no other: every cap
+/// the planner names, without the word that a plan was stopped; nothing of `CUT_STOPPED` or `CUT_OUTSIDE`; and the
+/// three together are every bit an answer can have. So whoever reads an answer writes no mask by hand. Held on
+/// answers of each kind: one that met a cap, one that was stopped, one whose days pass the file's and met none.
+#[test]
+fn the_caps_bits_are_one_number_and_the_other_two_are_none_of_them() {
+    let caps = Answer::CAPS.iter().map(|c| c.0 as i32).filter(|bit| *bit != CUT_STOPPED).fold(0, |all, bit| all | bit);
+    assert_eq!(CUT_CAPS, caps);
+    assert_eq!(caps.count_ones() as usize, Answer::CAPS.len() - 1);
+    assert_eq!((CUT_CAPS & CUT_STOPPED, CUT_CAPS & CUT_OUTSIDE, CUT_STOPPED & CUT_OUTSIDE), (0, 0, 0));
+    assert_eq!(CUT_CAPS | CUT_STOPPED | CUT_OUTSIDE, (Answer::CAPS.iter().fold(0, |all, c| all | c.0) | Answer::OUTSIDE) as i32);
+    let b = bytes("tiny.tt");
+    let tt = Timetable::open(&b).unwrap();
+    let t = Open::of(&b);
+    let ask = |q: &Query| {
+        let sent = send(q);
+        // SAFETY: an open timetable; four arrays with their lengths; room for the answer
+        let room = unsafe { atlas_transit_answer_most(sent.query.as_ptr(), sent.query.len()) };
+        let mut out = vec![0i32; room];
+        let n = unsafe { atlas_transit_plan(t.0, sent.query.as_ptr(), sent.query.len(), sent.from.as_ptr(), sent.from.len(), sent.to.as_ptr(), sent.to.len(), sent.wishes.as_ptr(), sent.wishes.len(), out.as_mut_ptr(), out.len()) };
+        assert!(n >= A_HEAD as i32, "{n}");
+        (out[A_CUT_SHORT], out[A_JOURNEYS])
+    };
+    let served: Vec<u32> = (0..tt.stops()).filter(|s| tt.stop(*s).kind == 0 && tt.routes_at(*s).0 != tt.routes_at(*s).1).collect();
+    let (a, z) = (served[0], served[served.len() - 1]);
+    // a day in the middle of the file, whole: no bit
+    let mut q = Query::new(Place::Stop(a), Place::Stop(z), 3, 8 * 3600);
+    q.limits.horizon = 3600;
+    assert_eq!(ask(&q).0, 0);
+    // the day after the file's last: the days' bit alone, and no cap
+    q.day = tt.days() as i32;
+    let (cut, journeys) = ask(&q);
+    assert_eq!((cut, cut & CUT_CAPS, journeys), (CUT_OUTSIDE, 0, 0));
+    // one option allowed over a window of a day: a cap, and its bit is one of the caps'
+    q.day = 3;
+    (q.window, q.limits.options, q.limits.horizon) = (86_400, 1, 86_400);
+    let (cut, _) = ask(&q);
+    assert!(cut & CUT_CAPS != 0 && cut & CUT_STOPPED == 0, "{cut}");
+}
+
 /// A plan asks for the room of its answer once, at what `atlas_transit_answer_most` says of the query, 4 bytes a
 /// number, and gives it back before it returns: so what the answer takes beside the caller's own array is that
 /// and no more, as the header says. (A list left to grow as the answer is written would be asked for again and

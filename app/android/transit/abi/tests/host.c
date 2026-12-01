@@ -85,7 +85,7 @@ static void plan(atlas_transit *t, const char *what, const int32_t *query, size_
     }
     /* (the days are a bit of their own beside the caps': no cap was met for it, and nothing was cut) */
     int32_t cut = a[ATLAS_TRANSIT_A_CUT_SHORT];
-    printf("%d journey(s)%s%s\n", (int)a[ATLAS_TRANSIT_A_JOURNEYS], cut & ~ATLAS_TRANSIT_CUT_OUTSIDE ? ", cut short" : "",
+    printf("%d journey(s)%s%s\n", (int)a[ATLAS_TRANSIT_A_JOURNEYS], cut & ATLAS_TRANSIT_CUT_CAPS ? ", cut short" : "",
            cut & ATLAS_TRANSIT_CUT_OUTSIDE ? ", and the days asked about pass the file's" : "");
     const int32_t *j = a + ATLAS_TRANSIT_A_HEAD;
     for (int32_t i = 0; i < a[ATLAS_TRANSIT_A_JOURNEYS]; i++) {

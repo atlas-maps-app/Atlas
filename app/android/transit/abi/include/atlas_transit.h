@@ -269,8 +269,12 @@ size_t atlas_transit_answer_most(const int32_t *query, size_t query_len);
  *
  * An answer: ATLAS_TRANSIT_A_HEAD numbers, then each journey, by departure. Of the head:
  *   ATLAS_TRANSIT_A_JOURNEYS    how many journeys follow
- *   ATLAS_TRANSIT_A_CUT_SHORT   0: the answer is whole. Else a cap was met, so an option may be missing (or one
- *                               leaves sooner than it need), and a bit says which, for whoever sets the caps:
+ *   ATLAS_TRANSIT_A_CUT_SHORT   0: the answer is whole. Else its bits say what it lacks, and they are of three
+ *                               kinds, to be told apart: a cap was met (any bit of ATLAS_TRANSIT_CUT_CAPS), the
+ *                               plan was stopped (_CUT_STOPPED), the asked days pass the file's (_CUT_OUTSIDE).
+ *                               An answer whose one bit is _CUT_OUTSIDE met no cap, and is all the file has.
+ *                               Where a cap was met an option may be missing (or one leaves sooner than it
+ *                               need), and a bit says which cap, for whoever sets them:
  *                               ATLAS_TRANSIT_CUT_STEPS, _CUT_LABELS, _CUT_MOMENTS (more moments to search from
  *                               than _Q_DEPARTURES), _CUT_BAG (a bag was full: a stop's, of _Q_BAG ways, where
  *                               wishes cost; or a route's, of the 64 boardings kept beside the first where the
@@ -278,8 +282,9 @@ size_t atlas_transit_answer_most(const int32_t *query, size_t query_len);
  *                               (a place stood for more than ATLAS_TRANSIT_MAX_ENDS stops), _CUT_DAYS (more service
  *                               days could matter than a search reads), _CUT_CHEAPER (with _CUT_STEPS: they ran out
  *                               while a boarding read on for a cheaper trip). An app says "cut short" for any of
- *                               them. And two that are no cap. _CUT_STOPPED: atlas_transit_stop ended the plan,
- *                               and nobody is shown its answer. _CUT_OUTSIDE: the asked day is not one of the
+ *                               them, `cut & ATLAS_TRANSIT_CUT_CAPS`, and for no other bit. The two that are
+ *                               no cap. _CUT_STOPPED: atlas_transit_stop ended the plan, and nobody is shown
+ *                               its answer. _CUT_OUTSIDE: the asked day is not one of the
  *                               file's days, or the seconds asked about (the moment with its window and its
  *                               horizon) reach a day the file does not have, before its first or after its last,
  *                               at a time of day at which the file's trips are under way. The bit is about the
@@ -492,6 +497,7 @@ int32_t atlas_transit_trim(atlas_transit *t);
 #define ATLAS_TRANSIT_CUT_PLACE 32
 #define ATLAS_TRANSIT_CUT_DAYS 64
 #define ATLAS_TRANSIT_CUT_CHEAPER 128
+#define ATLAS_TRANSIT_CUT_CAPS 255 /* the eight caps' bits together, and no other */
 #define ATLAS_TRANSIT_CUT_STOPPED 256
 #define ATLAS_TRANSIT_CUT_OUTSIDE 512
 #define ATLAS_TRANSIT_J_HEAD 6

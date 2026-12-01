@@ -384,6 +384,9 @@ pub const CUT_OPTIONS: i32 = Answer::OPTIONS as i32;
 pub const CUT_PLACE: i32 = Answer::PLACE as i32;
 pub const CUT_DAYS: i32 = Answer::DAYS as i32;
 pub const CUT_CHEAPER: i32 = Answer::CHEAPER as i32;
+/// The caps' bits together: an answer with any of them met a cap, and one with none of them met none. The two
+/// below are no cap, and whoever reads an answer tells the three kinds apart by this (no mask written by hand).
+pub const CUT_CAPS: i32 = CUT_STEPS | CUT_LABELS | CUT_MOMENTS | CUT_BAG | CUT_OPTIONS | CUT_PLACE | CUT_DAYS | CUT_CHEAPER;
 pub const CUT_STOPPED: i32 = Answer::STOPPED as i32;
 pub const CUT_OUTSIDE: i32 = Answer::OUTSIDE as i32;
 pub const J_HEAD: usize = 6;
@@ -563,6 +566,7 @@ pub const NAMES: &[(&str, i64)] = &[
     ("CUT_PLACE", CUT_PLACE as i64),
     ("CUT_DAYS", CUT_DAYS as i64),
     ("CUT_CHEAPER", CUT_CHEAPER as i64),
+    ("CUT_CAPS", CUT_CAPS as i64),
     ("CUT_STOPPED", CUT_STOPPED as i64),
     ("CUT_OUTSIDE", CUT_OUTSIDE as i64),
     ("J_HEAD", J_HEAD as i64),
