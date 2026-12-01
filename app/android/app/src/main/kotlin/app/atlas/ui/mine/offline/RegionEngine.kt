@@ -88,7 +88,9 @@ data class RegionEstimate(
 class RegionException(message: String, cause: Throwable? = null) : IOException(message, cause)
 
 /** The region was deleted while it was being taken offline: the work stops without a failure to show. */
-class RegionGone(id: String) : CancellationException("region $id was deleted")
+class RegionGone(id: String, cause: Throwable? = null) : CancellationException("region $id was deleted") {
+    init { cause?.let { initCause(it) } }
+}
 
 /** What taking several boxes would download together: routing tiles two boxes share are counted once. */
 data class AreaEstimate(
@@ -364,8 +366,14 @@ class RegionEngine(
             refresh()
             throw e
         } catch (e: Throwable) {
-            errors[id] = e.message ?: e.toString()
             progress.remove(id)
+            // a region deleted while it is taken stops quietly whatever its work was at: a move that found its part
+            // deleted with the region, a download whose partial file went with it (round 1e's C3)
+            if (files.get(id) == null) {
+                refresh()
+                throw RegionGone(id, e)
+            }
+            errors[id] = e.message ?: e.toString()
             refresh()
             throw e
         }

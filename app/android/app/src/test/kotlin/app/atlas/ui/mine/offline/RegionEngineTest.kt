@@ -674,6 +674,10 @@ class RegionEngineTest {
         assertEquals("the places were stale", 3, imports.get())
     }
 
+    /**
+     * A region deleted while its map is built stops as cancelled, not as a failure, and nothing is noted for it: the
+     * delete took the built part, so the move found none (round 1e's C3).
+     */
     @Test
     fun aRegionDeletedWhileItDownloadsStopsQuietlyAndIsNotBroughtBack() {
         lateinit var e: RegionEngine
@@ -685,7 +689,30 @@ class RegionEngineTest {
         assertTrue("stopped as cancelled, not as a failure: $err", err is RegionGone)
         assertNull(files.get(id))
         assertTrue(e.details.value.isEmpty())
+        assertNull(noted(e, id))
     }
+
+    /** The same where the region is deleted while its places are imported: the move finds no part, and stops quietly (C3). */
+    @Test
+    fun aRegionDeletedWhileItsPlacesAreImportedStopsQuietly() {
+        lateinit var e: RegionEngine
+        val d = deps({ emptyList() }, import = { _, _, part, _ -> part.writeText("imported"); e.delete(RegionEngine.idFor("Gone too")) })
+        e = engine(d)
+        val id = RegionEngine.idFor("Gone too")
+        e.begin(id, "Gone too", town, setOf(RegionLayer.PLACES))
+        val err = runCatching { runBlocking { e.resume(id) } }.exceptionOrNull()
+        assertTrue("stopped as cancelled, not as a failure: $err", err is RegionGone)
+        assertTrue("the move's failure is its cause: ${err?.cause}", err?.cause is java.io.IOException)
+        assertNull(files.get(id))
+        assertFalse(files.places(id).exists())
+        assertTrue(e.details.value.isEmpty())
+        assertNull(noted(e, id))
+    }
+
+    /** What the engine noted as [id]'s error; a region deleted shows no card, so its note is read where it is kept. */
+    private fun noted(e: RegionEngine, id: String): String? =
+        @Suppress("UNCHECKED_CAST")
+        (RegionEngine::class.java.getDeclaredField("errors").apply { isAccessible = true }.get(e) as Map<String, String>)[id]
 
     @Test
     fun severalBoxesCountASharedRoutingTileOnce() {
