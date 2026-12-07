@@ -1742,9 +1742,10 @@ internal class NaturalParser(
         }
 
         // "hoe laat de bibliotheek opent", "when does the library open": a question for the time asks the place's hours,
-        // open or closed, and no "open now" (Search's M4); a day or an hour it names stays
+        // open or closed, and no "open now" (Search's M4); a day or an hour it names stays, and so does an "open now"
+        // said with a word of the moment or of duty, which is asked too: "pharmacy open now closing time" (F2)
         if (ask == Ask.HOURS) for (s in steps) s.subject.open.let { o ->
-            if (o.word == OpenTime.Now) {
+            if (o.word == OpenTime.Now && !nowAsked(o)) {
                 o.word = null
                 if (o.isEmpty) o.clear()
             }
@@ -2193,6 +2194,15 @@ internal class NaturalParser(
         return t == OpenTime.Today(LocalTime.of(1, 0))
     }
 
+    /**
+     * Whether an open part's own words ask for its "open now" (Search's F2): one of [NOW_ASKED] among them ("open now",
+     * "nu open", "noch offen", "de garde"), not the bare verb or state alone ("open", "geopend", "geöffnet", "ouvert").
+     */
+    private fun nowAsked(o: OpenParts): Boolean = o.raw.any { said ->
+        val words = Words.fold(said.text).split(' ').filter { it.isNotEmpty() }.joinToString(" ", " ", " ")
+        NOW_ASKED.any { " $it " in words }
+    }
+
     /** Whether a day or a time comes next, past small words ("closed on Monday"). */
     private fun List<Item>.timeFollows(i: Int): Boolean {
         val next = subList(i + 1, size).firstOrNull { it.role().let { r -> r != Meaning.Role.FILLER && r != Meaning.Role.ON && r != Meaning.Role.AT } }
@@ -2396,6 +2406,19 @@ internal class NaturalParser(
          * at night", "spät abends"; Search's M3 and F1).
          */
         val NIGHT_WORDS = setOf("night", "evening", "nacht", "nachts", "avond", "avonds", "abend", "abends", "nuit", "soir")
+
+        /**
+         * The words of the moment and of duty, folded, with which an "open now" is asked for, not only said by the bare
+         * verb or state: where the hours are asked it stays (Search's F2). English now, right now, currently, still; Dutch
+         * nu, nog, dienstdoende; German jetzt, noch, (im) Notdienst, Notdienstapotheke; French maintenant, actuellement,
+         * encore, de garde, de service.
+         */
+        val NOW_ASKED = setOf(
+            "now", "right now", "currently", "still",
+            "nu", "nog", "dienstdoende", "dienstdoend",
+            "jetzt", "noch", "notdienst", "im notdienst", "notdienstapotheke",
+            "maintenant", "actuellement", "encore", "de garde", "de service",
+        )
         val OUTDOOR_KEYS = setOf("leisure", "landuse", "natural", "boundary")
         val BANK_WORDS = setOf("bank", "banken", "banke")
 

@@ -468,6 +468,36 @@ class QueryParserTest {
         }
     }
 
+    /**
+     * An "open now" said with a word of the moment or of duty stays where the hours are asked (Search's F2): "open now",
+     * "nog open", "jetzt geöffnet", "ouverte maintenant", "dienstdoende", "de garde" ask both, open now and its hours;
+     * the bare verb asks the hours alone, as M4 has it.
+     */
+    @Test
+    fun anOpenNowSaidWithAWordOfTheMomentStaysWhereTheHoursAreAsked() {
+        for ((line, lang) in listOf(
+            "which shops are open now and when do they close" to "en", "pharmacy open now closing time" to "en",
+            "apotheek nu open sluitingstijd" to "nl", "opening hours of pharmacies open now" to "en",
+            "Apotheke jetzt geöffnet bis wann" to "de", "pharmacie ouverte maintenant jusqu'à quelle heure" to "fr",
+            "pharmacy still open closing time" to "en", "pharmacy currently open closing time" to "en",
+            "apotheek nog open sluitingstijd" to "nl", "Apotheke noch geöffnet bis wann" to "de",
+            "pharmacie encore ouverte jusqu'à quelle heure" to "fr",
+            "dienstdoende apotheek openingstijden" to "nl", "Notdienst Apotheke Öffnungszeiten" to "de", "pharmacie de garde horaires" to "fr",
+        )) {
+            val p = parse(line, lang)
+            assertEquals("$line: asks the hours", Ask.HOURS, p.ask)
+            assertTrue("$line: open now: ${p.query}", find<Query.OpenAt>(p.query).any { it.time == OpenTime.Now })
+        }
+        for ((line, lang) in listOf(
+            "what time does the pharmacy open" to "en", "when is the pharmacy open" to "en", "when does the library open" to "en",
+            "hoe laat de bibliotheek opent" to "nl", "wann die Bibliothek öffnet" to "de", "wanneer gaat de supermarkt open" to "nl",
+        )) {
+            val p = parse(line, lang)
+            assertEquals("$line: asks the hours", Ask.HOURS, p.ask)
+            assertTrue("$line: not open now: ${p.query}", find<Query.OpenAt>(p.query).isEmpty())
+        }
+    }
+
     /** The reviewer's W5: two times are no way's ends. */
     @Test
     fun twoTimesAreNoWaysEnds() {
