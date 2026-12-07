@@ -200,6 +200,61 @@ class CompassTest {
         assertEquals(out.size, out.zipWithNext().count { (a, b) -> a != b } + 1)
     }
 
+    /** The degrees a [ShownDegree] shows for [headings], in turn. */
+    private fun shown(vararg headings: Double): List<Double> {
+        val shown = ShownDegree()
+        return headings.toList().mapNotNull { shown.next(it) }
+    }
+
+    @Test
+    fun aHeadingRestingNearTheHalfShowsOneDegree() {
+        assertEquals(listOf(11.0), shown(10.5, 10.4, 10.6, 10.45, 10.58, 10.42, 10.5))
+        assertEquals(listOf(10.0), shown(10.4, 10.6, 10.45, 10.58, 10.42, 10.5))
+    }
+
+    @Test
+    fun pastThreeQuartersOfADegreeTheNextOneShowsAndBackIsQuiet() {
+        // 10.74 is not yet past; 10.76 is, and shows 11; back at 10.6, and even at 10.26, 11 stands.
+        assertEquals(listOf(10.0, 11.0), shown(10.0, 10.74, 10.76, 10.6, 10.26))
+        assertEquals(listOf(10.0, 11.0, 10.0), shown(10.0, 10.76, 10.24))
+    }
+
+    @Test
+    fun aSteadyTurnShowsEachDegreeOnceAndInOrder() {
+        val up = DoubleArray(101) { 10.0 + it * 0.1 }
+        assertEquals((10..20).map { it.toDouble() }, shown(*up))
+        val down = DoubleArray(101) { 20.0 - it * 0.1 }
+        assertEquals((20 downTo 10).map { it.toDouble() }, shown(*down))
+    }
+
+    @Test
+    fun aQuickTurnMaySkipDegrees() {
+        assertEquals(listOf(10.0, 13.0, 17.0), shown(10.0, 13.0, 17.0))
+    }
+
+    @Test
+    fun from359To0IsOneStep() {
+        assertEquals(listOf(359.0, 0.0), shown(359.0, 359.8))
+        assertEquals(listOf(359.0, 0.0, 359.0), shown(359.0, 359.8, 0.3, 359.2))
+        assertEquals(listOf(0.0, 359.0), shown(0.2, 359.2))
+    }
+
+    @Test
+    fun aPhoneRestingNearTheHalfDegreeShowsOneDegree() = runTest {
+        // Readings of 10.4 and 10.6 in turn: smoothed, the heading settles on 10.5, a hundredth of a degree either side.
+        val rotation = add(Sensor.TYPE_ROTATION_VECTOR)
+        val out = mutableListOf<Double?>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { compass().toList(out) }
+        runCurrent()
+        val d = model(amsterdam)
+        repeat(30) {
+            send(rotation, 10.4 - d)
+            send(rotation, 10.6 - d)
+        }
+        runCurrent()
+        assertEquals(listOf<Double?>(10.0), out)
+    }
+
     @Test
     fun aReadingThatIsNotANumberIsSkipped() = runTest {
         val rotation = add(Sensor.TYPE_ROTATION_VECTOR)
