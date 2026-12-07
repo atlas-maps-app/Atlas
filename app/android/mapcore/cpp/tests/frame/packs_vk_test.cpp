@@ -5,7 +5,9 @@
 // goes with it from the store. A pass whose parts are all left out builds nothing of it, and is built onto it as one
 // of its parts comes back (ENGINE.md's parts). On a synthetic render pack (tests/building/fixture.hpp's tile), so CI
 // runs it. A frame cell's compositions as its windows join: one waiting is not built once a newer is asked for, and
-// each is built with what its passes kept of the last one built (scene::PackBuild::before), through the world too.
+// each is built with what its passes kept of the last one built (scene::PackBuild::before), through the world too; and
+// every frame drawn meanwhile is handed the earlier composition's stage T, a cell composed again as the one drawn or as
+// a neighbour the target then pans into.
 #include "base/pymath/PyMath.hpp"
 #include "frame/FrameBuilder.hpp"
 #include "gpu/PipelineCache.hpp"
@@ -148,6 +150,25 @@ public:
         const std::scoped_lock lock(mutex_);
         return built_;
     }
+    /// What a frame's stage F was handed of the pack drawn (FrameState::active_pack): what the probe kept of it.
+    struct Handed {
+        std::string id;
+        std::uint32_t tiles = 0;
+    };
+    /// Its stage F: notes what the frame handed it of the pack drawn, as a pass drawing the pack's items reads it, or
+    /// nothing.
+    void update(const frame::FrameState& state) override {
+        const PackSeen* seen = state.active_pack != nullptr && index() < state.active_pack->passes.size()
+                                   ? state.active_pack->passes[index()].cpu_as<PackSeen>()
+                                   : nullptr;
+        const std::scoped_lock lock(mutex_);
+        handed_.push_back(seen != nullptr ? std::optional(Handed{.id = seen->id, .tiles = seen->tiles}) : std::nullopt);
+    }
+    /// What each frame's stage F was handed, frame by frame.
+    [[nodiscard]] std::vector<std::optional<Handed>> handed() const {
+        const std::scoped_lock lock(mutex_);
+        return handed_;
+    }
 
 private:
     mutable std::mutex mutex_;
@@ -155,6 +176,7 @@ private:
     mutable std::string held_;
     mutable bool entered_ = false;
     mutable std::vector<Built> built_;
+    std::vector<std::optional<Handed>> handed_;
 };
 
 /// The windows of frame cell L10 526/337 as the app builds them (load::build_window), each with a house `east` and
@@ -171,7 +193,11 @@ public:
     }
     /// Window (dx, dy) of the cell, its house at (`east`, `north`); empty where it was not built.
     [[nodiscard]] tiles::PackRef window(std::uint32_t dx, std::uint32_t dy, double east, double north) {
-        const tiles::TileKey k(14, at_.corner.x + dx, at_.corner.y + dy);
+        return window_at(tiles::TileKey(14, at_.corner.x + dx, at_.corner.y + dy), east, north);
+    }
+    /// The window of place `k`, any L14 place (another cell's by the corner too), its house at (`east`, `north`) of
+    /// the corner; empty where it was not built.
+    [[nodiscard]] tiles::PackRef window_at(const tiles::TileKey& k, double east, double north) {
         const std::string json = std::format(R"({{"version":0.6,"elements":[{}]}})",
                                              test::made_building(way_, R"("building":"yes","building:levels":"4")",
                                                                  east, north - 30.0, east + 30.0, north, at_));
@@ -185,6 +211,10 @@ public:
     }
     /// The point `east` and `north` metres of the corner: {lat, lon}.
     [[nodiscard]] std::array<double, 2> at(double east, double north) const noexcept { return at_.at(east, north); }
+    /// The metres east and north of the corner of the point (`lat`, `lon`), as at() takes them.
+    [[nodiscard]] std::array<double, 2> metres(double lat, double lon) const noexcept {
+        return {(lon - at_.lon0) * at_.kx, (lat - at_.lat0) * 110540.0};
+    }
     [[nodiscard]] static std::string cell() { return tiles::Store::cell_id(tiles::TileKey(10, 526, 337)); }
 
 private:
@@ -539,6 +569,299 @@ TEST_CASE("the world asks for a frame cell's newer composition with what its pas
     CHECK(seen[0].before == nullptr);
     CHECK(seen[1].before == kept.get());
     CHECK(seen[1].tiles == 2);
+    for (const std::string& m : session->take_messages()) CHECK_MESSAGE(false, m);
+}
+
+TEST_CASE("a frame cell composed again under its id is drawn with a stage T on every frame: the earlier composition's "
+          "until its own is in (the whole map flashed as an area's windows landed, the user, 7 Dec)") {
+    auto session = test::open_session();
+    if (!session) return;
+    auto cache = gpu::PipelineCache::open(session->device->handle(), session->device->facts(), {}, 0, false);
+    ATLAS_REQUIRE(cache.has_value(), cache.error().text());
+    std::vector<std::unique_ptr<frame::Pass>> passes;
+    auto owned = std::make_unique<GateProbe>();
+    GateProbe& probe = *owned;
+    passes.push_back(std::move(owned));
+    auto builder = frame::FrameBuilder::create(*session->device, *cache, std::move(passes));
+    ATLAS_REQUIRE(builder.has_value(), builder.error().text());
+    frame::FrameBuilder& fb = **builder;
+    std::atomic<double> now{0};
+    auto world =
+        scene::World::create(*session->device, fb.passes(),
+                             {.workers = 2, .sun = {.enabled = false}, .clock = [&now] { return now.load(); }});
+    ATLAS_REQUIRE(world.has_value(), world.error().text());
+    scene::World& w = **world;
+    // a build held when a check ends the case early is let go of before the world joins its threads
+    const std::unique_ptr<GateProbe, void (*)(GateProbe*)> opened(&probe, [](GateProbe* p) { p->open(); });
+    CellWindows cell(std::filesystem::path(ATLAS_TEST_SCRATCH) / "packs-again-cell");
+    const tiles::PackRef a = cell.window(0, 0, 300, -300);
+    const tiles::PackRef b = cell.window(1, 0, 1790, -300);
+    ATLAS_REQUIRE(!a.path.empty() && !b.path.empty());
+    ATLAS_REQUIRE(w.store().add(a).has_value());
+    // over the first window's house
+    style::CameraState camera = over_the_tile();
+    const std::array<double, 2> house = cell.at(315, -315);
+    camera.latitude = house[0];
+    camera.longitude = house[1];
+    fb.set_inputs({.camera = camera, .scene = &w});
+    // a frame as the loop draws it: derived, the world updated, every pass's stage F (FrameBuilder::emit)
+    twin::Stream stream;
+    std::uint64_t n = 0;
+    const auto frame = [&] {
+        const std::size_t before = probe.handed().size();
+        ++n;
+        now = static_cast<double>(n) * 0.016;
+        fb.emit(stream, n);
+        ATLAS_REQUIRE(probe.handed().size() == before + 1, "the frame was derived and its stage F ran");
+        w.residency().wait_idle();
+    };
+    // the cell of one window drawn, its stage T in and its tiles faded in
+    for (int k = 0; k < 200 && (k < 5 || w.animating()); ++k) {
+        frame();
+        w.pack_stage().wait_idle();
+    }
+    ATLAS_REQUIRE(w.active() != nullptr && w.active()->id == CellWindows::cell());
+    ATLAS_REQUIRE(w.active_pack() != nullptr, "the cell's stage T was published and taken");
+    const std::weak_ptr<const void> earlier = w.active_pack()->passes[0].cpu;
+    // The second window joins: the cell composed again under its id, its build held through the frames that follow.
+    probe.hold(CellWindows::cell());
+    ATLAS_REQUIRE(w.store().add(b).has_value());
+    const std::size_t joined = probe.handed().size();
+    for (int k = 0; k < 6; ++k) frame();
+    // its build asked for, and waiting; the newest composition drawn from the first of them
+    probe.wait_entered();
+    CHECK(w.active() == pack_of(w.store(), CellWindows::cell()).get());
+    probe.open();
+    w.pack_stage().wait_idle();
+    for (int k = 0; k < 3; ++k) {
+        frame();
+        w.pack_stage().wait_idle();
+    }
+    // Every frame since was handed the cell's stage T: the earlier composition's (one window's tile) while its own was
+    // held, then its own (two).
+    const std::vector<std::optional<GateProbe::Handed>> handed = probe.handed();
+    std::size_t bare = 0;
+    std::optional<std::size_t> first;
+    for (std::size_t i = joined; i < handed.size(); ++i) {
+        if (handed[i]) continue;
+        ++bare;
+        if (!first) first = i - joined + 1;
+    }
+    MESSAGE(std::format("{} of the {} frames drawn after the second window joined had no stage T of the cell{}", bare,
+                        handed.size() - joined, first ? std::format(", the first the {}th", *first) : ""));
+    CHECK(bare == 0);
+    for (std::size_t i = joined; i < joined + 6 && i < handed.size(); ++i) {
+        if (!handed[i]) continue;
+        CHECK(handed[i]->id == CellWindows::cell());
+        CHECK(handed[i]->tiles == 1);
+    }
+    ATLAS_REQUIRE(handed.back().has_value());
+    CHECK(handed.back()->tiles == 2);
+    const scene::ResidentPack* again = w.active_pack();
+    ATLAS_REQUIRE(again != nullptr);
+    CHECK(again->source.get() == w.active());
+    CHECK(earlier.expired()); // the earlier composition's went as its successor's came in
+    for (const std::string& m : session->take_messages()) CHECK_MESSAGE(false, m);
+}
+
+TEST_CASE("a frame cell composed again beside the one drawn keeps its stage T for it: a pan into it draws the earlier "
+          "composition's until its own is in (the trace's second path, 7 Dec)") {
+    // Four cells' windows about their corner (tests/load/corner.hpp), the target a metre inside the south-east one,
+    // its window named as the app names the window under the target (MapFrame); the north-east cell beside it.
+    const auto made = test::corner_windows(std::filesystem::path(ATLAS_TEST_SCRATCH) / "packs-again-corner");
+    ATLAS_REQUIRE(made.has_value(), made.error());
+    const test::CornerWindows& m = *made;
+    auto session = test::open_session();
+    if (!session) return;
+    auto cache = gpu::PipelineCache::open(session->device->handle(), session->device->facts(), {}, 0, false);
+    ATLAS_REQUIRE(cache.has_value(), cache.error().text());
+    std::vector<std::unique_ptr<frame::Pass>> passes;
+    auto owned = std::make_unique<GateProbe>();
+    GateProbe& probe = *owned;
+    passes.push_back(std::move(owned));
+    auto builder = frame::FrameBuilder::create(*session->device, *cache, std::move(passes));
+    ATLAS_REQUIRE(builder.has_value(), builder.error().text());
+    frame::FrameBuilder& fb = **builder;
+    std::atomic<double> now{0};
+    auto world =
+        scene::World::create(*session->device, fb.passes(),
+                             {.workers = 2, .sun = {.enabled = false}, .clock = [&now] { return now.load(); }});
+    ATLAS_REQUIRE(world.has_value(), world.error().text());
+    scene::World& w = **world;
+    const std::unique_ptr<GateProbe, void (*)(GateProbe*)> opened(&probe, [](GateProbe* p) { p->open(); });
+    for (const auto& [name, file] : m.windows) {
+        const auto joined = w.store().add({.id = name, .kind = tiles::PackKind::window, .path = file.string()});
+        ATLAS_REQUIRE(joined.has_value(), tiles::describe(joined.error()));
+    }
+    style::CameraState camera = over_the_tile();
+    camera.latitude = m.lat0 - (1.0 / 110540.0);
+    camera.longitude = m.lon0 + (1.0 / m.kx);
+    fb.set_inputs({.camera = camera, .scene = &w});
+    w.set_active(m.windows.back().first);
+    twin::Stream stream;
+    std::uint64_t n = 0;
+    const auto frame = [&] {
+        const std::size_t before = probe.handed().size();
+        ++n;
+        now = static_cast<double>(n) * 0.016;
+        fb.emit(stream, n);
+        ATLAS_REQUIRE(probe.handed().size() == before + 1, "the frame was derived and its stage F ran");
+        w.residency().wait_idle();
+    };
+    for (int k = 0; k < 200 && (k < 5 || w.animating()); ++k) {
+        frame();
+        w.pack_stage().wait_idle();
+    }
+    ATLAS_REQUIRE(w.active() != nullptr && w.active()->id == m.cells.back());
+    const auto beside = [&w](const std::string& id) -> const scene::ResidentPack* {
+        for (const scene::ResidentPack* p : w.neighbour_packs()) {
+            if (p != nullptr && p->id == id) return p;
+        }
+        return nullptr;
+    };
+    ATLAS_REQUIRE(beside(m.cells[1]) != nullptr, "the north-east cell's stage T, built as the drawn one's neighbour");
+    // A second window joins the north-east cell, 1.8 km east and 0.3 km north of the corner: the cell composed again
+    // under its id, its build held.
+    probe.hold(m.cells[1]);
+    CellWindows more(std::filesystem::path(ATLAS_TEST_SCRATCH) / "packs-again-corner-more");
+    const tiles::PackRef second = more.window_at(tiles::TileKey(14, m.corner.x + 1, m.corner.y - 1), 1790, 300);
+    ATLAS_REQUIRE(!second.path.empty());
+    ATLAS_REQUIRE(w.store().add(second).has_value());
+    for (int k = 0; k < 3; ++k) frame();
+    probe.wait_entered(); // asked for as the neighbour's, and waiting
+    // The pan: the target 60 m into the north-east window, named, so that cell's windows are the pack drawn.
+    camera.latitude = m.lat0 + (60.0 / 110540.0);
+    camera.longitude = m.lon0 + (60.0 / m.kx);
+    fb.set_inputs({.camera = camera, .scene = &w});
+    w.set_active(m.windows[1].first);
+    const std::size_t panned = probe.handed().size();
+    for (int k = 0; k < 6; ++k) frame();
+    ATLAS_REQUIRE(w.active() != nullptr);
+    CHECK(w.active()->id == m.cells[1]);
+    probe.open();
+    w.pack_stage().wait_idle();
+    for (int k = 0; k < 3; ++k) {
+        frame();
+        w.pack_stage().wait_idle();
+    }
+    // Every frame since the pan was handed a stage T: the north-east cell's earlier composition's (its one window's
+    // tile) from the frame it is drawn while its own was held, then its own (two).
+    const std::vector<std::optional<GateProbe::Handed>> handed = probe.handed();
+    std::size_t bare = 0;
+    std::optional<std::size_t> first;
+    for (std::size_t i = panned; i < handed.size(); ++i) {
+        if (handed[i]) continue;
+        ++bare;
+        if (!first) first = i - panned + 1;
+    }
+    MESSAGE(std::format("{} of the {} frames drawn after the pan had no stage T of the pack drawn{}", bare,
+                        handed.size() - panned, first ? std::format(", the first the {}th", *first) : ""));
+    CHECK(bare == 0);
+    for (std::size_t i = panned; i < panned + 6 && i < handed.size(); ++i) {
+        if (!handed[i] || handed[i]->id != m.cells[1]) continue;
+        CHECK(handed[i]->tiles == 1);
+    }
+    ATLAS_REQUIRE(handed.back().has_value());
+    CHECK(handed.back()->id == m.cells[1]);
+    CHECK(handed.back()->tiles == 2);
+    for (const std::string& msg : session->take_messages()) CHECK_MESSAGE(false, msg);
+}
+
+TEST_CASE("a frame cell composed again stays the pack drawn where another pack holds the target too: no switch to the "
+          "other, nor to its frame (the trace's second path, 7 Dec)") {
+    auto session = test::open_session();
+    if (!session) return;
+    auto cache = gpu::PipelineCache::open(session->device->handle(), session->device->facts(), {}, 0, false);
+    ATLAS_REQUIRE(cache.has_value(), cache.error().text());
+    std::vector<std::unique_ptr<frame::Pass>> passes;
+    auto owned = std::make_unique<GateProbe>();
+    GateProbe& probe = *owned;
+    passes.push_back(std::move(owned));
+    auto builder = frame::FrameBuilder::create(*session->device, *cache, std::move(passes));
+    ATLAS_REQUIRE(builder.has_value(), builder.error().text());
+    frame::FrameBuilder& fb = **builder;
+    std::atomic<double> now{0};
+    auto world =
+        scene::World::create(*session->device, fb.passes(),
+                             {.workers = 2, .sun = {.enabled = false}, .clock = [&now] { return now.load(); }});
+    ATLAS_REQUIRE(world.has_value(), world.error().text());
+    scene::World& w = **world;
+    const std::unique_ptr<GateProbe, void (*)(GateProbe*)> opened(&probe, [](GateProbe* p) { p->open(); });
+    // A window whose house lies over the synthetic tile's buildings (over_the_tile's target), its frame cell drawn;
+    // then the synthetic pack, which holds the target too and comes first in the store (bundled before windows).
+    const style::CameraState camera = over_the_tile();
+    CellWindows windows(std::filesystem::path(ATLAS_TEST_SCRATCH) / "packs-again-over");
+    const tiles::TileKey place =
+        tiles::tile_of(14, tiles::grid_round(camera.latitude), tiles::grid_round(camera.longitude));
+    const std::string cell =
+        tiles::Store::cell_id(tiles::TileKey(tiles::Store::cell_level, place.x >> 4U, place.y >> 4U));
+    const std::array<double, 2> target = windows.metres(camera.latitude, camera.longitude);
+    const tiles::PackRef first = windows.window_at(place, target[0] - 15.0, target[1] + 15.0);
+    // the second window the place east of it, its house in its middle
+    const tiles::TileKey next(14, place.x + 1, place.y);
+    const std::array<std::int32_t, 4> box = tiles::tile_box(next);
+    const std::array<double, 2> middle =
+        windows.metres(static_cast<double>(box[0] + box[2]) / 2e7, static_cast<double>(box[1] + box[3]) / 2e7);
+    const tiles::PackRef second = windows.window_at(next, middle[0], middle[1]);
+    ATLAS_REQUIRE(!first.path.empty() && !second.path.empty());
+    ATLAS_REQUIRE(w.store().add(first).has_value());
+    fb.set_inputs({.camera = camera, .scene = &w});
+    twin::Stream stream;
+    std::uint64_t n = 0;
+    std::vector<std::string> drawn; // the pack drawn by each frame
+    const auto frame = [&] {
+        ++n;
+        now = static_cast<double>(n) * 0.016;
+        fb.emit(stream, n);
+        w.residency().wait_idle();
+        drawn.push_back(w.active() != nullptr ? w.active()->id : std::string());
+    };
+    const auto settle = [&] {
+        for (int k = 0; k < 200 && (k < 5 || w.animating()); ++k) {
+            frame();
+            w.pack_stage().wait_idle();
+        }
+    };
+    settle();
+    ATLAS_REQUIRE(w.active() != nullptr && w.active()->id == cell, "the window's cell holds the target");
+    const std::string path =
+        test::building::write_pack(test::building::tile(), test::building::tile_features, "packs-again-over");
+    ATLAS_REQUIRE(w.store().add({.id = "synthetic", .kind = tiles::PackKind::bundled, .path = path}).has_value());
+    settle();
+    ATLAS_REQUIRE(w.active() != nullptr && w.active()->id == cell, "the pack drawn stays while it holds the target");
+    const std::optional<view::GroundFrame> framed = w.ground_frame();
+    ATLAS_REQUIRE(framed.has_value());
+    // The second window joins: the cell composed again under its id, its build held.
+    probe.hold(cell);
+    ATLAS_REQUIRE(w.store().add(second).has_value());
+    const std::size_t joined = drawn.size();
+    const std::size_t handed_from = probe.handed().size();
+    std::size_t moved = 0; // frames drawn in another frame than the cell's
+    for (int k = 0; k < 6; ++k) {
+        frame();
+        moved += w.ground_frame() != framed ? 1U : 0U;
+    }
+    probe.wait_entered();
+    probe.open();
+    settle();
+    // The cell drawn by every frame since, in its own frame, handed its stage T: the earlier composition's while its
+    // own was held, then its own.
+    std::size_t other = 0;
+    for (std::size_t i = joined; i < drawn.size(); ++i) other += drawn[i] != cell ? 1U : 0U;
+    const std::vector<std::optional<GateProbe::Handed>> handed = probe.handed();
+    std::size_t not_its = 0;
+    for (std::size_t i = handed_from; i < handed.size(); ++i) not_its += !handed[i] || handed[i]->id != cell ? 1U : 0U;
+    MESSAGE(
+        std::format("of the {} frames after the second window joined, {} drew another pack than the cell ({} of the "
+                    "first 6 in another frame) and {} had no stage T of the cell",
+                    drawn.size() - joined, other, moved, not_its));
+    CHECK(other == 0);
+    CHECK(moved == 0);
+    CHECK(not_its == 0);
+    ATLAS_REQUIRE(handed.back().has_value());
+    CHECK(handed.back()->tiles == 2);
+    std::error_code ignored;
+    std::filesystem::remove(path, ignored);
     for (const std::string& m : session->take_messages()) CHECK_MESSAGE(false, m);
 }
 
