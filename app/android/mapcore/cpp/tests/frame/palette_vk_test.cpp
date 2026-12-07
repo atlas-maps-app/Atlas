@@ -531,13 +531,16 @@ void measure(standin::Session& session, frame::MapFrame& map, KeptWindow& window
     for (const View& v : views) {
         map.set_palette(today);
         map.set_theme(v.theme);
-        ATLAS_REQUIRE(draw_still_alone(session, map, v.camera), std::string(v.name) + " never complete");
+        ATLAS_REQUIRE(draw_still(session, map, v.camera), std::string(v.name) + " never complete");
         const gpu::Pixels base = settled(session, map, window, v.camera, v.theme);
         const auto base_words = drawn_words(map);
         const std::size_t noise = count(changed(base, settled(session, map, window, v.camera, v.theme)));
         out.noise.emplace_back(v.name, noise);
         // at rest the frame stays: work that lands after a frame was called still (the sun's, 18 November) shows here
         CHECK_MESSAGE(noise == 0, v.name);
+        // the red (the drift's probe 1 made exact): the tiles of the view before let go of now, mid-way
+        ATLAS_REQUIRE(map.world() != nullptr);
+        map.world()->forget_undrawn();
         map.set_palette(greys);
         const gpu::Pixels base_greys = settled(session, map, window, v.camera, v.theme);
         const std::vector<std::uint64_t> tiles = drawn_tiles(map);
