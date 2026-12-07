@@ -108,7 +108,9 @@ pub fn through_pixel(v: P, a: P, b: P) -> bool {
     if v.x < a.x.min(b.x) || v.x > a.x.max(b.x) || v.y < a.y.min(b.y) || v.y > a.y.max(b.y) {
         return false;
     }
-    2 * cross(a, b, v).abs() < ((b.x - a.x).abs() + (b.y - a.y).abs()) as i128
+    // each side by steps that cannot overflow: the lint that counts the library's unwritten panics names none here
+    let reach = u128::from(a.x.abs_diff(b.x)).saturating_add(u128::from(a.y.abs_diff(b.y)));
+    cross(a, b, v).unsigned_abs().saturating_mul(2) < reach
 }
 
 /// The sign of v.
