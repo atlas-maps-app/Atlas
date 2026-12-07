@@ -264,7 +264,8 @@ class CompassTest {
         val out = mutableListOf<Double?>()
         backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { compass().toList(out) }
         runCurrent()
-        // Magnetic headings that come out at 10.0 and 10.4 from true north.
+        // A reading of 10.0 from true north, then five of 10.4: smoothed, the heading creeps to about 10.25, within 0.75
+        // of the 10 shown.
         val ten = 10.0 - model(amsterdam)
         send(rotation, ten)
         runCurrent()
@@ -272,7 +273,8 @@ class CompassTest {
         repeat(5) { send(rotation, ten + 0.4) }
         runCurrent()
         assertEquals(listOf<Double?>(10.0), out)
-        // A real turn is followed, a whole degree at a time, to where it ends.
+        // A real turn is followed to where it ends, in whole degrees, each emitted once: each reading takes 0.18 of the
+        // turn still to go, so the first steps are some 3 or 4 degrees.
         repeat(60) { send(rotation, ten + 20.0) }
         runCurrent()
         assertEquals(30.0, out.last()!!, 0.0)

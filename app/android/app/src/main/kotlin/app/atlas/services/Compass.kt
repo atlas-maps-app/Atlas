@@ -33,8 +33,9 @@ object Compass {
      * The heading while collected, as a whole degree from true north that lies within 0.75° of it: a new degree only
      * once the heading lies more than that from the one emitted last ([ShownDegree]), so a radar redraws only when it
      * turns and an arrow resting near x.5 stays still. A single null where the phone has no compass. [place] is the
-     * caller's best known place, asked at each reading: the declination is worked out again only when it moves by a
-     * degree. [clock] dates the magnetic model. The sensor runs only while the flow is collected.
+     * caller's best known place, asked at each reading: the declination is worked out again only when it rounds to
+     * another whole degree of latitude or longitude ([Declination]). [clock] dates the magnetic model. The sensor runs
+     * only while the flow is collected.
      */
     fun flow(context: Context, place: () -> LatLon, clock: Clock): Flow<Double?> {
         val sm = context.getSystemService(SensorManager::class.java) ?: return flowOf(null)

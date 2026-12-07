@@ -14,9 +14,11 @@ import app.atlas.services.Compass
 import app.atlas.ui.search.HereContext
 
 /**
- * The phone's heading in whole degrees from true north, from the app's one compass ([Compass]), or, where the phone has no
- * compass, the direction the last fix was moving in; null while neither is known. It listens only while the screen is on
- * show: a phone put in a pocket must not keep the sensor running.
+ * The way the phone faces, in degrees from true north, or null while it is not known. It is the app's one compass
+ * ([Compass]): a whole degree within 0.75° of the heading. Where the compass gives nothing (a phone with no compass, but
+ * also before a compass's first reading, or while its sensor sends nothing), it is the bearing of the last fix, as the
+ * fix gives it, if that fix moves faster than 0.7 m/s: slower, its bearing is mostly noise. It listens only while the
+ * screen is on show: a phone put in a pocket must not keep the sensor running.
  */
 @Composable
 internal fun rememberHeading(): State<Float?> {
