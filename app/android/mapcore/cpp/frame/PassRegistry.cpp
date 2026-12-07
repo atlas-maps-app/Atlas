@@ -2,6 +2,7 @@
 // D19): a feature package asks for its pass's line, and the coordinator adds it here, one line per pass.
 #include "frame/PassRegistry.hpp"
 
+#include "passes/Chosen.hpp"
 #include "passes/Composite.hpp"
 #include "passes/Doors.hpp"
 #include "passes/Frosted.hpp"
@@ -39,6 +40,7 @@ constexpr std::array registry{
     Registration{.name = "ground", .make = &make<passes::Ground>},          // K9: the ground (D10, D8's shadows)
     Registration{.name = "buildings", .make = &make<passes::Buildings>},    // K10: the buildings (D10), true depth
     Registration{.name = "house", .make = &make<passes::House>},            // ENGINE.md step 6: the asked house
+    Registration{.name = "chosen", .make = &make<passes::Chosen>},          // the chosen shapes (frame/Chosen.hpp)
     Registration{.name = "trees", .make = &make<passes::Trees>},            // ENGINE.md step 4: the trees, true depth
     Registration{.name = "things", .make = &make<passes::Things>},          // ENGINE.md step 4: the street furniture
     Registration{.name = "items", .make = &make<passes::Items>},            // ENGINE.md step 4: a region's items
