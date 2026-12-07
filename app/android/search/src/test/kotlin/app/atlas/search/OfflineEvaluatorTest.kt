@@ -490,6 +490,29 @@ class OfflineEvaluatorTest {
     }
 
     /**
+     * A phrase of "late" with no word of the night or the evening in it moves no hour either (Search's F1): German
+     * "lange offen" is open long, so "ab 12 Uhr" stays noon and "ab 8 Uhr" the morning, and alone it is open late still.
+     * Nor do the names of the late shops and night pharmacies, which hold no word of the night as a word of its own
+     * ("Spätkauf", "nachtapotheek"): the hour before one is not joined to it, and the kind it names stays.
+     */
+    @Test
+    fun aLatePhraseWithNoWordOfTheNightMovesNoHour() {
+        for ((line, lang, want) in listOf(
+            Triple("Restaurant ab 12 Uhr lange offen", "de", "open at 12:00"),
+            Triple("Café ab 8 Uhr lange offen", "de", "open at 08:00"),
+            Triple("Bars die lange offen haben", "de", "open Late"),
+        )) assertEquals("$lang: $line", setOf(want), hours(line, lang))
+        for ((line, lang, kind) in listOf(
+            Triple("om 11 uur nachtapotheek", "nl", "value=pharmacy"),
+            Triple("um 11 Uhr Spätkauf", "de", "convenience"),
+        )) {
+            val q = QueryParser.parse(line, lang, now = Fixtures.saturday.withHour(10)).query
+            assertTrue("$lang: $line: $q", kind in "$q")
+            assertFalse("$lang: $line: ${hours(line, lang)}", "open at 23:00" in hours(line, lang))
+        }
+    }
+
+    /**
      * A bare 1 to 4 with a verb of closing (Search's H3): the afternoon's, but a bar's is the night's; the chip says the
      * hour taken.
      */
