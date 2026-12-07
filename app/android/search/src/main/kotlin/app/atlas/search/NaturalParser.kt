@@ -578,6 +578,8 @@ internal class NaturalParser(
         val unknown = ArrayList<String>()
         var recognised = 0
         var fuzzy = 0
+        // the words of kinds read as they stand, not by a guess at a typo (Search's F3)
+        var asWritten = 0
         val votes = HashMap<String, Int>()
         // what waits for its value: a comparison, "closes", "until", "about", "built", "tall"; and a wish
         var cmp: Pair<Meaning.Compare, Said>? = null
@@ -1323,7 +1325,7 @@ internal class NaturalParser(
                 is Item.Time -> { endWith(); clockTime(item.time, item.said, i, item.ambiguous) }
                 is Item.M -> {
                     item.lang?.let { votes.merge(it, 1, Int::plus) }
-                    if (item.fuzzy) fuzzy++
+                    if (item.fuzzy) fuzzy++ else if (item.meaning is Meaning.Noun) asWritten++
                     when (val m = item.meaning) {
                         is Meaning.Noun -> { recognised++; noun(m, item.said, i) }
                         is Meaning.Attribute -> { recognised++; attribute(m, item.said); lastWasRowNoun = false }
@@ -1794,6 +1796,8 @@ internal class NaturalParser(
         val anyKind = steps.any { it.subject.hasNoun || it.rows.isNotEmpty() || it.subject.attrs.isNotEmpty() || it.subject.conds.isNotEmpty() || it.subject.aim != null }
         if (!anyKind) confidence *= 0.3
         repeat(fuzzy) { confidence *= 0.85 }
+        // a kind, and not only guessed: one of its words at least as it stands ("train staton"), not "Hague" as "bague"
+        val sureKind = anyKind && (fuzzy == 0 || asWritten > 0)
         // Two kinds side by side ("café molen", "pizza restaurant") may well be a name or a preset's own name: only
         // connectors, properties, conditions, times, areas, orders and questions make it a query for sure.
         val structured = steps.size > 1 || ask != Ask.LIST || steps.any { s ->
@@ -1808,6 +1812,7 @@ internal class NaturalParser(
             asked = asked.takeIf { ask == Ask.FACT },
             guessedArea = guessed?.takeIf { g -> steps.any { (it.area as? Query.InArea)?.name == g } },
             per = per.takeIf { ask == Ask.COUNT },
+            sureKind = sureKind,
         )
     }
 

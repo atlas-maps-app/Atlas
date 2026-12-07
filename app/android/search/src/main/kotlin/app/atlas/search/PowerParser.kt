@@ -184,7 +184,9 @@ internal object PowerParser {
      * "Le Marais"). Anything else is a name ([Query.Name]: "Jordaan", "Schiphol Terminal 2"), which the engine
      * resolves; a bare word is no tag key here, as it finds nothing so. With the distance's chip, on a row of its own as
      * a "near" is. "The" is dropped only where the name with it names nothing: "The Hague" is the area the lexicon
-     * names so (Den Haag); and what is left of a name is never read as a kind ("Hague" is no "bague", Search's M9).
+     * names so (Den Haag). With the article or without, words are a kind only where natural language is sure of one
+     * ([ParsedQuery.sureKind]): a kind read only by a guess at a typo is a name ("Hague" is no "bague", Search's M9 and
+     * F3), a guess beside a kind's word written as it stands is the kind ("train staton").
      */
     private fun nearTarget(text: String, d: Double, lang: String, now: ZonedDateTime?, chips: MutableList<Chip>, unknown: MutableList<String>, row: Int): Query {
         val all = text.split(' ').filter { it.isNotEmpty() }
@@ -199,13 +201,14 @@ internal object PowerParser {
                 return Query.Name(area)
             }
             // read whole and sure ("the park"), it says what it says; else the name without its article, as it stands
-            if (whole.steps.isEmpty() || whole.unknown.isNotEmpty() || whole.confidence < 1.0) {
+            if (whole.steps.isEmpty() || whole.unknown.isNotEmpty() || !whole.sureKind) {
                 chips += Chip(ChipKind.NAME, "ui-map-pin", bare, bare, row)
                 return Query.Name(bare)
             }
         }
         val words = if (looksLikePower(bare)) null else NaturalParser(lang, now).parse(bare)
-        if (words == null || words.steps.isNotEmpty() && words.unknown.isEmpty() && words.query !is Query.Name) {
+        // a kind only where it is sure of one: "Hague" read only as "bague" is the name it stands for (Search's F3)
+        if (words == null || words.steps.isNotEmpty() && words.unknown.isEmpty() && words.query !is Query.Name && words.sureKind) {
             filterOrWords(bare, lang, now, chips, unknown, row)?.let { return it }
         }
         chips += Chip(ChipKind.NAME, "ui-map-pin", bare, bare, row)
