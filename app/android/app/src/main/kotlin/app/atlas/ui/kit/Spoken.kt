@@ -38,11 +38,12 @@ object Milestones {
     /**
      * What should be spoken of [share] at [nowMs], having last spoken [last]: a new milestone (a multiple of [STEP]
      * above the last, at least [APART_MS] after it), or [last] as it was. The first call takes the milestone the job
-     * stands at as said: it is the status's first words, not a change.
+     * stands at as said: it is the status's first words, not a change. A share below the last milestone spoken is a
+     * new run (a retry, a part started again): its milestone is said at once, as that run's first words.
      */
     fun next(last: Spoken?, share: Float, nowMs: Long): Spoken {
         val percent = (fraction(share) * 100f).toInt() / STEP * STEP
-        if (last == null) return Spoken(percent, nowMs)
+        if (last == null || percent < last.percent) return Spoken(percent, nowMs)
         return if (percent > last.percent && nowMs - last.atMs >= APART_MS) Spoken(percent, nowMs) else last
     }
 }
@@ -50,11 +51,15 @@ object Milestones {
 /**
  * The milestone of [fraction] to speak now ([Milestones.next]), kept across recompositions; null for a job without
  * a share. Read again at each change of [fraction], so a milestone held back by the 10 s comes with the next move.
+ * A share that goes null ends its run: the last milestone is forgotten, and the next share is a new run's first words.
  */
 @Composable
 fun rememberSpokenPercent(fraction: Float?, clock: () -> Long = LocalWaitClock.current): Int? {
     val held = remember { SpokenHolder() }
-    if (fraction == null) return null
+    if (fraction == null) {
+        SideEffect { held.last = null }
+        return null
+    }
     val next = Milestones.next(held.last, fraction, clock())
     SideEffect { held.last = next }
     return next.percent

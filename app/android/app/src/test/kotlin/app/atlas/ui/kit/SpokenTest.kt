@@ -52,6 +52,50 @@ class SpokenTest {
         assertEquals(50, Milestones.next(Milestones.next(null, 0.6f, 0), 0.7f, 20_000).percent)
     }
 
+    /** A share below the last milestone spoken is a new run (a retry, a part started again): its first words at once. */
+    @Test
+    fun aShareBelowTheLastMilestoneIsANewRunSaidAtOnce() {
+        var s = Milestones.next(null, 0f, 0)
+        s = Milestones.next(s, 0.5f, 12_000)
+        assertEquals(50, s.percent)
+        // the retry, 2 s later, at 40 %
+        s = Milestones.next(s, 0.4f, 14_000)
+        assertEquals(25, s.percent)
+        assertEquals(14_000L, s.atMs)
+        // its next milestone 10 s after its first words
+        assertEquals(25, Milestones.next(s, 0.55f, 20_000).percent)
+        assertEquals(50, Milestones.next(s, 0.55f, 24_000).percent)
+        // 100 %, then 0 %: the new run's first words, said at once
+        assertEquals(0, Milestones.next(Milestones.Spoken(100, 0), 0f, 1_000).percent)
+    }
+
+    /** A share that goes away ends its run: what comes after is a new run's first words, not held back by the last. */
+    @Test
+    fun aShareThatGoesAwayEndsItsRun() {
+        var t = 0L
+        var f by mutableStateOf<Float?>(1f)
+        compose.setContent {
+            val percent = rememberSpokenPercent(f, clock = { t })
+            Text("Utrecht", Modifier.clearAndSetSemantics { spokenStatus(spokenWords(KitWords.res("en"), "Downloading Utrecht", percent)) })
+        }
+        compose.waitForIdle()
+        assertEquals("Downloading Utrecht, 100 percent", spoken())
+        t = 2_000; f = null
+        compose.waitForIdle()
+        assertEquals("Downloading Utrecht", spoken())
+        t = 4_000; f = 0f
+        compose.waitForIdle()
+        assertEquals("100 %, nothing, then 0 %", "Downloading Utrecht", spoken())
+        t = 6_000; f = null
+        compose.waitForIdle()
+        t = 7_000; f = 0.8f
+        compose.waitForIdle()
+        assertEquals("a run that begins part way, 3 s after the last words", "Downloading Utrecht, 75 percent", spoken())
+    }
+
+    private fun spoken(): String =
+        compose.onNodeWithText("Downloading", substring = true).fetchSemanticsNode().config[SemanticsProperties.Text].joinToString { it.text }
+
     @Test
     fun theSpokenLineInFourLanguages() {
         assertEquals("Downloading Utrecht", spokenWords(KitWords.res("en"), "Downloading Utrecht", 0))
