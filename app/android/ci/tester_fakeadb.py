@@ -44,6 +44,14 @@ def out(text, rc=0):
     sys.exit(rc)
 
 
+def reply(key, default, end=""):
+    """The config's answer for key, as out() says it; an answer {"out": text, "rc": n} also says its exit code."""
+    a = answer(key, default)
+    if isinstance(a, dict):
+        out(a.get("out", "") + (end if a.get("out") else ""), a.get("rc", 0))
+    out(a + end)
+
+
 def main(args):
     with open(DIR / "calls.jsonl", "a") as f:
         f.write(json.dumps(args) + "\n")
@@ -54,9 +62,16 @@ def main(args):
     if args[0] in ("wait-for-device", "reconnect", "root"):
         out("")
     if args[0] == "install":
+        # as adb does it: the progress on stdout, and a failure's reason on stderr
         result = answer("install", "Success")
-        out("Performing Streamed Install\n" + result + "\n", 0 if result == "Success" else 1)
+        if result == "Success":
+            out("Performing Streamed Install\nSuccess\n")
+        sys.stderr.write(f"adb: failed to install {args[-1]}: {result}\n")
+        out("Performing Streamed Install\n", 1)
     if args[0] == "exec-out" and args[1:3] == ["screencap", "-p"]:
+        if answer("screencap", "ok") != "ok":
+            sys.stderr.write("screencap failed\n")
+            sys.exit(1)
         w, h = answer("screen", [1080, 2400])
         sys.stdout.buffer.write(png(w, h))
         sys.exit(0)
@@ -93,17 +108,27 @@ def main(args):
             out("ERROR: could not get idle state.\n")
         out("UI hierchary dumped to: /sdcard/atlas-ui.xml\n" + ui)
     if "logcat -d -b crash" in cmd:
-        out(answer("counts", "0\n0") + "\n")
+        reply("counts", "0\n0", "\n")
     if cmd.startswith("am start"):
         out(answer("start", "Starting: Intent { act=android.intent.action.MAIN }\nStatus: ok\nLaunchState: COLD\n"
                             "Activity: app.atlas/.MainActivity\nTotalTime: 812\nWaitTime: 815\nComplete\n"))
     if cmd.startswith("pidof"):
-        out(answer("pidof", ""))
+        # pidof says 1 where no process has the name
+        a = answer("pidof", "")
+        if isinstance(a, dict):
+            out(a.get("out", ""), a.get("rc", 0))
+        out(a, 0 if a.strip() else 1)
+    if cmd.startswith("input text") or cmd.startswith("input keyevent"):
+        reply("input", "")
+    if cmd.startswith("input tap"):
+        reply("tap", "")
+    if cmd.startswith("cmd location"):
+        reply("location", "")
     if cmd.startswith("pm clear"):
         out("Success\n")
     if cmd.startswith("ip -o -4 addr"):
-        out(answer("ip", "1: lo    inet 127.0.0.1/8 scope host lo\n"
-                         "17: wlan0    inet 10.0.2.16/24 brd 10.0.2.255 scope global wlan0\n"))
+        reply("ip", "1: lo    inet 127.0.0.1/8 scope host lo\n"
+                    "17: wlan0    inet 10.0.2.16/24 brd 10.0.2.255 scope global wlan0\n")
     if cmd.startswith("ls -t /data/anr"):
         out("anr_2026-11-17-06-50-01-000\n")
     out("")

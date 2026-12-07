@@ -35,8 +35,11 @@ internal class MapCameraSource(
         fun presented(frame: Long, complete: Boolean, revision: Long)
     }
 
-    /** Where the user is, as the core draws it: degrees, the fix's accuracy in metres, its heading (null without one). */
-    class Location(val lat: Double, val lon: Double, val accuracyM: Float, val heading: Float?)
+    /**
+     * Where the user is, as the core draws it: degrees, the fix's accuracy in metres, its heading (null without one), and its
+     * look ([CameraWriter.LOOK_LIVE], or [CameraWriter.LOOK_OLD]: a last known position, the puck grey).
+     */
+    class Location(val lat: Double, val lon: Double, val accuracyM: Float, val heading: Float?, val look: Int = CameraWriter.LOOK_LIVE)
 
     /** One publication of the main thread, swapped whole: the camera at [t0] and, moving, at [t1] (ns, CLOCK_MONOTONIC). */
     class Samples(
@@ -167,7 +170,7 @@ internal class MapCameraSource(
             // it came to rest, so the glass never rests a frame's movement past its chrome.
             again = true
         }
-        if (where != null) CameraWriter.location(out, where.lat, where.lon, where.accuracyM, where.heading) else CameraWriter.noLocation(out)
+        if (where != null) CameraWriter.location(out, where.lat, where.lon, where.accuracyM, where.heading, where.look) else CameraWriter.noLocation(out)
         drawnRevision = s.revision
         drawnChrome = chromeNow
         drawnMoving = moving

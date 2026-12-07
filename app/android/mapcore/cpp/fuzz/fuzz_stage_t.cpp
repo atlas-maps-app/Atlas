@@ -10,8 +10,12 @@
 // bounds and without running without bound: no tag's value, no height and no length may end the process. The pack the
 // writer writes must open, and each tile in it decode. The walls and the sun's samples must count the same windows,
 // each window's sample where the walls number it (windows_agree); a tile's railings take at most
-// geometry::most_tile_railing_pieces. Seeds: fuzz/corpus/fuzz_stage_t (fuzz_load's seeds, the five real buildings
-// among them, and crash inputs, a big road's lanes and widths, a bridge's railings, and every input that crashed it).
+// geometry::most_tile_railing_pieces, and what stage T makes a step at a time along a tile's lines or counts for the
+// frame takes at most its own bound (railcap.md's survey): the ground's sett lines, dashes and lit points, the coaster
+// pieces and conveyor gaps, the kit's boards and roofs' courses, a wall's columns of cells, the quay walls' samples,
+// and the sun grid's pairs a tile's solids make. Seeds: fuzz/corpus/fuzz_stage_t (fuzz_load's seeds, the five real
+// buildings among them, and crash inputs, a big road's lanes and widths, a bridge's railings, and every input that
+// crashed it).
 #include "base/arena.hpp"
 #include "base/assert.hpp"
 #include "fuzz/scenes.hpp"
@@ -31,6 +35,7 @@
 #include "passes/Items.hpp"
 #include "passes/Things.hpp"
 #include "passes/Trees.hpp"
+#include "sun/Grid.hpp"
 #include "sun/Samples.hpp"
 #include "text/CanalNames.hpp"
 #include "tiles/Container.hpp"
@@ -38,6 +43,7 @@
 #include "tiles/PackWriter.hpp"
 #include "tiles/Source.hpp"
 #include "tiles/TileWriter.hpp"
+#include "tiles/layers/Buildings.hpp"
 #include "twin/building/BuildingTile.hpp"
 
 #include <algorithm>
@@ -118,6 +124,17 @@ void build_tile(const tl::Tile& tile, const tl::RenderHead& head, const tl::Styl
     const bool lean = tile.header.level < 14;
 
     geo::GroundTile ground = geo::build_ground(tile, head, style, level, {.x = ox, .z = oz});
+    {
+        std::uint64_t setts = 0;
+        std::uint64_t dashes = 0;
+        for (const geo::Stroke& s : ground.strokes) {
+            if (s.kind == geo::StrokeKind::setts) setts += ground.polylines[s.first].count / 2;
+            if (s.kind == geo::StrokeKind::lanes || s.kind == geo::StrokeKind::centre) dashes += s.count;
+        }
+        ATLAS_ASSERT(setts <= geo::most_tile_sett_lines && dashes <= geo::most_tile_dashes &&
+                         ground.lit_points.size() <= geo::most_tile_lit_points,
+                     "a tile's sett lines, dashes or lit points past the most a tile takes");
+    }
     atlas::passes::prepare_reflections(ground);
     (void)geo::pack(ground);
 
@@ -136,6 +153,19 @@ void build_tile(const tl::Tile& tile, const tl::RenderHead& head, const tl::Styl
          .share = {},
          .blocks = 1,
          .lean = false});
+    {
+        std::uint64_t boards = 0;
+        std::uint64_t courses = 0;
+        for (const geo::KitWall& w : buildings.kit_walls) boards += w.boards;
+        for (const geo::RoofCourses& r : buildings.courses) courses += r.k;
+        ATLAS_ASSERT(boards <= geo::most_tile_boards && courses <= geo::most_tile_courses,
+                     "a tile's kit boards or roof courses past the most a tile takes");
+        for (const geo::Prim& p : buildings.edged) {
+            const bool near_cell = p.kind == geo::PrimKind::cell && (p.flags & geo::prim_flag::near) != 0 &&
+                                   (p.flags & geo::prim_flag::far) == 0;
+            ATLAS_ASSERT(!near_cell || p.ncol <= tl::building::most_wall_cols, "a wall's cells past its record's");
+        }
+    }
     if (!buildings.items.empty()) {
         atlas::passes::BuildingTile layout;
         (void)atlas::passes::heap_words(buildings, ox, oz, layout);
@@ -150,6 +180,16 @@ void build_tile(const tl::Tile& tile, const tl::RenderHead& head, const tl::Styl
                  "a tile's railings past the most a tile holds");
     if (!things.things.empty()) (void)atlas::passes::thing_words(things, ox, 0.0, oz);
     const geo::TileRegionItems items = geo::build_region_items({.tile = &tile, .head = &head, .kind = 4});
+    {
+        std::uint64_t coaster = 0;
+        std::uint64_t gaps = 0;
+        for (const geo::RegionItem& it : items.items) {
+            if (it.kind == geo::RegionItemKind::coaster) ++coaster;
+            if (it.kind == geo::RegionItemKind::conveyor) gaps += it.gaps;
+        }
+        ATLAS_ASSERT(coaster <= geo::most_tile_coaster_pieces && gaps <= geo::most_tile_conveyor_gaps,
+                     "a tile's coaster pieces or conveyor gaps past the most a tile takes");
+    }
     if (!items.items.empty()) (void)atlas::passes::item_words(items, ox, 0.0, oz);
     (void)geo::build_doors({.tile = &tile, .head = &head, .kind = 5});
     (void)geo::build_shopfronts({.tile = &tile, .head = &head, .board = 6, .blade = 7, .table = 8, .glow = 9});
@@ -161,7 +201,23 @@ void build_tile(const tl::Tile& tile, const tl::RenderHead& head, const tl::Styl
 
     std::vector<atlas::sun::Deck> decks;
     atlas::sun::collect_decks(tile, head, level, decks);
-    windows_agree(buildings, atlas::sun::make_tile(tile, head, sun, level, decks).samples);
+    const atlas::sun::SunTile st = atlas::sun::make_tile(tile, head, sun, level, decks);
+    windows_agree(buildings, st.samples);
+    {
+        std::uint64_t quays = 0;
+        for (const atlas::sun::Kind k : st.samples.kind) {
+            if (k == atlas::sun::Kind::quay || k == atlas::sun::Kind::quay_band) ++quays;
+        }
+        ATLAS_ASSERT(quays <= atlas::sun::most_tile_quay_samples, "a tile's quay samples past the most a tile takes");
+        // the grid the scene builds of the tile's solids (sun/Buckets.cpp's Scene): its pairs within the bound, or
+        // its cells as coarse as they go
+        atlas::sun::Grid::Builder b;
+        for (std::uint32_t s = 0; s < st.solids.size(); ++s) b.add(st.solids.xs(s), st.solids.zs(s), st.solids.h[s]);
+        const double maxh = b.maxh();
+        const atlas::sun::Grid grid = std::move(b).build(maxh);
+        ATLAS_ASSERT(grid.entries() <= atlas::sun::most_tile_grid_pairs || grid.shift() == 63,
+                     "a tile's sun grid past the most a tile takes");
+    }
     (void)atlas::sun::tile_tallest(tile, level);
 }
 

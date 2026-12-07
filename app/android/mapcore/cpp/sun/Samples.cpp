@@ -1,6 +1,7 @@
 #include "sun/Samples.hpp"
 
 #include "base/assert.hpp"
+#include "base/log.hpp"
 #include "base/pymath/PyMath.hpp"
 #include "geometry/Seams.hpp"
 #include "tiles/Simplify.hpp"
@@ -13,12 +14,14 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdint>
 #include <cstdlib>
 #include <limits>
 #include <optional>
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <utility>
 
 namespace atlas::sun {
 
@@ -714,11 +717,12 @@ private:
                      (a.z + ((ez * (u0 + u1)) / 2)) + (nrm.z * 0.15)},
                     face);
             };
-            // the wall as one cell (460 m away and beyond), then as ncol × nrow cells (nearer), when they differ
+            // the wall as one cell (460 m away and beyond), then as ncol × nrow cells (nearer), when they differ and
+            // its columns are within what their record holds (past them its walls draw it as its one cell near too)
             cell(Kind::wall, 0, 1, 0, 1);
             const int ncol = std::max(1, kt_int(elen / 9));
             const int nrow = std::max(1, std::min(3, kt_int((wall_top - y0) / 7)));
-            if (!lean_ && (ncol != 1 || nrow != 1)) {
+            if (!lean_ && (ncol != 1 || nrow != 1) && ncol <= tl::building::most_wall_cols) {
                 for (int r = 0; r < nrow; ++r) {
                     for (int c = 0; c < ncol; ++c) cell(Kind::cell, r, nrow, c, ncol);
                 }
@@ -1186,20 +1190,38 @@ namespace {
     return false;
 }
 
+/// The samples and steps a tile's quay walls may still take (most_tile_quay_samples, most_tile_quay_steps), and the
+/// edges left out past them.
+struct QuayRoom {
+    std::uint64_t samples = most_tile_quay_samples;
+    std::uint64_t steps = most_tile_quay_steps;
+    std::uint32_t cut = 0;
+};
+
 /// One quay edge's samples: its pieces outside bridge decks, each at half the water's depth, and a tall wall's
-/// bands where the region draws them.
+/// bands where the region draws them. None where they or its steps along a deck would take the tile past `room`, or
+/// an edge before it in the tile was left out.
 void quay_samples(TileSamples& out, const Region& region, std::uint32_t record, const V2& a, const V2& b, double nx,
-                  double nz, double wy, std::span<const Deck> decks, std::vector<QuayPiece>& drawn) {
+                  double nz, double wy, std::span<const Deck> decks, std::vector<QuayPiece>& drawn, QuayRoom& room) {
     struct Piece {
         V2 a;
         V2 b;
     };
+    if (room.cut > 0) {
+        ++room.cut;
+        return;
+    }
     std::vector<Piece> pieces;
     const QuayMark mark = quay_mark(a.x, a.z, b.x, b.z);
     const double el = mark.el;
     const bool near_deck = std::ranges::any_of(decks, [&](const Deck& dk) { return deck_near(mark, dk); });
     if (near_deck) {
         const int k = std::max(1, kt_int(el / 2.0));
+        if (std::cmp_greater(k, room.steps)) {
+            ++room.cut;
+            return;
+        }
+        room.steps -= static_cast<std::uint64_t>(k);
         std::optional<V2> run;
         for (int j = 0; j < k; ++j) {
             const double u0 = static_cast<double>(j) / k;
@@ -1217,6 +1239,20 @@ void quay_samples(TileSamples& out, const Region& region, std::uint32_t record, 
     } else {
         pieces.push_back({.a = a, .b = b});
     }
+    const bool bands = region.tone && wy < -2;
+    // a tall quay wall in sun: in pieces of about 5 m, three bands high
+    const auto columns = [](const Piece& p) { return std::max<std::int64_t>(1, pm::ceil_int(dist(p.a, p.b) / 5.0)); };
+    // its samples, counted before any is made, to past the room left at most
+    std::uint64_t n = 0;
+    for (const Piece& p : pieces) {
+        const auto k = static_cast<std::uint64_t>(bands ? columns(p) : 0);
+        n += k > room.samples ? room.samples + 1 : 1 + (3 * k);
+        if (n > room.samples) {
+            ++room.cut;
+            return;
+        }
+    }
+    room.samples -= n;
     const std::uint32_t face = out.add_face(nx, 0.0, nz);
     std::uint32_t part = 0;
     for (const Piece& p : pieces) {
@@ -1224,11 +1260,8 @@ void quay_samples(TileSamples& out, const Region& region, std::uint32_t record, 
         const double pz = (p.a.z + p.b.z) / 2;
         drawn.push_back({.record = record, .ax = p.a.x, .az = p.a.z, .bx = p.b.x, .bz = p.b.z, .sample = out.size()});
         out.add(Kind::quay, Source::quay, record, 0, part++, px + (nx * .3), wy / 2, pz + (nz * .3), face, no_solid);
-        const bool bands = region.tone && wy < -2;
         if (!bands) continue;
-        // a tall quay wall in sun: in pieces of about 5 m, three bands high
-        const double pel = dist(p.a, p.b);
-        const int k = static_cast<int>(std::max<std::int64_t>(1, pm::ceil_int(pel / 5.0)));
+        const int k = static_cast<int>(columns(p));
         drawn.back().bands = out.size();
         drawn.back().columns = static_cast<std::uint32_t>(k);
         constexpr int nb = 3;
@@ -1587,10 +1620,20 @@ SunTile finish_tile(TileStart start, const Region& region, std::span<const Deck>
     SunTile st = std::move(start.tile);
     // the quay walls: every water edge with a wall, in pieces outside the bridges' decks
     std::vector<QuayPiece> pieces;
+    QuayRoom room;
     for (const TileStart::Quay& q : start.quays) {
-        quay_samples(st.samples, region, q.record, V2{q.ax, q.az}, V2{q.bx, q.bz}, q.nx, q.nz, q.wy, decks, pieces);
+        quay_samples(st.samples, region, q.record, V2{q.ax, q.az}, V2{q.bx, q.bz}, q.nx, q.nz, q.wy, decks, pieces,
+                     room);
     }
-    if (!pieces.empty()) st.quays = std::make_shared<const std::vector<QuayPiece>>(std::move(pieces));
+    // a tile whose quay edges were left out carries its pieces, none of them for those edges, though it has none
+    if (!pieces.empty() || room.cut > 0) st.quays = std::make_shared<const std::vector<QuayPiece>>(std::move(pieces));
+    st.quays_cut = room.cut;
+    if (room.cut > 0) {
+        log::warn(
+            "vk sun: {}/{}/{} holds quay walls of more samples or deck steps than a tile takes: {} quay edges are "
+            "left out",
+            st.key.z, st.key.x, st.key.y, room.cut);
+    }
     st.samples.windows_first = st.samples.size();
     append(st.samples, start.windows);
     if (start.live != all_cells) leave_out(start.kept, st);

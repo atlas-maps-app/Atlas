@@ -19,7 +19,11 @@
 // the app fetches the heads of (blocks: a terrain pack an L9 tile), whether or not a pack is open for them.
 //
 // The baked rasters number at most max_tiles (264 KB of texels each at 257²), the least lately drawn going first; where
-// a view asks for more, its farthest tiles stay flat.
+// a view asks for more, its farthest tiles stay flat. A frame's rasters, the tiles' own (baked, or wanted: the coarser
+// raster that lights a wanted one's tiles meanwhile stands in its stead) and the coarser ones under them, number at
+// most max_tiles too, so the relief pass's layers, as many, hold all a frame draws (ENGINE.md step 6: the layers'
+// margin). Over it an under goes, never a tile's own raster: the under whose tiles lie farthest from the eye first,
+// those tiles drawn flat until their own raster is up.
 //
 // Thread-safe as the world uses it: update and frame on the render thread; the worker its own; wants, blocks and
 // sources from any thread.
@@ -33,6 +37,7 @@
 #include "view/Camera.hpp"
 #include "view/Ladder.hpp"
 
+#include <algorithm>
 #include <array>
 #include <condition_variable>
 #include <cstdint>
@@ -100,6 +105,9 @@ struct ReliefFrame {
     std::size_t wanted = 0;
     /// The tiles of the walk left flat for the rasters they would take past max_tiles.
     std::size_t left = 0;
+    /// The tiles drawn by their own raster without the coarser one under it, for the rasters it would take past
+    /// max_tiles.
+    std::size_t bare = 0;
 };
 
 /// What the relief holds.
@@ -152,6 +160,10 @@ public:
 #if defined(ATLAS_TESTS)
     /// Waits until the worker has nothing to do (a test's).
     void wait_idle();
+    /// The tests' switch (tests/scene/relief_tiles_test.cpp, tests/frame/relief_vk_test.cpp; only where the tests are
+    /// built): a frame takes at most `n` rasters, its tiles' own and the unders (up to max_tiles), as a view asking for
+    /// more than max_tiles does.
+    void cap_to(std::size_t n) noexcept { cap_ = std::min(n, max_tiles); }
 #endif
 
 private:
@@ -181,6 +193,12 @@ private:
     /// Takes the store's terrain packs: true where they changed (what was read from a pack gone is let go).
     bool take_packs();
     [[nodiscard]] const ReliefTile* resident(const tiles::TileKey& key) const noexcept;
+#if defined(ATLAS_TESTS)
+    std::size_t cap_ = max_tiles;
+    [[nodiscard]] std::size_t cap() const noexcept { return cap_; }
+#else
+    [[nodiscard]] static constexpr std::size_t cap() noexcept { return max_tiles; }
+#endif
 
     const tiles::Store& store_;
     ReliefFrame frame_;

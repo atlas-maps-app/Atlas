@@ -102,8 +102,29 @@ internal object MapLookModel {
     fun withTone(p: Palette, strength: Float): Palette =
         p.copy(tone = strength.takeIf { Math.round(it * 20f) != Math.round(p.base.tone * 20f) })
 
-    /** The index of the saved palette that draws [target], or -1. */
-    fun savedIndex(saved: List<SavedPalette>, target: Look): Int = saved.indexOfFirst { s -> s.palette?.let { look(it) } == target }
+    /**
+     * The index of the saved palette that draws [target], or -1: [from], the one the look came from, where it draws it
+     * (two saved palettes on one code draw alike: round 1e's point 8), else the first that does.
+     */
+    fun savedIndex(saved: List<SavedPalette>, target: Look, from: SavedPalette? = null): Int {
+        val at = from?.let { saved.indexOf(it) } ?: -1
+        if (at >= 0 && saved[at].palette?.let { look(it) } == target) return at
+        return saved.indexOfFirst { s -> s.palette?.let { look(it) } == target }
+    }
+
+    /**
+     * The saved palette a look came from, by the settings' [code] (MAP_LOOK_FROM) and [name] (MAP_LOOK_FROM_NAME): the
+     * one of that name and code; where no name was kept (a phone from before round 1e), the first saved with the code,
+     * as then. None where it is not saved (any more).
+     */
+    fun from(saved: List<SavedPalette>, code: String?, name: String?): SavedPalette? = when {
+        code == null -> null
+        name != null -> saved.firstOrNull { it.code == code && it.name == name }
+        else -> saved.firstOrNull { it.code == code }
+    }
+
+    /** The saved palette the settings' look came from ([from]). */
+    fun from(m: Preferences): SavedPalette? = from(savedOf(m[SettingsKeys.MAP_PALETTES]), m[SettingsKeys.MAP_LOOK_FROM], m[SettingsKeys.MAP_LOOK_FROM_NAME])
 
     /** The preset that draws exactly [target] (its glyph ringed), or none. */
     fun ringed(target: Look): Preset? = Preset.entries.firstOrNull { look(Palette(it)) == target }
@@ -120,11 +141,15 @@ internal object MapLookModel {
         data class Changed(val from: String?, val base: Preset, val colours: Int) : Line
     }
 
-    /** The line for [drawn], with the user's [saved] palettes and the code of the one the look came from ([from]). */
-    fun line(drawn: Look, saved: List<SavedPalette>, from: String?): Line {
-        saved.getOrNull(savedIndex(saved, drawn))?.let { return Line.Saved(it.name) }
+    /**
+     * The line for [drawn], with the user's [saved] palettes and the code and name of the one the look came from
+     * ([from], [fromName]; the code alone on a phone from before round 1e).
+     */
+    fun line(drawn: Look, saved: List<SavedPalette>, from: String?, fromName: String? = null): Line {
+        val came = from(saved, from, fromName)
+        saved.getOrNull(savedIndex(saved, drawn, came))?.let { return Line.Saved(it.name) }
         ringed(drawn)?.let { return Line.Exact(it, drawn == DEFAULT_LOOK) }
-        return Line.Changed(saved.firstOrNull { it.code == from }?.name, drawn.base, drawn.colours.size)
+        return Line.Changed(came?.name, drawn.base, drawn.colours.size)
     }
 
     /** The palettes as the settings keep them (MAP_PALETTES): a line each, the code, a tab and the name. */
@@ -203,14 +228,25 @@ internal object MapLookModel {
         if (t.isEmpty()) return Found.Empty
         val m = ANY_CODE.find(t) ?: return if (STARTED.containsMatchIn(t)) Found.Mistyped else Found.NotCode
         if (m.groupValues[1].trimStart('0') != "1") return Found.Newer
-        return when (val read = PaletteCode.read(m.value)) {
-            is PaletteCode.Read.Ok -> Found.Ok(read.palette, nameIn(t))
-            is PaletteCode.Read.Bad -> when (read.fault) {
+        // a person's short words after the code ("ok", "try it") look like more groups: the code is read with its last
+        // groups dropped too, one by one, and a shorter one taken only where its check holds (a slot or a switch from
+        // a newer Atlas is found after the check), so a mistyped or cut code is not read as another (finding 11)
+        val groups = m.value.split('-', ' ').filter { it.isNotEmpty() }
+        val read = PaletteCode.read(m.value)
+        val shorter = if (read is PaletteCode.Read.Bad && read.fault in MISTYPED) {
+            (groups.size - 1 downTo 3).asSequence().map { n -> PaletteCode.read(groups.take(n).joinToString("-")) }
+                .firstOrNull { it is PaletteCode.Read.Ok || (it is PaletteCode.Read.Bad && it.fault !in MISTYPED) }
+        } else null
+        return when (val r = shorter ?: read) {
+            is PaletteCode.Read.Ok -> Found.Ok(r.palette, nameIn(t))
+            is PaletteCode.Read.Bad -> when (r.fault) {
                 PaletteCode.Fault.CHECK, PaletteCode.Fault.LETTER, PaletteCode.Fault.FORM -> Found.Mistyped
                 PaletteCode.Fault.PRESET, PaletteCode.Fault.SLOT, PaletteCode.Fault.SWITCH -> Found.Newer
             }
         }
     }
+
+    private val MISTYPED = setOf(PaletteCode.Fault.CHECK, PaletteCode.Fault.LETTER, PaletteCode.Fault.FORM)
 
     /** The QR's text: the scheme Atlas opens (lower case, as Android matches it) and the code. */
     fun link(code: String): String = LINK + code
@@ -219,6 +255,14 @@ internal object MapLookModel {
     fun message(name: String, code: String): String = "$name\n${link(code)}"
 
     const val LINK = "app.atlas:"
+
+    /**
+     * The longest text a code comes in, typed, pasted or handed to Atlas by a link or a share: a palette of every colour
+     * its own, all 63 slots, is 504 characters (257 bytes in 412 letters, with its dashes and `AT1-TODAY-`), 514 as a
+     * link (round 1d's point 11: a link cut at 400; the count, round 1e's point 10). 2,000 leaves room for what a newer
+     * Atlas adds.
+     */
+    const val TEXT_MAX = 2000
 
     private val CODE = Regex("""(?i)\bAT1-[0-9A-Z]+(?:-[0-9A-Z]+)+""")
 
@@ -231,27 +275,42 @@ internal object MapLookModel {
 
 /**
  * The Map look's writes, each inside one edit of the settings (SettingsStore.edit). The map draws its palette
- * (MAP_PALETTE) at its Tone (MAP_TONE_ON, MAP_TONE); MAP_LOOK_FROM names the saved palette that look came from. A
- * switch or the Tone changes the map's look and never a saved palette: that is Colour the map's Save.
+ * (MAP_PALETTE) at its Tone (MAP_TONE_ON, MAP_TONE); MAP_LOOK_FROM and MAP_LOOK_FROM_NAME name the saved palette that
+ * look came from, by its code and its name. A switch or the Tone changes the map's look and never a saved palette: that
+ * is Colour the map's Save.
  */
 internal object MapLookWrites {
     /**
      * The map takes the whole look [palette] (a preset's, a saved or a shared palette's): its colours, switches and Tone;
-     * Atlas's guesses stay as the user has them. [from] is the saved palette's code, null for a preset.
+     * Atlas's guesses stay as the user has them. [from] is the saved palette, null for a preset.
      */
-    fun take(m: MutablePreferences, palette: Palette, from: String? = null) {
+    fun take(m: MutablePreferences, palette: Palette, from: SavedPalette? = null) {
         val guessesOff = MapLookModel.on(current(m), PaletteFlags.NO_GUESSES)
         val next = MapLookModel.withSwitch(MapLookModel.lookPalette(palette), PaletteFlags.NO_GUESSES, guessesOff)
         m.put(SettingsKeys.MAP_PALETTE, MapLookModel.keep(next))
         toneTo(m, palette.toneStrength)
-        m.put(SettingsKeys.MAP_LOOK_FROM, from)
+        cameFrom(m, from)
     }
 
-    /** A tap on [palette]'s look: the map takes it, unless it draws it already. True where something changed. */
-    fun pick(m: MutablePreferences, palette: Palette, from: String? = null): Boolean {
-        if (MapLookModel.look(palette) == MapLookModel.drawn(m)) return false
+    /**
+     * A tap on [palette]'s look: the map takes it, unless it draws it already; then a tap on another saved palette of
+     * the same look makes it the one the look came from (its row ringed, its name in the line, Colour the map's Save
+     * replacing it: round 1e's point 8). True where something changed.
+     */
+    fun pick(m: MutablePreferences, palette: Palette, from: SavedPalette? = null): Boolean {
+        if (MapLookModel.look(palette) == MapLookModel.drawn(m)) {
+            if (from == null || MapLookModel.from(m) == from) return false
+            cameFrom(m, from)
+            return true
+        }
         take(m, palette, from)
         return true
+    }
+
+    /** The look came from the saved palette [from], by its code and its name; from none for null. */
+    private fun cameFrom(m: MutablePreferences, from: SavedPalette?) {
+        m.put(SettingsKeys.MAP_LOOK_FROM, from?.code)
+        m.put(SettingsKeys.MAP_LOOK_FROM_NAME, from?.name)
     }
 
     /** The switch [bit] (PaletteFlags) of the map's palette [on]. */
@@ -302,42 +361,66 @@ internal object MapLookWrites {
         val kept = name?.let(MapLookModel::clean)?.takeIf { it.isNotEmpty() }?.let { MapLookModel.unique(it, names) } ?: MapLookModel.newName(base, names)
         val code = PaletteCode.write(p)
         m.put(SettingsKeys.MAP_PALETTES, MapLookModel.textOf(saved + SavedPalette(kept, code)))
-        take(m, p, code)
+        take(m, p, SavedPalette(kept, code))
         return Added.New(kept)
     }
 
     /**
      * Colour the map's Save: the map draws [palette] (the editor's, its Tone the map's), kept as [name]: in place of the
-     * saved palette [replace] (its code) where that is still saved, else as a new one. The name as saved.
+     * saved palette [replace] (its name and code, as the screen had it) where that is still saved, else as a new one.
+     * The name as saved.
      */
-    fun save(m: MutablePreferences, palette: Palette, name: String, replace: String?): String {
+    fun save(m: MutablePreferences, palette: Palette, name: String, replace: SavedPalette?): String {
         val saved = MapLookModel.savedOf(m[SettingsKeys.MAP_PALETTES])
-        val at = replace?.let { c -> saved.indexOfFirst { it.code == c } } ?: -1
+        val at = replace?.let { saved.indexOf(it) } ?: -1
         val others = saved.filterIndexed { i, _ -> i != at }.map { it.name }
         val kept = MapLookModel.clean(name).ifEmpty { MapLookModel.newName(palette.base.code, others) }.let { MapLookModel.unique(it, others) }
         val code = PaletteCode.write(MapLookModel.withTone(MapLookModel.lookPalette(palette), MapLookModel.tone(m).drawn))
+        // a palette of this very name and code saved already is this save, landed (one cut after its write began, the
+        // screen made again): the list stays as it is, the map draws it, and its name is the answer (the app
+        // maintainer, 23 November, round 1d's point 10: Save then made "Brighter 2" on the same code)
+        val landed = saved.firstOrNull { it.code == code && it.name.equals(MapLookModel.clean(name), ignoreCase = true) }
+        if (landed != null) {
+            m.put(SettingsKeys.MAP_PALETTE, MapLookModel.keep(palette))
+            cameFrom(m, landed)
+            return landed.name
+        }
         val next = if (at >= 0) saved.mapIndexed { i, s -> if (i == at) SavedPalette(kept, code) else s } else saved + SavedPalette(kept, code)
         m.put(SettingsKeys.MAP_PALETTES, MapLookModel.textOf(next))
         m.put(SettingsKeys.MAP_PALETTE, MapLookModel.keep(palette))
-        m.put(SettingsKeys.MAP_LOOK_FROM, code)
+        cameFrom(m, SavedPalette(kept, code))
         return kept
     }
 
-    /** The saved palette at [index] is no longer kept; the map draws what it drew. */
-    fun remove(m: MutablePreferences, index: Int) {
+    /**
+     * The saved palette [which] (its name and code, as the screen showed it) is no longer kept; the map draws what it
+     * drew. Nothing where it is not saved (any more): a second tap before the list is drawn again deletes no other
+     * (the reviewer, 18 November, finding 12, where its place in the list was the palette's after it).
+     */
+    fun remove(m: MutablePreferences, which: SavedPalette) {
         val saved = MapLookModel.savedOf(m[SettingsKeys.MAP_PALETTES])
-        if (index !in saved.indices) return
-        m.put(SettingsKeys.MAP_PALETTES, MapLookModel.textOf(saved.filterIndexed { i, _ -> i != index }))
-        if (m[SettingsKeys.MAP_LOOK_FROM] == saved[index].code) m.remove(SettingsKeys.MAP_LOOK_FROM)
+        val index = saved.indexOf(which)
+        if (index < 0) return
+        val left = saved.filterIndexed { i, _ -> i != index }
+        m.put(SettingsKeys.MAP_PALETTES, MapLookModel.textOf(left))
+        // the map's palette came from that one: by its name and code (round 1e, point 8); by its code alone on a phone
+        // from before, where another saved palette may still keep it (round 1d, point 9)
+        if (m[SettingsKeys.MAP_LOOK_FROM] == which.code) {
+            val name = m[SettingsKeys.MAP_LOOK_FROM_NAME]
+            if (if (name != null) name == which.name else left.none { it.code == which.code }) cameFrom(m, null)
+        }
     }
 
-    /** The saved palette at [index] is called [name]; left as it was for a blank one or one another palette has. */
-    fun rename(m: MutablePreferences, index: Int, name: String) {
+    /** The saved palette [which] is called [name]; left as it was for a blank one, one another palette has, or none saved. */
+    fun rename(m: MutablePreferences, which: SavedPalette, name: String) {
         val saved = MapLookModel.savedOf(m[SettingsKeys.MAP_PALETTES])
-        if (index !in saved.indices) return
+        val index = saved.indexOf(which)
+        if (index < 0) return
         val clean = MapLookModel.clean(name)
         if (MapLookModel.nameSays(clean, saved.filterIndexed { i, _ -> i != index }.map { it.name }) != MapLookModel.NameSays.Fine) return
         m.put(SettingsKeys.MAP_PALETTES, MapLookModel.textOf(saved.mapIndexed { i, s -> if (i == index) s.copy(name = clean) else s }))
+        // the look came from it, by its name: the name follows (round 1e, point 8)
+        if (m[SettingsKeys.MAP_LOOK_FROM] == which.code && m[SettingsKeys.MAP_LOOK_FROM_NAME] == which.name) m.put(SettingsKeys.MAP_LOOK_FROM_NAME, clean)
     }
 
     private fun current(p: Preferences): Palette = MapLookModel.current(p[SettingsKeys.MAP_PALETTE])

@@ -673,7 +673,12 @@ TEST_CASE(
     const std::string regions = atlas::test::environment("ATLAS_REGIONS_DIR");
     const std::string dir = atlas::test::environment("ATLAS_APP_TILES_DIR");
     if (regions.empty() || dir.empty()) {
-        MESSAGE("ATLAS_REGIONS_DIR or ATLAS_APP_TILES_DIR is not set: the app's canal ring is not compared here");
+        // CI sets ATLAS_REGIONS_DIR alone. The pack this needs is cut by this commit's stage P, and a published copy
+        // would be an older cut's, failing here at every change of stage P until it was published again: so none is
+        // published, and the case stays the one CI names as skipped (the Architect, landing 4b, 3.3, 1 Dec 2026)
+        MESSAGE("ATLAS_REGIONS_DIR or ATLAS_APP_TILES_DIR is not set: the app's canal ring is not compared here. It "
+                "needs the app's own grachten.atlas cut by this commit's stage P (:app:benchTiles with ATLAS_STAGEP, "
+                "android.yml's artifact atlas-bench-packs), which no Core job has: whoever changes the cut runs it");
         return;
     }
     canal_ring_window_by_window(regions, dir, true);

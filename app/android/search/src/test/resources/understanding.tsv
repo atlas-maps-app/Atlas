@@ -9,7 +9,7 @@
 # - Vague wishes are prefer=: kid friendly is highchair and kids_area; quiet is no live music, away from bars and busy roads.
 # - tag=brand!=* means no brand tag (not a chain); tag=key!=value also passes places without the key; a bare tag=key means the key is set.
 # - Reference clock: Tuesday 2026-11-03 14:00 Europe/Amsterdam. today = Tu, tomorrow = We, early = 07:00, morning = 09:00, lunch = 12:00, tonight = 20:30, late and at night = 23:00 (open=late).
-# - "Open until T", "open after T", "past T" and "opens before T" are open=T (closing at T counts); "closes before T" and "opens after T" are closes=T and opens=T, one-sided.
+# - "Open until T", "open after T", "past T" and "opens before T" are open=T (closing at T counts); "closes before T" and "opens after T" are one-sided, closes=<=T and opens=>=T (at or before, at or after); closes=T and opens=T are about T.
 # - Years: the 17th century is start_date>=1600 and <1700; older than 300 years is start_date<1726; newly built is >=2021; the last 10 years is >=2016.
 # - Speeds: walking 80 m/min, cycling 250 m/min, driving 600 m/min; walking distance is within=1200; a 5-minute walk is within=400.
 # - Cheap is sort=CHEAPEST: prices are seldom mapped, so the note says what to rank on. Dates and public holidays add only the kind; the note names the PH rule.
@@ -373,7 +373,19 @@ en	bars open until midnight	kind=amenity=bar ; open=00:00	useful	tonight's midni
 en	cafe that opens before 7	kind=amenity=cafe ; open=07:00	useful	opening before 7 means being open at 7; earliest first (OPENS_EARLIEST)
 en	bakeries that open at 7	kind=shop=bakery ; opens=07:00	useful	the opening time is about 07:00 (ChangesAt OPEN); "open at 7" without "that" is open=07:00
 en	gyms open after 10pm	kind=leisure=fitness_centre ; open=22:00	useful	open after 22:00 means still open at 22:00
-en	shops that close before 6	kind=shop=* ; closes=18:00	rare	one-sided: closing at or before 18:00 today, not around it
+en	shops that close before 6	kind=shop=* ; closes=<=18:00	rare	one-sided: closing at or before 18:00 today, not around it
+en	shops that open after 9	kind=shop=* ; opens=>=09:00	rare	one-sided: opening at or after 09:00 today, by the day's first opening
+en	bars that close before 2am	kind=amenity=bar ; closes=<=02:00	useful	one-sided, the night's 2 o'clock: a bar closing at 23:00 or 01:00 counts, one at 03:00 not
+nl	winkels die voor 6 uur sluiten	kind=shop=* ; closes=<=18:00	rare	"voor" before a time is "before": one-sided
+nl	winkels die na 9 uur opengaan	kind=shop=* ; opens=>=09:00	rare	one-sided
+de	Geschäfte die vor 18 Uhr schließen	kind=shop=* ; closes=<=18:00	rare	one-sided
+de	Geschäfte die nach 9 Uhr öffnen	kind=shop=* ; opens=>=09:00	rare	one-sided
+fr	magasins qui ferment avant 18h	kind=shop=* ; closes=<=18:00	rare	one-sided
+fr	magasins qui ouvrent après 9h	kind=shop=* ; opens=>=09:00	rare	one-sided
+nl	winkels die voor 18 uur sluiten	kind=shop=* ; closes=<=18:00	rare	the verb at the end: the time waits for it
+de	Geschäfte, die vor 18 Uhr schließen	kind=shop=* ; closes=<=18:00	rare	the verb at the end
+en	shops that open after 2	kind=shop=* ; opens=>=14:00	rare	an opening after 1 to 4 can only be the afternoon's
+en	bars that close before 6	kind=amenity=bar ; closes=<=18:00	rare	"6" alone is the evening's
 en	what time does the hema close	brand=HEMA ; ask=HOURS	common	today's closing time at the nearest branch
 en	shops closing soon	kind=shop=* ; closes=14:30	useful	soon is within about 30 minutes of now (14:00 on the reference clock); the model has no relative times
 en	is the ah open in an hour	brand=Albert Heijn ; open=15:00	useful	an hour after 14:00; a yes or no for the nearest branch
@@ -384,6 +396,8 @@ nl	wat is er nu open	open=now	common
 nl	supermarkt open op zondag	kind=shop=supermarket ; open=Su	common	not every Dutch town has Sunday shopping (koopzondag)
 nl	bakker morgen vroeg	kind=shop=bakery ; open=We 07:00	useful	morgen is tomorrow (Wednesday), vroeg is early
 nl	apotheek open tot 22 uur	kind=amenity=pharmacy|healthcare=pharmacy ; open=22:00	useful	a pharmacy closing at 22:00 counts
+nl	restaurant voor 6 personen	kind=amenity=restaurant ; tag=capacity>=6	useful	"voor" before a count is "for", not "fewer than": 6 seats or more (seats or capacity)
+nl	hotel voor 2 personen	kind=tourism=hotel ; tag=capacity>=2	rare	"voor" before a count is "for"; for a year or a time it is "before"
 nl	restaurant om half acht	kind=amenity=restaurant ; open=19:30	useful	Dutch half acht is 7:30 (evening for a restaurant), not 8:30
 nl	restaurants vanavond open	kind=amenity=restaurant ; open=20:30	common	
 nl	koopavond	kind=shop=* ; open=Th 20:00	rare	late shopping night: Thursday in Amsterdam (Friday in some towns), until 21:00
@@ -617,6 +631,39 @@ de	nach köln über bonn	route=here->Köln ; via=bonn	useful
 en	manhattan street 26, 125, 487	route=here->manhattan street 487 ; via=manhattan street 26|manhattan street 125	rare	addresses one after the other are a way calling at each; a bare number is on the street before
 nl	prinsengracht 263, 500, 1012	route=here->prinsengracht 1012 ; via=prinsengracht 263|prinsengracht 500	rare	
 en	damrak 1, kalverstraat 92, leidseplein 12	route=here->leidseplein 12 ; via=damrak 1|kalverstraat 92	rare	
+fr	des cafés à Paris	kind=amenity=cafe ; area=Paris	useful	not a way: "des" before a kind is "some", not "from" ("de la gare à la tour eiffel" is a way)
+fr	des toilettes à proximité	kind=amenity=toilets	useful	not a way: "à proximité" is nearby, the default area
+nl	de supermarkt open tot 22 uur	kind=shop=supermarket ; open=22:00	useful	not a way: "de" is the article, and "tot 22 uur" a time
+fr	des cafés à paris	kind=amenity=cafe ; area=paris	useful	not a way, typed in lower case as most people type
+fr	Des cafés à Paris	kind=amenity=cafe ; area=Paris	useful	not a way: the capital only begins the text
+fr	DES CAFÉS À PARIS	kind=amenity=cafe ; area=PARIS	useful	a line all in capitals has no capital to go by
+nl	de jumbo open tot 22 uur	brand=Jumbo ; open=22:00	useful	the end is only a time: no way, whatever leads it
+nl	de Jumbo open tot 22 uur	brand=Jumbo ; open=22:00	useful	the end is only a time
+nl	De supermarkt open tot 22 uur	kind=shop=supermarket ; open=22:00	useful	not a way: the end is a time
+fr	du pain à proximité	kind=shop=bakery	useful	not a way: the end is "nearby"
+fr	de la bière à emporter	kind=amenity=bar ; tag=takeaway=yes|only	rare	not a way: the end is how a place serves
+fr	des restaurants ouverts jusqu'à 23h	kind=amenity=restaurant ; open=23:00	useful	not a way: the end is a time
+fr	de dam à la gare	route=dam->gare	useful	a way, in lower case as typed: "à la gare" names a kind, the nearest station
+fr	De Dam à la gare	route=dam->gare	useful	
+fr	de gare du nord à bastille	route=gare du nord->bastille	useful	a way though "gare" is a kind: the end is a place's name
+fr	De Gare du Nord à Bastille	route=gare du nord->bastille	useful	
+fr	de la gare à la tour eiffel	route=gare->tour eiffel	useful	
+fr	de l'hôtel à la gare	route=hotel->gare	useful	
+fr	du louvre à la tour eiffel	route=louvre->tour eiffel	useful	
+fr	du pont neuf à châtelet	route=pont neuf->chatelet	useful	
+fr	des invalides à la tour eiffel	route=invalides->tour eiffel	useful	"des" before a name is "from the"
+fr	de hôtel de ville à bastille	route=hotel de ville->bastille	rare	
+nl	de bilt naar utrecht	route=bilt->utrecht	useful	De Bilt is a town: "de" is part of its name, the way is from it
+nl	de dam naar centraal station	route=dam->centraal station	useful	
+nl	de pijp naar centraal station	route=pijp->centraal station	useful	
+fr	de mon hôtel à la gare	route=hotel->gare	useful	a possessive is no article: still "from"
+fr	de notre camping à la plage	route=camping->plage	useful	
+fr	de cet hôtel à la gare	route=hotel->gare	rare	
+nl	de markt naar het station	route=markt->station	useful	
+fr	de tours à paris	route=tours->paris	useful	towns whose names are words: a way, as before
+fr	de nice à cannes	route=nice->cannes	useful	
+nl	de weg naar het station	route=weg->station	rare	the from-to pattern meets it before "route naar" does: a way, as before
+nl	de route naar utrecht	route=route->utrecht	rare	
 # section: negations
 nl	musea die op maandag dicht zijn	kind=tourism=museum ; closed=Mo	useful	dicht after its day closes it
 nl	hotel buiten het centrum	kind=tourism=hotel ; notarea=@centre	rare	buiten before an area is outside it, not out of doors

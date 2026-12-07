@@ -12,11 +12,13 @@ import app.atlas.places.Brands
 import app.atlas.places.Categories
 import app.atlas.places.Facts
 import app.atlas.places.ChangeKind
+import app.atlas.places.OpenSpan
 import app.atlas.places.OpenState
 import app.atlas.places.OpenStatus
 import app.atlas.places.OpeningHours
 import app.atlas.places.Presets
 import app.atlas.places.TagFilter
+import app.atlas.places.Text
 import app.atlas.places.Years
 import java.time.DayOfWeek
 import java.time.LocalDateTime
@@ -26,6 +28,7 @@ import java.util.IdentityHashMap
 import java.util.Locale
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.pow
 
 /**
  * Runs a [Query] over a [PlaceSource] (one store, every attached region, or places in memory).
@@ -660,11 +663,56 @@ class OfflineEvaluator(val source: PlaceSource) {
         private fun changesAt(q: Query.ChangesAt, r: PlaceRecord, found: Found?): Boolean {
             val (oh, own) = hoursOrBrand(r) ?: return false
             if (!own) found?.let { it.inferred = true }
-            val date = q.day?.let { now.toLocalDate().with(TemporalAdjusters.nextOrSame(it)) } ?: now.toLocalDate()
-            val spans = oh.weekTable(date, ctx.hours)[date.dayOfWeek.value - 1].filter { it.state == OpenState.OPEN }
             val target = q.at.hour * 60 + q.at.minute
+            // "bars that close before 2" asked at 00:30: the night under way, the evening's bars (Search's H4)
+            val nowAt = now.hour * 60 + now.minute
+            val underWay = q.day == null && q.kind == ChangeKind.CLOSES && q.side == ChangeSide.AT_OR_BEFORE && target < NIGHT_ENDS && nowAt < target
+            val date = q.day?.let { now.toLocalDate().with(TemporalAdjusters.nextOrSame(it)) } ?: now.toLocalDate().let { if (underWay) it.minusDays(1) else it }
+            val spans = oh.weekTable(date, ctx.hours)[date.dayOfWeek.value - 1].filter { it.state == OpenState.OPEN }
+            q.side?.let { side ->
+                // one-sided ("opens after 9", "closes before 6"): the day's first opening, not last night's hours running
+                // past midnight (a start at 0); the day's last closing, one that is said (an open end is not), on the
+                // night's clock: a closing after midnight is past 1440, and so is a time asked before the morning ("before
+                // 2am" is the night's 2 o'clock, 1560) or in the morning before the place first opens that day, or as it
+                // does (a bar that closes at six closes "before 7am"; a bakery that opens at six has closed "before 6am",
+                // Search's H1; a bakery open from six, asked "before 10am", is on the day's)
+                val first = spans.map { it.start }.filter { it > 0 }.minOrNull()
+                if (q.kind == ChangeKind.OPENS) {
+                    val at = first ?: return false
+                    return if (side == ChangeSide.AT_OR_AFTER) at >= target else at <= target
+                }
+                // hours that never close are open after any time ("bars open after midnight", Search's H5), never closed before
+                val at = lastClosing(oh, date, spans)
+                    ?: return side == ChangeSide.AT_OR_AFTER && spans.maxByOrNull { it.end }?.let { !it.openEnd } == true
+                val night = if (target < NIGHT_ENDS || target < NOON && first != null && target <= first) target + DAY_MINUTES else target
+                return if (side == ChangeSide.AT_OR_AFTER) at >= night else at <= night
+            }
             val times = if (q.kind == ChangeKind.OPENS) spans.map { it.start } else spans.filter { !it.openEnd }.map { it.end }
             return times.any { t -> kotlin.math.abs(t - target) <= q.withinMinutes || kotlin.math.abs(t - DAY_MINUTES - target) <= q.withinMinutes }
+        }
+
+        /**
+         * When the last of [spans] (the open spans of [date]) closes, minutes from that day's midnight, past 1440 after
+         * midnight: carried on into the next day's hours where they begin as it ends ("00:00-02:00,20:00-24:00" closes
+         * at 26:00); null for an end not said, or hours that never close ("00:00-24:00", "24/7").
+         */
+        private fun lastClosing(oh: OpeningHours, date: java.time.LocalDate, spans: List<OpenSpan>): Int? {
+            val last = spans.maxByOrNull { it.end } ?: return null
+            if (last.openEnd) return null
+            var end = last.end
+            var day = date
+            var carried = 0
+            while (end >= DAY_MINUTES * (carried + 1)) {
+                if (carried == 7) return null
+                day = day.plusDays(1)
+                val at = end - DAY_MINUTES * (carried + 1)
+                val next = oh.weekTable(day, ctx.hours)[day.dayOfWeek.value - 1]
+                    .filter { it.state == OpenState.OPEN && it.start <= at && it.end > at }.maxByOrNull { it.end } ?: break
+                if (next.openEnd) return null
+                carried++
+                end = DAY_MINUTES * carried + next.end
+            }
+            return end
         }
 
         /** How many minutes [r] is open today by its own hours or its brand's, or null when it has neither. */
@@ -906,9 +954,20 @@ class OfflineEvaluator(val source: PlaceSource) {
                 own == null -> coverage
                 else -> intersect(coverage, own)
             }
-            val set = NearSet(candidates(other, box).filter { matches(other, it, null) }, coverage)
+            val found = candidates(other, box).filter { matches(other, it, null) }
+            val set = NearSet(if (q is Query.Near && other is Query.Name) namedWhole(other, found) else found, coverage)
             nearSets[q] = set
             return set
+        }
+
+        /**
+         * The target of a distance from a name (Search's distance brief, part 2): where places are named so whole, they,
+         * and not those whose name only begins so ("Amsterdam" is not "Amsterdamsestraatweg"); else all [found].
+         */
+        private fun namedWhole(name: Query.Name, found: List<PlaceRecord>): List<PlaceRecord> {
+            val asked = Text.fold(name.text)
+            val whole = found.filter { r -> SearchText.names(r.tags).any { Text.fold(it) == asked } }
+            return whole.ifEmpty { found }
         }
 
         private fun covers(have: BBox?, need: BBox?): Boolean = when {
@@ -930,7 +989,8 @@ class OfflineEvaluator(val source: PlaceSource) {
             val status = known?.first?.status(at, ctx.hours)
             val rating = ctx.rating(r.place)
 
-            val scale = withinRadius(q)?.let { max(it / 2, 100.0) } ?: DISTANCE_SCALE
+            // a place looked up by its name carries as far as it matters: a city's name from the next town
+            val scale = withinRadius(q)?.let { max(it / 2, 100.0) } ?: (DISTANCE_SCALE * if (byName(q)) reach(r) else 1.0)
             val distanceFactor = distance?.let { 1.0 / (1.0 + it / scale) } ?: 1.0
             val openState = when {
                 found.openUnknown -> 0.75
@@ -1135,6 +1195,12 @@ class OfflineEvaluator(val source: PlaceSource) {
         const val PER_NEIGHBOUR_SEEDS = 48
         const val MIN_RELEVANCE = 0.45
         const val DISTANCE_SCALE = 1_500.0
+
+        /**
+         * How much farther than [DISTANCE_SCALE] a place's name carries ([Importance], finding 4): as far for what
+         * matters as a landmark or less (150), twice as far every 20 above it: a station 4 times, a town 16, a city 32.
+         */
+        internal fun reach(r: PlaceRecord): Double = Importance.of(r.tags).let { if (it <= 150) 1.0 else 2.0.pow((it - 150) / 20.0) }
         const val WHY_LENGTH = 48
 
         /** How far outside a container's outline a place still counts as in it (drawn on its edge), and near one drawn as a point. */
@@ -1148,6 +1214,12 @@ class OfflineEvaluator(val source: PlaceSource) {
         /** Hours that are a brand's, not the place's own, count a little less. */
         const val INFERRED_FACTOR = 0.96
         const val DAY_MINUTES = 1440
+
+        /** A closing time asked before this ("closes before 2am") is the night's, after the day's midnight. */
+        const val NIGHT_ENDS = 6 * 60
+
+        /** A closing time asked before this and before the place first opens that day is the night's too ("before 7am"). */
+        const val NOON = 12 * 60
 
         /** A brand's branches that say so make a want likely at its others from this many on. */
         const val LIKELY_BRANCHES = 3

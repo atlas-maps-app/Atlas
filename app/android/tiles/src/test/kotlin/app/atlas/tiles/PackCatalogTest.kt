@@ -237,6 +237,45 @@ class PackCatalogTest {
         assertEquals(listOf("benelux"), catalog.covering(LatLon(52.37, 4.89)).map { it.id })
     }
 
+    /**
+     * A pack's file comes onto its path through the caller's hand, both ways: moved as it came and unpacked from gzip
+     * (the published places are gzipped). The path holds the old file until the move runs, and a hand that throws
+     * leaves the path as it was, no unpacking behind, and the download kept for the next try (the app maintainer,
+     * 19 November, B5's R4).
+     */
+    @Test
+    fun bothWaysComeOntoTheirPathThroughTheHandAndAHandThatThrowsLeavesItAsItWas() = runBlocking {
+        val atlas = ByteArray(30_000) { (it * 7 + it / 1000).toByte() }
+        val store = ByteArray(20_000) { (it % 251).toByte() }
+        publish(atlas, store)
+        val lux = PackCatalog(gh.url("packs.json"), client = tilesClient).pack("luxembourg")!!
+        val dl = PackDownloader(client = tilesClient)
+        for ((file, want) in listOf(lux.atlasFile!! to atlas, lux.places!! to store)) {
+            val target = File(dir, "hand/${file.name}").apply { parentFile.mkdirs(); writeText("the old file") }
+            val seen = ArrayList<String>()
+            dl.download(file, target, { move ->
+                seen += "entered: ${target.readText()}"
+                move()
+                seen += "moved: ${target.length()} bytes"
+            })
+            assertEquals(file.name, listOf("entered: the old file", "moved: ${want.size} bytes"), seen)
+            assertArrayEquals(want, target.readBytes())
+            target.writeText("the old file")
+            val e = assertThrows(IOException::class.java) {
+                runBlocking { dl.download(file, target, { _ -> throw IOException("the store would not let go") }) }
+            }
+            assertEquals("the store would not let go", e.message)
+            assertEquals(file.name, "the old file", target.readText())
+            assertTrue(file.name, !File(target.path + ".unpacking").exists())
+            assertEquals(file.name, file.bytes, File(target.path + ".download").length())
+            // the next try moves the kept download in without fetching it again
+            gh.storageRequests.clear()
+            dl.download(file, target)
+            assertArrayEquals(want, target.readBytes())
+            assertEquals(file.name, emptyList<Any>(), gh.storageRequests.toList())
+        }
+    }
+
     @Test
     fun filesDownloadVerifiedResumedAndUnpacked() = runBlocking {
         val atlas = ByteArray(300_000) { (it * 7 + it / 1000).toByte() }
@@ -267,6 +306,31 @@ class PackCatalogTest {
         target.delete()
         dl.download(big, target)
         assertArrayEquals(atlas, target.readBytes())
+    }
+
+    /**
+     * A pack whose part is gone at its move leaves the old file where it was (round 1e's point 4): the download moved
+     * it with a delete first, and threw with no file at the region's path, the state round 1d's point 3 named. Both
+     * ways: the map moved as it came (its `.download` gone) and the places unpacked from gzip (their `.unpacking`
+     * gone), the way every published place store comes (round 1e's C1).
+     */
+    @Test
+    fun aPacksMoveWithItsPartGoneLeavesTheOldFile() = runBlocking {
+        val atlas = ByteArray(5000) { (it * 3).toByte() }
+        publish(atlas, ByteArray(4000) { (it % 13).toByte() })
+        val lux = PackCatalog(gh.url("packs.json"), client = tilesClient).pack("luxembourg")!!
+        for ((file, part) in listOf(lux.atlasFile!! to ".download", lux.places!! to ".unpacking")) {
+            val target = File(dir, "kept/${file.name}").apply { parentFile.mkdirs(); writeText("the old file") }
+            val e = runCatching {
+                PackDownloader(client = tilesClient).download(file, target, moveIn = { move ->
+                    assertTrue(file.name, File(target.path + part).delete())
+                    move()
+                })
+            }.exceptionOrNull()
+            assertTrue("${file.name}: $e", e is IOException)
+            assertEquals(file.name, "the old file", target.readText())
+            assertTrue(file.name, !File(target.path + ".old").exists())
+        }
     }
 
     @Test
