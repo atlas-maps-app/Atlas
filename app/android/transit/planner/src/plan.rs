@@ -1106,7 +1106,9 @@ impl<'a> Planner<'a> {
     /// can ask for as the format and the query's bounds stand: see there). From the first day whose last moment
     /// (no trip's time passes `max_time`) is no sooner than the search's first second, to the last that has begun
     /// by its last second: to the second where every day has 86,400, and where the clock changes a day more at
-    /// either end wherever the two hours reach it.
+    /// either end wherever the two hours reach it. The two hours allow for one change of the clock within the
+    /// days a search reads: a file with two inside them (no real one, where the clock changes twice a year) could
+    /// have trips that matter on the day before the first read, or after the last.
     pub(crate) fn offsets(&self, earliest: i32, latest: i32) -> (i32, i32, bool) {
         // (where the clock changes, a day begins up to two hours off its 86,400 s)
         let slack = if self.ix.odd.is_empty() { 0 } else { 7200 };
