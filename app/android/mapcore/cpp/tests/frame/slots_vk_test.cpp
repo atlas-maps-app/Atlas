@@ -263,6 +263,7 @@ TEST_CASE("a resize with a frame in flight: to another size with the same format
     const style::CameraState home = with_pills(test::home_camera());
     const style::CameraState side = with_pills(turned(test::home_camera()));
     const style::ThemeBlock day = test::sunny();
+    const style::ThemeBlock night = test::night();
     // The window's images upright, on their side, and on their side at the deepest colour.
     auto upright = gpu::Offscreen::create(device, {.width = home.width_px, .height = home.height_px}, 2);
     ATLAS_REQUIRE(upright.has_value(), upright.error().text());
@@ -286,13 +287,14 @@ TEST_CASE("a resize with a frame in flight: to another size with the same format
     CHECK(ground->ripple_layer() == nullptr);
     CHECK(ground->glow_layer() == nullptr);
 
-    const auto draw = [&](const style::CameraState& camera) {
+    const auto draw_in = [&](const style::CameraState& camera, const style::ThemeBlock& theme) {
         now += 0.05;
         (*builder)->set_inputs(
-            {.camera = camera, .theme = day, .seconds = 0, .mode = frame::Mode::full, .scene = world->get()});
+            {.camera = camera, .theme = theme, .seconds = 0, .mode = frame::Mode::full, .scene = world->get()});
         auto report = (*renderer)->draw(0);
         if (!report) FAIL("a frame failed: " << report.error().text());
     };
+    const auto draw = [&](const style::CameraState& camera) { draw_in(camera, day); };
     // Frames at `camera`, each alone, until two in a row drew every tile the cover wants over the bound fields.
     const auto settle = [&](const style::CameraState& camera) {
         int complete = 0;
@@ -400,6 +402,13 @@ TEST_CASE("a resize with a frame in flight: to another size with the same format
         CHECK_FALSE(ground->drew_soft());
         CHECK_FALSE(ground->drew_ripple());
     }
+    // And at night, where the glow draws too: a frame slot's set 3 holds the three parts' buffers and images beside
+    // the light maps' blocks (Ground.cpp), and what binds it while they are set aside (the light maps' draw, where the
+    // view has lamps) may read none of theirs. The validation layer says nothing of this frame.
+    draw_in(test::moving(side), night);
+    (*renderer)->drain();
+    CHECK_FALSE(ground->drew_glow());
+    for (const std::string& m : session->take_messages()) CHECK_MESSAGE(false, "at night, the three set aside: " << m);
     auto in_place = gpu::Offscreen::create(device, {.width = side.width_px, .height = side.height_px}, 2);
     ATLAS_REQUIRE(in_place.has_value(), in_place.error().text());
     ATLAS_REQUIRE((*renderer)->retarget(**in_place).has_value(), "the window in its place failed");
@@ -416,6 +425,13 @@ TEST_CASE("a resize with a frame in flight: to another size with the same format
         CHECK(ground->drew_ripple());
     }
     (*renderer)->drain();
+    CHECK(watch.modules.load() == modules_back);
+    CHECK(watch.pipelines.load() == pipelines_back);
+    // One frame at night (the Architect's reading of kept, 3.2): the glow, set aside with the others and made again by
+    // the window in its place, draws, its targets the ones made then.
+    draw_in(side, night);
+    (*renderer)->drain();
+    CHECK(ground->drew_glow());
     CHECK(watch.modules.load() == modules_back);
     CHECK(watch.pipelines.load() == pipelines_back);
     draw(side);
