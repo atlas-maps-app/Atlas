@@ -46,7 +46,7 @@ import kotlin.math.min
  */
 internal object LookHost {
     /** The layout of its calls; the library refuses another. */
-    const val ABI = 4
+    const val ABI = 5
 
     @JvmStatic external fun abi(): Int
     @JvmStatic external fun lastError(): String
@@ -81,6 +81,15 @@ internal object LookHost {
     /** MapCore.names: the names' sprites, a LabelBlock's block; "" or why they were refused. */
     @JvmStatic external fun names(handle: Long, block: ByteBuffer, floorDp: Float): String
 
+    /** What the app has chosen from now on (frame/Chosen.hpp), a spec as [ChosenScenes] writes it; "" or why it was refused. */
+    @JvmStatic external fun chosen(handle: Long, spec: String): String
+
+    /** MapCore.markers: a MarkerBlock's block; "" or why they were refused. */
+    @JvmStatic external fun markers(handle: Long, block: ByteBuffer, revision: Long): String
+
+    /** The last frame's counts by pass (`<name> <draws> <dispatches> <triangles>` a line each), then `outlines <read> of <chosen>`. */
+    @JvmStatic external fun passes(handle: Long): String
+
     /** The last frame, R G B A rows. */
     @JvmStatic external fun read(handle: Long, pixels: ByteBuffer): Boolean
 
@@ -114,7 +123,8 @@ internal object LookHost {
  *
  * with the views (`<name>=<lat>,<lon>,<distance>,<bearing>,<pitch>;…`; a name `<name>~<preset>~<noon|night>` draws its
  * view in that palette, a preset's code of Palette.kt's Preset, and at noon or 21:30 of the default moment's day, as
- * `<name>-<preset>-<moment>`), `-Datlas.phonelook.moment` (a local time, `2026-10-02T12:00`, or `named:<moment>`) and
+ * `<name>-<preset>-<moment>`; a fourth part, `~<scene>`, gives the map one of the chosen job's scenes first, [ChosenScenes],
+ * and adds the frame's counts by pass to the notes), `-Datlas.phonelook.moment` (a local time, `2026-10-02T12:00`, or `named:<moment>`) and
  * `-Datlas.phonelook.size` (S1, or `<w>x<h>@<density>`), and
  * optionally, for a place outside the countries (ENGINE.md step 3): `-Datlas.phonelook.world=<folder>` (the world on
  * the phone: world-latest's `world.json` and `world.idx`, beside which the globe and each pack holding a view's target
@@ -180,7 +190,8 @@ class PhoneLook {
                 "night" -> "2026-10-02T21:30"
                 else -> error("a moment is noon or night, not '${said[2]}'")
             }
-            val f = phone.draw(spec, at, w, h, density, palette)
+            val scene = said.getOrNull(3)?.let { ChosenScenes.of(it, said[0]) }
+            val f = phone.draw(spec, at, w, h, density, palette, scene)
             png(f.argb, w, h, File(out, "$name-core$path$side.png"))
             File(out, "$name-core$path$side.txt").writeText(f.notes)
             println("phone look core $name (alpha $path): ${f.notes.lines().first()}")
@@ -300,7 +311,7 @@ internal class PhoneCore(
     }
 
     /** [spec] at [moment] in a [w] × [h] px frame at [density], as the phone's core draws it. */
-    fun draw(spec: PhoneLook.Spec.View, moment: String, w: Int, h: Int, density: Double, palette: Palette = Palette()): Frame {
+    fun draw(spec: PhoneLook.Spec.View, moment: String, w: Int, h: Int, density: Double, palette: Palette = Palette(), scene: ChosenScenes.Scene? = null): Frame {
         val widthDp = Math.round(w / density).toInt()
         val heightDp = Math.round(h / density).toInt()
         val view = spec.view(widthDp, heightDp)
@@ -318,6 +329,12 @@ internal class PhoneCore(
                 LookHost.palette(handle, block).takeIf { it.isNotEmpty() }?.let { error(it) }
             }
             notes.appendLine("palette ${palette.base.code}, tone ${palette.toneStrength}, moment $moment")
+            // the chosen job's scene: what is chosen, and today's pins
+            if (scene != null) {
+                LookHost.chosen(handle, scene.chosen).takeIf { it.isNotEmpty() }?.let { error(it) }
+                if (scene.pins.isNotEmpty()) LookHost.markers(handle, ChosenScenes.block(scene.pins, density), 1).takeIf { it.isNotEmpty() }?.let { error(it) }
+                notes.appendLine("scene ${scene.code}: ${scene.said}")
+            }
             val taken = ArrayList<String>()
             var drew = ""
             var listed: List<Listed>
@@ -346,6 +363,16 @@ internal class PhoneCore(
                 rounds++
                 if (added == 0 || rounds >= MAX_ROUNDS) break
             }
+            // a chosen building's outline is read from its tile as the tile comes (MapFrame::read_outlines, twice a
+            // second): drawn again until every one is in
+            var counts = if (scene != null) LookHost.passes(handle) else ""
+            var again = 0
+            while (scene != null && !outlinesIn(counts) && again < 3) {
+                drew = LookHost.draw(handle, camera(view, w, h, density, choose(listed, view.lat, view.lon, view.distance)), DRAW_SECONDS)
+                check(drew.isNotEmpty()) { "the host map drew nothing: ${LookHost.lastError()}" }
+                counts = LookHost.passes(handle)
+                again++
+            }
             val pixels = ByteBuffer.allocateDirect(w * h * 4)
             check(LookHost.read(handle, pixels)) { LookHost.lastError() }
             val argb = IntArray(w * h)
@@ -369,12 +396,19 @@ internal class PhoneCore(
             val leftOut = MapPart.entries.filter { it.bit and off != 0L }.joinToString(" ") { it.name.lowercase() }.ifEmpty { "none" }
             notes.appendLine("parts left out: $leftOut; screen: haze, vignette and grain; true depth")
             notes.appendLine("window version $version")
+            if (scene != null) notes.append("passes (name, draws, dispatches, triangles)${if (again > 0) ", drawn $again more for the outlines" else ""}:\n$counts")
             notes.appendLine("light " + light(moment))
             notes.appendLine("view lat ${view.lat} lon ${view.lon} zoom ${view.zoom} bearing ${view.bearing} pitch ${view.pitch} ${view.widthDp}x${view.heightDp}dp cy ${view.cyDp} distance ${view.distance}")
             return Frame(argb, notes.toString(), drew.contains(FINAL))
         } finally {
             LookHost.close(handle)
         }
+    }
+
+    /** Whether every chosen building's outline is in, by [LookHost.passes]' last line (`outlines <read> of <chosen>`). */
+    private fun outlinesIn(counts: String): Boolean {
+        val m = Regex("""outlines (\d+) of (\d+)""").find(counts) ?: return true
+        return m.groupValues[1] == m.groupValues[2]
     }
 
     /**

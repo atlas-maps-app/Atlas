@@ -9,6 +9,7 @@
 // map's world wants are given back, nearest first, so the tool takes them from their country's tiles as the phone's
 // Windows does. They bind to the Kotlin object app.atlas.mapcorecheck.likeness.LookHost by JNI's names; nothing of them
 // is in the phone's library.
+#include "frame/Chosen.hpp"
 #include "frame/MapFrame.hpp"
 #include "frame/Still.hpp"
 #include "fx/FieldCache.hpp"
@@ -20,6 +21,7 @@
 #include "labels/Names.hpp"
 #include "labels/Sprites.hpp"
 #include "load/Window.hpp"
+#include "markers/Markers.hpp"
 #include "scene/World.hpp"
 #include "scene/WorldTiles.hpp"
 #include "standin/Session.hpp"
@@ -28,15 +30,19 @@
 
 #include <jni.h>
 
+#include <algorithm>
 #include <chrono>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
+#include <expected>
 #include <filesystem>
 #include <format>
 #include <memory>
 #include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -46,8 +52,9 @@ using namespace atlas;
 namespace fs = std::filesystem;
 
 /// The layout of this file's calls; MT/likeness/PhoneLook.kt's LookHost.ABI. 2: screen takes no painter switch (the
-/// phone draws true depth alone); 4: palette, the user's palette.
-constexpr jint look_abi = 4;
+/// phone draws true depth alone); 4: palette, the user's palette; 5: chosen, markers and passes (the chosen job's
+/// pictures).
+constexpr jint look_abi = 5;
 
 thread_local std::string last_error; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables): per thread
 
@@ -121,6 +128,84 @@ struct Look {
 }
 
 [[nodiscard]] jstring java(JNIEnv* env, const std::string& s) { return env->NewStringUTF(s.c_str()); }
+
+/// `text` split at `sep`, the empty pieces left out.
+[[nodiscard]] std::vector<std::string_view> pieces(std::string_view text, char sep) {
+    std::vector<std::string_view> out;
+    while (!text.empty()) {
+        const std::size_t at = text.find(sep);
+        const std::string_view piece = text.substr(0, at);
+        if (!piece.empty()) out.push_back(piece);
+        if (at == std::string_view::npos) break;
+        text.remove_prefix(at + 1);
+    }
+    return out;
+}
+
+/// `text` as a number in `base` (a double for base 0), or none where it is not one whole.
+[[nodiscard]] std::optional<double> number_of(std::string_view text, int base = 0) {
+    const std::string s(text);
+    char* end = nullptr;
+    const double v =
+        base == 0 ? std::strtod(s.c_str(), &end) : static_cast<double>(std::strtoull(s.c_str(), &end, base));
+    if (s.empty() || end != s.c_str() + s.size()) return std::nullopt;
+    return v;
+}
+
+/// The chosen set a spec says (LookHost.chosen): `;`-separated, `look=<bits>` (frame::chosen_look's), a building
+/// `b=<id>,<w|r>,<rrggbb>,<c|l>` (a way's or a relation's, the chosen one or a listed one), a ground shape
+/// `s=<p|l>,<fill aarrggbb>,<stroke aarrggbb>,<width dp>,<rings>` (a polygon or a line, its rings `|`-separated, each
+/// its points' `<lat> <lon>` space-separated); or why not.
+[[nodiscard]] std::expected<frame::Chosen, std::string> chosen_of(std::string_view spec) {
+    frame::Chosen out;
+    for (const std::string_view entry : pieces(spec, ';')) {
+        const std::size_t eq = entry.find('=');
+        if (eq == std::string_view::npos) return std::unexpected(std::format("'{}' says nothing", entry));
+        const std::string_view key = entry.substr(0, eq);
+        const std::string_view value = entry.substr(eq + 1);
+        if (key == "look") {
+            const auto bits = number_of(value, 10);
+            if (!bits) return std::unexpected(std::format("a look of '{}'", value));
+            out.look = static_cast<std::uint32_t>(*bits);
+        } else if (key == "b") {
+            const auto f = pieces(value, ',');
+            const auto id = f.size() == 4 ? number_of(f[0], 10) : std::nullopt;
+            const auto rgb = f.size() == 4 ? number_of(f[2], 16) : std::nullopt;
+            if (!id || !rgb || (f[1] != "w" && f[1] != "r") || (f[3] != "c" && f[3] != "l"))
+                return std::unexpected(std::format("a building of '{}'", value));
+            out.buildings.push_back({.id = static_cast<std::int64_t>(*id),
+                                     .relation = f[1] == "r",
+                                     .rgb = static_cast<std::uint32_t>(*rgb),
+                                     .listed = f[3] == "l"});
+        } else if (key == "s") {
+            const auto f = pieces(value, ',');
+            const auto fill = f.size() == 5 ? number_of(f[1], 16) : std::nullopt;
+            const auto stroke = f.size() == 5 ? number_of(f[2], 16) : std::nullopt;
+            const auto width = f.size() == 5 ? number_of(f[3]) : std::nullopt;
+            if (!fill || !stroke || !width || (f[0] != "p" && f[0] != "l"))
+                return std::unexpected(std::format("a shape of '{}'", value));
+            frame::GroundShape shape{.line = f[0] == "l",
+                                     .fill = static_cast<std::uint32_t>(*fill),
+                                     .stroke = static_cast<std::uint32_t>(*stroke),
+                                     .width_dp = static_cast<float>(*width)};
+            for (const std::string_view ring : pieces(f[4], '|')) {
+                const auto n = pieces(ring, ' ');
+                if (n.size() < 4 || n.size() % 2 != 0) return std::unexpected(std::format("a ring of '{}'", ring));
+                auto& points = shape.rings.emplace_back();
+                for (std::size_t i = 0; i < n.size(); i += 2) {
+                    const auto lat = number_of(n[i]);
+                    const auto lon = number_of(n[i + 1]);
+                    if (!lat || !lon) return std::unexpected(std::format("a point of '{} {}'", n[i], n[i + 1]));
+                    points.push_back({*lat, *lon});
+                }
+            }
+            out.shapes.push_back(std::move(shape));
+        } else {
+            return std::unexpected(std::format("no '{}' in a chosen set", key));
+        }
+    }
+    return out;
+}
 
 } // namespace
 
@@ -256,6 +341,50 @@ JNIEXPORT void JNICALL Java_app_atlas_mapcorecheck_likeness_LookHost_screen(JNIE
                                                                             jboolean vignette, jboolean grain) {
     Look* look = look_of(handle);
     look->map->set_screen(haze == JNI_TRUE, vignette == JNI_TRUE, grain == JNI_TRUE);
+}
+
+/// What the app has chosen from now on (frame/Chosen.hpp, MapFrame::set_chosen), as a spec says it (chosen_of; ""
+/// for nothing): "" or why it was refused.
+JNIEXPORT jstring JNICALL Java_app_atlas_mapcorecheck_likeness_LookHost_chosen(JNIEnv* env, jclass /*unused*/,
+                                                                               jlong handle, jstring spec) {
+    const std::string text = string_of(env, spec);
+    if (text.empty()) {
+        look_of(handle)->map->set_chosen(nullptr);
+        return java(env, "");
+    }
+    auto chosen = chosen_of(text);
+    if (!chosen) return java(env, "the chosen set was refused: " + chosen.error());
+    look_of(handle)->map->set_chosen(std::make_shared<const frame::Chosen>(std::move(*chosen)));
+    return java(env, "");
+}
+
+/// The app's markers from now on, as the Bridge's native_markers takes them (MarkerBlock's block in a direct buffer;
+/// an empty block takes them away): "" or why they were refused.
+JNIEXPORT jstring JNICALL Java_app_atlas_mapcorecheck_likeness_LookHost_markers(JNIEnv* env, jclass /*unused*/,
+                                                                                jlong handle, jobject block,
+                                                                                jlong revision) {
+    auto read = markers::read_marker_block(bytes_of(env, block));
+    if (!read) return java(env, std::format("the markers were refused: {}", read.error()));
+    frame::MapFrame& map = *look_of(handle)->map;
+    if (read->markers.empty()) {
+        map.set_markers(nullptr);
+        return java(env, "");
+    }
+    auto set = markers::MarkerSet::make(std::move(read->markers), std::move(read->looks), std::move(read->counts),
+                                        read->density, static_cast<std::uint64_t>(revision));
+    if (!set) return java(env, std::format("the markers were refused: {}", markers::describe(set.error())));
+    map.set_markers(std::move(*set));
+    return java(env, "");
+}
+
+/// The last frame's counts by pass (MapFrame::passes_line: `<name> <draws> <dispatches> <triangles>` a line each),
+/// then `outlines <read> of <chosen>`: the chosen buildings whose outlines the map has read.
+JNIEXPORT jstring JNICALL Java_app_atlas_mapcorecheck_likeness_LookHost_passes(JNIEnv* env, jclass /*unused*/,
+                                                                               jlong handle) {
+    const frame::MapFrame& map = *look_of(handle)->map;
+    const auto outlines = map.outlines();
+    const auto read = std::ranges::count_if(outlines, [](const auto& o) { return o != nullptr; });
+    return java(env, std::format("{}outlines {} of {}\n", map.passes_line(), read, outlines.size()));
 }
 
 /// Draws at `camera` (a camera state as MapCameraSource writes it) until the picture is final (frame/Still.hpp:
