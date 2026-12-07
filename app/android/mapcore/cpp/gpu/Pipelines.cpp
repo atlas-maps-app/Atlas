@@ -105,10 +105,10 @@ Result<vk::raii::Pipeline> make_graphics(const vk::raii::Device& device, const v
         attachments[i] = {.blendEnable = b.enable ? vk::True : vk::False,
                           .srcColorBlendFactor = b.src_colour,
                           .dstColorBlendFactor = b.dst_colour,
-                          .colorBlendOp = vk::BlendOp::eAdd,
+                          .colorBlendOp = b.op,
                           .srcAlphaBlendFactor = b.src_alpha,
                           .dstAlphaBlendFactor = b.dst_alpha,
-                          .alphaBlendOp = vk::BlendOp::eAdd,
+                          .alphaBlendOp = b.op,
                           .colorWriteMask = b.mask};
     }
     const vk::PipelineColorBlendStateCreateInfo blend{.attachmentCount = d.target.colour_count,

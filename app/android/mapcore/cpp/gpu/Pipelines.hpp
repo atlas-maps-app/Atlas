@@ -146,6 +146,8 @@ struct Blend {
     vk::BlendFactor dst_alpha = vk::BlendFactor::eZero;
     vk::ColorComponentFlags mask = vk::ColorComponentFlagBits::eR | vk::ColorComponentFlagBits::eG |
                                    vk::ColorComponentFlagBits::eB | vk::ColorComponentFlagBits::eA;
+    /// How source and destination combine, colour and alpha alike (the factors weigh them first, but for min and max).
+    vk::BlendOp op = vk::BlendOp::eAdd;
 
     /// Writes the fragment as it is.
     [[nodiscard]] static Blend opaque() noexcept { return {}; }
@@ -165,6 +167,9 @@ struct Blend {
                 .src_alpha = vk::BlendFactor::eOne,
                 .dst_alpha = vk::BlendFactor::eOneMinusSrcAlpha};
     }
+    /// The lighter of the fragment and what lies under it, channel by channel: a glow that does not add up where
+    /// several overlap.
+    [[nodiscard]] static Blend lighter() noexcept { return {.enable = true, .op = vk::BlendOp::eMax}; }
     /// Leaves the attachment untouched (an attachment this pipeline does not write).
     [[nodiscard]] static Blend untouched() noexcept { return {.mask = {}}; }
 
