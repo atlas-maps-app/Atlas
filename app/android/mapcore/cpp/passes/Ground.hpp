@@ -891,6 +891,11 @@ private:
 /// render's `far` in engine mode: math.hypot(x - TX, z - TZ) > RAD, the squares deciding where they tell.
 [[nodiscard]] bool beyond_radius(double x, double z, double tx, double tz, double radius) noexcept;
 
+/// A street lamp's pool on the picture (passes/Pools.cpp), unprinted: its foot `at` seen by `cam`, the camera in the
+/// lamp's tile's own frame; nothing for a foot less than 2 m ahead of the eye. Its centre the foot's point, rx 10 m at
+/// its depth, ry the picture's height of 10 m along z from it (at least .6).
+[[nodiscard]] std::optional<LampPool> pool_of(const view::Camera& cam, geometry::P2 at) noexcept;
+
 /// face()'s test (amsterdam.py:610) of a face's corners: Camera.poly (camera coordinates clipped at the near plane,
 /// each edge as the port clips it) keeps three points or more, their box within `margin` of the frame, their shoelace
 /// area over `least` (`strictly` over it, else at least it). `cs` is scratch (the clipped camera coordinates stay in

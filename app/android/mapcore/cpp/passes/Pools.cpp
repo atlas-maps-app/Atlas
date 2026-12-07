@@ -55,6 +55,16 @@ constexpr double pool_reach = 10.0;
 
 } // namespace
 
+std::optional<LampPool> pool_of(const view::Camera& cam, geo::P2 at) noexcept {
+    const view::Vec3 c = cam.cam({at.x, 0.0, at.z});
+    if (c.z < 2) return std::nullopt;
+    const view::Vec2 p = cam.pc(c);
+    const double rx = (pool_reach * cam.focal()) / c.z;
+    const std::optional<view::Vec2> q = cam.proj({at.x, 0.0, at.z + pool_reach});
+    const double ry = pm::max(0.6, std::abs((q ? q->y : p.y) - p.y));
+    return LampPool{.cx = p.x, .cy = p.y, .rx = rx, .ry = ry};
+}
+
 void Ground::decide_pools() {
     GroundFrame& f = frame_;
     f.lamp_pools.clear();
@@ -79,17 +89,14 @@ void Ground::decide_pools() {
     std::ranges::stable_sort(lamps, {}, &Source::order);
     for (const Source& l : lamps) {
         const geo::P2& at = f.tiles[l.tile].ground->lamps[l.k].at;
-        const view::Camera& cam = *f.tiles[l.tile].cam; // in the tile's own frame
         if (f.engine && beyond_radius(at.x, at.z, f.target_x, f.target_z, f.radius)) continue;
-        const view::Vec3 c = cam.cam({at.x, 0.0, at.z});
-        if (c.z < 2) continue;
-        const view::Vec2 p = cam.pc(c);
-        const double rx = (pool_reach * cam.focal()) / c.z;
-        const std::optional<view::Vec2> q = cam.proj({at.x, 0.0, at.z + pool_reach});
-        const double ry = pm::max(0.6, std::abs((q ? q->y : p.y) - p.y));
-        f.lamp_pools.push_back(
-            f.exact ? LampPool{.cx = printed(p.x, 1), .cy = printed(p.y, 1), .rx = printed(rx, 1), .ry = printed(ry, 1)}
-                    : LampPool{.cx = p.x, .cy = p.y, .rx = rx, .ry = ry});
+        const std::optional<LampPool> p = pool_of(*f.tiles[l.tile].cam, at); // in the tile's own frame
+        if (!p) continue;
+        f.lamp_pools.push_back(f.exact ? LampPool{.cx = printed(p->cx, 1),
+                                                  .cy = printed(p->cy, 1),
+                                                  .rx = printed(p->rx, 1),
+                                                  .ry = printed(p->ry, 1)}
+                                       : *p);
     }
 }
 
