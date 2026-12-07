@@ -225,8 +225,9 @@ object SettingsKeys {
      * layer and effect, each its own switch, and a switch for each group of them), so the map's panel shows on the phone
      * what each part costs (MapEngine.leaveOut). Unset, every part is drawn but the plinths (the user, 1 November
      * 2026), the quays' three parts and the water's light but its reflections ([leftOutParts], MapParts.byDefault:
-     * alpha 22's look for now, the user, 4 November 2026); the roofs' edges again since then, and the clouds' shadows
-     * since their rework (left out from alpha 19 until it, the user, 28 October 2026).
+     * alpha 22's look for now, the user, 4 November 2026), and the lit streets' glow (the user, 6 December 2026: "cost
+     * too much (Off by default)"); the roofs' edges again since 4 November, and the clouds' shadows since their rework
+     * (left out from alpha 19 until it, the user, 28 October 2026).
      */
     val MAP_PARTS_OFF = stringSetPreferencesKey("map.partsOff")
 
