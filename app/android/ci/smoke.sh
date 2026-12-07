@@ -4,7 +4,7 @@
 #
 # With the bench APK (the non-debuggable, profileable build with the timings overlay, see app/build.gradle.kts) it then
 # measures the engine the way a phone runs it, and keeps what the plan's stage S0 asks for:
-#   home.atlasmap.txt                        a table of each run's first frame (the core's first complete picture; the
+#   home.atlasmap.txt                        a table of each run's first frame (the core's first whole picture; the
 #                                            time to the frame on screen; CPU at rest; memory peaks), then every run's AtlasMap lines.
 #                                            Runs: the debug build at its first launch, then debug and bench, each as
 #                                            installed and after `cmd package compile -m speed -f app.atlas`
@@ -184,10 +184,10 @@ since_marker() { logcat_dump -v threadtime -s AtlasMap:I | sed -n "/run-marker $
 # every tag since the marker (the system's ANR lines are not under AtlasMap)
 since_marker_all() { logcat_dump -v threadtime | sed -n "/run-marker $1\$/,\$p"; }
 
-# How many of the core's first complete pictures are logged since marker $1 (one, once it has drawn).
+# How many of the core's first whole pictures are logged since marker $1 (one, once it has drawn).
 frames_since() { since_marker "$1" | grep -c -e "vk first frame"; }
 
-# Seconds from marker $1 (logged just before the app is started) to the core's first complete picture on screen.
+# Seconds from marker $1 (logged just before the app is started) to the core's first whole picture on screen.
 drawn_after() {
   since_marker "$1" | awk 'function t(s,  a) { split(s, a, ":"); return a[1] * 3600 + a[2] * 60 + a[3] }
     NR == 1 { t0 = t($2) } /vk first frame/ { d = t($2) - t0; if (d < 0) d += 86400; printf "%.1f", d; exit }'
@@ -863,7 +863,7 @@ has_phase pills && pills_phase
 # The core's first-frame line since marker $1, as "<ms> <first|warm>" ("" when there is none).
 first_frame() { since_marker "$1" | grep -m1 -o 'vk first frame -*[0-9]* [a-z]*' | awk '{print $4, $5}'; }
 
-# K11's lines: the home drawn by the core with its first complete frame within the emulator's limits (`vk first frame
+# K11's lines: the home drawn by the core with its first whole picture within the emulator's limits (`vk first frame
 # <ms> first|warm`: 45 s, cleared or warm; §3's 3 s and 1.5 s were set when the core drew the ground alone: the full map
 # is ten tiles here, the Westerkerk's three and the canal ring's seven around it, 32 MB, each built in 1 to 2.5 s on the
 # emulator's two cores, under lavapipe's 250 to 400 ms frames; both runs are warm since the pipeline cache outlives the
@@ -911,7 +911,7 @@ map_phase() {
   # is read below (a map that does not rest draws on).
   quiet=4; rest_limit=60
   vk_rest mapwarm "$quiet" "$rest_limit" || { echo "MAP FAILED: the home drew on for $rest_limit s after its first frame (the map does not rest)"; FAIL=1; }
-  echo "map: the home drew $(since_marker mapwarm | sed -n '/AtlasMap: vk first frame /,$p' | grep -c 'AtlasMap: vk frame ') frames after its first complete one, then rested"
+  echo "map: the home drew $(since_marker mapwarm | sed -n '/AtlasMap: vk first frame /,$p' | grep -c 'AtlasMap: vk frame ') frames after its first whole one, then rested"
   frame_ms=$(vk_frame_ms mapwarm)
   adb shell log -t AtlasMap "vk swipe: start"
   adb shell input swipe 540 1500 540 900 300
@@ -1378,7 +1378,7 @@ compose() {
   local s=$1 run f m line sum
   {
     echo "Atlas on $(adb shell getprop ro.product.model | tr -d '\r') (API $(adb shell getprop ro.build.version.sdk | tr -d '\r'), $(adb shell getprop ro.product.cpu.abi | tr -d '\r')), first frame of each run."
-    echo "first = the core's first complete picture (ms from the process's start, its vk first frame line); drawn = seconds from"
+    echo "first = the core's first whole picture (ms from the process's start, its vk first frame line); drawn = seconds from"
     echo "the start to it on screen; rest = CPU of one core in the ${IDLE} s after it; heap = peak Java heap in use (dumpsys,"
     echo "polled); hwm = the process's peak resident memory."
     printf '  %-16s %7s %-5s %7s %7s %7s %6s\n' run first kind drawn rest heapMB hwmMB
