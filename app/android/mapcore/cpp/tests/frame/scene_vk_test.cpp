@@ -2689,6 +2689,104 @@ TEST_CASE("every cell in view is drawn: where four frame cells meet, the three a
     (void)session->take_messages();
 }
 
+TEST_CASE("the fact at the target: a window drawn 10 km deep without levels is drawn and nothing is wanted there; a "
+          "place 6 km deep with no window has none wanted; from 1.6 km its window is") {
+    // loadfacts part 4: the world says what it drew and wanted at the camera's target (scene/AtTarget.hpp), so the
+    // map's place is the core's (Kotlin's MapPlace.of), not a reach guessed from the camera's distance (9 km for the
+    // windows: from 9 to 12 km over a window without levels the map said "Zoom in" while it drew). The corner's
+    // windows (tests/load/corner.hpp), no levels: the cover draws the south-east window's own tile out to 12 km.
+    const auto made = test::corner_windows(std::filesystem::path(ATLAS_TEST_SCRATCH) / "world-at-target");
+    ATLAS_REQUIRE(made.has_value(), made.error());
+    const test::CornerWindows& m = *made;
+    auto session = test::open_session();
+    if (!session) return;
+    auto cache = gpu::PipelineCache::open(session->device->handle(), session->device->facts(), {}, 0, false);
+    ATLAS_REQUIRE(cache.has_value(), cache.error().text());
+    std::vector<std::unique_ptr<frame::Pass>> passes;
+    passes.push_back(std::make_unique<BuildProbe>());
+    auto builder = frame::FrameBuilder::create(*session->device, *cache, std::move(passes));
+    ATLAS_REQUIRE(builder.has_value(), builder.error().text());
+    std::atomic<double> now{0};
+    auto world = scene::World::create(*session->device, (*builder)->passes(),
+                                      {.workers = 3, .clock = [&now] { return now.load(); }});
+    ATLAS_REQUIRE(world.has_value(), world.error().text());
+    scene::World& w = **world;
+    for (const auto& [name, file] : m.windows) {
+        const auto joined = w.store().add({.id = name, .kind = tiles::PackKind::window, .path = file.string()});
+        ATLAS_REQUIRE(joined.has_value(), tiles::describe(joined.error()));
+    }
+    std::uint64_t n = 0;
+    const auto frames = [&](const style::CameraState& at, std::uint64_t count) {
+        (*builder)->set_inputs({.camera = at, .scene = &w});
+        for (std::uint64_t k = 0; k < count; ++k) {
+            ++n;
+            now = now.load() + 0.016;
+            ATLAS_REQUIRE((*builder)->derive(n, 0, nullptr));
+            w.update((*builder)->state());
+            w.residency().wait_idle();
+        }
+    };
+    const auto place_of = [](const style::CameraState& at) {
+        return tiles::tile_of(14, tiles::grid_round(at.latitude), tiles::grid_round(at.longitude));
+    };
+    // Before any frame: unknown, and the upcall's int 0 (the map's place DRAWN, the picture's status).
+    CHECK_FALSE(w.at_target().known);
+    CHECK(w.at_target().packed() == 0);
+    // The target a metre inside the south-east window, 10 km away, its window named (as the app names it).
+    style::CameraState c = home();
+    c.latitude = m.lat0 - (1.0 / 110540.0);
+    c.longitude = m.lon0 + (1.0 / m.kx);
+    c.distance = 10'000.0;
+    c.flags = 0;
+    w.set_active(m.windows.back().first);
+    frames(c, 60);
+    ATLAS_REQUIRE(w.active() != nullptr);
+    const scene::AtTarget far = w.at_target();
+    MESSAGE("10 km over the south-east window: depth " << far.depth << " m, int " << far.packed());
+    CHECK(far.known);
+    CHECK(far.drawn == scene::TargetDrawn::window);
+    CHECK_FALSE(far.stand_in);
+    CHECK(far.wants == scene::TargetWants::nothing);
+    CHECK(far.reach == scene::TargetReach::levels);
+    CHECK(far.depth > 9'000.0);
+    CHECK(far.depth <= 10'000.0);
+    {
+        const std::vector<tiles::TileKey> wanted = w.wanted_windows();
+        CHECK(std::ranges::find(wanted, place_of(c)) == wanted.end());
+    }
+    // 20 km east, 6 km away, no pack named: nothing holds the place, no world on the phone, and beyond the windows'
+    // 4.7 km none is wanted there (a nearer view would want it: Kotlin's NEAR).
+    style::CameraState away = c;
+    away.longitude += 20'000.0 / m.kx;
+    away.distance = 6'000.0;
+    w.set_active("");
+    frames(away, 40);
+    CHECK(w.active() == nullptr);
+    const scene::AtTarget six = w.at_target();
+    MESSAGE("6 km over no pack: depth " << six.depth << " m, int " << six.packed());
+    CHECK(six.drawn == scene::TargetDrawn::nothing);
+    CHECK(six.wants == scene::TargetWants::nothing);
+    CHECK(six.reach == scene::TargetReach::levels);
+    CHECK(six.depth > 4'700.0);
+    {
+        const std::vector<tiles::TileKey> wanted = w.wanted_windows();
+        CHECK(std::ranges::find(wanted, place_of(away)) == wanted.end());
+    }
+    // From 1.6 km the place is within the windows' reach: its window is wanted, nothing drawn meanwhile.
+    away.distance = 1'600.0;
+    frames(away, 40);
+    const scene::AtTarget near = w.at_target();
+    MESSAGE("1.6 km over no pack: depth " << near.depth << " m, int " << near.packed());
+    CHECK(near.drawn == scene::TargetDrawn::nothing);
+    CHECK(near.wants == scene::TargetWants::window);
+    CHECK(near.reach == scene::TargetReach::windows);
+    {
+        const std::vector<tiles::TileKey> wanted = w.wanted_windows();
+        CHECK(std::ranges::find(wanted, place_of(away)) != wanted.end());
+    }
+    (void)session->take_messages();
+}
+
 namespace {
 
 /// A live moment with the sun at `azimuth` and `elevation` degrees (sun::bucket_of's live bucket).

@@ -18,6 +18,7 @@
 
 #include "frame/FrameBuilder.hpp"
 #include "frame/Globals.hpp"
+#include "scene/AtTarget.hpp"
 #include "scene/Cover.hpp"
 #include "scene/Governor.hpp"
 #include "scene/Heaps.hpp"
@@ -189,6 +190,12 @@ public:
     /// (each place's coarsest): tiles the store holds, whose files the app keeps while they are in use (the windows'
     /// folder's budget, as windows_in_view for the places' windows). Made with wanted_windows; read from any thread.
     [[nodiscard]] std::vector<tiles::TileKey> levels_in_view() const;
+    /// What the last frame had at the camera's target (scene/AtTarget.hpp): what it drew at the L14 place under it,
+    /// what it wanted there and lacked, the place's depth and the reach it falls in. Made at the end of each update
+    /// with a view, from the cover's plan there (Cover::target), the world's tiles drawn (world_draws_at), the windows
+    /// and levels wanted (wanted_windows, wanted_levels) and the reaches as the frame took them; unknown before.
+    /// Render thread.
+    [[nodiscard]] const AtTarget& at_target() const noexcept { return at_target_; }
     /// How far the cover reaches for a camera `distance` metres from its target: twice that, within the options' far
     /// and levels_far.
     [[nodiscard]] double far_of(double distance) const noexcept {
@@ -286,6 +293,9 @@ private:
     /// the view's ground frame (the frame drawn, or without a pack one centred on the target, as the view then is).
     void want_windows(const view::View& view, const style::CameraState& camera, const view::GroundFrame& frame,
                       double seconds);
+    /// The fact at the camera's target for the frame (at_target), in `frame` (the view's ground frame, as
+    /// want_windows'), after the cover, the windows wanted and the world's tiles are made.
+    void see_target(const frame::FrameState& state, const view::GroundFrame& frame);
     /// The levels' tiles wanted in `view` (wanted_levels), with the windows.
     [[nodiscard]] std::vector<tiles::TileKey> want_levels(const view::View& view, const style::CameraState& camera,
                                                           const view::GroundFrame& frame) const;
@@ -382,6 +392,7 @@ private:
     std::vector<tiles::TileKey> in_view_;                    ///< under wanted_mutex_
     std::vector<tiles::TileKey> levels_;                     ///< under wanted_mutex_
     std::vector<tiles::TileKey> levels_drawn_;               ///< under wanted_mutex_ (levels_in_view)
+    AtTarget at_target_;                                     ///< the last frame's (render thread)
     double far_ = 12'000.0;                                  ///< the cover's reach this frame (far_of)
     /// The tiles make_room lets go of, at the next frame's start (this frame's covers may draw them).
     std::vector<std::pair<tiles::TileKey, std::string>> going_;

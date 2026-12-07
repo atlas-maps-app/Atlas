@@ -207,6 +207,12 @@ public:
         const Picture p = picture();
         return p.whole && !p.fading;
     }
+    /// What the last frame had at the camera's target (scene::World::at_target, loadfacts part 4): what it drew at the
+    /// L14 place under it, what it wanted there and lacked, and the reach the place's depth falls in; unknown before a
+    /// frame was made. The presented upcall carries it packed (scene::AtTarget::packed).
+    [[nodiscard]] scene::AtTarget at_target() const noexcept {
+        return made() ? world_->at_target() : scene::AtTarget{};
+    }
     /// Whether the last frame left the picture mid-transition (a fade, the frame's blend, or a pass's own fade such as
     /// a label's or a canal name's: FrameBuilder::fading): another is due at the same camera, so none stops part-faded
     /// when the gesture ends on its first frame.

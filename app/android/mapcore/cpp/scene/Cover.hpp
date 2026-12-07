@@ -268,6 +268,17 @@ public:
         bool coarsened = false;
     };
     [[nodiscard]] std::span<const Placed> placed() const noexcept { return placed_; }
+    /// The place holding (`lat`, `lon`) (the grid's 1e-7°) as the first pack drawn with a place there plans it this
+    /// frame: the place (its pack's finest level's key), the tile its plan gives it, and whether that tile is
+    /// resident (`residency`'s, the one update drew from); none where no pack drawn has a place there (no tile of any
+    /// of its levels, or beyond the reach its tiles are drawn to). The fact at the camera's target
+    /// (scene/AtTarget.hpp).
+    struct Target {
+        tiles::TileKey place;
+        tiles::TileKey planned;
+        bool resident = false;
+    };
+    [[nodiscard]] std::optional<Target> target(std::int32_t lat, std::int32_t lon, const Residency& residency) const;
 
 private:
     /// A pack drawn this frame: its store's pack and id, whether it is the active one, and its tiles' ladder index.

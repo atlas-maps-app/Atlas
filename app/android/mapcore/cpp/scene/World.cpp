@@ -494,6 +494,44 @@ void World::want_windows(const view::View& view, const style::CameraState& camer
     levels_drawn_ = std::move(unique);
 }
 
+void World::see_target(const frame::FrameState& state, const view::GroundFrame& frame) {
+    if (!state.view) {
+        at_target_ = {};
+        return;
+    }
+    const std::int32_t lat = tiles::grid_round(state.camera.latitude);
+    const std::int32_t lon = tiles::grid_round(state.camera.longitude);
+    const tiles::TileKey place = tiles::tile_of(14, lat, lon);
+    const std::array<std::int32_t, 4> b = tiles::tile_box(place);
+    const tiles::GridBox grid{.south = b[0], .west = b[1], .north = b[2], .east = b[3]};
+    // its depth as want_windows measures a place's: its box 30 m up, from the eye
+    const Frustum frustum(state.view->camera(), 40.0, options_.far, state.view->drop());
+    const double distance = state.placed ? state.placed->dist() : state.camera.distance;
+    TargetSeen seen{.depth = frustum.distance(box_of(grid, 3000, frame)),
+                    .distance = distance,
+                    .windows_reach = options_.fine_reach,
+                    .cover_far = reach_of(distance)};
+    if (const std::optional<Cover::Target> t = cover_.target(lat, lon, *residency_)) {
+        seen.planned = t->planned.z;
+        seen.fine = t->place.z;
+        seen.resident = t->resident;
+    }
+    if (const WorldFrame* w = world_frame(); w != nullptr) {
+        seen.world = world_draws_at(*w, state.camera.latitude, state.camera.longitude);
+    }
+    {
+        const std::scoped_lock lock(wanted_mutex_);
+        seen.window_wanted = std::ranges::find(wanted_, place) != wanted_.end();
+        for (const tiles::TileKey& k : levels_) {
+            if (k.z > place.z) continue;
+            const auto shift = static_cast<std::uint32_t>(place.z - k.z);
+            if ((place.x >> shift) != k.x || (place.y >> shift) != k.y) continue;
+            if (!seen.level_wanted || k.z > *seen.level_wanted) seen.level_wanted = k.z;
+        }
+    }
+    at_target_ = scene::at_target(seen);
+}
+
 std::vector<tiles::TileKey> World::want_levels(const view::View& view, const style::CameraState& camera,
                                                const view::GroundFrame& frame) const {
     const Frustum frustum(view.camera(), 40.0, far_, view.drop());
@@ -859,6 +897,9 @@ void World::update(const frame::FrameState& state) {
                                        .kz = 110540.0};
             want_windows(*state.view, state.camera, view::frame_of(centred), seconds);
             update_world(state, view::frame_of(centred), seconds);
+            see_target(state, view::frame_of(centred));
+        } else {
+            at_target_ = {};
         }
         govern(moved);
         if (sun_) sun_->prepare(state, nullptr, 0, cover_);
@@ -927,6 +968,7 @@ void World::update(const frame::FrameState& state) {
     cover_.update(*state.view, frames_, in, *residency_, seconds);
     want_windows(*state.view, state.camera, frames_.current().value_or(view::frame_of(head.frame)), seconds);
     update_world(state, frames_.current().value_or(view::frame_of(head.frame)), seconds);
+    see_target(state, frames_.current().value_or(view::frame_of(head.frame)));
     govern(moved);
     // The sun of the pack drawn, of the coarser pack around it and of the neighbours beside it, each in its own lane.
     if (sun_) {

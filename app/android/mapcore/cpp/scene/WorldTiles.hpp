@@ -71,7 +71,8 @@
 
 namespace atlas::scene {
 
-/// How far from its target a camera is before the world draws, metres (Kotlin's PackList.LEVELS_REACH): up to it the
+/// How far from its target a camera is before the world draws, metres (the fact at the target's world reach,
+/// scene/AtTarget.hpp; PackLibrary.ENGINE_REACH_KM in Kotlin): up to it the
 /// countries' cover alone, as before the world, but where the camera's place has no country's levels (the camera's
 /// flag world_under: WorldTiles::update's `under_far`), where the world lies under the cover from every distance.
 inline constexpr double world_from = 18'000.0;
@@ -311,6 +312,10 @@ struct WorldFrame {
 /// Whether `frame` draws water at (`lat`, `lon`), by the mask of the finest tile it draws there (WorldTile::water);
 /// nothing where it draws no tile of the packs (off its tiles, a pole's cap, the plain land).
 [[nodiscard]] std::optional<bool> world_water_at(const WorldFrame& frame, double lat, double lon) noexcept;
+
+/// Whether `frame` draws at (`lat`, `lon`): a tile of the packs whose cell there it draws, the plain land's box holding
+/// it, or a pole's cap over it (the fact at the camera's target, scene/AtTarget.hpp).
+[[nodiscard]] bool world_draws_at(const WorldFrame& frame, double lat, double lon) noexcept;
 
 /// What the world holds: resident tiles, their heap bytes and triangles, builds done and failed.
 struct WorldStats {

@@ -744,6 +744,41 @@ std::optional<bool> world_water_at(const WorldFrame& frame, double lat, double l
     return ((found->water.at(row) >> column) & 1U) != 0;
 }
 
+bool world_draws_at(const WorldFrame& frame, double lat, double lon) noexcept {
+    double l = lon;
+    while (l >= 180.0) l -= 360.0;
+    while (l < -180.0) l += 360.0;
+    const double glat = lat * 1e7;
+    const double glon = l * 1e7;
+    for (const WorldDraw& draw : frame.draws) {
+        const WorldTile* t = draw.tile;
+        if (t == nullptr) continue;
+        if (t->blank) {
+            const DegreeBox& b = draw.box;
+            if (lat >= b.south && lat < b.north && l >= b.west && l < b.east) return true;
+            continue;
+        }
+        if (t->cap != 0) {
+            const DegreeBox b = world_cap_box(t->cap, l);
+            if (lat >= b.south && lat <= b.north) return true;
+            continue;
+        }
+        const auto south = static_cast<double>(t->box[0]);
+        const auto west = static_cast<double>(t->box[1]);
+        const auto north = static_cast<double>(t->box[2]);
+        const auto east = static_cast<double>(t->box[3]);
+        if (glat < south || glat >= north || glon < west || glon >= east) continue;
+        const double u = (glon - west) / (east - west);
+        const double v = (north - glat) / (north - south);
+        const auto per_side = static_cast<double>(world_cells_per_side);
+        const unsigned last = world_cells_per_side - 1U;
+        const unsigned row = std::min(static_cast<unsigned>(v * per_side), last);
+        const unsigned column = std::min(static_cast<unsigned>(u * per_side), last);
+        if (((draw.cells >> ((row * world_cells_per_side) + column)) & 1U) != 0) return true;
+    }
+    return false;
+}
+
 std::vector<WorldName> build_world_names(const tl::Tile& tile) {
     std::vector<WorldName> names;
     // each row's place in the tile's order: the places, then the waters, then the rivers, each by the packer's rank

@@ -499,6 +499,22 @@ void Cover::plan(const CoverInputs& in, const Residency& residency) {
     }
 }
 
+std::optional<Cover::Target> Cover::target(std::int32_t lat, std::int32_t lon, const Residency& residency) const {
+    for (const Spot& s : spots_) {
+        if (s.pack >= drawn_count_) continue;
+        const Drawn& d = drawn_.at(s.pack);
+        const tiles::RenderHead* head = d.pack != nullptr ? d.pack->pack.head() : nullptr;
+        if (head == nullptr || head->levels.empty()) continue;
+        const std::uint8_t fine = head->levels[0];
+        const tiles::TileKey place = tiles::tile_of(fine, lat, lon);
+        if (place.x != s.x || place.y != s.y) continue;
+        const std::optional<tiles::TileKey>& planned = s.keys.at(s.plan);
+        if (!planned) continue;
+        return Target{.place = place, .planned = *planned, .resident = residency.find(*planned, d.id) != nullptr};
+    }
+    return std::nullopt;
+}
+
 void Cover::emit(std::size_t p, const view::View& view, const view::Frames& frames, const Frustum& frustum,
                  const Residency& residency, double seconds) {
     const Drawn& drawn = drawn_.at(p);
