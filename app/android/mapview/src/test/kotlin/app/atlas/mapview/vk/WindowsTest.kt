@@ -1275,4 +1275,94 @@ class WindowsTest {
         assertTrue(ws.step(core))
         assertEquals(Windows.Status.Fetching(next, source = WaitSource.PACKS, waitSince = next), seen[0])
     }
+
+    @Test
+    fun aWaitEndsWhereItsWindowIsNoLongerWantedAndOneComeBackToBeginsAfresh() {
+        // loadfacts' review, point 3: a wait ended only at a build, so a wait come back to kept its first start and the
+        // map held every window it ever waited for
+        val core = Core()
+        core.wanted = listOf(w)
+        whole = { throw IOException("no server answered") }
+        val start = now
+        assertFalse(windows.step(core))
+        assertEquals(start, (windows.statusOf(w) as Windows.Status.Waiting).waitSince)
+        assertEquals(1, windows.waits)
+        // the camera leaves: the window is no longer wanted, and its wait ends
+        now += 60_000L
+        core.wanted = emptyList()
+        assertFalse(windows.step(core))
+        assertEquals("the waits the map holds once no window is wanted", 0, windows.waits)
+        // back within the window's wait after its failure: it waits again, from now
+        now += 60_000L
+        val back = now
+        core.wanted = listOf(w)
+        assertFalse(windows.step(core))
+        assertEquals(back, (windows.statusOf(w) as Windows.Status.Waiting).waitSince)
+        assertEquals(1, windows.waits)
+        // left again, and back an hour later: tried again, its wait's start this try's
+        core.wanted = emptyList()
+        assertFalse(windows.step(core))
+        assertEquals(0, windows.waits)
+        now += 3_600_000L
+        val again = now
+        core.wanted = listOf(w)
+        assertFalse(windows.step(core))
+        assertEquals("tried again an hour on", 2, fetched.size)
+        val waiting = windows.statusOf(w) as Windows.Status.Waiting
+        assertEquals(again, waiting.waitSince)
+        assertEquals(2, waiting.failures)
+        assertEquals(1, windows.waits)
+    }
+
+    @Test
+    fun twoWindowsUnderWayEachSayTheirOwnTimes() {
+        // loadfacts' review, point 4: the status was the tiles' lane's while it fetched, whatever the place, so a place
+        // whose window's data came showed another window's times
+        val dataStarted = CountDownLatch(1)
+        val tilesStarted = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val near = MapCore.Window(14, 8415, 5383)
+        val far = MapCore.Window(14, 8416, 5383)
+        val lanes = Windows(
+            dir,
+            fetch = { _, file -> dataStarted.countDown(); release.await(20, TimeUnit.SECONDS); file.writeBytes(whole()) },
+            clock = { now },
+            tiles = { x ->
+                if (x == near) {
+                    tilesStarted.countDown()
+                    release.await(20, TimeUnit.SECONDS)
+                    Windows.Tiled(nlPack, nlDate, "netherlands")
+                } else {
+                    null
+                }
+            },
+        )
+        val core = Core()
+        core.wanted = listOf(w, near, far)
+        // the nearest window's data from a server that takes its time, from t1
+        val t1 = now
+        val data = Thread { lanes.step(core) }.apply { start() }
+        assertTrue(dataStarted.await(20, TimeUnit.SECONDS))
+        // seven seconds on, the next window from its country's tiles, which take their time too
+        now += 7_000L
+        val t2 = now
+        val tiles = Thread { lanes.step(core) }.apply { start() }
+        assertTrue(tilesStarted.await(20, TimeUnit.SECONDS))
+        try {
+            // each window under way says its own lane's step, with its own times
+            val ofW = lanes.statusOf(w) as Windows.Status.Fetching
+            assertEquals(listOf(false, t1, t1), listOf(ofW.tiles, ofW.since, ofW.waitSince))
+            val ofNear = lanes.statusOf(near) as Windows.Status.Fetching
+            assertEquals(listOf(true, t2, t2), listOf(ofNear.tiles, ofNear.since, ofNear.waitSince))
+            // a window no lane works on waits while they do, with its own facts: no wait of its own begun, no bytes
+            val ofFar = lanes.statusOf(far) as Windows.Status.Fetching
+            assertEquals(listOf(-1L, -1L, 0), listOf(ofFar.waitSince, ofFar.bytes, ofFar.failures))
+        } finally {
+            release.countDown()
+            data.join(20_000)
+            tiles.join(20_000)
+        }
+        assertEquals("pack 1", lanes.fileOf(w).readText())
+        assertArrayEquals(nlPack, lanes.fileOf(near).readBytes())
+    }
 }

@@ -1,6 +1,8 @@
 package app.atlas.mapview.vk
 
 import android.util.Log
+import app.atlas.geo.LatLon
+import app.atlas.geo.Mercator
 import app.atlas.mapcore.MapCore
 import app.atlas.mapcore.UserEdit
 import app.atlas.mapview.MapEngine
@@ -16,6 +18,7 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
 import java.util.zip.GZIPInputStream
 import java.util.zip.GZIPOutputStream
 
@@ -272,21 +275,72 @@ class Windows(
     /**
      * What the windows do now ([Status]): the tiles' lane's fetch while one is under way, else what the window the steps
      * take one at a time does, the bytes of an answer under way read as they are written; written on the windows'
-     * threads, read by the map's status.
+     * threads, read by the map's status. One read of both lanes ([Lanes]): one moment.
      */
     val status: Status
         get() {
-            val s = tilesStatus.takeIf { it is Status.Fetching } ?: dataStatus
-            val file = answering
-            return if (s is Status.Fetching && s.source == WaitSource.OVERPASS && file != null) s.copy(bytes = file.length()) else s
+            val l = lanes.get()
+            return if (l.tiles is Status.Fetching) l.tiles else withBytes(l.data, l.answer)
         }
 
-    /** The file an answer under way is written into, while one is (its length is the status's bytes). */
-    @Volatile
-    private var answering: File? = null
+    /**
+     * What the windows do for window [w] (the camera's place's: [windowAt]), with that window's own times, from one read
+     * of both lanes: the lane that works on it; else its wait after its data did not come, until its next try; else what
+     * the lanes do for other windows ([status]'s kind, so a place waits wherever it waited before) with [w]'s own facts:
+     * when its wait began and its failures, no bytes of another's answer; else idle.
+     */
+    fun statusOf(w: MapCore.Window): Status {
+        val l = lanes.get()
+        if (l.dataOf == w) return withBytes(l.data, l.answer)
+        if (l.tilesOf == w && l.tiles is Status.Fetching) return l.tiles
+        failed[w]?.let { f -> if (!ready(w, clock())) return waiting(w, f) }
+        val since = waitSince[w] ?: -1L
+        return when (val s = if (l.tiles is Status.Fetching) l.tiles else l.data) {
+            is Status.Fetching -> s.copy(waitSince = since, bytes = -1L, failures = failuresOf(w))
+            is Status.Building -> s.copy(waitSince = since, failures = failuresOf(w))
+            is Status.Waiting -> s.copy(waitSince = since, failures = failuresOf(w))
+            Status.Idle -> Status.Idle
+        }
+    }
 
-    /** When the map began to wait for each window a step works on: no step moves it; gone once the window is built. */
+    /** [s] with the bytes written so far of the answer coming into [answer], where it fetches from Overpass. */
+    private fun withBytes(s: Status, answer: File?): Status =
+        if (s is Status.Fetching && s.source == WaitSource.OVERPASS && answer != null) s.copy(bytes = answer.length()) else s
+
+    /**
+     * What the two lanes do, published together through one reference: the window the steps take one at a time, what
+     * it does and the file its answer is written into while one comes (its length is the status's bytes); the tiles'
+     * lane's window and what it does. Each status stands beside the window it is of.
+     */
+    private data class Lanes(
+        val data: Status = Status.Idle,
+        val dataOf: MapCore.Window? = null,
+        val answer: File? = null,
+        val tiles: Status = Status.Idle,
+        val tilesOf: MapCore.Window? = null,
+    )
+
+    private val lanes = AtomicReference(Lanes())
+
+    /** The steps' lane does [s] for window [w] now, its answer coming into [answer] where one is. */
+    private fun dataNow(w: MapCore.Window?, s: Status, answer: File? = null) {
+        lanes.updateAndGet { it.copy(data = s, dataOf = w, answer = answer) }
+    }
+
+    /** The tiles' lane does [s] for window [w] now. */
+    private fun tilesNow(w: MapCore.Window?, s: Status) {
+        lanes.updateAndGet { it.copy(tiles = s, tilesOf = w) }
+    }
+
+    /**
+     * When the map began to wait for each window: at the first step that works on it, or that finds it wanted while it
+     * waits after a failure; no step moves it. It ends once the window is built or taken, and where the core no longer
+     * wants it (a wait come back to later begins afresh), so it never holds more than the windows wanted.
+     */
     private val waitSince = ConcurrentHashMap<MapCore.Window, Long>()
+
+    /** How many waits the map holds ([waitSince]): no more than the windows wanted. */
+    internal val waits: Int get() = waitSince.size
 
     /** When the wait for window [w] began, [now] where it begins now. */
     private fun waitOf(w: MapCore.Window, now: Long): Long = waitSince.getOrPut(w) { now }
@@ -306,14 +360,6 @@ class Windows(
         code = f.code,
         others = f.others,
     )
-
-    /** What the window the steps take one at a time does now. */
-    @Volatile
-    private var dataStatus: Status = Status.Idle
-
-    /** What the tiles' lane does now: fetching a window's pack from its country's tiles, else idle. */
-    @Volatile
-    private var tilesStatus: Status = Status.Idle
 
     /** Milliseconds until [s]'s next try, 0 when it is due. */
     fun remaining(s: Status.Waiting): Long = (s.until - clock()).coerceAtLeast(0L)
@@ -390,15 +436,15 @@ class Windows(
             w !in claimed && tilesReady(w, now) && !builtLately(w, now) && (net || w !in missedOffline)
         }
         if (levels.isEmpty()) return null
-        val report: (Status) -> Unit = if (tilesLane) { s -> tilesStatus = s } else { s -> dataStatus = s }
-        val before = if (tilesLane) tilesStatus else dataStatus
+        val held = lanes.get()
+        val report: (MapCore.Window, Status) -> Unit = if (tilesLane) ::tilesNow else { w, s -> dataNow(w, s) }
         val t0 = clock()
         var written = false
         try {
             for (w in levels.take(LEVELS_PER_STEP)) {
                 if (!claimed.add(w)) continue
                 val got = try {
-                    tiled(w, now, report)
+                    tiled(w, now) { s -> report(w, s) }
                 } finally {
                     release(w)
                 }
@@ -408,7 +454,7 @@ class Windows(
             }
         } finally {
             // a level's tile asks no server for data: the lane's status is what it was, not waiting on the tile
-            report(before)
+            if (tilesLane) tilesNow(held.tilesOf, held.tiles) else dataNow(held.dataOf, held.data, held.answer)
         }
         return written
     }
@@ -433,7 +479,7 @@ class Windows(
             restsMs = round?.restsMs ?: 0L,
         )
         failed[w] = f
-        dataStatus = waiting(w, f)
+        dataNow(w, waiting(w, f))
     }
 
     /** Whether window [w]'s country's tiles may be asked for it at [now]: never asked, or their wait after a miss is over. */
@@ -476,6 +522,10 @@ class Windows(
                     }
                 }
                 val wanted = core.wanted()
+                // the waits are the wanted windows': one no longer wanted ends, so a wait come back to later begins
+                // afresh; a wanted window waiting after a failure waits from the first step that finds it wanted
+                waitSince.keys.retainAll(wanted.toHashSet())
+                for (w in wanted) if (failed.containsKey(w)) waitOf(w, now)
                 val net = online()
                 if (net) missedOffline.clear()
                 takeLevels(core, now, net, tilesLane = false)?.let { return@inBackground it }
@@ -492,7 +542,7 @@ class Windows(
                     }
                 }
                 // nothing to fetch now: the windows wait on a failure where the core still wants one, else rest
-                if (wanted.none { !builtLately(it, now) }) dataStatus = Status.Idle
+                if (wanted.none { !builtLately(it, now) }) dataNow(null, Status.Idle)
                 if (!net) return@inBackground false
                 val aged = core.inView().firstOrNull { it !in claimed && ready(it, now) && aged(it, now) } ?: return@inBackground false
                 if (!claimed.add(aged)) return@inBackground false
@@ -541,10 +591,10 @@ class Windows(
     /** Takes or builds window [w], the nearest the core wants ([step]); [net]: the phone may use the network. */
     private fun nextOf(core: Core, w: MapCore.Window, now: Long, net: Boolean): Boolean {
         // none on the phone: its country's pack, before any data
-        if (none(w)) tiled(w, now) { dataStatus = it }?.let { return it }
+        if (none(w)) tiled(w, now) { dataNow(w, it) }?.let { return it }
         // its data waits after a failure: only its tiles were due again, and did not come
         failed[w]?.takeIf { !ready(w, now) }?.let { f ->
-            dataStatus = waiting(w, f)
+            dataNow(w, waiting(w, f))
             return false
         }
         // offline: no data to fetch; the element packs on the phone, else the window waits for the network, not asked of
@@ -552,7 +602,7 @@ class Windows(
         if (!net) {
             if (none(w)) fromLocal(core, w, now, keptBase(w))?.let { return it }
             missedOffline += w
-            dataStatus = Status.Idle
+            dataNow(w, Status.Idle)
             return false
         }
         return whole(core, w, now, keptBase(w))
@@ -574,11 +624,11 @@ class Windows(
                     ?: return@inBackground false
                 if (!claimed.add(w)) return@inBackground false
                 try {
-                    val got = tiled(w, now) { tilesStatus = it }
+                    val got = tiled(w, now) { tilesNow(w, it) }
                     if (got == null && !net) missedOffline += w
                     got == true
                 } finally {
-                    tilesStatus = Status.Idle
+                    tilesNow(null, Status.Idle)
                     release(w)
                 }
             } finally {
@@ -771,7 +821,7 @@ class Windows(
     private fun ask(w: MapCore.Window, after: Instant?): Packed? {
         val source = packs ?: return null
         val t = clock()
-        dataStatus = Status.Fetching(t, source = WaitSource.PACKS, waitSince = waitOf(w, t), failures = failuresOf(w))
+        dataNow(w, Status.Fetching(t, source = WaitSource.PACKS, waitSince = waitOf(w, t), failures = failuresOf(w)))
         return try {
             source(w, after)
         } catch (e: Exception) {
@@ -814,15 +864,14 @@ class Windows(
             val t0 = clock()
             // Atlas's packs first, where they are asked (or a pack's answer came): Overpass's otherwise
             val first = if (packs == null || (asked && got == null)) WaitSource.OVERPASS else WaitSource.PACKS
-            dataStatus = Status.Fetching(t0, source = first, waitSince = waitOf(w, t0), failures = failuresOf(w))
+            dataNow(w, Status.Fetching(t0, source = first, waitSince = waitOf(w, t0), failures = failuresOf(w)))
             packed(w, kept, answer, if (asked) got else ask(w, if (dataOf(w).exists()) kept else null), t0)?.let { how ->
                 return build(core, w, answer, now, how)
             }
             // nothing of it on the phone: the element packs on the phone first, at once; its own whole answer comes next
             if (none(w)) fromLocal(core, w, now, kept)?.let { return it }
             val t1 = clock()
-            dataStatus = Status.Fetching(t1, source = WaitSource.OVERPASS, waitSince = waitOf(w, t1), failures = failuresOf(w))
-            answering = answer
+            dataNow(w, Status.Fetching(t1, source = WaitSource.OVERPASS, waitSince = waitOf(w, t1), failures = failuresOf(w)), answer)
             try {
                 fetch(core.box(w), answer)
             } catch (e: Exception) {
@@ -830,7 +879,7 @@ class Windows(
                 Log.w(MapEngine.TAG, "vk window ${w.id}: no data: ${e.message}")
                 return false
             } finally {
-                answering = null
+                lanes.updateAndGet { if (it.answer === answer) it.copy(answer = null) else it }
             }
             val date = runCatching { headOf(answer, false) }.getOrNull()?.base
             if (kept != null && (date == null || date.isBefore(kept))) {
@@ -902,7 +951,7 @@ class Windows(
     /** Builds window [w] from the JSON in [json], with the user's edits, and keeps the data beside it, without them. */
     private fun build(core: Core, w: MapCore.Window, json: File, now: Long, how: String): Boolean {
         val t1 = clock()
-        dataStatus = Status.Building(t1, waitSince = waitOf(w, t1), failures = failuresOf(w))
+        dataNow(w, Status.Building(t1, waitSince = waitOf(w, t1), failures = failuresOf(w)))
         val edited = workOf(w, "edited")
         val why = try {
             core.build(w, withEdits(core, w, json, edited), fileOf(w))
@@ -923,7 +972,7 @@ class Windows(
         tiledOf(w).delete()
         failed.remove(w)
         waitSince.remove(w)
-        dataStatus = Status.Idle
+        dataNow(w, Status.Idle)
         Log.i(
             MapEngine.TAG,
             "vk window ${w.id}: $how, built in $built ms" +
@@ -1097,6 +1146,9 @@ class Windows(
 
         /** The level of the places' windows (load::window_level); a frame cell's levels' tiles are coarser. */
         const val WINDOW_LEVEL = 14
+
+        /** The window that holds the place at [p]: its tile at [WINDOW_LEVEL]. */
+        fun windowAt(p: LatLon): MapCore.Window = Mercator.tileAt(p, WINDOW_LEVEL).let { MapCore.Window(it.z, it.x, it.y) }
 
         /** How long ago a window's data may have been fetched whole before it is fetched whole again: four weeks. */
         const val WHOLE_MS = 28 * 24 * 3600 * 1000L

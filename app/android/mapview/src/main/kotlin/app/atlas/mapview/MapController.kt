@@ -429,8 +429,9 @@ internal class MapController(initial: MapState, private val scope: CoroutineScop
         // T2's honest state says what the map is, whatever the core says of its frames.
         if (honestReason != null) return noteHonest()
         val c = core
-        // what the windows do and the pack coming here, each read once for the status and the wait alike
-        val windows by lazy { MapEngine.windowsNow?.status }
+        // what the windows do for the camera's place's own window (its times, not another's) and the pack coming here,
+        // each read once for the status and the wait alike
+        val windows by lazy { MapEngine.windowsNow?.statusOf(Windows.windowAt(state.camera.target)) }
         val coming by lazy { packComingHere() }
         val status: MapStatus
         val wait: MapWait?
@@ -1361,9 +1362,11 @@ internal class MapController(initial: MapState, private val scope: CoroutineScop
         }
         if (coming != null) return Windows.packLine(coming.name, coming.done, coming.bytes)
         val target = state.camera.target
+        // the words are the place's own window's, with its times; the tick above follows every lane
+        val here = w.statusOf(Windows.windowAt(target))
         return Windows.line(
-            true, s, (s as? Windows.Status.Waiting)?.let(w::remaining) ?: 0L, MapEngine.countryAt(target.lat, target.lon)?.name,
-            overpassOff = s is Windows.Status.Waiting && MapEngine.overpassOff(),
+            true, here, (here as? Windows.Status.Waiting)?.let(w::remaining) ?: 0L, MapEngine.countryAt(target.lat, target.lon)?.name,
+            overpassOff = here is Windows.Status.Waiting && MapEngine.overpassOff(),
         )
     }
 
