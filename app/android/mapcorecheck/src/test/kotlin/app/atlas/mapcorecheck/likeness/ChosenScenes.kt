@@ -17,8 +17,9 @@ import kotlin.math.roundToInt
  * part (`<name>~<preset>~<noon|night>~<scene>`) says what the map is given before it draws, at the canal ring
  * (`canal`) or at Wertheimpark (`park`):
  *
- * - `pin`: today's pins and nothing chosen: at the canal, the chosen pin on a building on the Keizersgracht's corner and
- *   a listed pin on its neighbour and on one behind another from the view; at the park, the chosen pin on the park;
+ * - `pin`: today's pins and nothing chosen: at the canal, the chosen pin on a building on the Leliegracht's corner and
+ *   a listed pin on its neighbour and on a house hidden behind a taller building from the view; at the park, the
+ *   chosen pin on the park;
  * - `rim`, `tint`, `glow`: the same buildings chosen and listed, with no pins: the rim alone; the rim and the tint; and
  *   these with a soft glow at night (frame/Chosen.hpp's chosen_look);
  * - `run` (canal): the Prinsengracht's quay in front of the buildings, from the Leliegracht's corner south, as a line
@@ -40,11 +41,11 @@ internal object ChosenScenes {
     /** A scene: what LookHost.chosen is given ("" for nothing), the pins, and a line for the notes. */
     class Scene(val code: String, val chosen: String, val pins: List<Pin>, val said: String)
 
-    // ---- The canal ring: three buildings by the Leliegracht's corner on the Keizersgracht (OSM ways).
+    // ---- The canal ring: three buildings by the Leliegracht's corner on the Prinsengracht (OSM ways).
     private const val CHOSEN = 266616341L // commercial, 16.1 m
     private const val BESIDE = 266616300L // commercial, 15.6 m, its neighbour
-    private const val BEHIND = 266604539L // apartments, 16 m, behind another from the view (bearing 52)
-    private val canalPins = listOf(Pin(52.375647, 4.884586, true), Pin(52.375669, 4.884450, false), Pin(52.375938, 4.885179, false))
+    private const val BEHIND = 266616401L // a house, 15.9 m, 9 m behind a building of 28.9 m from the view (bearing 52)
+    private val canalPins = listOf(Pin(52.375647, 4.884586, true), Pin(52.375669, 4.884450, false), Pin(52.374832, 4.884931, false))
 
     /** The Prinsengracht's quay (way 7372636), south to the Leliegracht's corner. */
     private val quay = listOf(
