@@ -29,11 +29,17 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsPropertyKey
 import androidx.compose.ui.semantics.SemanticsPropertyReceiver
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.collapse
+import androidx.compose.ui.semantics.expand
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.text
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -110,9 +116,12 @@ object Waits {
             if (counts) elapsed(res, now.elapsedMs) else null,
         ).joinToString(" · ")
 
-    /** What TalkBack hears: the state's words and the stall, never the seconds, which change too often for a live region. */
+    /**
+     * What TalkBack hears: the state's words and the stall, never the seconds, which change too often for a live region;
+     * joined with a comma, where TalkBack may read the eye's middle dot aloud.
+     */
     fun spoken(res: Resources, words: String, now: WaitNow, stalledWords: String? = null): String =
-        line(res, words, now, counts = false, stalledWords = stalledWords)
+        listOfNotNull(words, if (now.stalled) stalledWords ?: res.getString(R.string.kit_wait_stalled) else null).joinToString(", ")
 }
 
 /** Where a wait stands: [shown] or not yet, how long it has run, and whether its work has stood still too long. */
@@ -214,7 +223,7 @@ fun WaitLine(
     if (now.shown && !shownOnce) SideEffect { shownOnce = true }
     val shown = failed || now.shown || shownOnce
     val seen = if (failure != null) "${failure.kind.words(res)} · ${failure.kind.next(res)}" else Waits.line(res, words, now, counts, stalledWords)
-    val heard = if (failure != null) seen else Waits.spoken(res, words, now, stalledWords)
+    val heard = if (failure != null) "${failure.kind.words(res)}, ${failure.kind.next(res)}" else Waits.spoken(res, words, now, stalledWords)
     Column(modifier.fillMaxWidth()) {
         Text(
             seen,
@@ -236,6 +245,8 @@ fun WaitLine(
 /**
  * A failure's actions: "Try again" where there is a way to ([onRetry]), as the kit's pill, and "Details", which shows
  * the raw text (selectable, for a report), each at least 44 dp high; and the raw text logged once, as from [where].
+ * For TalkBack "Details" says whether it is open (it can expand or collapse, which TalkBack says in its own words), and
+ * what opens is a polite live region's change, so it is heard.
  * Under [WaitLine]'s words, or as the action of a failure that takes the screen:
  * `StateMessage(f.kind.symbol, f.kind.words(res), text = f.kind.next(res), tint = Atlas.colors.alert,
  * action = { FailureActions(f, onRetry, where = "Eat", textAlign = TextAlign.Center) })`.
@@ -252,12 +263,19 @@ fun FailureActions(failure: Failure, onRetry: (() -> Unit)?, where: String, modi
             if (onRetry != null) PillButton(onClick = onRetry, background = c.ink) { Text(stringResource(R.string.kit_retry), style = Atlas.type.label) }
             // at least 44 dp each way, its words on the line's start edge where it stands alone
             Box(
-                Modifier.heightIn(min = 44.dp).widthIn(min = 44.dp).clickable(role = Role.Button) { open = !open },
+                Modifier
+                    .heightIn(min = 44.dp)
+                    .widthIn(min = 44.dp)
+                    .clickable(role = Role.Button) { open = !open }
+                    .semantics { if (open) collapse { open = false; true } else expand { open = true; true } },
                 contentAlignment = if (centred) Alignment.Center else Alignment.CenterStart,
             ) {
                 Text(stringResource(R.string.kit_problem_details), style = Atlas.type.label, color = c.inkSoft)
             }
         }
-        if (open) SelectionContainer { Text(failure.details, Modifier.padding(top = 4.dp), style = Atlas.type.mono, color = c.inkSoft, textAlign = textAlign) }
+        // kept while the failure shows, empty while closed: what opens is a change of a live region, which TalkBack says
+        Box(Modifier.clearAndSetSemantics { liveRegion = LiveRegionMode.Polite; if (open) text = AnnotatedString(failure.details) }) {
+            if (open) SelectionContainer { Text(failure.details, Modifier.padding(top = 4.dp), style = Atlas.type.mono, color = c.inkSoft, textAlign = textAlign) }
+        }
     }
 }

@@ -13,16 +13,20 @@ import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertWidthIsAtLeast
 import androidx.compose.ui.test.getBoundsInRoot
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import app.atlas.testing.settle
@@ -98,7 +102,8 @@ class WaitsTest {
         val slow = Waits.at(0, 12_000)
         assertEquals("Looking… · slow right now · 12${nb}s", Waits.line(en, "Looking…", slow))
         assertEquals("Looking… · OpenStreetMap is slow · 12${nb}s", Waits.line(en, "Looking…", slow, stalledWords = "OpenStreetMap is slow"))
-        assertEquals("never the seconds", "Looking… · slow right now", Waits.spoken(en, "Looking…", slow))
+        assertEquals("never the seconds, and a comma, never the dot", "Looking…, slow right now", Waits.spoken(en, "Looking…", slow))
+        assertEquals("Looking…", Waits.spoken(en, "Looking…", Waits.at(0, 3_000)))
         assertEquals("Looking…", Waits.line(en, "Looking…", Waits.at(0, 3_000)))
         assertEquals("Wachten op wifi", Waits.line(KitWords.res("nl"), "Wachten op wifi", Waits.at(0, 60_000, needsPerson = true), counts = false))
         assertEquals("Suche… · gerade langsam · 12${nb}s", Waits.line(KitWords.res("de"), "Suche…", slow))
@@ -159,7 +164,7 @@ class WaitsTest {
         assertEquals(LiveRegionMode.Polite, node.config[SemanticsProperties.LiveRegion])
         assertEquals("Looking…", node.config[SemanticsProperties.Text].joinToString { it.text })
         compose.mainClock.advanceTimeBy(6_000)
-        compose.onNodeWithText("Looking… · slow right now").assertIsDisplayed()
+        compose.onNodeWithText("Looking…, slow right now").assertIsDisplayed()
     }
 
     @Test
@@ -167,7 +172,7 @@ class WaitsTest {
         var tries = 0
         clocked { WaitLine("Looking…", failure = Failure(UnknownHostException("overpass-api.de")), onRetry = { tries++ }) }
         compose.mainClock.advanceTimeByFrame()
-        val line = compose.onNodeWithText("No connection · Try again once you are online").assertIsDisplayed().fetchSemanticsNode()
+        val line = compose.onNodeWithText("No connection, Try again once you are online").assertIsDisplayed().fetchSemanticsNode()
         assertTrue("error semantics", SemanticsProperties.Error in line.config)
         assertEquals(LiveRegionMode.Polite, line.config[SemanticsProperties.LiveRegion])
         assertFalse("a failure is no wait to settle on", compose.waiting())
@@ -180,6 +185,30 @@ class WaitsTest {
         val logged = ShadowLog.getLogsForTag("Atlas").filter { "overpass-api.de" in it.msg }
         assertEquals("the raw text is logged once, as from the wait's words", 1, logged.size)
         assertTrue(logged.single().msg, logged.single().msg.startsWith("Looking…: OFFLINE"))
+    }
+
+    /**
+     * "Details" says whether it is open (it can expand, then collapse: TalkBack's own words), and what opens is the
+     * change of a polite live region kept, empty, while it is closed, so that TalkBack says it.
+     */
+    @Test
+    fun detailsSayWhetherTheyAreOpenAndWhatOpensIsHeard() {
+        clocked { WaitLine("Looking…", failure = Failure(UnknownHostException("overpass-api.de")), onRetry = {}) }
+        compose.mainClock.advanceTimeByFrame()
+        val polite = SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite)
+        val details = compose.onNodeWithText("Details")
+        details.assert(SemanticsMatcher.keyIsDefined(SemanticsActions.Expand)).assert(SemanticsMatcher.keyNotDefined(SemanticsActions.Collapse))
+        // the line and the details' place, empty
+        compose.onAllNodes(polite).assertCountEquals(2)
+        compose.onNode(polite and hasText("overpass-api.de", substring = true)).assertDoesNotExist()
+        details.performSemanticsAction(SemanticsActions.Expand)
+        compose.mainClock.advanceTimeByFrame()
+        compose.onNode(polite and hasText("overpass-api.de", substring = true)).assertIsDisplayed()
+        details.assert(SemanticsMatcher.keyIsDefined(SemanticsActions.Collapse)).assert(SemanticsMatcher.keyNotDefined(SemanticsActions.Expand))
+        details.performClick()
+        compose.mainClock.advanceTimeByFrame()
+        compose.onNodeWithText("overpass-api.de", substring = true).assertDoesNotExist()
+        details.assert(SemanticsMatcher.keyIsDefined(SemanticsActions.Expand))
     }
 
     /**
@@ -196,7 +225,7 @@ class WaitsTest {
         }
         compose.mainClock.advanceTimeByFrame()
         compose.onNodeWithText("Try again").assertDoesNotExist()
-        val words = compose.onNodeWithText("No connection · Try again once you are online").getBoundsInRoot()
+        val words = compose.onNodeWithText("No connection, Try again once you are online").getBoundsInRoot()
         val word = compose.onNodeWithText("Details", useUnmergedTree = true).getBoundsInRoot()
         assertTrue("the word narrower than the floor, else this test proves nothing", word.right - word.left < 44.dp)
         compose.onNodeWithText("Details").assertHeightIsAtLeast(44.dp).assertWidthIsAtLeast(44.dp)
