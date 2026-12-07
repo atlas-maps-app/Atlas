@@ -34,6 +34,30 @@ class SizeWordsTest {
         assertEquals("640${nb}Mo", SizeWords.of(KitWords.res("fr"), 640_000_000))
     }
 
+    /** Never "1000 kB": from just over 999 kB (999 500 bytes among them), 1 MB. */
+    @Test
+    fun noThousandOfAUnit() {
+        val en = KitWords.res("en")
+        assertEquals("999${nb}kB", SizeWords.of(en, 999_000))
+        assertEquals("1${nb}MB", SizeWords.of(en, 999_001))
+        assertEquals("1${nb}MB", SizeWords.of(en, 999_500))
+        assertEquals("1${nb}MB", SizeWords.of(en, 999_999))
+        assertEquals("1${nb}MB", SizeWords.of(en, 1_000_000))
+    }
+
+    /** A guess is a lower bound, and rounds down so that "at least" stays true: "at least 12 MB" for 12.6 MB. */
+    @Test
+    fun aLowerBoundRoundsDown() {
+        val en = KitWords.res("en")
+        assertEquals("at least 12${nb}MB", SizeWords.of(en, 12_600_000, guess = true))
+        assertEquals("a size, rounded", "13${nb}MB", SizeWords.of(en, 12_600_000))
+        assertEquals("at least 1${nb}kB", SizeWords.of(en, 1_999, guess = true))
+        assertEquals("at least 999${nb}kB", SizeWords.of(en, 999_999, guess = true))
+        assertEquals("at least 999${nb}MB", SizeWords.of(en, 999_600_000, guess = true))
+        assertEquals("at least 1.9${nb}GB", SizeWords.of(en, 1_990_000_000, guess = true))
+        assertEquals("au moins 1,9${nb}Go", SizeWords.of(KitWords.res("fr"), 1_990_000_000, guess = true))
+    }
+
     @Test
     fun theWordsAreInFourLanguages() = KitWords.assertInFourLanguages("strings_kit_size.xml")
 }

@@ -93,6 +93,12 @@ class WaitsTest {
         assertEquals("12${nb}s", Waits.elapsed(en, 12_400))
         assertEquals("2${nb}min", Waits.elapsed(en, 125_000))
         assertEquals("3${nb}h 5${nb}min", Waits.elapsed(en, (3 * 3_600 + 5 * 60 + 9) * 1_000L))
+        // a whole hour, in its first minute
+        assertEquals("1${nb}h", Waits.elapsed(en, 3_600_000))
+        assertEquals("1${nb}h", Waits.elapsed(en, 3_659_000))
+        assertEquals("1${nb}h 1${nb}min", Waits.elapsed(en, 3_660_000))
+        assertEquals("2${nb}Std.", Waits.elapsed(KitWords.res("de"), 7_230_000))
+        assertEquals("1${nb}u", Waits.elapsed(KitWords.res("nl"), 3_600_000))
         assertEquals("2${nb}Min.", Waits.elapsed(KitWords.res("de"), 125_000))
     }
 

@@ -97,14 +97,20 @@ object Waits {
         return times.filter { it > nowMs }.minOrNull()
     }
 
-    /** The time gone by as it is said: null under [ELAPSED_FROM_MS], whole seconds under a minute, then whole minutes, then hours. */
+    /**
+     * The time gone by as it is said: null under [ELAPSED_FROM_MS], whole seconds under a minute, then whole minutes, then
+     * hours and minutes ("1 h" alone in a whole hour's first minute).
+     */
     fun elapsed(res: Resources, ms: Long): String? {
         if (ms < ELAPSED_FROM_MS) return null
         val s = ms / 1_000
+        val h = (s / 3_600).toInt()
+        val m = (s % 3_600 / 60).toInt()
         return when {
             s < 60 -> res.getString(R.string.kit_wait_seconds, s.toInt())
             s < 3_600 -> res.getString(R.string.kit_wait_minutes, (s / 60).toInt())
-            else -> res.getString(R.string.kit_wait_hours, (s / 3_600).toInt(), (s % 3_600 / 60).toInt())
+            m == 0 -> res.getString(R.string.kit_wait_hour, h)
+            else -> res.getString(R.string.kit_wait_hours, h, m)
         }
     }
 
