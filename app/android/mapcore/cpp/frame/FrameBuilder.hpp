@@ -136,7 +136,8 @@ struct FrameState {
     std::optional<view::GroundFrame> ground_frame;
     /// The packs' own stage T (scene/Packs.hpp): what each pass kept of the active pack and of the coarser one (null
     /// until built, or without such a pack), and of each pack drawn beside them (the world's neighbours, in its order:
-    /// null where not built yet).
+    /// null where not built yet). A pack composed again under its id (a frame cell's, as its windows land) has the
+    /// earlier composition's until its own is built.
     const scene::ResidentPack* active_pack = nullptr;
     const scene::ResidentPack* coarser_pack = nullptr;
     std::span<const scene::ResidentPack* const> neighbour_packs;
@@ -252,7 +253,8 @@ public:
     /// The frame drawn after update (view::Frames::current), or none.
     [[nodiscard]] virtual std::optional<view::GroundFrame> ground_frame() const noexcept { return std::nullopt; }
     /// The packs' stage T of the active pack and of the coarser one, once built (null otherwise), and of the packs
-    /// drawn beside them (each null until built; valid until the next update).
+    /// drawn beside them (each null until built; valid until the next update); a pack composed again under its id,
+    /// the earlier composition's until its own is built.
     [[nodiscard]] virtual const scene::ResidentPack* active_pack() const noexcept { return nullptr; }
     [[nodiscard]] virtual const scene::ResidentPack* coarser_pack() const noexcept { return nullptr; }
     [[nodiscard]] virtual std::span<const scene::ResidentPack* const> neighbour_packs() const noexcept { return {}; }

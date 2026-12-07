@@ -323,7 +323,8 @@ private:
     void take_packs();
     /// The neighbours' stage T, as built so far (neighbour_packs).
     void take_neighbour_packs() noexcept;
-    /// What was built of `pack`, or null.
+    /// What was built of `pack`: its own stage T, else an earlier composition's of its id (a frame cell's, before its
+    /// newest windows or levels' tiles joined) that take_packs keeps until its own is in; or null.
     [[nodiscard]] const ResidentPack* built(const std::shared_ptr<const tiles::StorePack>& pack) const noexcept;
     /// The world's tiles for this frame (made once the store holds a world pack), in `frame`, the frame drawn.
     void update_world(const frame::FrameState& state, const view::GroundFrame& frame, double seconds);
@@ -355,6 +356,7 @@ private:
     std::vector<std::shared_ptr<const ResidentPack>> arrived_; ///< taken this frame (kept for its capacity)
     std::shared_ptr<const tiles::StorePack> last_active_;      ///< the packs drawn when packs_ was last pruned
     std::shared_ptr<const tiles::StorePack> last_coarser_;
+    std::uint64_t bare_frames_ = 0; ///< frames that drew the pack drawn with no stage T, since one last came (logged)
     std::unique_ptr<frame::GlobalProvider> heap_globals_;
     std::unique_ptr<SunGlobals> sun_;
     std::vector<std::shared_ptr<frame::GlobalProvider>> added_;

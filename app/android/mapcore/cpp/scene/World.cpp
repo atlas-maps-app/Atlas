@@ -98,10 +98,16 @@ World::~World() {
 
 const ResidentPack* World::built(const std::shared_ptr<const tiles::StorePack>& pack) const noexcept {
     if (!pack) return nullptr;
+    // Its own stage T; until that is in, an earlier composition's of its id (a frame cell's before its newest window or
+    // level's tile joined), which take_packs keeps so long: the frames in between draw the pack's trees, things, items,
+    // doors, shopfronts, strokes, palette and names as the frame before did, not none (the whole map flashed at every
+    // landing while an area downloaded, the user, 7 Dec).
+    const ResidentPack* earlier = nullptr;
     for (const std::shared_ptr<const ResidentPack>& p : packs_) {
         if (p->source == pack) return p.get();
+        if (p->id == pack->id) earlier = p.get();
     }
-    return nullptr;
+    return earlier;
 }
 
 gpu::Result<void> World::add_globals(std::shared_ptr<frame::GlobalProvider> provider) {
@@ -161,9 +167,31 @@ void World::choose(const style::CameraState& camera) {
         }
         return false;
     };
-    // The pack drawn stays while the store still holds it (a pack let go of, or added again, is another) and it still
-    // fits; else the first of the store's that does. A window the app names is drawn with its frame cell's pack.
+    // The pack drawn stays while the store still holds it and it still fits; else the first of the store's that does. A
+    // window the app names is drawn with its frame cell's pack.
     const std::vector<std::shared_ptr<const tiles::StorePack>> open = store_.packs();
+    // the pack drawn and its ladder: a pack without views (a frame cell's windows) frames the live camera in its own
+    // frame
+    const auto draw = [this](std::shared_ptr<const tiles::StorePack> pack) {
+        active_ = std::move(pack);
+        ladder_.reset();
+        if (!active_) return;
+        const tiles::RenderHead& head = *active_->pack.head();
+        ladder_ =
+            head.views().empty()
+                ? std::optional(view::Ladder::bare(view::frame_of(head.frame), head.profile == tiles::Profile::living))
+                : view::Ladder::of(head);
+    };
+    // A pack composed again under its id (a frame cell's, as each window or level's tile lands while an area downloads)
+    // is the pack drawn still: from the frame it is in the store its newest composition is drawn, with the earlier
+    // one's stage T until its own is built (built()). Not a switch: no other pack that holds the target is picked for
+    // it, and a switch waiting from it waits on.
+    if (active_ && std::ranges::find(open, active_) == open.end()) {
+        const auto again = std::ranges::find_if(open, [this](const std::shared_ptr<const tiles::StorePack>& p) {
+            return p->id == active_->id && p->pack.is_render() && p->pack.head() != nullptr;
+        });
+        if (again != open.end()) draw(*again);
+    }
     const std::string forced = forced_.empty() ? std::string() : store_.holder_of(forced_);
     std::shared_ptr<const tiles::StorePack> pick;
     if (active_ && std::ranges::find(open, active_) != open.end() &&
@@ -192,17 +220,7 @@ void World::choose(const style::CameraState& camera) {
     }
     incoming_.reset();
     incoming_ready_ = false;
-    if (pick != active_) {
-        active_ = pick;
-        ladder_.reset();
-        if (active_) {
-            // a pack without views (a frame cell's windows) frames the live camera in its own frame
-            const tiles::RenderHead& head = *active_->pack.head();
-            ladder_ = head.views().empty() ? std::optional(view::Ladder::bare(view::frame_of(head.frame),
-                                                                              head.profile == tiles::Profile::living))
-                                           : view::Ladder::of(head);
-        }
-    }
+    if (pick != active_) draw(pick);
 }
 
 void World::set_coarser(std::string id, std::optional<tiles::GridBox> mask) {
@@ -678,9 +696,10 @@ void World::release_idle(double seconds, std::uint64_t frame) {
 void World::take_packs() {
     // The packs' own stage T: asked once per pack drawn for the passes the parts drawn want, and again for those a part
     // come back wants, taken as it is built; what was built of a pack the store no longer holds (let go of, or added
-    // again) goes when the packs drawn change or a pack arrives. A pack is asked for with what was built of an earlier
-    // composition of its id (a frame cell's, before its newest windows or levels' tiles joined), which its passes may
-    // take again (PackBuild::before): the names of a cell a level's tile joins are the earlier ones, not built again.
+    // again) goes when the packs drawn change or a pack arrives, but an earlier composition's that a pack drawn takes
+    // until its own is in (built()). A pack is asked for with what was built of an earlier composition of its id (a
+    // frame cell's, before its newest windows or levels' tiles joined), which its passes may take again
+    // (PackBuild::before): the names of a cell a level's tile joins are the earlier ones, not built again.
     const std::uint64_t wanted = residency_->wanted();
     const auto want = [this, wanted](const std::shared_ptr<const tiles::StorePack>& pack) {
         std::shared_ptr<const ResidentPack> before;
@@ -703,6 +722,13 @@ void World::take_packs() {
     last_coarser_ = coarser_;
     last_neighbours_ = neighbours_;
     for (std::shared_ptr<const ResidentPack>& b : arrived_) {
+        if (b->source == active_) {
+            // a phone's log: what the pack drawn took to build, and how many frames drew it with no stage T at all
+            // before (none while an earlier composition's stands in: built())
+            log::info("vk world: {}'s stage T taken ({:.1f} ms to build), {} frames drawn with none before it", b->id,
+                      b->build_ms, bare_frames_);
+            bare_frames_ = 0;
+        }
         // passes built onto a pack built before (their parts come back): one ResidentPack of the pack holds them all,
         // the others' data as it was
         const auto before = std::ranges::find_if(
@@ -722,8 +748,18 @@ void World::take_packs() {
     }
     arrived_.clear();
     const std::vector<std::shared_ptr<const tiles::StorePack>> open = store_.packs();
-    std::erase_if(packs_, [&open](const std::shared_ptr<const ResidentPack>& p) {
-        return std::ranges::find(open, p->source) == open.end();
+    std::vector<const ResidentPack*> standing_in; // the earlier compositions' that packs drawn take meanwhile
+    const auto stands_in = [this, &standing_in](const std::shared_ptr<const tiles::StorePack>& pack) {
+        const ResidentPack* b = built(pack);
+        if (b != nullptr && b->source != pack) standing_in.push_back(b);
+    };
+    stands_in(active_);
+    stands_in(coarser_);
+    for (const std::shared_ptr<const tiles::StorePack>& n : neighbours_) stands_in(n);
+    stands_in(incoming_);
+    std::erase_if(packs_, [&open, &standing_in](const std::shared_ptr<const ResidentPack>& p) {
+        return std::ranges::find(open, p->source) == open.end() &&
+               std::ranges::find(standing_in, p.get()) == standing_in.end();
     });
 }
 
@@ -878,6 +914,7 @@ void World::update(const frame::FrameState& state) {
     choose_neighbours(state.camera);
     take_packs();
     take_neighbour_packs();
+    if (built(active_) == nullptr) ++bare_frames_; // the pack drawn with no stage T (take_packs logs them)
     const std::string coarser_id = coarser_ ? coarser_->id : std::string();
     if (placed_frame_ != frames_.current()) {
         for (const auto& [frame, place] : places_) items_.move_place(place, place_in(frame, frames_.current()));
