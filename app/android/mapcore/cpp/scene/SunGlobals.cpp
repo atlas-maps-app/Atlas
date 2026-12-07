@@ -464,7 +464,7 @@ void SunGlobals::work(const std::stop_token& stop) {
         // in another keeps its id and its tiles' chunks)
         const tiles::Style* style = b.pack->pack.style();
         const bool same = scene && style != nullptr && b.pack->id == lane->built_pack && b.tiles == lane->built &&
-                          b.others == lane->built_others && sun::region_of(*style) == lane->built_region;
+                          b.others == lane->built_others;
         // A tile of the scene's halo is its solids alone (ask makes the wanted tiles' bits alone); come resident at the
         // level the scene took it at, the scene stays as built and that tile is made whole.
         const bool whole = same && std::ranges::all_of(b.wanted, [&scene](const tiles::TileKey& k) {
@@ -778,7 +778,6 @@ std::shared_ptr<const sun::Scene> SunGlobals::make_whole(const sun::Scene& scene
     const sun::Region region = sun::region_of(*style);
     // The scene's tiles were made in its build's frame and region (the parts' ground): a tile made whole here is made
     // in the pack's now, so where those are not the same the scene is built again (build lets the parts go there).
-    if (!sun::same_ground(parts.frame, parts.region, head->frame, region)) return nullptr;
     tiles::Zstd zstd;
     tiles::TileDecoder decoder;
     Arena arena(std::size_t{4} << 20U, Growth::grows, "the sun's scene");
