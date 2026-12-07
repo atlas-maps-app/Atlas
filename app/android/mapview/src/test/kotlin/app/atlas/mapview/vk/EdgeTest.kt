@@ -315,6 +315,37 @@ class EdgeTest {
     }
 
     @Test
+    fun theWaitNamesACountryOnlyWhereItsTilesIndexSaysTheyHoldThePlace() {
+        // the notes of 6-3 (H1): the line said "from the Netherlands map" where the place was not the Netherlands', its
+        // box reaching beyond the border (Antwerp)
+        val antwerp = doubleArrayOf(51.2194, 4.4025)
+        val westerkerk = doubleArrayOf(52.3747, 4.8838)
+        val fromTiles = Windows.Status.Fetching(1_000L, tiles = true)
+        fun line(at: DoubleArray) = Windows.line(true, fromTiles, 0L, MapEngine.countryNamedAt(at[0], at[1])?.name)
+        MapEngine.countries = listOf(netherlands)
+        // no index set: unknown, so none is named, though the box holds both places
+        assertNull(MapEngine.countryNamedAt(westerkerk[0], westerkerk[1]))
+        assertEquals("Getting this area's map…", line(westerkerk))
+        // the country's tiles' index not on the phone: unknown
+        MapEngine.countryHolds = MapEngine.CountryHolds { _, _, _ -> null }
+        assertNull(MapEngine.countryNamedAt(westerkerk[0], westerkerk[1]))
+        assertEquals("Getting this area's map…", line(antwerp))
+        // the index says: the Westerkerk's tiles are the Netherlands', Antwerp's are not (the border here at 51.3° north)
+        MapEngine.countryHolds = MapEngine.CountryHolds { c, lat, _ -> c.id == "netherlands" && lat > 51.3 }
+        assertEquals(netherlands, MapEngine.countryNamedAt(westerkerk[0], westerkerk[1]))
+        assertEquals("Getting this area from the Netherlands map…", line(westerkerk))
+        assertNull("Antwerp, in the Netherlands' box beyond its border", MapEngine.countryNamedAt(antwerp[0], antwerp[1]))
+        assertEquals("Getting this area's map…", line(antwerp))
+        assertEquals("the box still names the country", netherlands, MapEngine.countryAt(antwerp[0], antwerp[1]))
+        // two boxes hold Antwerp: the country whose tiles hold it is named
+        val belgium = CountryTiles("belgium", "Belgium", BBox(2.5, 49.4, 6.5, 51.6), levels = true)
+        MapEngine.countries = listOf(netherlands, belgium)
+        MapEngine.countryHolds = MapEngine.CountryHolds { c, lat, _ -> if (c.id == "netherlands") lat > 51.3 else lat <= 51.3 }
+        assertEquals(belgium, MapEngine.countryNamedAt(antwerp[0], antwerp[1]))
+        assertEquals("Getting this area from the Belgium map…", line(antwerp))
+    }
+
+    @Test
     fun theCountryOfAPlaceIsThePublishedPackWhoseBoxHoldsIt() {
         MapEngine.countries = listOf(netherlands)
         assertEquals(netherlands, MapEngine.countryAt(52.3747, 4.8838)) // the Westerkerk

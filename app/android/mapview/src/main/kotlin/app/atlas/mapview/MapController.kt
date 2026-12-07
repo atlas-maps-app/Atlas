@@ -496,7 +496,7 @@ internal class MapController(initial: MapState, private val scope: CoroutineScop
         return MapStatusRule.windows(
             MapEngine.online(),
             coming = coming,
-            country = { MapEngine.countryAt(target.lat, target.lon)?.name },
+            country = { MapEngine.countryNamedAt(target.lat, target.lon)?.name },
             status = windows,
         )
     }
@@ -1376,7 +1376,7 @@ internal class MapController(initial: MapState, private val scope: CoroutineScop
         // the words are the place's own window's, with its times; the tick above follows every lane
         val here = w.statusOf(Windows.windowAt(target))
         return Windows.line(
-            true, here, (here as? Windows.Status.Waiting)?.let(w::remaining) ?: 0L, MapEngine.countryAt(target.lat, target.lon)?.name,
+            true, here, (here as? Windows.Status.Waiting)?.let(w::remaining) ?: 0L, MapEngine.countryNamedAt(target.lat, target.lon)?.name,
             overpassOff = here is Windows.Status.Waiting && MapEngine.overpassOff(),
         )
     }

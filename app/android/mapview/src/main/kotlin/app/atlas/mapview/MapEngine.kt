@@ -396,6 +396,18 @@ object MapEngine {
     /** The country whose tiles the core draws at [lat], [lon] ([countries]), or null. */
     fun countryAt(lat: Double, lon: Double): CountryTiles? = countries.firstOrNull { it.holds(lat, lon) }
 
+    /**
+     * The country the map's wait names at [lat], [lon] (its line, "Getting this area from the Netherlands map…", and its
+     * status): a published country whose box holds the place and whose tiles do, as their index says ([countryHolds]
+     * true). None where no index says so, unknown (its index not on the phone, or none set) or false (a box reaches
+     * beyond its country's border: the Netherlands' holds Antwerp and Aachen), and the line is the plain "Getting this
+     * area's map…". [countryAt] stays the box's.
+     */
+    fun countryNamedAt(lat: Double, lon: Double): CountryTiles? {
+        val holds = countryHolds ?: return null
+        return countries.firstOrNull { it.holds(lat, lon) && holds.at(it, lat, lon) == true }
+    }
+
     /** Whether a country's tiles hold a place, as their index says ([countryHolds]). */
     fun interface CountryHolds {
         /** Whether [country]'s tiles hold the place at [lat], [lon]; null where its tiles' index is not on the phone. */
