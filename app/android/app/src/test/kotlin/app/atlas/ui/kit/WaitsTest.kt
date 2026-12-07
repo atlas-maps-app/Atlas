@@ -4,10 +4,12 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.Snapshot
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -184,6 +186,104 @@ class WaitsTest {
         assertTrue("the word narrower than the floor, else this test proves nothing", word.right - word.left < 44.dp)
         compose.onNodeWithText("Details").assertHeightIsAtLeast(44.dp).assertWidthIsAtLeast(44.dp)
         assertEquals("the words' start edge", words.left, word.left)
+    }
+
+    /**
+     * Work that moves many times a second (bytes every 100 ms, from the start): the line shows at 400 ms all the same,
+     * and its time gone by goes on to the seconds and to a minute. The clock is read at each change, never kept.
+     */
+    @Test
+    fun workThatMovesOftenShowsAfterItsDelayAndItsTimeGoesOn() {
+        val t0 = compose.mainClock.currentTime
+        var moved by mutableLongStateOf(t0)
+        var line: String? = null
+        clocked {
+            val w = rememberWait(movedAt = moved)
+            line = if (w.shown) Waits.line(LocalContext.current.resources, "Asking OpenStreetMap", w) else null
+            WaitLine("Asking OpenStreetMap", movedAt = moved)
+        }
+        fun moveUntil(ms: Long) {
+            while (compose.mainClock.currentTime - t0 < ms) {
+                compose.mainClock.advanceTimeBy(100)
+                moved = compose.mainClock.currentTime
+                Snapshot.sendApplyNotifications()
+            }
+        }
+        moveUntil(300)
+        assertNull("under its delay", line)
+        compose.onNodeWithText("Asking OpenStreetMap").assertDoesNotExist()
+        moveUntil(400)
+        assertEquals("Asking OpenStreetMap", line)
+        compose.onNodeWithText("Asking OpenStreetMap").assertIsDisplayed()
+        moveUntil(7_050)
+        assertEquals("Asking OpenStreetMap · 7${nb}s", line)
+        moveUntil(61_000)
+        assertEquals("Asking OpenStreetMap · 1${nb}min", line)
+    }
+
+    /** A failure read for a minute, then "Try again" with the retry's start: the line shows 400 ms after the retry. */
+    @Test
+    fun aRetryAfterAFailureReadForAMinuteShowsAfterItsDelay() {
+        var failure by mutableStateOf<Failure?>(Failure(UnknownHostException("overpass-api.de")))
+        var since by mutableLongStateOf(compose.mainClock.currentTime)
+        clocked { WaitLine("Looking…", since = since, failure = failure, onRetry = {}) }
+        compose.mainClock.advanceTimeBy(60_000)
+        // Try again: the screen's model stamps the retry's start
+        failure = null
+        since = compose.mainClock.currentTime
+        Snapshot.sendApplyNotifications()
+        compose.mainClock.advanceTimeBy(300)
+        compose.onNodeWithText("Looking…").assertDoesNotExist()
+        compose.mainClock.advanceTimeBy(150)
+        compose.onNodeWithText("Looking…").assertIsDisplayed()
+    }
+
+    /** A new step of the work with a later start (the map chip's): the line stays, and its count starts at the step. */
+    @Test
+    fun aNewStepKeepsTheLineAndCountsFromItsStart() {
+        var step by mutableStateOf("Fetching the map")
+        var since by mutableLongStateOf(compose.mainClock.currentTime)
+        var w: WaitNow? = null
+        clocked {
+            WaitLine(step, since = since)
+            w = rememberWait(since = since)
+        }
+        compose.mainClock.advanceTimeBy(30_000)
+        compose.onNodeWithText("Fetching the map", substring = true).assertIsDisplayed()
+        step = "Building the map"
+        since = compose.mainClock.currentTime
+        Snapshot.sendApplyNotifications()
+        compose.mainClock.advanceTimeByFrame()
+        compose.onNodeWithText("Building the map", substring = true).assertIsDisplayed()
+        compose.mainClock.advanceTimeBy(6_000)
+        assertEquals("counted from the step", 6L, w!!.elapsedMs / 1_000)
+        compose.onNodeWithText("Building the map", substring = true).assertIsDisplayed()
+    }
+
+    /**
+     * A person's wait that ends ("waiting for Wi-Fi", then Wi-Fi) goes on as the work's wait without blinking out: after
+     * half a minute, and also when it ended before the delay would have shown the line.
+     */
+    @Test
+    fun aPersonsWaitThatEndsDoesNotBlinkOut() {
+        var long by mutableStateOf(true)
+        var brief by mutableStateOf(true)
+        clocked {
+            WaitLine(if (long) "Waiting for Wi-Fi" else "Downloading Utrecht", needsPerson = long, counts = false)
+            WaitLine(if (brief) "Waiting for a connection" else "Downloading Delft", needsPerson = brief, counts = false)
+        }
+        compose.mainClock.advanceTimeBy(100)
+        brief = false
+        Snapshot.sendApplyNotifications()
+        compose.mainClock.advanceTimeByFrame()
+        compose.onNodeWithText("Downloading Delft", substring = true).assertIsDisplayed()
+        compose.mainClock.advanceTimeBy(30_000)
+        compose.onNodeWithText("Waiting for Wi-Fi").assertIsDisplayed()
+        long = false
+        Snapshot.sendApplyNotifications()
+        compose.mainClock.advanceTimeByFrame()
+        compose.onNodeWithText("Downloading Utrecht", substring = true).assertIsDisplayed()
+        compose.onNodeWithText("Downloading Delft", substring = true).assertIsDisplayed()
     }
 
     /**

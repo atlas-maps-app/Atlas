@@ -15,6 +15,7 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -138,6 +139,10 @@ fun Modifier.waitMark(what: String): Modifier = semantics { waitMark = what }
 /**
  * Where a wait begun at [since] (on [clock]; by default when this first composes) stands now, recomposed only when
  * that changes ([Waits.nextChange]): its delay ending, the time gone by stepping on (where [counts]), a stall.
+ *
+ * The clock is read whenever the wait is told something new ([since], [movedAt], [needsPerson]…) and at each of its
+ * wakes, never kept from an earlier moment: work whose [movedAt] changes many times a second still shows after its
+ * delay, and its time gone by goes on.
  */
 @Composable
 fun rememberWait(
@@ -151,11 +156,14 @@ fun rememberWait(
 ): WaitNow {
     val begun = remember { clock() }
     val start = since ?: begun
-    var now by remember { mutableLongStateOf(clock()) }
-    LaunchedEffect(start, movedAt, needsPerson, delayMs, counts, stallMs, now) {
+    // the last wake's moment: what the wait shows after it is at least where that wake was meant for
+    var woke by remember { mutableLongStateOf(Long.MIN_VALUE) }
+    val now = remember(start, movedAt, needsPerson, delayMs, counts, stallMs, woke) { maxOf(clock(), woke) }
+    LaunchedEffect(start, movedAt, needsPerson, delayMs, counts, stallMs, woke) {
+        // the next change after the moment this frame shows, so that one passed since is taken at once
         val wake = Waits.nextChange(start, now, movedAt, needsPerson, delayMs, counts, stallMs) ?: return@LaunchedEffect
-        delay(wake - now)
-        now = clock().coerceAtLeast(wake)
+        delay(wake - clock())
+        woke = wake
     }
     return Waits.at(start, now, movedAt, needsPerson, delayMs, stallMs)
 }
@@ -187,9 +195,13 @@ fun WaitLine(
     textAlign: TextAlign? = null,
 ) {
     val res = LocalContext.current.resources
-    val now = rememberWait(since, movedAt, needsPerson || failure != null, delayMs, counts && failure == null, stallMs)
     val failed = failure != null
-    val shown = failed || now.shown
+    val now = rememberWait(since, movedAt, needsPerson || failed, delayMs, counts && !failed, stallMs)
+    // once shown, the line stays while it is the same wait: a person's state that ends, or a new step of the work (a
+    // later [since]), does not blink it out; a failure taken away starts a new wait, with its delay
+    var shownOnce by remember(failed) { mutableStateOf(false) }
+    if (now.shown && !shownOnce) SideEffect { shownOnce = true }
+    val shown = failed || now.shown || shownOnce
     val seen = if (failure != null) "${failure.kind.words(res)} · ${failure.kind.next(res)}" else Waits.line(res, words, now, counts, stalledWords)
     val heard = if (failure != null) seen else Waits.spoken(res, words, now, stalledWords)
     Column(modifier.fillMaxWidth()) {
