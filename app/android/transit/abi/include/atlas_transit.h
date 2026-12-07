@@ -13,19 +13,28 @@
  * - the file's bytes stay where they are, unchanged, from atlas_transit_open until atlas_transit_close;
  * - atlas_transit_close comes last: after every other call on that timetable has returned, on every thread, and
  *   with none begun later. The library cannot hold to this for the caller (a call that meets a close reads memory
- *   that is gone): whoever closes holds the lock under which every plan, answer and close of that timetable is
- *   made.
+ *   that is gone): whoever closes holds the lock under which every plan and close of that timetable is made.
  *
  * Threads otherwise: a timetable's numbers and names (atlas_transit_number, _text, _meta) may be read from any
- * thread at any time while it is open, during a plan too. One plan at a time on a timetable, and its answer read
- * before the next plan: here the library holds to it itself. While a plan is under way, a second atlas_transit_plan
- * on that timetable is refused (0), and so are atlas_transit_answer (0: the answer is not there yet) and
- * atlas_transit_trim (0: the memory is in use); none of them touches anything. Two timetables know nothing of each
- * other.
+ * thread at any time while it is open, during a plan too. One plan at a time on a timetable: here the library holds
+ * to it itself. While a plan is under way, a second atlas_transit_plan on that timetable is refused
+ * (ATLAS_TRANSIT_BUSY), and so is atlas_transit_trim (the same: the memory is in use); neither touches anything.
+ * A plan writes its answer to its caller's own array before it returns and leaves nothing of it with the
+ * timetable: no thread is given the answer to another thread's question, and nothing a later plan does changes an
+ * answer already given. Two timetables know nothing of each other.
  *
- * What it gets: a query that cannot be read is refused whole (atlas_transit_plan gives 0) and never planned without
- * the part that was not understood; a number out of range names nothing (ATLAS_TRANSIT_NONE, or no bytes); a null
- * timetable answers nothing. Memory comes from malloc; where the planner finds itself wrong, it aborts.
+ * What it gets: a query that cannot be read is refused whole (atlas_transit_plan gives ATLAS_TRANSIT_UNREADABLE)
+ * and never planned without the part that was not understood; a plan that gives no answer says why, each reason a
+ * number of its own below zero, and none of them is "nothing found": an answer with no journeys is an answer, of
+ * ATLAS_TRANSIT_A_HEAD numbers. A number out of range names nothing (ATLAS_TRANSIT_NONE, or no bytes); a null
+ * timetable answers nothing. Memory comes from malloc; where the planner finds itself wrong, it says where in one
+ * line ("atlas_transit: panic at <file>:<line>") and aborts: on the standard error, and on Android also as the
+ * abort message of the crash's record: in logcat at once and in the tombstone, on every Android. What an app reads
+ * of its own native crash afterwards has the line from Android 12 on (API 31: there
+ * android.app.ApplicationExitInfo.getTraceInputStream gives the tombstone of a native crash; Android 11 gives the
+ * reason without it, and Android 10 has no ApplicationExitInfo). check.sh runs the panic of a library built to
+ * have one that can be called, and holds the line, the message and the abort; that bionic keeps the message is
+ * Android's own.
  *
  * The library is built for 64-bit targets alone (arm64-v8a and x86_64 on Android): it takes malloc's memory as
  * aligned to 16 bytes, which a 32-bit C library does not give, and does not compile for one.
@@ -43,7 +52,7 @@ extern "C" {
 #endif
 
 /* The interface's version: atlas_transit_abi() gives the library's, and the two must be equal. */
-#define ATLAS_TRANSIT_ABI 2
+#define ATLAS_TRANSIT_ABI 3
 /* Nothing: no stop, no station, no colour, no such record. */
 #define ATLAS_TRANSIT_NONE (-1)
 /* No day: what ATLAS_TRANSIT_N_DAY_OF gives for a number that is no date. */
@@ -61,20 +70,30 @@ uint32_t atlas_transit_abi(void);
 #define ATLAS_TRANSIT_BAD_SECTION 3     /* a section missing, there twice, outside the file, or of the wrong length */
 #define ATLAS_TRANSIT_BAD_RECORD 4      /* a number that points outside what it names, or passes a bound */
 #define ATLAS_TRANSIT_BAD_DAYS 5        /* the file does not say which days it covers */
-#define ATLAS_TRANSIT_INDEX_TOO_LARGE 6 /* a timetable, but what the planner works out of it would pass index_most */
+#define ATLAS_TRANSIT_INDEX_TOO_LARGE 6 /* a timetable, but its index and what a plan needs beside it pass index_most */
 
 /* Opens the timetable in `len` bytes at `bytes` (a file read or mapped whole): its checks are made, and what the
  * planner needs of it is worked out once (a moment, and memory, for a country's file: not on the thread that
- * draws). That memory, the planner's index, takes 4 to 6 MB for a country; how many bytes it takes is known from
- * the file before any is asked for, and over `index_most` bytes (0 or less: the library's own bound, 256 MB, which
- * no timetable comes near) the file is not opened, so that a file that asks for more than the phone has cannot
- * end the process. Null where the bytes are no timetable this library reads, or over that bound; `why`, unless
- * null, gets the reason, or ATLAS_TRANSIT_OPENED. The checks hold a file to its own form, not to its maker: a
- * fetched file is held to its size and hash before it comes here. */
+ * draws). That memory, the planner's index, takes 4 to 6 MB for a country.
+ *
+ * `index_most` bounds the index together with what a plan then takes: the lists a plan's search sizes by the file
+ * (see "What they cost" below: 19.1 MB for the Netherlands), which the first plan asks for at once, and a plan's
+ * labels. How many bytes the index and those lists take is known from the file before any is asked for. Where
+ * they and the fewest labels a plan may be held to (ATLAS_TRANSIT_MIN_LABELS) would pass `index_most` bytes (0 or
+ * less: the library's own bound, 256 MB, which no timetable comes near), the file is not opened, so that a file
+ * that asks for more than the phone has cannot end the process, at open or at its first plan. And no plan of the
+ * timetable holds more labels than `index_most` leaves beside the index and the lists, whatever its _Q_LABELS
+ * says: it is cut short there, and says _CUT_LABELS. (The library's own bound leaves the Netherlands some 7.6
+ * million.) Two things it does not bound, which no number of a query bounds either: the lists of the days asked
+ * about, and the lists that grow as a search goes; "What they cost" says how large they were found.
+ *
+ * Null where the bytes are no timetable this library reads, or over that bound; `why`, unless null, gets the
+ * reason, or ATLAS_TRANSIT_OPENED. The checks hold a file to its own form, not to its maker: a fetched file is
+ * held to its size and hash before it comes here. */
 atlas_transit *atlas_transit_open(const uint8_t *bytes, size_t len, int32_t index_most, int32_t *why);
 
 /* Closes it; the bytes are the caller's again. Null closes nothing. After every other call on it has returned (see
- * the head of this file): never during a plan, an answer or a name being read. */
+ * the head of this file): never during a plan or a name being read. */
 void atlas_transit_close(atlas_transit *t);
 
 /* A number of the timetable: `what` says which; `id` is the stop, line, route or trip; `at` the place along a route
@@ -155,9 +174,27 @@ const uint8_t *atlas_transit_text(const atlas_transit *t, uint32_t what, uint32_
  * key is not UTF-8, or where it is longer than 4,096 bytes. */
 const uint8_t *atlas_transit_meta(const atlas_transit *t, const uint8_t *key, size_t key_len, size_t *len);
 
-/* Plans. Gives how many numbers the answer has: it stays with the timetable until the next plan, and
- * atlas_transit_answer reads it. 0: the query could not be read, and nothing was planned; or another plan on this
- * timetable is under way, or its answer is being read, and nothing was touched.
+/* Why a plan gave no answer (atlas_transit_plan, below zero), and why no memory was given back (atlas_transit_trim).
+ * In each case nothing was planned and nothing written. */
+#define ATLAS_TRANSIT_BUSY (-1)         /* a plan on this timetable is under way (or its memory is being given back) */
+#define ATLAS_TRANSIT_UNREADABLE (-2)   /* the query cannot be read */
+#define ATLAS_TRANSIT_NO_ROOM (-3)      /* `cap` is below atlas_transit_answer_most for this query, or `out` cannot
+                                           be written (null, or not aligned for a number) */
+#define ATLAS_TRANSIT_NO_TIMETABLE (-4) /* the timetable is null */
+
+/* The most numbers an answer to this query has: the room atlas_transit_plan asks for. Worked out from the query's
+ * own numbers (_Q_OPTIONS and _Q_MAX_RIDES, as the planner holds them): ATLAS_TRANSIT_A_HEAD, and for each journey
+ * it may give ATLAS_TRANSIT_J_HEAD and a leg for each ride it may have, for a walk between two rides, and for a
+ * walk at either end. 11,272 numbers with both left out, 344,072 at ATLAS_TRANSIT_MAX_OPTIONS and
+ * ATLAS_TRANSIT_MAX_RIDES. 0 for an array that has numbers and cannot be read, which no plan takes. */
+size_t atlas_transit_answer_most(const int32_t *query, size_t query_len);
+
+/* Plans, and writes the answer's numbers to `out`, which has room for `cap` numbers. Gives how many numbers the
+ * answer has: ATLAS_TRANSIT_A_HEAD at least, and no more than atlas_transit_answer_most says for the query. Or,
+ * below zero, why there is no answer, the first of these that holds: ATLAS_TRANSIT_NO_TIMETABLE, _UNREADABLE,
+ * _NO_ROOM, _BUSY. What a call's own arguments say comes before what another call is doing, so the same call is
+ * refused the same way whatever else runs; a caller that gets _BUSY asks again when the other plan has returned
+ * (or tells it to stop first). The answer is the caller's own when this returns.
  *
  * `query` holds the query's numbers, each at its place, ATLAS_TRANSIT_Q_NEEDED of them at least and
  * ATLAS_TRANSIT_Q_LEN at most (a longer query is refused: its sender reads another header than the library's):
@@ -167,11 +204,14 @@ const uint8_t *atlas_transit_meta(const atlas_transit *t, const uint8_t *key, si
  *                                   ATLAS_TRANSIT_P_POINT    latitude, longitude: the stops within reach of it
  *                                   ATLAS_TRANSIT_P_WALKS    0, 0: the stops in `from_walks` (or `to_walks`)
  *   ATLAS_TRANSIT_Q_DAY           the service day
- *   ATLAS_TRANSIT_Q_TIME          seconds of that day: the earliest departure, or the latest arrival
- * and, each of which may be left out (a shorter array) or be negative, and is then the planner's own:
- *   ATLAS_TRANSIT_Q_WINDOW        how far the moment may move, in seconds; 0 asks for the one moment
+ *   ATLAS_TRANSIT_Q_TIME          seconds of that day: the earliest departure, or the latest arrival (below 0, or
+ *                                 above ATLAS_TRANSIT_MAX_QUERY_TIME, the query is refused)
+ * and, each of which may be left out (a shorter array) or be negative, and is then the planner's own, which its
+ * brackets say:
+ *   ATLAS_TRANSIT_Q_WINDOW        how far the moment may move, in seconds; 0 asks for the one moment (0); above
+ *                                 ATLAS_TRANSIT_MAX_WINDOW the query is refused
  *   ATLAS_TRANSIT_Q_ARRIVE_BY     1: the time is the latest arrival
- *   ATLAS_TRANSIT_Q_MAX_RIDES     the most rides a journey may have (8; 16 at most)
+ *   ATLAS_TRANSIT_Q_MAX_RIDES     the most rides a journey may have (8)
  *   ATLAS_TRANSIT_Q_REACH_M       how far from a point a stop may be, in metres by the straight line (1000)
  *   ATLAS_TRANSIT_Q_WALK_MM_S     walking speed in mm/s (1250), over the straight line taken 30 % longer
  *   ATLAS_TRANSIT_Q_CHANGE_S      what a change at one stop takes, in seconds (the file's, a stop's own)
@@ -182,15 +222,25 @@ const uint8_t *atlas_transit_meta(const atlas_transit *t, const uint8_t *key, si
  *   ATLAS_TRANSIT_Q_DEPARTURES    moments searched (2048)
  *   ATLAS_TRANSIT_Q_HORIZON       how long after the asked moment a journey may be under way, in seconds (86400)
  *   ATLAS_TRANSIT_Q_WHOLE         1: the search goes as far as the horizon at once (it gives the same, later)
- *   ATLAS_TRANSIT_Q_BAG, _Q_LABELS, _Q_STEPS_K   what one answer may cost (steps in thousands): see the
- *                                 planner's Limits. An answer that met one says it was cut short.
+ *   ATLAS_TRANSIT_Q_BAG           where wishes cost: the ways kept apart to one stop with one count of rides (8);
+ *                                 without wishes that cost it is one, whatever this says
+ *   ATLAS_TRANSIT_Q_LABELS        the labels a plan may hold at once (2000000): its memory
+ *   ATLAS_TRANSIT_Q_STEPS_K       the steps a plan may take, in thousands (100000): its time
+ * An answer that met _Q_OPTIONS, _Q_DEPARTURES, _Q_BAG, _Q_LABELS or _Q_STEPS_K says that it was cut short, and by
+ * which. The moment and its window are what is asked about: a query whose _Q_TIME or _Q_WINDOW passes its bound is
+ * refused (ATLAS_TRANSIT_UNREADABLE), since taken as the nearest inside it would be answered for another moment
+ * than was asked. For no other number is a query refused as too large or too small: each is held to a least and a
+ * most, and one outside is taken as the nearest inside. ATLAS_TRANSIT_MAX_DAY and what follows it below are those
+ * bounds, with what the largest cost.
  *
  * `from_walks`, `to_walks`: for a place of kind ATLAS_TRANSIT_P_WALKS, pairs of a stop and the seconds on foot to
- * it (or from it), from whoever knows the streets.
+ * it (or from it), from whoever knows the streets. A pair of ATLAS_TRANSIT_MAX_WALK_S seconds or more, or of no
+ * stop of the file, is left out.
  *
  * `wishes`: one after another, each ATLAS_TRANSIT_W_HEAD numbers (what, how, seconds, how many numbers follow) and
  * then those that follow. How: ATLAS_TRANSIT_H_NEVER (not at all; seconds 0), _H_AVOID (each use costs so many
- * seconds), _H_PREFER (each use of anything else does). What, and what follows:
+ * seconds), _H_PREFER (each use of anything else does); the seconds count for ATLAS_TRANSIT_MAX_PENALTY at most.
+ * What, and what follows:
  *   ATLAS_TRANSIT_W_STOP      a stop; 1 where riding past it counts too, else 0
  *   ATLAS_TRANSIT_W_STATION   a station; the same
  *   ATLAS_TRANSIT_W_LINE      a line
@@ -202,34 +252,30 @@ const uint8_t *atlas_transit_meta(const atlas_transit *t, const uint8_t *key, si
  *   ATLAS_TRANSIT_W_BOX       1 or 0; south, west, north, east
  *   ATLAS_TRANSIT_W_OUTLINE   1 or 0; then latitude and longitude of each corner
  *   ATLAS_TRANSIT_W_KIND      the bytes of a kind's name in UTF-8, a number each ("Intercity")
- * ATLAS_TRANSIT_MAX_WISHES at most. */
-size_t atlas_transit_plan(atlas_transit *t, const int32_t *query, size_t query_len, const int32_t *from_walks,
-                          size_t from_walks_len, const int32_t *to_walks, size_t to_walks_len, const int32_t *wishes,
-                          size_t wishes_len);
-
-/* Tells the plan under way on this timetable to stop: from any thread, at any time while the timetable is open.
- * The plan ends soon (it looks every 1,024 steps of its search: within some milliseconds on a country's file,
- * wherever it is), and its answer is what it had by then, with ATLAS_TRANSIT_CUT_STOPPED at
- * ATLAS_TRANSIT_A_CUT_SHORT: for whoever no longer waits for the answer (a new destination was typed, the screen
- * was left, the pack is being swapped). The word is for the plan that runs when it is said. With no plan under way
- * it does nothing, and the plan that begins afterwards runs whole: to stop a plan that has not begun, do not begin
- * it. */
-void atlas_transit_stop(const atlas_transit *t);
-
-/* Copies the last answer's numbers to `out`, `cap` of them at most, and gives how many it has. 0, with nothing
- * copied, while a plan on this timetable is under way.
+ * ATLAS_TRANSIT_MAX_WISHES at most.
  *
  * An answer: ATLAS_TRANSIT_A_HEAD numbers, then each journey, by departure. Of the head:
  *   ATLAS_TRANSIT_A_JOURNEYS    how many journeys follow
  *   ATLAS_TRANSIT_A_CUT_SHORT   0: the answer is whole. Else a cap was met, so an option may be missing (or one
  *                               leaves sooner than it need), and a bit says which, for whoever sets the caps:
  *                               ATLAS_TRANSIT_CUT_STEPS, _CUT_LABELS, _CUT_MOMENTS (more moments to search from
- *                               than _Q_DEPARTURES), _CUT_BAG, _CUT_OPTIONS, _CUT_PLACE (a place stood for more
- *                               stops than a search begins at), _CUT_DAYS (more service days could matter than a
- *                               search reads), _CUT_CHEAPER (with _CUT_STEPS: they ran out while a boarding read
- *                               on for a cheaper trip). An app says "cut short" for any of them. And
- *                               _CUT_STOPPED, which is no cap: atlas_transit_stop ended the plan, and nobody is
- *                               shown its answer.
+ *                               than _Q_DEPARTURES), _CUT_BAG (a bag was full: a stop's, of _Q_BAG ways, where
+ *                               wishes cost; or a route's, of the 64 boardings kept beside the first where the
+ *                               feed's rules keep riders apart, with wishes or without), _CUT_OPTIONS, _CUT_PLACE
+ *                               (a place stood for more than ATLAS_TRANSIT_MAX_ENDS stops), _CUT_DAYS (more service
+ *                               days could matter than a search reads), _CUT_CHEAPER (with _CUT_STEPS: they ran out
+ *                               while a boarding read on for a cheaper trip). An app says "cut short" for any of
+ *                               them. And two that are no cap. _CUT_STOPPED: atlas_transit_stop ended the plan,
+ *                               and nobody is shown its answer. _CUT_OUTSIDE: the asked day is not one of the
+ *                               file's days, or the seconds asked about (the moment with its window and its
+ *                               horizon) reach a day the file does not have, before its first or after its last,
+ *                               at a time of day at which the file's trips are under way. What runs then is not
+ *                               in the answer, which is never whole and empty for a day the file does not have:
+ *                               an app says that the timetable ends (or begins) there, and a newer file knows
+ *                               more. The journeys given are good, and with no other bit they are all the file
+ *                               has. (It goes by the query and the file alone: with the planner's own horizon of
+ *                               a day, every question on a file's last day says it from the morning on, and
+ *                               every one arriving by a time of its first day.)
  *   ATLAS_TRANSIT_A_HORIZON     how long past the asked moment journeys were followed, in seconds
  *   ATLAS_TRANSIT_A_SEARCHES, _A_LABELS, _A_STEPS_K, _A_LATER   what the search did, for a timing overlay
  *   ATLAS_TRANSIT_A_SPARE       0; nothing yet
@@ -248,13 +294,24 @@ void atlas_transit_stop(const atlas_transit *t);
  *   ATLAS_TRANSIT_L_DAY         the trip's own service day (the day before the asked one for a trip that left
  *                               before midnight)
  *   ATLAS_TRANSIT_L_BOARD, _L_ALIGHT   the places along the route where the rider gets on and off */
-size_t atlas_transit_answer(const atlas_transit *t, int32_t *out, size_t cap);
+int32_t atlas_transit_plan(atlas_transit *t, const int32_t *query, size_t query_len, const int32_t *from_walks,
+                           size_t from_walks_len, const int32_t *to_walks, size_t to_walks_len, const int32_t *wishes,
+                           size_t wishes_len, int32_t *out, size_t cap);
+
+/* Tells the plan under way on this timetable to stop: from any thread, at any time while the timetable is open.
+ * The plan ends soon (it looks every 1,024 steps of its search: within some milliseconds on a country's file,
+ * wherever it is), and its answer is what it had by then, with ATLAS_TRANSIT_CUT_STOPPED at
+ * ATLAS_TRANSIT_A_CUT_SHORT: for whoever no longer waits for the answer (a new destination was typed, the screen
+ * was left, the pack is being swapped). The word is for the plan that runs when it is said. With no plan under way
+ * it does nothing, and the plan that begins afterwards runs whole: to stop a plan that has not begun, do not begin
+ * it. */
+void atlas_transit_stop(const atlas_transit *t);
 
 /* Gives a timetable's working memory back to the C library: the search's lists and the lists of the days asked
- * about, which the next plan makes again (it takes that much longer, once). The index made at open stays, and so
- * does the last answer. For when nobody waits for a plan: the screen was left, the system asks for memory. 1: given
- * back. 0, and nothing done: no timetable; or a plan on it is under way or its answer is being read (ask again once
- * that has returned, or stop the plan first). */
+ * about, which the next plan makes again (it takes that much longer, once). The index made at open stays. For when
+ * nobody waits for a plan: the screen was left, the system asks for memory. 1: given back. With nothing done:
+ * ATLAS_TRANSIT_NO_TIMETABLE; or ATLAS_TRANSIT_BUSY while a plan on it is under way (ask again once that has
+ * returned, or stop the plan first). */
 int32_t atlas_transit_trim(atlas_transit *t);
 
 #define ATLAS_TRANSIT_Q_FROM 0
@@ -278,6 +335,79 @@ int32_t atlas_transit_trim(atlas_transit *t);
 #define ATLAS_TRANSIT_Q_LABELS 21
 #define ATLAS_TRANSIT_Q_STEPS_K 22
 #define ATLAS_TRANSIT_Q_LEN 23 /* and so many at most */
+
+/* What the planner holds a query's numbers to: one outside is taken as the nearest inside, and nothing says so;
+ * but for _Q_TIME and _Q_WINDOW, where a query past the bound is refused. */
+#define ATLAS_TRANSIT_MAX_DAY 100000        /* _Q_DAY, and as far below 0; a day outside the file has no service,
+                                               and the answer says _CUT_OUTSIDE */
+#define ATLAS_TRANSIT_MAX_QUERY_TIME 259200 /* _Q_TIME: three days; past it the query is refused */
+#define ATLAS_TRANSIT_MAX_WINDOW 86400      /* _Q_WINDOW: a day; past it the query is refused */
+#define ATLAS_TRANSIT_MAX_RIDES 16          /* _Q_MAX_RIDES, from 1 */
+#define ATLAS_TRANSIT_MAX_REACH_M 50000     /* _Q_REACH_M */
+#define ATLAS_TRANSIT_MIN_WALK_MM_S 100     /* _Q_WALK_MM_S, from this */
+#define ATLAS_TRANSIT_MAX_WALK_MM_S 100000  /* to this */
+#define ATLAS_TRANSIT_MAX_CHANGE_S 1048575  /* _Q_CHANGE_S */
+#define ATLAS_TRANSIT_MAX_WALK_S 1048576    /* a walk of `from_walks` or `to_walks` takes fewer seconds than this */
+#define ATLAS_TRANSIT_MAX_ENDS 4096         /* the stops a place may stand for: of more the nearest, with _CUT_PLACE */
+#define ATLAS_TRANSIT_MAX_PENALTY 86400     /* a wish's seconds: a day */
+#define ATLAS_TRANSIT_MAX_OPTIONS 1024      /* _Q_OPTIONS, from 1 */
+#define ATLAS_TRANSIT_MAX_DEPARTURES 100000 /* _Q_DEPARTURES, from 1 (a window has no more moments than seconds) */
+#define ATLAS_TRANSIT_MIN_HORIZON 3600      /* _Q_HORIZON, from an hour */
+#define ATLAS_TRANSIT_MAX_HORIZON 172800    /* to two days */
+#define ATLAS_TRANSIT_MAX_BAG 16            /* _Q_BAG, from 1 */
+#define ATLAS_TRANSIT_MIN_LABELS 1024       /* _Q_LABELS, from this */
+#define ATLAS_TRANSIT_MAX_LABELS 16000000   /* to this */
+#define ATLAS_TRANSIT_MIN_STEPS_K 10        /* _Q_STEPS_K, from this */
+#define ATLAS_TRANSIT_MAX_STEPS_K 10000000  /* to this */
+
+/* What they cost, for whoever sets them for a phone. A timetable keeps its working memory from one plan to the
+ * next, as large as the largest plan so far made it, until atlas_transit_trim or atlas_transit_close:
+ * - the labels, ATLAS_TRANSIT_LABEL_BYTES each, and never room for more of them than _Q_LABELS, nor than
+ *   atlas_transit_open's `index_most` leaves: 64 MB at the planner's own 2,000,000, 512 MB at
+ *   ATLAS_TRANSIT_MAX_LABELS (which a timetable opened within the library's own 256 MB is never given). Their list
+ *   grows by doubling, as far as the cap and not past it, and each time the C library may hold the old list beside
+ *   the new while it copies: for that moment up to twice as much. A plan takes what it needs, not what it may: the
+ *   cap is what the worst question can cost;
+ * - the lists a plan's search sizes by the file. ATLAS_TRANSIT_CELL_BYTES a stop for each ride a journey may have,
+ *   and for one more: for the 65,221 stops of the Netherlands 9.4 MB at the planner's own 8 rides and 17.7 MB at
+ *   ATLAS_TRANSIT_MAX_RIDES. Beside them 18 bytes a stop, 8 a route and 4 a pattern: 1.4 MB for its 17,099 routes
+ *   and 15,501 patterns. Together, at the most rides, 19.1 MB: what `index_most` counts for them, whatever a
+ *   query's rides (the lists for one count of rides are given back before those for another are asked for);
+ * - the lists of the days asked about lately, which no number of a query bounds and `index_most` does not count:
+ *   sixteen days at most, 25 to 27 MB for the Netherlands once questions have gone over three weeks;
+ * - the lists that grow as a search goes, which `index_most` does not count, so that a label can cost more than
+ *   its ATLAS_TRANSIT_LABEL_BYTES. What a search holds apart under the feed's rules (24 bytes each, a label
+ *   beside) and its two lists of what it held already (16 bytes each) take 65,536 entries a round at the most
+ *   each: 62 MB at ATLAS_TRANSIT_MAX_RIDES if every round filled all three, 3.7 MB a round. The numbers of the
+ *   labels a round made, in three lists, are 4 bytes a label at the most in each. The stops a search touched,
+ *   each round's marks and the routes to walk are 4 bytes a stop, a stop a round and a route. A list that grows
+ *   may have room for twice what is in it. These are bounds read off the code and held by no test; what was
+ *   measured counts every byte, these lists among them, and they were small beside the others: on the tests'
+ *   two days of Utrecht a question over an hour at the most rides kept 0.69 MB in all, 0.21 MB of it the lists
+ *   by the file, 0.26 MB the labels' list, and 0.22 MB the days' lists and these together (the planner's
+ *   tests/memory.rs prints them);
+ * - while a plan writes its answer: the answer once more beside the caller's own array, 4 bytes a number
+ *   (1.4 MB at the most, atlas_transit_answer_most), given back before the plan returns.
+ * Memory that malloc refuses ends the process, and a phone's system ends the app long before: _Q_LABELS is the
+ * number to set by the memory there is.
+ *
+ * Steps are time. Where they were measured (one core of a desktop computer; a phone is slower) a second is some
+ * 30 million steps, and the slowest of sixty questions across the Netherlands at 17:30 took 12 million. So the
+ * planner's own 100,000,000 is seconds and ATLAS_TRANSIT_MAX_STEPS_K is minutes: atlas_transit_stop is how a plan
+ * that nobody waits for is ended. Reading a query's wishes is steps too, taken before the search: sixteen stops,
+ * lines or trips looked at are a step (a wish looks at all of the kind it names), and so are sixteen corners of an
+ * outline tried for a stop. So an outline as long as its caller made it is held by _Q_STEPS_K and ended by
+ * atlas_transit_stop as a search is; a plan ended there gives no journey (with some of its wishes it would answer
+ * another question) and says _CUT_STEPS or _CUT_STOPPED. What is not steps is reading the arrays themselves, once
+ * through each, and putting the walks of the two places in order: as long as what the caller passed.
+ *
+ * Of these figures, the labels' megabytes and those of the lists by stop, route and pattern are arithmetic on the
+ * numbers below and on the Netherlands' counts, and the interface's test works them out. The days' lists, the
+ * index's megabytes (and with them the labels a bound leaves), the steps a second and the slowest question's steps
+ * were measured once (November 2026, on the Netherlands' timetable of 16 November, 28 days) and no test holds them:
+ * they say how large, not how much exactly. */
+#define ATLAS_TRANSIT_LABEL_BYTES 32
+#define ATLAS_TRANSIT_CELL_BYTES 16
 
 #define ATLAS_TRANSIT_P_STOP 0
 #define ATLAS_TRANSIT_P_STATION 1
@@ -322,6 +452,7 @@ int32_t atlas_transit_trim(atlas_transit *t);
 #define ATLAS_TRANSIT_CUT_DAYS 64
 #define ATLAS_TRANSIT_CUT_CHEAPER 128
 #define ATLAS_TRANSIT_CUT_STOPPED 256
+#define ATLAS_TRANSIT_CUT_OUTSIDE 512
 #define ATLAS_TRANSIT_J_HEAD 6
 #define ATLAS_TRANSIT_J_DEPART 0
 #define ATLAS_TRANSIT_J_ARRIVE 1

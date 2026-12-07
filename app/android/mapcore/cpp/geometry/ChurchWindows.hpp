@@ -11,6 +11,7 @@
 
 #include <array>
 #include <cstddef>
+#include <cstdint>
 #include <vector>
 
 namespace atlas::geometry {
@@ -28,9 +29,31 @@ struct ChurchWindow {
     std::vector<std::array<V3, 2>> lead;
 };
 
+/// The most of each count, bays and a window's transoms, that a wall's record keeps (WindowWall's 16 bits): a wall
+/// past it keeps this many.
+inline constexpr std::uint32_t most_church_count = 0xFFFF;
+
+/// The most of each that the frame draws (the frame's jobs carry each in a byte, twin/building/BuildingTile.cpp), and
+/// so the most church_windows makes: a wall over 1.5 km long lays 255 bays along its whole length, as the frame does,
+/// and a window over about 380 m tall keeps its lowest 255 transoms.
+inline constexpr std::uint32_t most_drawn_church_count = 0xFF;
+
+/// A wall's church windows counted, none made: its bays, and each window's transoms.
+struct ChurchWindowCounts {
+    std::uint32_t bays = 0;
+    std::uint32_t transoms = 0;
+    bool operator==(const ChurchWindowCounts&) const = default;
+};
+
 /// The church windows of the wall from `a` to `b` (its foot's corners, frame metres), standing from `y0` to `top`,
 /// `nrm` its unit normal out of the building: none where the wall stands under 6 m tall or 3 m long, or where its
-/// windows would have under 2 m between their sill and the spring of their arch.
+/// windows would have under 2 m between their sill and the spring of their arch, or where a corner, its foot or its
+/// top is not finite. At most most_drawn_church_count bays, each with at most that many transoms: what the frame
+/// draws, so bays and transoms are bounded together.
 [[nodiscard]] std::vector<ChurchWindow> church_windows(V2 a, V2 b, double y0, double top, V2 nrm);
+
+/// church_windows' counts on the same wall, without making a window (stage T keeps only these): the renders' bays and
+/// transoms, each at most most_church_count; none where church_windows makes none.
+[[nodiscard]] ChurchWindowCounts church_window_counts(V2 a, V2 b, double y0, double top);
 
 } // namespace atlas::geometry

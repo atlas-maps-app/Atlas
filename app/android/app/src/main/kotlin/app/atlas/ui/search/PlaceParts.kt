@@ -72,6 +72,7 @@ import app.atlas.ui.kit.Hairline
 import app.atlas.ui.kit.OpenWords
 import app.atlas.ui.kit.PlaceSummary
 import app.atlas.ui.kit.Symbol
+import app.atlas.ui.kit.signOf
 import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -89,7 +90,7 @@ internal fun PlaceSheetContent(place: Place, state: PlaceState, vm: PlaceViewMod
     val words = remember(summary, state.now) { OpenWords.of(summary, state.now) }
     val guessed = state.guess?.let { guessFrom(it) }
 
-    Header(place, summary, state.brand, state.facts)
+    Header(place, summary, state.brand, state.facts, state.country)
     Actions(place, summary, state.brandSite ?: state.brandWiki?.website, nav)
     Row(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
         if (state.hours != null) HoursDial(state, words, guessed, onOpen = { week = true })
@@ -144,22 +145,30 @@ private const val SOFT = 0xFF676D7CL
 private const val WARM = 0xFFF1EEE8L
 
 /**
- * The board's header: the brand's logo, else its tile (52 px, corners 16, in the place's colour, a 3 px darker foot)
+ * The board's header: the brand's logo, or the sign of a chain with a colour of its own in [country] ([signOf]: its
+ * letter on its colour, in the logo's shape), else its tile (52 px, corners 16, in the place's colour, a 3 px darker foot)
  * with the name's first letter in Instrument Serif 34; 12 px after it the serif name (32, line height 1) and, 6 px under
  * it, the facts as 17 px symbols 10 apart.
  */
 @Composable
-private fun Header(place: Place, summary: PlaceSummary, brand: Brand?, facts: List<Fact>) {
+private fun Header(place: Place, summary: PlaceSummary, brand: Brand?, facts: List<Fact>, country: String?) {
     Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+        // each tile says which it is ([TileMark]): a sign by its brand's id, the place's tile by its letter and colour
+        // a chain with a colour of its own and no logo: its sign as the pin and the spot wear it ([signOf]), its letter
+        // on its colour, in the logo's shape and size
+        val sign = remember(brand, place, country) { if (brand?.logoSlug != null) null else signOf(place, country) }
         if (brand?.logoSlug != null) {
-            BrandLogo(brand, 52.dp)
+            Box(Modifier.semantics { tileMark = "sign:${brand.id}" }) { BrandLogo(brand, 52.dp) }
+        } else if (sign != null) {
+            Box(Modifier.semantics { tileMark = "sign:${sign.id}" }) { BrandLogo(sign, 52.dp) }
         } else {
+            val initial = summary.name.firstOrNull { it.isLetterOrDigit() }?.uppercase() ?: ""
             Box(
-                Modifier.size(52.dp).boardBox(summary.colour.toLong() and 0xFFFFFFFFL, round(16f)),
+                Modifier.size(52.dp).boardBox(summary.colour.toLong() and 0xFFFFFFFFL, round(16f))
+                    .semantics { tileMark = "letter:$initial:${Integer.toHexString(summary.colour)}" },
                 contentAlignment = Alignment.Center,
             ) {
                 Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(3.dp).background(Color(0x26000000)))
-                val initial = summary.name.firstOrNull { it.isLetterOrDigit() }?.uppercase() ?: ""
                 Text(initial, style = boardText(34f, 400, 34f, family = SERIF), color = Color(0xFFFFF3E6))
             }
         }

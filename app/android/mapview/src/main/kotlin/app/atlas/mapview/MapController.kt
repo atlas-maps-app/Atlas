@@ -29,6 +29,7 @@ import app.atlas.mapview.vk.CoreMap
 import app.atlas.mapview.vk.MapCameraSource
 import app.atlas.mapview.vk.MapPlace
 import app.atlas.mapview.vk.PackList
+import app.atlas.mapview.vk.PaperNight
 import app.atlas.mapview.vk.Windows
 import app.atlas.model.Place
 import app.atlas.render.live.LiveView
@@ -230,8 +231,12 @@ internal class MapController(initial: MapState, private val scope: CoroutineScop
         set(value) {
             if (value == field) return
             field = value
-            // No core after all (none in this process), or one on its way: the map says what it is.
-            if (core == null && !closed) noteStatus()
+            // No core after all (none in this process), or one on its way: the map says what it is, and its paper
+            // takes the moment's night or the day's again (draw)
+            if (core == null && !closed) {
+                noteStatus()
+                canvasTick.intValue++
+            }
         }
 
     /** T2's honest state's reason while the phone cannot draw the map (MapEngine.core is off): no map is drawn. Null otherwise. */
@@ -280,6 +285,12 @@ internal class MapController(initial: MapState, private val scope: CoroutineScop
 
     /** What the core's theme holds and what is on its way to it ([sendMoment]). */
     private val moments = MomentBook<SentMoment>()
+
+    /** What waits for each moment on its way to the core: the returns to show it once it came back ([ShownAgain]). */
+    private val momentBacks = HashMap<SentMoment, MutableList<() -> Unit>>()
+
+    /** The window shown again shows the core once the return's moment has been handed ([hidden]). */
+    private val shownAgain = ShownAgain { core?.core?.hiding?.show(this, shown = true) }
 
     /** The labels last handed to the core: the list (by identity), its face, the density, whether the core draws them. */
     private class SentLabels(val labels: List<MapLabel>, val face: android.graphics.Typeface?, val density: Float, val draws: Boolean)
@@ -543,17 +554,27 @@ internal class MapController(initial: MapState, private val scope: CoroutineScop
     private var closed = false
 
     /**
-     * The app's window hidden ([AtlasMap]'s lifecycle: ON_STOP) or shown again (ON_START; ENGINE.md's audit, B1): while
-     * hidden the core draws no frame ([MapCore.setHidden]), the minute's tick asks for none, and following puts the
-     * camera at each fix at once with the scene's update alone ([followUpdate]), so the tiles keep coming and the map
-     * is there on the return. Shown again: the moment and the windows as they are now, drawn at once. Main thread.
+     * The app's window hidden ([AtlasMap]'s lifecycle: ON_STOP) or shown again (ON_START; ENGINE.md's audit, B1), as
+     * this map tells the core's [MapCore.hiding]: the core is hidden while none of its maps is shown, so it draws no
+     * frame; the minute's tick asks for none, and following puts the camera at each fix at once and does nothing more
+     * ([followUpdate]): the screens' location stops with the window anyway (their collectors stop at ON_STOP), and the
+     * return's first frame asks for the tiles at the last fix. Shown again: the moment and
+     * the windows as they are now, drawn at once; the core is shown once the return's moment has been handed, or at
+     * once where none is due ([ShownAgain]), so that the frame back has the return's light. Main thread.
      */
     var hidden = false
         set(value) {
             if (field == value) return
             field = value
-            core?.core?.setHidden(value)
-            if (!value && !closed) update()
+            val c = core
+            if (value) {
+                shownAgain.hidden()
+                c?.core?.hiding?.show(this, shown = false)
+                return
+            }
+            if (closed) return
+            if (c != null) shownAgain.returned { back -> sendMoment(c, momentOf(style, state.time, state.camera.target), back) }
+            update()
         }
 
     /** Stops the frame thread without waiting for it (a frame being made stops at its next check); idempotent. */
@@ -600,10 +621,11 @@ internal class MapController(initial: MapState, private val scope: CoroutineScop
             return
         }
         if (old != null && old.core === mapCore && old.packs === packs && old.texture == texture) return
-        old?.let(::closeCore)
+        // the same core with other packs: this map stays one of its maps, so that it is neither shown nor hidden between
+        old?.let { closeCore(it, leave = it.core !== mapCore) }
         val c = CoreMap(mapCore, packs, texture, coreChanged)
         core = c
-        if (hidden) mapCore.setHidden(true)
+        mapCore.hiding.join(this, shown = !hidden)
         canvasTick.intValue++
         place = MapPlace.DRAWN
         startRevision = -1L
@@ -666,11 +688,12 @@ internal class MapController(initial: MapState, private val scope: CoroutineScop
     }
 
     /**
-     * The core's map goes off if [c] drew it (off the main thread: it waits for the core's render thread); a core this
-     * map hid draws again for whoever draws with it next.
+     * The core's map goes off if [c] drew it (off the main thread: it waits for the core's render thread); where
+     * [leave], this map is no longer one of the core's maps ([MapCore.hiding]), and a core hidden only for it is shown
+     * for whoever draws with it next.
      */
-    private fun closeCore(c: CoreMap) {
-        if (hidden) c.core.setHidden(false)
+    private fun closeCore(c: CoreMap, leave: Boolean = true) {
+        if (leave) c.core.hiding.leave(this)
         Thread({ runCatching { c.close() } }, "atlas-core-map-off").apply { isDaemon = true }.start()
     }
 
@@ -714,7 +737,7 @@ internal class MapController(initial: MapState, private val scope: CoroutineScop
                 principalXDp = lv.widthDp / 2.0, widthPx = v.width, heightPx = v.height, widthDp = lv.widthDp, heightDp = lv.heightDp,
                 density = v.density.toDouble(), rest = rest, follow = state.follow != Follow.NONE,
                 pack = pack?.number ?: 0L, profile = pack?.profile ?: CameraWriter.PROFILE_NONE, draw = true,
-                location = location?.let { MapCameraSource.Location(it.at.lat, it.at.lon, it.accuracyM.toFloat(), it.heading?.toFloat()) },
+                location = location?.let { MapCameraSource.Location(it.at.lat, it.at.lon, it.accuracyM.toFloat(), it.heading?.toFloat(), lookOf(it.look)) },
                 off = MapParts.cameraBits(off), worldUnder = under, lightCascades = MapParts.lightCascades(off),
             ),
         )
@@ -939,12 +962,40 @@ internal class MapController(initial: MapState, private val scope: CoroutineScop
         if (v.isEmpty) return null
         val lv = liveView(state.camera, v)
         val held = c.packs.choose(lv.lat, lv.lon)
-        val render = held?.takeIf { it.kind == app.atlas.mapcore.MapCore.PackRef.RENDER }
-        val lat = render?.frame?.lat0 ?: (Math.round(lv.lat * PLACE_STEPS) / PLACE_STEPS).coerceIn(-90.0, 90.0)
-        val lon = render?.frame?.lon0 ?: (Math.round(lv.lon * PLACE_STEPS) / PLACE_STEPS).coerceIn(-180.0, 180.0)
+        val at = litAt(held, lv.lat, lv.lon)
         val zone = MapEngine.weather?.zone(LatLon(lv.lat, lv.lon)) ?: held?.zone
             ?: java.time.ZoneOffset.ofHours(Math.round(lv.lon / 15.0).toInt().coerceIn(-12, 14))
-        return LitPlace(lat, lon, zone)
+        return LitPlace(at.lat, at.lon, zone)
+    }
+
+    /** [litPlace]'s place, without its clock, for a target at [lat], [lon] that the pack [held] holds (or none). */
+    private fun litAt(held: PackList.Pack?, lat: Double, lon: Double): LatLon {
+        val render = held?.takeIf { it.kind == app.atlas.mapcore.MapCore.PackRef.RENDER }
+        return LatLon(
+            render?.frame?.lat0 ?: (Math.round(lat * PLACE_STEPS) / PLACE_STEPS).coerceIn(-90.0, 90.0),
+            render?.frame?.lon0 ?: (Math.round(lon * PLACE_STEPS) / PLACE_STEPS).coerceIn(-180.0, 180.0),
+        )
+    }
+
+    /** The moment and place the start's paper's night was last worked out for ([paperNight]), and its answer. */
+    private var paperFor: Pair<Moment, LatLon>? = null
+    private var paperIsNight = false
+
+    /**
+     * Whether the start's paper is the night's: the night flag the core's theme block will carry for the moment at the
+     * place it lights ([PaperNight], as CoreMoment writes it), worked out on the main thread with no core, so a night
+     * start draws no day's paper before the core has the moment, or while it starts. Read by [draw] only while the
+     * paper is up; the sun is worked out again only when the moment's step or the place changed (one sun position,
+     * PaperNightTest measures it), otherwise a pack chosen and a comparison.
+     */
+    private fun paperNight(c: CoreMap?): Boolean {
+        val t = state.camera.target
+        val at = momentOf(style, state.time, t, forecast = false) to litAt(c?.packs?.choose(t.lat, t.lon), t.lat, t.lon)
+        if (at != paperFor) {
+            paperFor = at
+            paperIsNight = PaperNight.of(at.first, at.second.lat, at.second.lon)
+        }
+        return paperIsNight
     }
 
     /**
@@ -953,12 +1004,23 @@ internal class MapController(initial: MapState, private val scope: CoroutineScop
      * step is drawn with the next frame (Bridge's moment() asks Kotlin's camera, which at rest has not moved); a new
      * Tone or palette is the user's, so once the core has the theme the camera is published again and the map draws it
      * at once, at rest too. A moment that turned day to night or back draws the canvas again ([draw] reads
-     * [CoreMap.night] for the start's paper and its own overlays).
+     * [CoreMap.night] for its overlays: the markers', the tilt readout's; the start's paper is the moment's own, from its
+     * first draw, [paperNight]). [back], where given, runs on the main thread once
+     * the moment came back, taken or not, or once the one already on its way did; returns whether it waits for one
+     * (false: none is due, the core has it).
      */
-    private fun sendMoment(c: CoreMap, moment: Moment) {
-        val place = litPlace(c) ?: return
+    private fun sendMoment(c: CoreMap, moment: Moment, back: (() -> Unit)? = null): Boolean {
+        val place = litPlace(c) ?: return false
         val key = SentMoment(moment, place, MapEngine.tone, MapEngine.palette)
-        if (!moments.due(key)) return
+        if (!moments.due(key)) {
+            // the same moment on its way already: the return waits for that one
+            val waiting = momentBacks[key] ?: return false
+            back?.let(waiting::add)
+            return true
+        }
+        val backs = ArrayList<() -> Unit>()
+        back?.let(backs::add)
+        momentBacks[key] = backs
         val before = moments.sent
         val retoned = before != null && (key.tone != before.tone || key.palette != before.palette)
         moments.start(key)
@@ -967,18 +1029,23 @@ internal class MapController(initial: MapState, private val scope: CoroutineScop
         scope.launch(Dispatchers.Default) {
             val ok = c.moment(moment, place.zone, daylight, place.lat, place.lon, key.tone, key.palette).isEmpty()
             main.post {
-                if (core !== c || closed) return@post
-                // while the start's paper waits for the core's picture nothing else draws it again (stepCover), and
-                // at a night start its first draw came before the core had the moment: the day's paper until the fade
-                if (ok && c.night != nightBefore) canvasTick.intValue++
-                // only a moment the core took is recorded as its; one that failed goes again at the next update, and
-                // once at rest
-                if (moments.finish(key, ok)) main.postDelayed(resend, RESEND_MS)
-                if (ok && retoned) publishCamera(force = true)
-                // the look changed while this one was on its way
-                if (ok && lookChanged()) update()
+                if (momentBacks[key] === backs) momentBacks.remove(key)
+                if (core === c && !closed) {
+                    // the overlays take the core's night (draw): while the start's paper waits for the core's picture
+                    // nothing else draws them again (stepCover)
+                    if (ok && c.night != nightBefore) canvasTick.intValue++
+                    // only a moment the core took is recorded as its; one that failed goes again at the next update,
+                    // and once at rest
+                    if (moments.finish(key, ok)) main.postDelayed(resend, RESEND_MS)
+                    if (ok && retoned) publishCamera(force = true)
+                    // the look changed while this one was on its way
+                    if (ok && lookChanged()) update()
+                }
+                // taken or not: what waited for it goes on (a return's show)
+                backs.forEach { it() }
             }
         }
+        return true
     }
 
     /** The debug panel's core line, refreshed every second while the map moves (it asks the core: off the main thread). */
@@ -1025,11 +1092,14 @@ internal class MapController(initial: MapState, private val scope: CoroutineScop
         return LiveView(cam.target.lat, cam.target.lon, cam.zoom, cam.bearing, cam.pitch, wDp, hDp, principalY * hDp / v.height)
     }
 
-    /** The moment to draw for [style] at [time]: the live one (the clock and the forecast) unless the style fixes one. */
-    private fun momentOf(s: MapStyle, time: Instant?, at: LatLon): Moment = when (s.theme) {
+    /**
+     * The moment to draw for [style] at [time]: the live one (the clock and the forecast) unless the style fixes one.
+     * Without the [forecast] for the paper's night ([paperNight]), which the forecast never makes.
+     */
+    private fun momentOf(s: MapStyle, time: Instant?, at: LatLon, forecast: Boolean = true): Moment = when (s.theme) {
         Theme.DAY -> Moment.Named("sunny")
         Theme.NIGHT -> Moment.Named("night")
-        Theme.AUTO, Theme.CHART -> Moment.Live(quantise(time ?: Instant.now()), MapEngine.weather?.hours(at))
+        Theme.AUTO, Theme.CHART -> Moment.Live(quantise(time ?: Instant.now()), if (forecast) MapEngine.weather?.hours(at) else null)
     }
 
     /**
@@ -1171,7 +1241,9 @@ internal class MapController(initial: MapState, private val scope: CoroutineScop
 
     /**
      * Draws the start's paper over the core while it covers it ([CoreMap.cover]: the paper alone, until the core's first
-     * picture is complete), and the overlays the core does not draw over all of it.
+     * picture is complete; the night's at a night moment, [paperNight], where a core draws or starts: with none in this
+     * process, the JVM's tests and previews, the day's, so their pictures do not follow the wall clock), and the
+     * overlays the core does not draw over all of it.
      */
     fun draw(canvas: Canvas) {
         val v = viewport()
@@ -1181,7 +1253,7 @@ internal class MapController(initial: MapState, private val scope: CoroutineScop
         if (cover > 0f) {
             val layered = cover < 1f && !v.isEmpty
             if (layered) canvas.saveLayerAlpha(0f, 0f, v.width.toFloat(), v.height.toFloat(), (cover * 255f).roundToInt())
-            canvas.drawColor(if (night) NIGHT_EARTH else DAY_EARTH)
+            canvas.drawColor(if ((c != null || coreExpected) && paperNight(c)) NIGHT_EARTH else DAY_EARTH)
             if (layered) canvas.restore()
         }
         if (!v.isEmpty) {
@@ -1485,12 +1557,11 @@ internal class MapController(initial: MapState, private val scope: CoroutineScop
             Follow.NONE -> return
         }
         val v = viewport()
-        // Hidden, no frame shows a glide (and Compose's frames wait for the window): the camera at the fix at once, and
-        // the core's scene updated for it without a frame, so its tiles come while the phone moves.
+        // Hidden, no frame shows a glide (and Compose's frames wait for the window): the camera at the fix at once, for
+        // the return's first frame.
         if (hidden) {
             stopAnimation()
             write(target, byUser = false)
-            core?.core?.updateScene()
             return
         }
         // A fix that moves nothing on the screen by a pixel is no glide of 0.9 s (ENGINE.md's audit, B6): the camera
@@ -1832,5 +1903,11 @@ internal class MapController(initial: MapState, private val scope: CoroutineScop
         const val LOOK_AHEAD_MS = 600.0
         const val TAPE_LINGER_MS = 2500L
         const val TAPE_FADE_MS = 300.0
+
+        /** The look as the camera state writes it, by name: a third look cannot compile unmapped. */
+        fun lookOf(look: UserLocation.Look): Int = when (look) {
+            UserLocation.Look.LIVE -> CameraWriter.LOOK_LIVE
+            UserLocation.Look.OLD -> CameraWriter.LOOK_OLD
+        }
     }
 }

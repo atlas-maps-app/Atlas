@@ -2,9 +2,13 @@ package app.atlas.mapcorecheck.likeness
 
 import app.atlas.geo.BBox
 import app.atlas.mapcore.state.CameraWriter
+import app.atlas.mapcore.state.PaletteBlock
 import app.atlas.mapcore.state.ThemeBlock
 import app.atlas.mapview.MapPart
 import app.atlas.mapview.MapParts
+import app.atlas.mapview.palette.Palette
+import app.atlas.mapview.palette.Preset
+import app.atlas.mapview.palette.Slot
 import app.atlas.mapview.vk.CoreMoment
 import app.atlas.render.Amsterdam
 import app.atlas.render.live.LiveCamera
@@ -14,6 +18,7 @@ import app.atlas.render.live.ViewLadder
 import app.atlas.render.live.WxHour
 import app.atlas.render.py.PyJson
 import app.atlas.tiles.PackCatalog
+import app.atlas.tiles.PackList
 import app.atlas.tiles.WindowTiles
 import app.atlas.tiles.WorldFetch
 import app.atlas.tiles.WorldIndex
@@ -41,7 +46,7 @@ import kotlin.math.min
  */
 internal object LookHost {
     /** The layout of its calls; the library refuses another. */
-    const val ABI = 3
+    const val ABI = 4
 
     @JvmStatic external fun abi(): Int
     @JvmStatic external fun lastError(): String
@@ -57,6 +62,9 @@ internal object LookHost {
 
     /** MapCore.moment: the theme block from now on. */
     @JvmStatic external fun theme(handle: Long, theme: ByteBuffer): Boolean
+
+    /** MapCore.palette: the user's palette from now on, a PaletteBlock's block; "" or why it was refused. */
+    @JvmStatic external fun palette(handle: Long, palette: ByteBuffer): String
 
     /** MapCore.screenEffects. */
     @JvmStatic external fun screen(handle: Long, haze: Boolean, vignette: Boolean, grain: Boolean)
@@ -104,8 +112,10 @@ internal object LookHost {
  *     ./gradlew :mapcorecheck:test --tests '*PhoneLook.draw' -Datlas.phonelook.out=/tmp/look \
  *         -Datlas.phonelook.views='edge=52.3735,4.8745,900,60,50'
  *
- * with the views (`<name>=<lat>,<lon>,<distance>,<bearing>,<pitch>;…`), `-Datlas.phonelook.moment` (a local time,
- * `2026-10-02T12:00`, or `named:<moment>`) and `-Datlas.phonelook.size` (S1, or `<w>x<h>@<density>`), and
+ * with the views (`<name>=<lat>,<lon>,<distance>,<bearing>,<pitch>;…`; a name `<name>~<preset>~<noon|night>` draws its
+ * view in that palette, a preset's code of Palette.kt's Preset, and at noon or 21:30 of the default moment's day, as
+ * `<name>-<preset>-<moment>`), `-Datlas.phonelook.moment` (a local time, `2026-10-02T12:00`, or `named:<moment>`) and
+ * `-Datlas.phonelook.size` (S1, or `<w>x<h>@<density>`), and
  * optionally, for a place outside the countries (ENGINE.md step 3): `-Datlas.phonelook.world=<folder>` (the world on
  * the phone: world-latest's `world.json` and `world.idx`, beside which the globe and each pack holding a view's target
  * are fetched as the phone fetches them, a pack whole by its range of its part, held to the index's SHA-256, and
@@ -119,7 +129,9 @@ internal object LookHost {
  * `-Datlas.phonelook.path=22|21`, `-Datlas.phonelook.list=<packs.json>` (the published list the windows
  * are taken by, else packs-latest's) and `-Datlas.phonelook.work=<folder>` (the windows and indexes, kept between runs;
  * `<out>/core-work` by default). It writes `<name>-core<path>.png` and `.txt` (what was drawn and how it settled, the
- * windows taken, the light).
+ * windows taken, the light). Once every view is written, it fails where a view's frame never became final (the first
+ * line's `final no`: the packs listed could not make it complete, or the time ran out before it came to rest final).
+ * Without `-Datlas.phonelook.list` it fails at the start where packs-latest's list cannot be had, with the reason.
  */
 class PhoneLook {
     @Test
@@ -154,12 +166,29 @@ class PhoneLook {
         val elements = System.getProperty("atlas.phonelook.elements")?.split(',')?.filter { it.isNotBlank() }?.map { File(it.trim()) }.orEmpty()
         val phone = PhoneCore(work, list, canal, off, world, under, elements)
         val side = if (under) "under" else ""
-        for ((name, spec) in views) {
-            val f = phone.draw(spec, moment, w, h, density)
+        // the views whose frame never became final (LookHost.draw's line: final no), each written all the same
+        val notFinal = ArrayList<String>()
+        for ((named, spec) in views) {
+            // a view's name may say its palette and moment, <name>~<preset>~<moment> (a preset's code, Palette.kt's
+            // Preset; noon or night, at the default moment's date), and is written <name>-<preset>-<moment>
+            val said = named.split('~')
+            val name = said.joinToString("-")
+            val palette = Palette(said.getOrNull(1)?.let { Preset.ofCode(it) ?: error("no preset '$it'") } ?: Preset.TODAY)
+            val at = when (said.getOrNull(2)) {
+                null -> moment
+                "noon" -> "2026-10-02T12:00"
+                "night" -> "2026-10-02T21:30"
+                else -> error("a moment is noon or night, not '${said[2]}'")
+            }
+            val f = phone.draw(spec, at, w, h, density, palette)
             png(f.argb, w, h, File(out, "$name-core$path$side.png"))
             File(out, "$name-core$path$side.txt").writeText(f.notes)
             println("phone look core $name (alpha $path): ${f.notes.lines().first()}")
+            if (!f.final) notFinal += "$name: ${f.notes.lines().first()}"
         }
+        // a frame that never became final is not the phone's picture at rest: every view is drawn and written, then
+        // the look fails, naming each such view and how its frames ended
+        assertTrue("not final, so not the picture at rest: ${notFinal.joinToString("; ")}", notFinal.isEmpty())
     }
 
     /** The views, moment and size. */
@@ -232,7 +261,8 @@ internal class PhoneCore(
     private val under: Boolean = false,
     elements: List<File> = emptyList(),
 ) {
-    class Frame(val argb: IntArray, val notes: String)
+    /** A view drawn: its pixels, its notes (LookHost.draw's line first), and whether its frame was final. */
+    class Frame(val argb: IntArray, val notes: String, val final: Boolean)
 
     /** A pack as PackList lists it: its id, number for the process, MapCore.PackRef's kind, box, profile and views' distances. */
     private class Listed(val id: String, val number: Long, val kind: Int, val box: BBox, val profile: Int, val distances: DoubleArray, val file: File)
@@ -240,11 +270,24 @@ internal class PhoneCore(
     private val windowsDir = File(work, "windows").apply { mkdirs() }
     private val numbers = HashMap<String, Long>()
     private val version = LookHost.windowVersion()
-    private val tiles: WindowTiles = run {
-        val parsed = listText?.let { PackCatalog.parse(it).packs }
-        val catalog = PackCatalog(PackCatalog.DEFAULT_URL, cacheFile = File(work, "index/packs-latest.json"), client = app.atlas.mapcorecheck.tilesClient)
-        WindowTiles({ parsed ?: kotlinx.coroutines.runBlocking { catalog.packs() } }, File(work, "index"), client = app.atlas.mapcorecheck.tilesClient)
+
+    /**
+     * The published list the windows are taken by: the one handed over ([listText]), else packs-latest's, had here once
+     * or the look fails, saying why. WindowTiles answers no window where it cannot have its list (PackReads.list), so
+     * every window would be marked none and the look go on with less in its pictures.
+     */
+    private val published: PackList = listText?.let { PackCatalog.parse(it) } ?: try {
+        kotlinx.coroutines.runBlocking {
+            PackCatalog(PackCatalog.DEFAULT_URL, cacheFile = File(work, "index/packs-latest.json"), client = app.atlas.mapcorecheck.tilesClient).list()
+        }
+    } catch (e: Exception) {
+        throw IllegalStateException("the look asked for packs-latest's list of packs (${PackCatalog.DEFAULT_URL}) and could not have it: $e", e)
     }
+
+    /** Where the list came from and when it was made, for the notes. */
+    private val publishedSaid = "${if (listText != null) "handed over" else "packs-latest's"}, generated ${published.generated ?: "(not said)"}, ${published.packs.size} packs"
+
+    private val tiles = WindowTiles({ published.packs }, File(work, "index"), client = app.atlas.mapcorecheck.tilesClient)
 
     /** What the element packs gave: the windows built from them, for the notes. */
     private val built = ArrayList<String>()
@@ -257,7 +300,7 @@ internal class PhoneCore(
     }
 
     /** [spec] at [moment] in a [w] × [h] px frame at [density], as the phone's core draws it. */
-    fun draw(spec: PhoneLook.Spec.View, moment: String, w: Int, h: Int, density: Double): Frame {
+    fun draw(spec: PhoneLook.Spec.View, moment: String, w: Int, h: Int, density: Double, palette: Palette = Palette()): Frame {
         val widthDp = Math.round(w / density).toInt()
         val heightDp = Math.round(h / density).toInt()
         val view = spec.view(widthDp, heightDp)
@@ -268,6 +311,13 @@ internal class PhoneCore(
         try {
             // MapData.wire with the Look settings unset: the haze, vignette and grain on
             LookHost.screen(handle, haze = true, vignette = true, grain = true)
+            // CoreMap.moment's palette, the colours the theme does not carry, then its theme
+            if (!palette.isToday) {
+                val block = PaletteBlock.allocate()
+                PaletteBlock.write(block, palette.switches, Slot.entries.filter { palette.colour(it) != it.today }.associate { it.code to palette.colour(it) })
+                LookHost.palette(handle, block).takeIf { it.isNotEmpty() }?.let { error(it) }
+            }
+            notes.appendLine("palette ${palette.base.code}, tone ${palette.toneStrength}, moment $moment")
             val taken = ArrayList<String>()
             var drew = ""
             var listed: List<Listed>
@@ -282,7 +332,7 @@ internal class PhoneCore(
                 // MapController.sendMoment: the moment for the drawn pack's zone (every pack here is Amsterdam's)
                 val zone = ZoneId.of("Europe/Amsterdam")
                 val theme = ThemeBlock.allocate()
-                CoreMoment.write(theme, PhoneLook.Spec.moment(moment, zone), zone, daylight = false)
+                CoreMoment.write(theme, PhoneLook.Spec.moment(moment, zone), zone, daylight = false, palette.toneStrength, palette)
                 check(LookHost.theme(handle, theme)) { LookHost.lastError() }
                 drew = LookHost.draw(handle, camera(view, w, h, density, pack), DRAW_SECONDS)
                 check(drew.isNotEmpty()) { "the host map drew nothing: ${LookHost.lastError()}" }
@@ -306,7 +356,11 @@ internal class PhoneCore(
             val pack = choose(listed, view.lat, view.lon, view.distance)
             notes.insert(0, "$drew\n")
             notes.appendLine("camera names ${pack?.id ?: "none"} (#${pack?.number ?: 0}, profile ${pack?.profile ?: 0}); ${listed.size} packs listed after $rounds rounds")
-            notes.appendLine("windows taken from the country's tiles: ${taken.size} (${taken.joinToString(" ")})")
+            notes.appendLine("windows taken from the country's tiles: ${taken.size} (${taken.joinToString(" ")}); the list $publishedSaid")
+            // the windows the map still wants: those no country's tiles hold (the phone builds them from their data,
+            // which this tool does not), or more than the rounds took
+            val unhad = LookHost.wanted(handle).map { k -> "${k ushr 48}/${(k ushr 24) and 0xFFFFFF}/${k and 0xFFFFFF}" }
+            if (unhad.isNotEmpty()) notes.appendLine("windows wanted and not had: ${unhad.size} (${unhad.joinToString(" ")})")
             if (built.isNotEmpty()) notes.appendLine("windows built from the element packs: ${built.size} (${built.joinToString(" ")})")
             if (world != null) {
                 notes.appendLine("the world: ${worldPacks().joinToString(" ") { it.first }}${if (fetched.isEmpty()) "" else "; fetched now: ${fetched.joinToString(" ")}"}")
@@ -317,7 +371,7 @@ internal class PhoneCore(
             notes.appendLine("window version $version")
             notes.appendLine("light " + light(moment))
             notes.appendLine("view lat ${view.lat} lon ${view.lon} zoom ${view.zoom} bearing ${view.bearing} pitch ${view.pitch} ${view.widthDp}x${view.heightDp}dp cy ${view.cyDp} distance ${view.distance}")
-            return Frame(argb, notes.toString())
+            return Frame(argb, notes.toString(), drew.contains(FINAL))
         } finally {
             LookHost.close(handle)
         }
@@ -490,6 +544,9 @@ internal class PhoneCore(
         const val WORLD_BASE = 4
 
         val NAME = Regex("""(\d+)-(\d+)-(\d+)\.atlas""")
+
+        /** LookHost.draw's word that its frame was final. */
+        const val FINAL = ", final yes, "
 
         /** How long a frame may take to settle on lavapipe (the canal ring's densest views take minutes on this Mac). */
         const val DRAW_SECONDS = 600.0

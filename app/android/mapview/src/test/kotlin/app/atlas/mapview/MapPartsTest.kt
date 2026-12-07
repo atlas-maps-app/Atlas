@@ -26,19 +26,27 @@ class MapPartsTest {
     }
 
     @Test
-    fun everyPartButThePlinthsTheQuaysAndTheWatersLightButItsReflectionsIsDrawnByDefault() {
+    fun everyPartButThePlinthsTheQuaysTheWatersLightButItsReflectionsAndTheLitStreetsGlowIsDrawnByDefault() {
         // the user, 1 November, of the plinths: "And the thin dark band off by default"; then 4 November: "Alpha 22s
         // look by default for now. Haze, vignette and grain on, everything quay off, for water only reflections on",
         // and "And roof edges back on"
         val quays = setOf(MapPart.QUAYS, MapPart.QUAY_WATERLINES, MapPart.QUAY_TOPS)
         val water = setOf(MapPart.RIPPLE, MapPart.GLITTER, MapPart.RINGS, MapPart.GLINTS, MapPart.WATER_STREAKS)
         // and the light cascades' trial, off until its own switch (the user, 12 November: "Yes, try it")
-        assertEquals(setOf(MapPart.PLINTHS, MapPart.LIGHT_CASCADES) + quays + water, MapParts.byDefault)
+        // and the lit streets' glow (the user, 6 December: "Glowing streets (maybe night effects in general but not as
+        // severe) cost too much (Off by default)"): the night's other lights stay
+        assertEquals(setOf(MapPart.PLINTHS, MapPart.LIGHT_CASCADES, MapPart.LIT_STREETS) + quays + water, MapParts.byDefault)
+        assertEquals(
+            listOf(MapPart.WET_CORES, MapPart.LAMP_POOLS, MapPart.LAMP_HALOS, MapPart.LAMP_STREAKS, MapPart.OPEN_GLOWS),
+            MapPartGroup.NIGHT.listed.filter { it !in MapParts.byDefault },
+        )
         assertTrue(!MapParts.lightCascades(MapParts.bits(MapParts.byDefault)))
         assertTrue(MapParts.lightCascades(MapParts.bits(MapParts.byDefault - MapPart.LIGHT_CASCADES)))
         // no group's switch turns it on: the night's, off then on, leaves it out
         val night = MapParts.toggled(MapParts.toggled(MapParts.byDefault, MapPartGroup.NIGHT), MapPartGroup.NIGHT)
         assertTrue(MapPart.LIGHT_CASCADES in night && MapPart.LAMP_POOLS !in night)
+        // that switch, off then on, draws all of the night: the streets' glow too, as the water's streaks
+        assertTrue(MapPart.LIT_STREETS !in night && MapPart.WATER_STREAKS !in night)
         assertTrue(MapPart.entries.filter { it !in MapParts.byDefault }.all { it.drawn })
         assertTrue(MapPart.REFLECTIONS.drawn && MapPart.ROOF_EDGES.drawn && MapPart.CLOUD_SHADOWS.drawn)
         assertEquals(

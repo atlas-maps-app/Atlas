@@ -3,6 +3,7 @@
 
 #include "base/assert.hpp"
 #include "base/pymath/PyMath.hpp"
+#include "geometry/ChurchWindows.hpp"
 #include "geometry/Ground.hpp"
 #include "twin/building/BuildingShader.hpp"
 
@@ -300,7 +301,7 @@ std::vector<std::array<std::uint32_t, 4>> heap_words(const geometry::TileBuildin
         layout.window_flags[i] = w.flags;
         layout.window_styles[i] = w.style;
         // a church's windows' counts in a byte each (the jobs' church word): a wall over 1.5 km or 380 m tall keeps 255
-        constexpr std::uint32_t most = 0xFF;
+        constexpr std::uint32_t most = gm::most_drawn_church_count;
         if (w.church_windows > 0) {
             layout.window_churches[i] = std::min<std::uint32_t>(w.church_windows, most) |
                                         (std::min<std::uint32_t>(w.church_transoms, most) << 16U);
