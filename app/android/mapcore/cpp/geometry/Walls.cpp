@@ -1187,6 +1187,28 @@ std::optional<TileBuildings> build_house(const BuildingInput& in, std::int64_t i
     return std::nullopt;
 }
 
+std::optional<BuildingOutline> building_outline(const BuildingInput& in, std::int64_t id, bool relation) {
+    ATLAS_ASSERT(in.tile != nullptr && in.head != nullptr);
+    const tl::Layer* l = in.tile->layer(tl::LayerId::building);
+    if (l == nullptr) return std::nullopt;
+    for (std::uint32_t i = 0; i < l->count; ++i) {
+        if (l->integer(tl::building::id, i) != id) continue;
+        const Values v = values_of(*l, record_slots, i);
+        if (v.relation != relation) continue;
+        BuildingOutline out;
+        std::vector<std::uint32_t> kept;
+        ring_at(l->ring(tl::building::ring, i), in.level, in.head->frame, kept, out.ring);
+        if (v.hidden || !v.has_h || out.ring.size() < 3) return std::nullopt;
+        if ((v.flags & tl::building::flag_houseboat) != 0) return std::nullopt;
+        // the walls' top as stage T lays the roof (lay_roof: the walls reach the top under a roof it draws flat)
+        const double rh = drawn_pitched(v.roof, v.roof_h, false) ? v.roof_h : 0.0;
+        out.base = v.min;
+        out.eaves = std::max(v.min, v.h - rh);
+        return out;
+    }
+    return std::nullopt;
+}
+
 TileBuildings build_buildings(const BuildingInput& in) {
     ATLAS_ASSERT(in.tile != nullptr && in.head != nullptr);
     const tl::Tile& tile = *in.tile;

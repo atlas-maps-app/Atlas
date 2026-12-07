@@ -122,4 +122,37 @@ std::shared_ptr<const House> house_of(const tiles::Store& store, const ResidentT
     return house;
 }
 
+std::shared_ptr<const Outline> outline_of(const tiles::Store& store, const ResidentTile& from, std::int64_t id,
+                                          bool relation) {
+    std::shared_ptr<const tiles::StorePack> pack;
+    for (std::shared_ptr<const tiles::StorePack>& p : store.packs()) {
+        if (p->id == from.pack) pack = std::move(p);
+    }
+    if (!pack || !pack->pack.is_render() || pack->pack.head() == nullptr) return nullptr;
+    const tiles::ChunkRef* chunk = pack->pack.chunks().find(from.key);
+    if (chunk == nullptr) return nullptr;
+    tiles::Zstd zstd;
+    tiles::TileDecoder decoder;
+    Arena arena(std::size_t{4} << 20U, Growth::grows, "a chosen building's tile");
+    std::vector<std::byte> raw;
+    const auto tile = store.decode({.pack = pack, .chunk = chunk}, zstd, decoder, arena, raw);
+    if (!tile) return nullptr;
+    const gm::BuildingInput in{.tile = &*tile, .head = pack->pack.head(), .level = from.level};
+    const std::optional<gm::BuildingOutline> built = gm::building_outline(in, id, relation);
+    if (!built) return nullptr;
+    auto outline = std::make_shared<Outline>();
+    outline->id = id;
+    outline->relation = relation;
+    outline->key = from.key;
+    outline->pack = from.pack;
+    const view::Vec3 origin = from.origin;
+    outline->ring.reserve(built->ring.size());
+    for (const gm::V2& p : built->ring) {
+        outline->ring.push_back({static_cast<float>(p.x - origin.x), static_cast<float>(p.z - origin.z)});
+    }
+    outline->base = static_cast<float>(built->base - origin.y);
+    outline->eaves = static_cast<float>(built->eaves - origin.y);
+    return outline;
+}
+
 } // namespace atlas::scene

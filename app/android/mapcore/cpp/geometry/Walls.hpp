@@ -467,6 +467,20 @@ inline constexpr std::array<std::string_view, 3> house_roofs = {"flat", "gabled"
 [[nodiscard]] std::optional<TileBuildings> build_house(const BuildingInput& in, std::int64_t id, bool relation,
                                                        std::string_view roof);
 
+/// A building's outline as the chosen look draws its rim (frame/Chosen.hpp): its footprint's ring at the input's level
+/// (frame metres of the tile's pack, x east and z south, not closed), its base and the top of its walls (metres at
+/// street level: the eaves, under a pitched roof as stage T draws it, else its top).
+struct BuildingOutline {
+    std::vector<V2> ring;
+    double base = 0.0;
+    double eaves = 0.0;
+};
+
+/// The outline of building `id` (a relation's where `relation`) of the tile's building layer at the input's level, as
+/// build_house finds it; none where the tile holds no such outline, or it is not drawn as itself (hidden: drawn by its
+/// parts; without a height; a houseboat).
+[[nodiscard]] std::optional<BuildingOutline> building_outline(const BuildingInput& in, std::int64_t id, bool relation);
+
 // ---------------------------------------------------------------- stage T's builder, shared by walls, roofs and boats
 
 /// Whether a nullable string holds `s`.

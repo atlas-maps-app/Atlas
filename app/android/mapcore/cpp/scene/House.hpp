@@ -58,6 +58,26 @@ struct House {
     std::vector<std::array<float, 3>> rim;
 };
 
+/// A chosen building's outline (frame/Chosen.hpp), read from its tile as a house is: who it is, the tile it was read
+/// from (drawn while the cover draws that tile, at its place), its footprint's corners in order (not closed: metres
+/// from that tile's south-west corner, x east and z south, as the tile's own geometry is), and the heights of its base
+/// and of its walls' top (metres at street level).
+struct Outline {
+    std::int64_t id = 0;
+    bool relation = false;
+    tiles::TileKey key;
+    std::string pack;
+    std::vector<std::array<float, 2>> ring;
+    float base = 0.0F;
+    float eaves = 0.0F;
+};
+
+/// The outline of building `id` (a relation's where `relation`), read from resident tile `from`'s chunk through
+/// `store`; null where its chunk does not read, or the building is not drawn as itself there
+/// (geometry::building_outline).
+[[nodiscard]] std::shared_ptr<const Outline> outline_of(const tiles::Store& store, const ResidentTile& from,
+                                                        std::int64_t id, bool relation);
+
 /// The roofs a house may be asked in, by the code the app sends (MapCore.ask's roof): 0 none (the building's own roof,
 /// no house), 1 flat, 2 gabled, 3 hipped; "" for 0 or a code it does not know.
 [[nodiscard]] std::string_view house_roof(std::uint32_t code);
