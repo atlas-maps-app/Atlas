@@ -80,6 +80,35 @@ class TimeLeftTest {
         assertNotNull("moving again", shown[47])
     }
 
+    /**
+     * Fed only at each change of the work done, as the engine publishes it, and asked between: once the job has stood
+     * still 10 s it says nothing, though no sample came to say so.
+     */
+    @Test
+    fun askedBetweenChangesItLosesItsTimeInAStall() {
+        // 1 MB a second for 20 s, then nothing: no more samples
+        val shown = run(20, 100 * mb) { it * mb }
+        assertTrue("${shown[20]}", abs(shown[20]!! - 80) <= 1)
+        t = 25_000
+        val counted = left.current()
+        assertTrue("counted down by the clock: $counted", counted != null && abs(counted - 75) <= 1)
+        t = 29_900
+        assertNotNull(left.current())
+        t = 31_000
+        assertNull("11 s after the last change", left.current())
+        // and done is done, asked at any time
+        t = 32_000
+        assertEquals(0L, left.update(100 * mb, 100 * mb))
+        t = 60_000
+        assertEquals(0L, left.current())
+    }
+
+    @Test
+    fun askedBeforeItCanBeTrustedItSaysNothing() {
+        run(3, 100 * mb) { it * mb }
+        assertNull(left.current())
+    }
+
     @Test
     fun aJobThatSpeedsUpIsFollowedAtOnce() {
         // 0.5 MB a second for 20 s, then 10 MB a second: the estimate falls by more than half, and is taken as it is

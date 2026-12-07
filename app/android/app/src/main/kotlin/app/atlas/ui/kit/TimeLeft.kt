@@ -18,8 +18,10 @@ import kotlin.math.roundToLong
  * - Nothing while the job has stood still [Waits.STALL_MS]: its wait says so in words, and a time that only grows
  *   is no answer.
  *
- * Feed it with [update] at each change of the work done; the clock is handed in ([now], milliseconds on any one clock),
- * so a test runs it on numbers. One per job: a job started anew (a resumed download whose bar starts again) is a new one.
+ * Feed it with [update] at each change of the work done, and ask it with [current] between: a job that stands still
+ * sends no change, and only a question at a later time can lose its estimate. The clock is handed in ([now],
+ * milliseconds on any one clock), so a test runs it on numbers. One per job: a job started anew (a resumed download
+ * whose bar starts again) is a new one.
  */
 class TimeLeft(private val now: () -> Long) {
     private var start = Long.MIN_VALUE
@@ -27,6 +29,7 @@ class TimeLeft(private val now: () -> Long) {
     private var movedAt = Long.MIN_VALUE
     private var shown: Double? = null
     private var shownAt = 0L
+    private var finished = false
 
     /**
      * [done] of [total] at this moment: the seconds left as they should be said, or null while they cannot be trusted
@@ -41,7 +44,11 @@ class TimeLeft(private val now: () -> Long) {
             samples.addLast(t to done)
         }
         while (samples.size > 2 && samples[1].first <= t - WINDOW_MS) samples.removeFirst()
-        if (total <= 0 || done >= total) return if (total > 0) 0L else null
+        finished = total > 0 && done >= total
+        if (total <= 0 || done >= total) {
+            shown = null
+            return if (finished) 0L else null
+        }
         if (t - start < TRUST_AFTER_MS || done < total * TRUST_SHARE) return null
         if (t - movedAt >= Waits.STALL_MS) {
             shown = null
@@ -50,7 +57,10 @@ class TimeLeft(private val now: () -> Long) {
         val (t0, d0) = samples.first()
         val (t1, d1) = samples.last()
         val rate = if (t1 > t0) (d1 - d0).toDouble() / (t1 - t0) else 0.0 // per millisecond
-        if (rate <= 0.0) return null
+        if (rate <= 0.0) {
+            shown = null
+            return null
+        }
         val raw = (total - done) / rate / 1_000.0
         // the last estimate, counted down by the clock since: a steady job's estimate is then met, not trailed
         val s = shown?.let { it - (t - shownAt) / 1_000.0 }
@@ -62,6 +72,21 @@ class TimeLeft(private val now: () -> Long) {
         shown = next
         shownAt = t
         return max(0L, next.roundToLong())
+    }
+
+    /**
+     * What it says at this moment, with no new sample: the last estimate counted down by the time gone since, 0 once the
+     * job is done, or null where [update] last said nothing and once the job has stood still [Waits.STALL_MS]. The card's
+     * figure (M6) asks it each time its wait wakes ([rememberWait] fed the bytes' last move: each second while it counts,
+     * and at the stall), as the engine publishes its bytes only when they change: a stalled download loses its
+     * "about 2 min left" though no sample comes.
+     */
+    fun current(): Long? {
+        if (finished) return 0L
+        val s = shown ?: return null
+        val t = now()
+        if (t - movedAt >= Waits.STALL_MS) return null
+        return max(0L, (s - (t - shownAt) / 1_000.0).roundToLong())
     }
 
     companion object {
