@@ -274,6 +274,26 @@ class LocalModelsTest {
         assertNull(TideNow.of(flat, now))
     }
 
+    /**
+     * A sea level moving in even hourly steps (0.1, 0.2, 0.3 m: Open-Meteo gives it in centimetres) has no turning
+     * point there, and the clock finds its high and low as before. Each hour's time was refined, turning point or not,
+     * and in floating point a - 2b + c for 0.1, 0.2, 0.3 is -5.6e-17, not 0: the time lay 2e11 years off, past what an
+     * Instant holds, and the throw came while Swim was composed (found on the list for App's brief of 7 December 2026).
+     */
+    @Test
+    fun aSeaLevelMovingInEvenStepsKeepsItsHighAndLow() {
+        val now = Instant.parse("2026-10-13T17:30:00Z")
+        val start = now.minusSeconds(3_600)
+        val levels = listOf(0.0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.5, 0.4, 0.3, 0.2, 0.1, 0.0, 0.1)
+        val base = LocalFixtures.tideAt(now)
+        val hours = levels.mapIndexed { h, level -> base.hours[0].copy(time = start.plusSeconds(h * 3_600L), seaLevel = level) }
+        val tide = TideNow.of(app.atlas.providers.MarineForecast(base.location, hours[1], hours, now), now)!!
+        assertEquals(start.plusSeconds(6 * 3_600L), tide.nextHigh)
+        assertEquals(start.plusSeconds(12 * 3_600L), tide.nextLow)
+        assertTrue(tide.rising)
+        assertEquals(0.6, tide.rangeM, 1e-9)
+    }
+
     @Test
     fun theSoundLevelIsDecibelsFromTheMicrophonesSamples() {
         assertNull(MicSoundMeter.level(0.0, 0))
