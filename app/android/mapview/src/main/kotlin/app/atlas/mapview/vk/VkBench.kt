@@ -113,7 +113,10 @@ object VkBench {
         val where: String get() = if (over == null) label else "$label over $over"
     }
 
-    /** How far out the map's pinch goes, metres: 8 km (the core's cover reaches 9, PackList.CORE_REACH). */
+    /**
+     * How far out the map's pinch goes, metres: 8 km, within the cover's 12 km far plane (scene::WorldOptions::far) and
+     * short of the world's start at 18 km (scene::world_from).
+     */
     const val MAP_FAR = 8000.0
 
     /**

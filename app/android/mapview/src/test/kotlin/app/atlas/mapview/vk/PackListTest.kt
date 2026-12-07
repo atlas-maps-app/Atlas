@@ -109,23 +109,19 @@ class PackListTest {
         list.load()
         // nothing is chosen by the distance: close up or from afar, the window holding the target
         for (distance in listOf(100.0, 430.0, 2_300.0, 8_000.0)) {
-            assertEquals("window/14/8414/5383", list.choose(52.37, 4.88)?.id)
-            assertTrue(list.covers(52.37, 4.88, distance))
+            assertEquals("at $distance m", "window/14/8414/5383", list.choose(52.37, 4.88)?.id)
         }
         assertEquals("window/14/8415/5383", list.choose(52.37, 4.90)?.id)
         // no window there: none, and the place is today's map's
         assertNull(list.choose(52.0907, 5.1214))
-        assertFalse(list.covers(52.0907, 5.1214, 430.0))
-        // beyond the cover's reach, the core has no tiles for the camera
-        assertFalse(list.covers(52.37, 4.88, PackList.CORE_REACH + 1))
-        assertFalse(list.covers(52.37, 4.88, PackList.LEVELS_REACH + 1))
+        // how far the core draws the camera is its own to say (loadfacts part 4: the fact at the target, MapPlace.of)
         // whether the core has anything to show in a view: the ground seen meets a window's box
         assertTrue(list.meets(BBox(4.88, 52.37, 4.95, 52.40)))
         assertFalse(list.meets(BBox(5.10, 52.08, 5.14, 52.10)))
     }
 
     @Test
-    fun aFrameCellsLevelsTilesAreListedBesideTheWindowsAndCoverTheirBoxesToTheLevelsReach() {
+    fun aFrameCellsLevelsTilesAreListedBesideTheWindowsAndNamedWhereNoWindowHoldsTheTarget() {
         window(8414)
         // the cell's L13 tile over the window and its neighbours (ENGINE.md one pack per country, step 7), as the
         // country's tiles give it: a window's pack of its level, in its frame cell's frame
@@ -139,11 +135,8 @@ class PackListTest {
         // the camera names the smallest pack that holds the target: the window where it has come, else the level's tile
         assertEquals("window/14/8414/5383", list.choose(52.37, 4.88)?.id)
         assertEquals("window/13/4207/2691", list.choose(52.35, 4.85)?.id)
-        // within the windows' reach a pack holds the target; beyond it, to the levels' reach, a level's tile does
-        assertTrue(list.covers(52.35, 4.85, PackList.CORE_REACH))
-        assertTrue(list.covers(52.37, 4.88, PackList.LEVELS_REACH))
-        assertFalse(list.covers(52.37, 4.88, PackList.LEVELS_REACH + 1))
-        assertFalse(list.covers(52.0907, 5.1214, PackList.CORE_REACH + 1))
+        // and no pack where neither does (the core says how far each draws: the fact at the target)
+        assertNull(list.choose(52.0907, 5.1214))
         // a render pack is no level's tile
         assertNull(PackList.Pack("grachten", 1, MapCore.PackRef.RENDER, BBox(4.8, 52.3, 4.9, 52.4), CameraWriter.PROFILE_REGION, RegionFrame.region(cell), ZoneId.of("Europe/Amsterdam"), emptyMap(), File(dir, "grachten.atlas")).level)
     }
@@ -230,8 +223,8 @@ class PackListTest {
         val list = PackList(windows = { windows })
         list.load()
         assertEquals(listOf("window/14/8415/5383", "window/14/8416/5383"), list.packs.map { it.id })
-        assertFalse(list.covers(52.37, 4.88, 400.0))
-        assertTrue(list.covers(52.37, 4.90, 400.0))
+        assertNull(list.choose(52.37, 4.88))
+        assertEquals("window/14/8415/5383", list.choose(52.37, 4.90)?.id)
     }
 
     @Test
@@ -291,7 +284,6 @@ class PackListTest {
         assertEquals(canal.path, list.refs().single().path)
         // the canal ring draws where it alone holds the target, at every distance; a window where one does
         assertEquals("grachten", list.choose(52.37, 4.88)?.id)
-        assertTrue(list.covers(52.37, 4.88, 8_000.0))
         window(8414)
         list.load()
         assertEquals("window/14/8414/5383", list.choose(52.37, 4.88)?.id)

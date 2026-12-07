@@ -363,8 +363,9 @@ class PackLibrary(
         const val RENDERS = "https://github.com/atlas-maps-app/Atlas/releases/download/packs-renders/packs.json"
 
         /**
-         * How far from the eye the engine draws a country's map, km: its frame cells' levels' reach (PackList.LEVELS_REACH;
-         * the windows alone reach 9, PackList.CORE_REACH).
+         * How far from its target a camera draws a country's map, km: up to the world's start (the core's
+         * scene::world_from), its frame cells' levels drawn to 30 km of the eye (scene::WorldOptions::levels_far); the
+         * windows alone to 12 (scene::WorldOptions::far).
          */
         const val ENGINE_REACH_KM = 18
         const val EXT = ".atlas"

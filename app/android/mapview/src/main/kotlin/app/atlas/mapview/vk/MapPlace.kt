@@ -1,33 +1,37 @@
 package app.atlas.mapview.vk
 
-import app.atlas.mapview.CountryTiles
+import app.atlas.mapcore.AtTarget
 
 /**
- * What the core has at a camera's place (ENGINE.md step 3: the core draws every place): its tiles, or the world's
- * ([DRAWN]); none yet, the windows on their way ([WINDOWS]: within the cover's reach, and the levels' in a country whose
- * tiles hold them); none within the view's reach, the map nearer ([NEAR]); none beyond the levels' reach, the world not
- * on the phone ([WORLD]). Where it has none it draws its own cover (the windows it has around the place, the plate),
+ * What the core has at a camera's place (ENGINE.md step 3: the core draws every place), as its last frame said it
+ * ([AtTarget], loadfacts part 4): something drawn there and nothing wanted ([DRAWN]: its tiles, a level's, or the
+ * world's); a window or a level's tile wanted there, on its way ([WINDOWS]); nothing drawn or wanted, the place within
+ * the cover's reach but beyond the windows', the map nearer ([NEAR]); nothing drawn beyond the cover's reach, the world
+ * not on the phone ([WORLD]). Where it has none it draws its own cover (the windows it has around the place, the plate),
  * and the map says why (MapController's line). Until 5 November the transitional rule (Transition.pathOf) handed such a
- * place outside the countries, and beyond their reach, to today's map.
+ * place outside the countries, and beyond their reach, to today's map; until loadfacts part 4 Kotlin guessed the reaches
+ * (9 km for the windows, 18 km for the levels) from the camera's distance.
  */
 internal enum class MapPlace {
     DRAWN, WINDOWS, NEAR, WORLD;
 
     companion object {
         /**
-         * The place of a camera on [lat], [lon], [distance] metres from it, with the packs [packs] and the countries
-         * [countryAt] gives; [under], whether the place has no country's levels (MapEngine.worldUnder), so the world
-         * draws under the cover there and is the picture from the windows' reach on ([PackList.worldDraws]).
+         * The place the core's fact at the camera's target [at] says: [DRAWN] before any frame said one (the picture's
+         * status then, as at the start). Nothing drawn and nothing wanted within the windows' reach should not come (the
+         * core wants a window wherever no pack has the place), but does inside a pack's box where its data has nothing
+         * (the open water of a region's pack) and for a frame that came before the windows wanted were looked at
+         * again: it reads [WINDOWS], so the windows' status says what comes (no map data without windows in this
+         * process; else the picture's while they rest).
          */
-        fun of(
-            packs: PackList, countryAt: (Double, Double) -> CountryTiles?, lat: Double, lon: Double, distance: Double, under: Boolean = false,
-        ): MapPlace {
-            if (packs.covers(lat, lon, distance) || packs.worldDraws(lat, lon, distance, under)) return DRAWN
-            val reach = if (countryAt(lat, lon)?.levels == true) PackList.LEVELS_REACH else PackList.CORE_REACH
-            return when {
-                distance <= reach -> WINDOWS
-                distance <= PackList.LEVELS_REACH -> NEAR
-                else -> WORLD
+        fun of(at: AtTarget): MapPlace = when {
+            !at.known -> DRAWN
+            at.wants != AtTarget.Wants.NOTHING -> WINDOWS
+            at.drawn != AtTarget.Drawn.NOTHING -> DRAWN
+            else -> when (at.reach) {
+                AtTarget.Reach.WINDOWS -> WINDOWS
+                AtTarget.Reach.LEVELS -> NEAR
+                AtTarget.Reach.WORLD -> WORLD
             }
         }
     }

@@ -45,7 +45,15 @@ data class MapWait(
     val failures: Int = 0,
     /** When the next try comes ([Phase.WAITING]). */
     val nextTryMs: Long = -1L,
+    /**
+     * What shows meanwhile where a window or a level's tile is on its way to the place (the core's last frame, loadfacts
+     * part 4): the world, the country's levels, or nothing; null where none is on its way.
+     */
+    val under: Under? = null,
 ) {
+    /** What the core draws at the place while its window comes. */
+    enum class Under { WORLD, LEVELS, NOTHING }
+
     /** What the map does while the place is not drawn whole. */
     enum class Phase {
         /** The core draws what it has and makes the rest of the picture (the start, a place's tiles on their way). */

@@ -91,8 +91,9 @@ internal class MapController(initial: MapState, private val scope: CoroutineScop
         // what the core's camera carries may have changed with it (the parts the app's diagnostics leave out,
         // MapEngine.leftOut): published again, at rest too, so the core draws it at once rather than at the next touch
         main.post(republish)
-        // the countries whose tiles the core draws came to be known (or changed): the map looks again at what the core
-        // has at the camera's place, at rest too, so its line is the place's at once rather than at the next touch
+        // the countries whose tiles the core draws came to be known (or changed): the camera is published again with
+        // them (where the world lies under the cover), at rest too, so the core draws the place as they say and its next
+        // frame says the place ([notePlace]) at once rather than at the next touch
         if (MapEngine.countries !== placedCountries) main.post(placeAgain)
         // the user's Tone or palette changed (the Map look): the core's theme is sent again with them, and drawn at once,
         // at rest too
@@ -275,7 +276,7 @@ internal class MapController(initial: MapState, private val scope: CoroutineScop
     /** Whether the core draws the location's puck now (the canvas does not): its camera carries the location. */
     private var coreLocation = false
 
-    /** What the core has at the camera's place, as [update] last found it. */
+    /** What the core has at the camera's place, as its last frame said it ([notePlace]). */
     private var place = MapPlace.DRAWN
 
     /** The camera's publication whose complete picture the start's paper waits for: the first once the packs are known (-1 until then). */
@@ -352,7 +353,21 @@ internal class MapController(initial: MapState, private val scope: CoroutineScop
         frameTick.intValue++
         logFirstFrame()
         stepCover()
+        core?.let { if (notePlace(it)) return@Runnable }
         noteStatus()
+    }
+
+    /**
+     * Takes the place the core's last frame said ([CoreMap.atTarget], loadfacts part 4: what it drew and wanted at the
+     * camera's target) and, where it changed, has the canvas and the status look again; whether it changed.
+     */
+    private fun notePlace(c: CoreMap): Boolean {
+        val at = MapPlace.of(c.atTarget)
+        if (at == place) return false
+        place = at
+        canvasTick.intValue++
+        noteStatus()
+        return true
     }
 
     /** The camera came to rest (an animation ended, the fingers lifted): the core's last frame snaps (D4). */
@@ -441,7 +456,9 @@ internal class MapController(initial: MapState, private val scope: CoroutineScop
         } else {
             val there = placeStatus({ windows }, { coming })
             status = there ?: MapStatusRule.drawn(c, c.cover)
-            wait = if (there != null) placeWait({ windows }, { coming }) else MapStatusRule.drawnWait(status)
+            val waiting = if (there != null) placeWait({ windows }, { coming }) else MapStatusRule.drawnWait(status)
+            // where a window is on its way, what shows meanwhile (the core's fact at the target)
+            wait = if (place == MapPlace.WINDOWS) waiting?.copy(under = MapStatusRule.under(c.atTarget)) else waiting
         }
         if (state.status != status) state.status = status
         if (state.wait != wait) state.wait = wait
@@ -1145,13 +1162,7 @@ internal class MapController(initial: MapState, private val scope: CoroutineScop
         val c = core
         if (c != null && c.packs.loaded) {
             placedCountries = MapEngine.countries
-            val under = MapEngine.worldUnder(view.lat, view.lon)
-            val at = MapPlace.of(c.packs, MapEngine::levelsAt, view.lat, view.lon, view.distance, under)
-            if (at != place) {
-                place = at
-                canvasTick.intValue++
-                noteStatus()
-            }
+            notePlace(c)
             // The windows the core wants (ENGINE.md step 3): the nearest taken from its country's tiles or built in the
             // background, one at a time, and the core handed it when it is; asked twice a second, and after a step
             // that wrote a pack at once ([repack]), after one that worked on a tile and wrote none at its half second's

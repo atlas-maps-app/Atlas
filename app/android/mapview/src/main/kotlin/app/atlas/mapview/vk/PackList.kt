@@ -9,7 +9,6 @@ import app.atlas.render.live.RegionFrame
 import app.atlas.render.py.PyJson
 import app.atlas.tiles.TerrainFetch
 import app.atlas.tiles.TerrainList
-import app.atlas.tiles.WorldFetch
 import app.atlas.tiles.WorldIndex
 import java.io.DataInputStream
 import java.io.File
@@ -132,33 +131,8 @@ class PackList(
     var terrainRefs: List<MapCore.PackRef> = emptyList()
         private set
 
-    /** Whether the world is on the phone: the core draws every camera beyond [LEVELS_REACH] from it. */
+    /** Whether the world is on the phone: the core draws every camera beyond scene::world_from (18 km) from it. */
     val hasWorld: Boolean get() = worldRefs.isNotEmpty()
-
-    /** Whether the world draws a camera [distance] metres from its target: on the phone, and beyond [LEVELS_REACH]. */
-    fun worldDraws(distance: Double): Boolean = hasWorld && distance > LEVELS_REACH
-
-    /**
-     * The world's fine blocks (world.idx's L6 packs, each `x shl 16 or y`): the places the world has a map of at its
-     * finest levels, their packs on the phone or to be fetched as a view reaches them.
-     */
-    @Volatile
-    private var worldFine: Set<Int> = emptySet()
-
-    /**
-     * Whether the world draws a camera on [lat], [lon], [distance] metres from it: beyond [LEVELS_REACH], as everywhere;
-     * and where the place has no country's levels ([under], MapEngine.worldUnder) from the windows' own reach on
-     * ([CORE_REACH]), where the world holds a fine pack of the place: there the core draws the world under its cover
-     * from every distance (CameraWriter.WORLD_UNDER), so beyond the windows the picture is the world's, where the map
-     * said "Zoom in to see the map" until 11 November.
-     */
-    fun worldDraws(lat: Double, lon: Double, distance: Double, under: Boolean): Boolean {
-        if (!hasWorld) return false
-        if (distance > LEVELS_REACH) return true
-        if (!under || distance <= CORE_REACH) return false
-        val (x, y) = WorldFetch.tileOf(lat, lon, WorldIndex.FINE_BLOCK)
-        return (x shl 16 or y) in worldFine
-    }
 
     /** Whether the packs have been read once ([load]): until then nothing is known of where the core has tiles. */
     @Volatile
@@ -246,10 +220,8 @@ class PackList(
     private fun worldOf(dir: File): List<MapCore.PackRef> {
         val out = ArrayList<MapCore.PackRef>()
         val idx = File(dir, "world.idx")
-        var fine = emptySet<Int>()
         if (idx.isFile) {
             val index = WorldIndex.read(idx.readBytes())
-            fine = index.entries.filter { it.z == WorldIndex.FINE_BLOCK }.mapTo(HashSet()) { it.x shl 16 or it.y }
             val held = worldHeld(index.entries.map { it.sha256 })
             for ((i, e) in index.entries.withIndex()) {
                 if (i >= held.size || !held[i]) continue
@@ -261,7 +233,6 @@ class PackList(
         if (globe.isFile) {
             out += MapCore.PackRef(WORLD_GLOBE_ID, numberOf(WORLD_GLOBE_ID), MapCore.PackRef.WORLD_BASE, path = globe.path, offset = globe.lastModified(), length = globe.length())
         }
-        worldFine = fine
         return out
     }
 
@@ -325,20 +296,6 @@ class PackList(
      */
     fun named(lat: Double, lon: Double): Pack? = choose(lat, lon) ?: packs.minByOrNull { gap(it.box, lat, lon) }
 
-    /**
-     * Whether the core has tiles for a camera on [lat], [lon], [distance] metres from it (the map's place, which its
-     * line follows): a pack holds the target, and the target is within the cover's reach ([CORE_REACH]); or, where a frame
-     * cell's level's tile on the phone holds it, within the levels' reach ([LEVELS_REACH]).
-     */
-    fun covers(lat: Double, lon: Double, distance: Double): Boolean = when {
-        distance <= CORE_REACH -> choose(lat, lon) != null
-        distance <= LEVELS_REACH -> packs.any { p ->
-            val b = p.box
-            p.level != null && p.level < Windows.WINDOW_LEVEL && lat >= b.south && lat <= b.north && lon >= b.west && lon <= b.east
-        }
-        else -> false
-    }
-
     /** Whether a pack's box meets [view] (the ground a camera sees): the core has something to show there. */
     fun meets(view: BBox): Boolean = packs.any { p ->
         val b = p.box
@@ -346,16 +303,6 @@ class PackList(
     }
 
     companion object {
-        /** How far from the eye the core's cover reaches its target, metres: three quarters of the world's far plane. */
-        const val CORE_REACH = 9_000.0
-
-        /**
-         * How far it reaches within a country whose tiles hold its frame cells' levels (ENGINE.md one pack per country,
-         * step 7): the core draws to 30 km of the eye (scene::WorldOptions::levels_far), where the top of a view pitched
-         * 48° from a target 18 km away lies; beyond, the world's (ENGINE.md step 5).
-         */
-        const val LEVELS_REACH = 18_000.0
-
         /** The globe's file in the world's folder, and its id (the core's tiles/WorldIndex.hpp). */
         const val WORLD_GLOBE = "world-globe.atlas"
         const val WORLD_GLOBE_ID = "world-globe"

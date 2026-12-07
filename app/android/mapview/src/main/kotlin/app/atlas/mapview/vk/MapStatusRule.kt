@@ -1,5 +1,6 @@
 package app.atlas.mapview.vk
 
+import app.atlas.mapcore.AtTarget
 import app.atlas.mapview.MapController
 import app.atlas.mapview.MapEngine
 import app.atlas.mapview.MapStatus
@@ -116,6 +117,21 @@ internal object MapStatusRule {
                 code = s.code, failures = s.failures, nextTryMs = s.until,
             )
             Windows.Status.Idle, null -> null
+        }
+    }
+
+    /**
+     * What shows at the place while a window or a level's tile is on its way there ([MapPlace.WINDOWS]), as the core's
+     * fact [at] says: the world, the country's levels (a level's tile, its own or one standing in), or nothing. Null where
+     * the place's own tile is drawn (a window never is where one is wanted) or no frame said anything yet.
+     */
+    fun under(at: AtTarget): MapWait.Under? = when {
+        !at.known -> null
+        else -> when (at.drawn) {
+            AtTarget.Drawn.WORLD -> MapWait.Under.WORLD
+            AtTarget.Drawn.LEVEL -> MapWait.Under.LEVELS
+            AtTarget.Drawn.NOTHING -> MapWait.Under.NOTHING
+            AtTarget.Drawn.WINDOW -> null
         }
     }
 
