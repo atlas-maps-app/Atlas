@@ -222,6 +222,8 @@ class DownloadWaitTest {
         assertEquals("120\u00A0MB left", DownloadWords.figure(en, null, 120_000_000))
         assertEquals("at least 12\u00A0MB left", DownloadWords.figure(en, null, 12_000_000, guess = true))
         assertEquals("the time, once it can be trusted", "about 2\u00A0min left", DownloadWords.figure(en, 125, 120_000_000))
+        assertEquals("of a size that is a guess, never a time", "at least 12\u00A0MB left", DownloadWords.figure(en, 125, 12_000_000, guess = true))
+        assertNull("nor a time alone", DownloadWords.figure(en, 125, null, guess = true))
         assertNull("nothing left to count", DownloadWords.figure(en, null, 0))
         assertNull(DownloadWords.figure(en, null, null))
         assertEquals("nog 120\u00A0MB", DownloadWords.figure(KitWords.res("nl"), null, 120_000_000))

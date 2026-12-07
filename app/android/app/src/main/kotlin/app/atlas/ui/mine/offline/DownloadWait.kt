@@ -292,12 +292,13 @@ object DownloadWords {
 
     /**
      * The one figure under the bar while it runs (M6), on the card and in the notification, which says the card's line:
-     * the size left ("120 MB left", "at least 12 MB left" where the size is a guess) until the time left can be trusted
-     * ([secondsLeft], from the kit's [TimeLeft] fed with the bytes done), then the time left ("about 2 min left"). No
-     * percentage. Null where nothing is left to count.
+     * the size left ("120 MB left") until the time left can be trusted ([secondsLeft], from the kit's [TimeLeft] fed with
+     * the bytes done), then the time left ("about 2 min left"). Where the size is a guess, only the size, as the bound it
+     * is ("at least 12 MB left"): a time from a lower bound would be no estimate. No percentage. Null where nothing is
+     * left to count.
      */
     fun figure(res: Resources, secondsLeft: Long?, bytesLeft: Long?, guess: Boolean = false): String? = when {
-        secondsLeft != null -> TimeLeft.words(res, secondsLeft)
+        secondsLeft != null && !guess -> TimeLeft.words(res, secondsLeft)
         bytesLeft != null && bytesLeft > 0 -> res.getString(R.string.mine_wait_left, SizeWords.of(res, bytesLeft, guess))
         else -> null
     }
