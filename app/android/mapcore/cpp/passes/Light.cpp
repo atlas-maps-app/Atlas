@@ -19,7 +19,9 @@
 #include "style/Palette.hpp"
 
 #include <algorithm>
+#include <array>
 #include <chrono>
+#include <cmath>
 #include <condition_variable>
 #include <cstddef>
 #include <functional>
@@ -57,6 +59,27 @@ using clock = std::chrono::steady_clock;
 [[nodiscard]] const style::PaletteBlock& palette_of(const frame::FrameState& state) noexcept {
     static const style::PaletteBlock today{};
     return state.palette != nullptr ? *state.palette : today;
+}
+
+/// A face's colour `bgr` (0xBBGGRR, its top byte kept) tinted toward a chosen building's colour `rgb` (0xRRGGBB) at
+/// the face's own lightness (frame/Chosen.hpp's tint look): so far for the chosen one, less for a listed one.
+[[nodiscard]] std::uint32_t chosen_tint(std::uint32_t bgr, std::uint32_t rgb, bool listed) noexcept {
+    const double k = listed ? 0.35 : 0.55;
+    const std::array<double, 3> c{static_cast<double>(bgr & 0xFFU), static_cast<double>((bgr >> 8U) & 0xFFU),
+                                  static_cast<double>((bgr >> 16U) & 0xFFU)};
+    const std::array<double, 3> t{static_cast<double>((rgb >> 16U) & 0xFFU), static_cast<double>((rgb >> 8U) & 0xFFU),
+                                  static_cast<double>(rgb & 0xFFU)};
+    const auto lightness = [](const std::array<double, 3>& v) {
+        return (0.2126 * v[0]) + (0.7152 * v[1]) + (0.0722 * v[2]);
+    };
+    const double scale = lightness(c) / std::max(1.0, lightness(t));
+    std::uint32_t out = bgr & 0xFF00'0000U;
+    for (std::size_t i = 0; i < 3; ++i) {
+        const double target = std::min(255.0, t.at(i) * scale);
+        const double v = std::clamp(c.at(i) + ((target - c.at(i)) * k), 0.0, 255.0);
+        out |= static_cast<std::uint32_t>(std::lround(v)) << (8U * static_cast<std::uint32_t>(i));
+    }
+    return out;
 }
 
 } // namespace
@@ -299,7 +322,16 @@ std::uint32_t Buildings::light(scene::Heaps& heaps, const shaders::Theme& theme,
                 asked_items_.push_back(static_cast<std::uint16_t>(k));
         }
     }
-    const std::uint64_t asked_now = asked_items_.empty() ? 0 : asked_revision_;
+    // the items of the chosen buildings tinted, where this tile holds them
+    tint_items_.clear();
+    for (std::size_t t = 0; t < tints_.size(); ++t) {
+        for (std::size_t k = 0; k < b.ids.size() && k < b.owners.size(); ++k) {
+            const bool relation = (b.owners[k] & 2U) != 0;
+            if (b.ids[k] == tints_[t].id && relation == tints_[t].relation)
+                tint_items_.emplace_back(static_cast<std::uint16_t>(k), t);
+        }
+    }
+    const std::uint64_t asked_now = asked_items_.empty() && tint_items_.empty() ? 0 : asked_revision_;
     Lit& lit = lit_[tile.handle];
     // a tile's buildings let go of and built again (their part left out and drawn again): none of its areas lit
     if (!same_owner(lit.of, mine.cpu)) lit = Lit{.of = mine.cpu};
@@ -335,6 +367,20 @@ std::uint32_t Buildings::light(scene::Heaps& heaps, const shaders::Theme& theme,
                 continue;
             colours_[2 * i] = c;
             colours_[(2 * i) + 1] = c;
+        }
+        colours = colours_;
+    }
+    if (!tint_items_.empty()) {
+        // the chosen buildings' walls and roofs toward their colour, at their own lightness (0xBBGGRR, as
+        // building_colours writes them): the chosen one more, a listed one less
+        if (colours.data() != colours_.data()) colours_.assign(colours.begin(), colours.end());
+        for (std::size_t i = 0; i < b.face_items.size() && (2 * i) + 1 < colours_.size(); ++i) {
+            const auto it = std::ranges::find_if(tint_items_, [&](const std::pair<std::uint16_t, std::size_t>& e) {
+                return e.first == b.face_items[i];
+            });
+            if (it == tint_items_.end()) continue;
+            const frame::ChosenBuilding& c = tints_[it->second];
+            for (const std::size_t at : {2 * i, (2 * i) + 1}) colours_[at] = chosen_tint(colours_[at], c.rgb, c.listed);
         }
         colours = colours_;
     }

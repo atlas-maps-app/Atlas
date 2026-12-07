@@ -255,6 +255,17 @@ void Buildings::update(const frame::FrameState& state) {
         asked_ = state.asked;
         ++asked_revision_;
     }
+    // so do those of the chosen buildings tinted toward their colour, when they change
+    {
+        std::vector<frame::ChosenBuilding> tints;
+        if (state.chosen != nullptr && (state.chosen->look & frame::chosen_look::tint) != 0) {
+            tints = state.chosen->buildings;
+        }
+        if (tints != tints_) {
+            tints_ = std::move(tints);
+            ++asked_revision_;
+        }
+    }
     const std::uint32_t slot = state.slot % 2;
     // every part of the buildings left out: no tile's rows, light or draws
     if ((left_out_ & style::camera_part::buildings) == style::camera_part::buildings) {

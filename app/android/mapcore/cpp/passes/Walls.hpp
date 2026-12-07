@@ -58,6 +58,7 @@
 #pragma once
 
 #include "frame/Asked.hpp"
+#include "frame/Chosen.hpp"
 #include "frame/FrameBlock.hpp"
 #include "frame/Pass.hpp"
 #include "geometry/Walls.hpp"
@@ -466,9 +467,13 @@ private:
     style::PaletteBlock palette_{}; ///< the user's palette the moment is lit in (FrameState::palette's)
     std::uint64_t moment_ = 0;
     std::unordered_map<std::uint32_t, Lit> lit_;
-    /// The building asked about, and its revision (a count of its changes).
+    /// The building asked about, and its revision (a count of its changes, and of the chosen buildings' tints').
     std::optional<frame::AskedBuilding> asked_;
     std::uint64_t asked_revision_ = 0;
+    /// The chosen buildings whose walls and roofs the frame tints toward their colour (frame/Chosen.hpp's tint look),
+    /// and light()'s: the items of the tile it lights that are theirs, each with its tint.
+    std::vector<frame::ChosenBuilding> tints_;
+    std::vector<std::pair<std::uint16_t, std::size_t>> tint_items_;
     std::vector<std::uint32_t> colours_;
     std::vector<std::uint32_t> reveals_;
     std::vector<std::uint16_t> asked_items_; ///< light()'s: the asked building's items in the tile it lights
