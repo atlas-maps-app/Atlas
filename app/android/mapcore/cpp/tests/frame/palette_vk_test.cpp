@@ -25,6 +25,7 @@
 #include "standin/Session.hpp"
 #include "style/Palette.hpp"
 #include "style/Theme.hpp"
+#include "sun/BitTiles.hpp"
 #include "tests/gpu/gpu_fixture.hpp"
 #include "tests/gpu/session_fixture.hpp"
 #include "tests/tiles/world_support.hpp"
@@ -391,6 +392,30 @@ private:
     return false;
 }
 
+/// draw_still, then the tiles the frame does not draw let go of and draw_still again: a view drawn before this one
+/// leaves its tiles resident, to go 30 s after it was left (scene::World's forget_seconds), which builds their packs'
+/// sun scenes again and makes the bits of the tiles drawn again, mid-way through a measurement taking longer (a
+/// palette's, some 75 s); so let go of now (World::forget_undrawn), each view's frames are its own alone, as on a map
+/// left where it is. False where either never is.
+[[nodiscard]] bool draw_still_alone(standin::Session& session, frame::MapFrame& map, const style::CameraState& camera) {
+    if (!draw_still(session, map, camera) || map.world() == nullptr) return false;
+    map.world()->forget_undrawn();
+    return draw_still(session, map, camera);
+}
+
+/// The words of the sun bits each tile the map's last frame drew it with (its latest bucket's), by its pack and tile;
+/// none for a tile drawn without them.
+[[nodiscard]] std::map<std::pair<std::string, std::uint64_t>, std::vector<std::uint64_t>>
+drawn_words(frame::MapFrame& map) {
+    std::map<std::pair<std::string, std::uint64_t>, std::vector<std::uint64_t>> out;
+    if (map.world() == nullptr || map.world()->cover() == nullptr) return out;
+    for (const scene::CoverTile& t : map.world()->cover()->tiles()) {
+        if (t.drawn == nullptr || !t.sun || t.sun->now == nullptr) continue;
+        out[{t.drawn->pack, t.drawn->key.packed()}] = t.sun->now->words;
+    }
+    return out;
+}
+
 /// Whether the map's last frame shows `theme`'s colours: a new moment waits for every pass to be ready for it
 /// (FrameBuilder::take_moment), the frame showing the one before meanwhile.
 [[nodiscard]] bool shows(const frame::MapFrame& map, const style::ThemeBlock& theme) {
@@ -494,7 +519,8 @@ struct Moves {
 
 /// Draws each view of `views` with today's palette, then with each slot alone set far from today's colour (its theme
 /// as the app recolours it), and records how many pixels moved beyond the view's noise (none at rest); today's palette
-/// again, and the greys' switch again, draw their first frames byte for byte.
+/// again, and the greys' switch again, draw their first frames byte for byte, the tiles drawn with the first frame's
+/// sun bits. Each view drawn alone first (draw_still_alone).
 void measure(standin::Session& session, frame::MapFrame& map, KeptWindow& window, std::span<const View> views,
              Moves& out) {
     const style::PaletteBlock today{};
@@ -505,8 +531,9 @@ void measure(standin::Session& session, frame::MapFrame& map, KeptWindow& window
     for (const View& v : views) {
         map.set_palette(today);
         map.set_theme(v.theme);
-        ATLAS_REQUIRE(draw_still(session, map, v.camera), std::string(v.name) + " never complete");
+        ATLAS_REQUIRE(draw_still_alone(session, map, v.camera), std::string(v.name) + " never complete");
         const gpu::Pixels base = settled(session, map, window, v.camera, v.theme);
+        const auto base_words = drawn_words(map);
         const std::size_t noise = count(changed(base, settled(session, map, window, v.camera, v.theme)));
         out.noise.emplace_back(v.name, noise);
         // at rest the frame stays: work that lands after a frame was called still (the sun's, 18 November) shows here
@@ -533,7 +560,10 @@ void measure(standin::Session& session, frame::MapFrame& map, KeptWindow& window
         map.set_palette(today);
         const gpu::Pixels again = settled(session, map, window, v.camera, v.theme);
         // (a frame taken before the sun's late work drifted here: 12 and 16 pixels over the canal, 3 at night, until
-        // the settling waited for the sun, 18 November)
+        // the settling waited for the sun, 18 November; and up to 16 over the canal as the view before's tiles went
+        // mid-way, 30 s after it was left, their packs' sun scenes built again, until each view was drawn alone, 8
+        // December)
+        CHECK_MESSAGE(drawn_words(map) == base_words, v.name);
         const std::size_t drift = count(changed(base, again));
         if (drift > 0) MESSAGE(v.name, ": ", drift, " pixels differ between today's first frame and today's again");
         CHECK_MESSAGE(drift == 0, v.name);
@@ -780,7 +810,7 @@ TEST_CASE("the reflections under the map's palette: the walls' and the leaves' c
         CHECK_MESSAGE(drift == 0, name);
         return std::pair{trees.size(), moved_trees};
     };
-    ATLAS_REQUIRE(draw_still(session, map, home), "home never complete");
+    ATLAS_REQUIRE(draw_still_alone(session, map, home), "home never complete");
     (void)measure_mirror("walls", home, walls, 21);
     // the trees themselves left out (their crowns over the canal hide their reflections from above, and take the
     // leaves' colour with the reflections drawn or not): the reflections still mirror them
@@ -788,7 +818,7 @@ TEST_CASE("the reflections under the map's palette: the walls' and the leaves' c
     for (style::CameraState on : canals) {
         on.parts |= style::camera_part::trees;
         map.set_palette(today);
-        ATLAS_REQUIRE(draw_still(session, map, on), "a canal never complete");
+        ATLAS_REQUIRE(draw_still_alone(session, map, on), "a canal never complete");
         if (mirrored_trees(map).empty()) continue;
         // every mirrored crown's record, which the reflections' shader draws in its own colour, takes the user's
         // leaves; in this test's frame (180 x 400 at density 1) the crowns move no pixel even with the trees left
@@ -842,7 +872,7 @@ TEST_CASE("a frame is called still only once the sun's shadows are in: the canal
     ATLAS_REQUIRE(by_day.has_value(), by_day.error().text());
     // let go, the shadows fall in, and the frame called still stays
     sun->hold(false);
-    ATLAS_REQUIRE(draw_still(session, map, board), "the board never complete");
+    ATLAS_REQUIRE(draw_still_alone(session, map, board), "the board never complete");
     const gpu::Pixels base = settled(session, map, *kept, board, sunny());
     const std::size_t fell = count(changed(*by_day, base));
     MESSAGE("the board's shadows moved ", fell, " pixels as they fell in");
