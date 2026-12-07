@@ -860,11 +860,13 @@ class TimetableTest {
      * A plan on its way into the library is told until its call has returned, however long that way is, and the
      * stop returns no sooner. The plan is held where its call counts as in the library and is not there yet (a
      * thread kept from running there for longer than a word takes to be said again). A stop is said from another
-     * thread: five words later it says them still and has not returned (in the last round a hundred words later).
-     * Then the plan is let go: a word reaches it in the library, it ends, its call returns, and only then the
-     * stop. (The other tests let the plan go at the first word, a millisecond before the second: a stop that gave
-     * up after two words passed them all, and would leave such a plan to run whole behind it. What this holds is
-     * "longer than a hundred words", a tenth of a second: no test holds "for ever".)
+     * thread: five words later it says them still and has not returned; in the last round a second's words later,
+     * by the stop's own pace, and one more (1,001, read from [Timetable.SAID_AGAIN_AFTER_NS]: with a hundred,
+     * typed here, a stop that gave up after 150 words passed). Then the plan is let go: a word reaches it in the
+     * library, it ends, its call returns, and only then the stop. (The other tests let the plan go at the first
+     * word, a millisecond before the second: a stop that gave up after two words passed them all, and would
+     * leave such a plan to run whole behind it. What this holds is "for a second and longer": a stop that gave
+     * up after more words than that passes, and no test holds "for ever".)
      */
     @Test
     fun aStopSaysItsWordUntilThePlansCallHasReturned() {
@@ -872,21 +874,24 @@ class TimetableTest {
             val q = Host.aLongQuestion(t)
             val whole = t.plan(q).answered!!
             var stoppedInTheLibrary = 0
+            val aSecondsWords = (1_000_000_000L / Timetable.SAID_AGAIN_AFTER_NS).toInt()
+            assertTrue("$aSecondsWords words a second", aSecondsWords >= 500)
             repeat(10) { round ->
                 val said = t.wordsSaid.get()
                 val go = CountDownLatch(1)
                 t.beforeTheCall = {
                     t.beforeTheCall = null
-                    go.await(30, TimeUnit.SECONDS)
+                    go.await(90, TimeUnit.SECONDS)
                 }
                 var first: Planned? = null
                 val a = thread { first = t.plan(q) }
                 val held = came { t.beforeTheCall == null }
                 val stopper = thread { t.stop() }
-                // five words (a hundred in the last round), each lost on a library that has no call yet; and the
-                // stop goes on
-                val words = if (round == 9) 100 else 5
-                val five = came(10) { t.wordsSaid.get() >= said + words }
+                // five words (in the last round a second's and one more), each lost on a library that has no call
+                // yet; and the stop goes on (one that has returned is waited for no longer: it says no more)
+                val words = if (round == 9) aSecondsWords + 1 else 5
+                came(60) { t.wordsSaid.get() >= said + words || !stopper.isAlive }
+                val five = t.wordsSaid.get() >= said + words
                 val waits = stopper.isAlive && a.isAlive
                 go.countDown()
                 stopper.join()
@@ -907,7 +912,7 @@ class TimetableTest {
                 }
                 assertEquals(whole.journeys, t.plan(q).answered!!.journeys)
             }
-            println("10 plans held on their way into the library for five words and more: $stoppedInTheLibrary stopped by a later one")
+            println("10 plans held on their way into the library for five words, the last for ${aSecondsWords + 1}: $stoppedInTheLibrary stopped by a later one")
         }
     }
 

@@ -461,8 +461,11 @@ class Timetable private constructor(private var handle: Long, val bounds: Bounds
         /** No plan's call is in the library ([under]): no count of words is below zero. */
         private const val NO_PLAN = -1L
 
-        /** How long [stop] waits for the plan it told before it tells it again: a millisecond. */
-        private const val SAID_AGAIN_AFTER_NS = 1_000_000L
+        /**
+         * How long [stop] waits for the plan it told before it tells it again: a millisecond. (The module's tests
+         * read it: they keep a plan from the library for a second of these and one more, and the stop goes on.)
+         */
+        internal const val SAID_AGAIN_AFTER_NS = 1_000_000L
 
         private fun ByteArray?.decoded(): String = if (this == null) "" else String(this, Charsets.UTF_8)
     }
