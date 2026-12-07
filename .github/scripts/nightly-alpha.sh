@@ -43,14 +43,24 @@ latest() {
 
 # Core's word on the core that commit $1 carries: the conclusion of the latest completed Core push run that built and
 # tested the core (core.yml's matrix, whose host-debug jobs are its build and tests) on the commit or, where it has none,
-# on the nearest commit before it with one: "success", "failure", "cancelled" and the like; "" while that run is under
-# way; "unknown" where none is found within 100 commits. A push that leaves the core alone starts no Core run: its core
-# is the one tested before it, red or green. (Such a push once counted as green, so a Kotlin push after a red Core run
-# would have made an alpha of the red core.) A run that failed without the matrix is no too.
+# on the newest push before it with one: the newest Core push run of the branch whose commit the commit holds (itself or
+# an ancestor). "success", "failure", "cancelled" and the like; "" while that run is under way; "unknown" where none of
+# the branch's last 100 Core push runs is on such a commit. A push that leaves the core alone starts no Core run: its
+# core is the one tested before it, red or green. (Such a push once counted as green, so a Kotlin push after a red Core
+# run would have made an alpha of the red core.) A run that failed without the matrix is no too.
+# The pushes are asked, not the commit's first parents: a landing merge has the landed branch as its first parent and
+# the branch's tip before it as its second, so first parents leave the pushes for the landed branch and reach a run weeks
+# old. (Found on 1 December 2026: from 2a47c7f0 they passed by Core's run on c1dbbe83, still queued, and read the green
+# one of b8972f36, 58 commits down the landed branch: an alpha would have been made of a core not yet tested.)
+core_runs=$(gh run list --repo "$repo" --workflow core.yml --branch "$branch" --event push --limit 100 \
+  --json headSha --jq '.[].headSha')
 core_word() {
-  local sha=$1 run tested n=0
-  while [ "$n" -lt 100 ]; do
-    run=$(latest core.yml "$sha")
+  local sha=$1 at run tested seen=" "
+  for at in $core_runs; do
+    case "$seen" in *" $at "*) continue ;; esac
+    seen="$seen$at "
+    git merge-base --is-ancestor "$at" "$sha" 2>/dev/null || continue
+    run=$(latest core.yml "$at")
     case "$run" in
       none) ;;
       "") echo ""; return ;;
@@ -61,8 +71,6 @@ core_word() {
         ;;
       *) echo "${run#* }"; return ;;
     esac
-    sha=$(git rev-parse --verify --quiet "$sha^") || break
-    n=$((n + 1))
   done
   echo unknown
 }

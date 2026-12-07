@@ -1,0 +1,252 @@
+//! The search cut short at every one of its steps, on a feed written by hand. In this crate's own tests a plan may
+//! be given fewer steps than a query can ask for (`LEAST_STEPS`), so a question that takes a few hundred steps is
+//! asked once for every cap below its need, and the test reads what each answer says of why it was cut.
+//!
+//! The feed is tests/data/waits (packed to waits.tt; Monday 5 April 2027 is day 0, and the same runs on the 6th).
+//! The buses of line K1 leave Druk A every two minutes from 08:00 to 09:28, 45 of them (K1_00 to K1_44), and are
+//! at Druk B five minutes later. Line K2 leaves Druk C at 07:00 and at 09:40; its buses wait at C for whatever
+//! arrives at B.
+
+use super::*;
+use crate::file::{StopText, TripText};
+use crate::{How, Place, Query, What, Wish};
+
+fn waits() -> std::vec::Vec<u8> {
+    std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/waits.tt")).unwrap()
+}
+
+fn hm(h: u32, m: u32) -> u32 {
+    h * 3600 + m * 60
+}
+
+/// What reading a wish counts, asked of the reading alone (`Prefs::of`, with a count of this test's own): sixteen
+/// stops, lines or trips looked at are a step, the header's number, written out here. A wish counts what it looks
+/// at, whatever it finds; where a trip costs, the trips are gone over once more, however many wishes made them
+/// cost; and what is left of one wish's sixteen counts with the next, so that the whole is told to the step.
+#[test]
+fn what_reading_a_wish_counts() {
+    let b = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/utrecht-20261117.tt")).unwrap();
+    let tt = Timetable::open(&b).unwrap();
+    let p = Planner::new(tt).unwrap();
+    let (stops, lines, trips) = (tt.stops() as u64, tt.lines() as u64, tt.trips() as u64);
+    // (steps told, whether a trip costs)
+    let read = |wishes: &[Wish]| {
+        let mut told = 0u64;
+        let prefs = Prefs::of(&tt, wishes, &p.ix.by_lat, &mut |steps| {
+            told += steps;
+            true
+        });
+        assert!(prefs.closed.is_none(), "nothing was closed, and the reading was not ended");
+        (told, prefs.trip_cost.is_some())
+    };
+    let wish = |what: What, how: How| Wish { what, how };
+    let (no_stop, no_line, no_trip) = (What::Stop { stop: tt.stops() + 5, through: false }, What::Line(tt.lines() + 5), What::Trip(tt.trips() + 5));
+    assert_eq!(read(&[]), (0, false));
+    assert_eq!(read(&[wish(no_stop.clone(), How::Avoid(60))]), (stops / 16, false));
+    assert_eq!(read(&[wish(no_line.clone(), How::Avoid(60))]), (lines / 16, false));
+    assert_eq!(read(&[wish(no_line.clone(), How::Prefer(60))]), (lines / 16, false));
+    // a trip the file does not have, never taken or avoided: the trips are looked at, and none costs
+    assert_eq!(read(&[wish(no_trip.clone(), How::Never)]), (trips / 16, false));
+    assert_eq!(read(&[wish(no_trip.clone(), How::Avoid(60))]), (trips / 16, false));
+    // preferred: every trip of the file costs, and the trips are gone over once more; once, for two such wishes
+    assert_eq!(read(&[wish(no_trip.clone(), How::Prefer(60))]), (2 * trips / 16, true));
+    assert_eq!(read(&[wish(no_trip.clone(), How::Prefer(60)), wish(no_trip.clone(), How::Prefer(30))]), (3 * trips / 16, true));
+    // what is left of a wish's sixteen counts with the next: of each kind one, and three wishes over the lines,
+    // whose steps each by itself are one fewer together
+    let all = [wish(no_stop, How::Never), wish(no_line.clone(), How::Never), wish(no_trip, How::Never)];
+    assert_eq!(read(&all), ((stops + lines + trips) / 16, false));
+    let thrice = [wish(no_line.clone(), How::Never), wish(no_line.clone(), How::Avoid(60)), wish(no_line, How::Prefer(60))];
+    assert_eq!(read(&thrice), (3 * lines / 16, false));
+    assert!(3 * lines / 16 > 3 * (lines / 16), "{lines} lines: nothing is left over");
+}
+
+/// The question asked with every cap on the steps from none to its need: for each, the answer's `cut_by`. And the
+/// need itself, with which it is whole.
+fn at_every_cap(p: &mut Planner, q: &Query) -> (std::vec::Vec<u32>, u64) {
+    let whole = p.plan(q);
+    assert!(!whole.cut_short && !whole.journeys.is_empty(), "{q:?}");
+    let need = whole.steps;
+    assert!(need < MIN_STEPS, "a question of {need} steps: no cap a query can ask for would cut it");
+    let mut q = q.clone();
+    let mut said = std::vec::Vec::new();
+    for cap in 0..=need {
+        q.limits.steps = cap;
+        let a = p.plan(&q);
+        // short of its need by a step or more it is cut short, and says the steps; with its need it is whole
+        assert_eq!((a.cut_short, a.cut_by & Answer::STEPS != 0), (cap < need, cap < need), "{cap} steps of {need}");
+        assert!(a.cut_by & Answer::CHEAPER == 0 || a.cut_by & Answer::STEPS != 0);
+        if cap == need {
+            assert_eq!(a.journeys, whole.journeys);
+        }
+        said.push(a.cut_by);
+    }
+    (said, need)
+}
+
+/// The runs of caps in a row whose answers say that the steps ran out while a boarding read on for a cheaper trip:
+/// how long each is.
+fn reading_on(said: &[u32]) -> std::vec::Vec<usize> {
+    let mut runs = std::vec::Vec::new();
+    let mut n = 0;
+    for by in said.iter().chain([0].iter()) {
+        if by & Answer::CHEAPER != 0 {
+            n += 1;
+        } else if n > 0 {
+            runs.push(n);
+            n = 0;
+        }
+    }
+    runs
+}
+
+fn avoid(tt: &Timetable, trips: core::ops::Range<u32>) -> std::vec::Vec<Wish> {
+    trips
+        .map(|n| {
+            let id = std::format!("K1_{n:02}");
+            let trip = (0..tt.trips()).find(|t| tt.trip_text(*t, TripText::Id) == id).unwrap();
+            Wish { what: What::Trip(trip), how: How::Avoid(60) }
+        })
+        .collect()
+}
+
+fn stop(tt: &Timetable, id: &str) -> u32 {
+    (0..tt.stops()).find(|s| tt.stop_text(*s, StopText::Id) == id).unwrap()
+}
+
+/// An answer says that its steps ran out while a boarding read on for a cheaper trip only where one did: a trip
+/// was boarded that costs more than the route's least, and the steps ended the reading of the trips after it.
+/// One step is one trip looked at, so along a row of costlier trips that is one cap for each of them and no more:
+/// the cap that ends the search as the first is boarded, and one for each read after it. Not the cap that ends it
+/// before the boarding begins (nothing was boarded), nor the one that ends it as the trip of the least cost is
+/// read (nothing cheaper follows that), nor the one that ends it at the first trip past the search's limit.
+///
+/// A question for one moment is searched again from the later moments at which a trip leaves, each with a
+/// boarding of its own that has fewer costly trips before it: the longest row of caps is the asked moment's.
+#[test]
+fn reading_on_for_a_cheaper_trip_is_said_only_where_a_boarding_was() {
+    let b = waits();
+    let tt = Timetable::open(&b).unwrap();
+    let mut p = Planner::new(tt).unwrap();
+    let ask = |from: &str, to: &str, time: u32, wishes: std::vec::Vec<Wish>| {
+        let mut q = Query::new(Place::Stop(stop(&tt, from)), Place::Stop(stop(&tt, to)), 0, time);
+        (q.weigh, q.max_rides, q.limits.options, q.limits.bag, q.wishes) = (false, 16, 1024, 16, wishes);
+        q
+    };
+    // The first four avoided, leaving at 07:59: K1_00 is boarded, K1_01 to K1_03 are read and cost as much, K1_04
+    // costs nothing and ends the reading. Four caps: the one that ends it as K1_00 is boarded, three as the others
+    // are read; the cap that ends it as K1_04 is read is not one.
+    let q = ask("KA", "KB", hm(7, 59), avoid(&tt, 0..4));
+    let (said, need) = at_every_cap(&mut p, &q);
+    let runs = reading_on(&said);
+    std::println!("four costly trips, then one that costs nothing: {need} steps, rows of caps that say reading on: {runs:?}");
+    assert_eq!(runs.iter().max(), Some(&4), "{runs:?}");
+    // The last forty avoided, leaving at 08:09 with an hour's horizon, so the search's limit is 09:09: K1_05
+    // (08:10) is boarded and the 29 to K1_34 (09:08) are read; K1_35 (09:10) is past the limit and ends the
+    // reading. Thirty caps, and the one that ends it as K1_35 is read is not one.
+    let mut q = ask("KA", "KB", hm(8, 9), avoid(&tt, 5..45));
+    q.limits.horizon = 3600;
+    let (said, need) = at_every_cap(&mut p, &q);
+    let runs = reading_on(&said);
+    std::println!("thirty costly trips to the search's limit: {need} steps, rows of caps that say reading on: {runs:?}");
+    assert_eq!(runs.iter().max(), Some(&30), "{runs:?}");
+    // The same with a day's horizon: all forty to K1_44 (09:28), the day's last. The reading goes on to the next
+    // day's trips, the first of which (K1_00 at 08:00, within the limit of 08:09 a day on) costs nothing: forty
+    // caps, the last of them the one that ends the search as K1_44 is read, with the next day still to read.
+    let q = ask("KA", "KB", hm(8, 9), avoid(&tt, 5..45));
+    let (said, need) = at_every_cap(&mut p, &q);
+    let runs = reading_on(&said);
+    std::println!("forty costly trips to the day's last, and the next day's first costs nothing: {need} steps, rows of caps that say reading on: {runs:?}");
+    assert_eq!(runs.iter().max(), Some(&40), "{runs:?}");
+    // Searching back from the bus that waits (to be at Z by 10:00): the 09:40 of K2 waits at C for every arrival
+    // of K1 at B. K1_44 is the last of them and is boarded, the 39 before it to K1_05 are read, K1_04 costs
+    // nothing and ends the reading. A trip read for a vehicle that waits is two steps: the trip, and the one rule
+    // the feed has for that arrival, read to know that it does not bar the change. Two caps a trip: eighty.
+    let mut q = ask("KA", "KZ", hm(10, 0), avoid(&tt, 5..45));
+    q.arrive_by = true;
+    let (said, need) = at_every_cap(&mut p, &q);
+    let runs = reading_on(&said);
+    std::println!("forty costly trips before a bus that waits, searching back: {need} steps, rows of caps that say reading on: {runs:?}");
+    assert_eq!(runs, [80]);
+}
+
+/// The same of a vehicle that waits, forward, where the reading ends at the wait's end. In tests/data/edges
+/// (edges.rs has its islands) the buses of line N2 leave C at 08:11, 08:41 and 09:30 and wait for line N1, in at B
+/// at 08:00: the 08:11 is the one vehicle of that arrival. Avoided, it is boarded and the reading goes on to the
+/// 08:41, which leaves after the wait is over and ends it: nothing cheaper waits. Two caps say reading on (the
+/// 08:11's two steps: the trip, and the feed's one rule for that arrival), and the cap that ends the search as
+/// the 08:41 is read does not. (No walk leads from B to C: nobody boards there the usual way.)
+#[test]
+fn reading_on_ends_where_the_wait_does() {
+    let b = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/edges.tt")).unwrap();
+    let tt = Timetable::open(&b).unwrap();
+    let mut p = Planner::new(tt).unwrap();
+    let trip = (0..tt.trips()).find(|t| tt.trip_text(*t, TripText::Id) == "N2a").unwrap();
+    let mut q = Query::new(Place::Stop(stop(&tt, "NA")), Place::Stop(stop(&tt, "NZ")), 0, hm(7, 55));
+    (q.weigh, q.max_rides, q.limits.options, q.limits.bag) = (false, 16, 1024, 16);
+    q.wishes = std::vec![Wish { what: What::Trip(trip), how: How::Avoid(60) }];
+    let (said, need) = at_every_cap(&mut p, &q);
+    let runs = reading_on(&said);
+    std::println!("a costly bus that waits, and the next leaves after the wait: {need} steps, rows of caps that say reading on: {runs:?}");
+    assert_eq!(runs, [2]);
+}
+
+/// A trip the feed's rules bar is no boarding, whatever it costs. In tests/data/edges the bus M1a is at S at
+/// 08:10, and the feed gives the change to M2a (08:12) five minutes: it cannot be made, and the 08:20 is taken.
+/// With the 08:12 avoided the boarding reads a costly trip first and boards nothing by it: no cap says reading on.
+#[test]
+fn a_trip_the_rules_bar_is_not_read_on_from() {
+    let b = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/edges.tt")).unwrap();
+    let tt = Timetable::open(&b).unwrap();
+    let mut p = Planner::new(tt).unwrap();
+    let trip = |id: &str| (0..tt.trips()).find(|t| tt.trip_text(*t, TripText::Id) == id).unwrap();
+    let mut q = Query::new(Place::Stop(stop(&tt, "MA")), Place::Stop(stop(&tt, "MZ")), 0, hm(7, 55));
+    (q.weigh, q.max_rides, q.limits.options, q.limits.bag) = (false, 16, 1024, 16);
+    q.wishes = std::vec![Wish { what: What::Trip(trip("M2a")), how: How::Avoid(60) }];
+    let whole = p.plan(&q);
+    assert_eq!(whole.journeys.len(), 1);
+    let rides: std::vec::Vec<u32> = whole.journeys[0].legs.iter().filter_map(|l| if let crate::Leg::Ride { trip, .. } = l { Some(*trip) } else { None }).collect();
+    assert_eq!(rides, [trip("M1a"), trip("M2b")]);
+    let (said, need) = at_every_cap(&mut p, &q);
+    let runs = reading_on(&said);
+    std::println!("a costly trip that the rules bar, then one that costs nothing: {need} steps, rows of caps that say reading on: {runs:?}");
+    assert_eq!(runs, []);
+}
+
+/// What a route's trips cost at the least is taken over the trips a wish leaves open: a trip that may not be
+/// ridden ends no reading, and none is read on for. The first five buses of K1 are closed and the forty after
+/// them avoided, so every bus that can be boarded costs the same and the first caught is as good as any: the
+/// boarding ends with it, no cap says that it was reading on for a cheaper trip, and the question takes the steps
+/// it takes with the closed five avoided as well, where no trip of the route costs less than those forty. (With
+/// the least taken over every trip, the closed five's nothing was never met and each boarding read on to the
+/// search's limit, or to the end of the wait: a step a trip for nothing, and "reading on" said of a trip nobody
+/// may board.)
+#[test]
+fn the_least_a_route_costs_is_an_open_trips() {
+    let b = waits();
+    let tt = Timetable::open(&b).unwrap();
+    let mut p = Planner::new(tt).unwrap();
+    let closed = |tt: &Timetable| -> std::vec::Vec<Wish> { avoid(tt, 0..5).into_iter().map(|w| Wish { what: w.what, how: How::Never }).collect() };
+    let ask = |from: &str, to: &str, time: u32, by: bool, horizon: u32, all: bool| {
+        let mut q = Query::new(Place::Stop(stop(&tt, from)), Place::Stop(stop(&tt, to)), 0, time);
+        (q.weigh, q.max_rides, q.limits.options, q.limits.bag, q.arrive_by, q.limits.horizon) = (false, 16, 1024, 16, by, horizon);
+        q.wishes = closed(&tt);
+        q.wishes.extend(avoid(&tt, if all { 0..45 } else { 5..45 }));
+        q
+    };
+    // leaving at 08:09 with an hour's horizon (K1_05 at 08:10 is boarded; the limit is 09:09), with a day's (the
+    // next day's buses are within it), and searching back from the 09:40 of K2, which waits for K1_44 and those
+    // before it
+    for (what, from, to, time, by, horizon) in [("an hour's horizon", "KA", "KB", hm(8, 9), false, 3600), ("a day's", "KA", "KB", hm(8, 9), false, 86_400), ("back from the bus that waits", "KA", "KZ", hm(10, 0), true, 86_400)] {
+        let (open, every) = (ask(from, to, time, by, horizon, false), ask(from, to, time, by, horizon, true));
+        let (a, e) = (p.plan(&open), p.plan(&every));
+        assert!(!a.cut_short && !a.journeys.is_empty(), "{what}");
+        assert_eq!(a.journeys, e.journeys, "{what}");
+        std::println!("{what}: {} steps with the closed five costing nothing, {} with them avoided too", a.steps, e.steps);
+        // (reading the wishes is steps too, sixteen trips looked at a step, and once more over the trips for what
+        // each route costs at the least: what the five wishes more take to read is no step of the search)
+        let read = |q: &Query| (q.wishes.len() as u64 + 1) * tt.trips() as u64 / crate::query::UNITS_A_STEP;
+        assert_eq!(a.steps - read(&open), e.steps - read(&every), "{what}");
+        let (said, _) = at_every_cap(&mut p, &open);
+        assert_eq!(reading_on(&said), [], "{what}");
+    }
+}

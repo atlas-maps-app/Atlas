@@ -319,6 +319,15 @@ fn from_a_point_and_on_foot() {
     let q = Query::new(Place::Walks(vec![(stop(&tt, "A"), 30)]), Place::Walks(vec![(stop(&tt, "E"), 45)]), 0, hm(8, 0));
     let j = ask(&mut p, &q);
     assert_eq!((j[0].depart as u32, j[0].arrive as u32), (hm(8, 5) - 30, hm(8, 20) + 45));
+    // A walk of theirs takes fewer seconds than the file's most time (2^20: the interface's MAX_WALK_S), or its
+    // stop is left out, as one that is no stop of the file is: so a sum of a time and a walk stays in 32 bits.
+    // No journey could show it (a walk of twelve days is past every horizon), so the stops a place stands for do.
+    let (a, e) = (stop(&tt, "A"), stop(&tt, "E"));
+    let most = atlas_transit::file::MAX_TIME;
+    assert_eq!(most, 1 << 20);
+    let q = Query::new(Place::Walks(vec![(a, most - 1), (e, most), (tt.stops(), 5)]), Place::Walks(vec![(e, most), (a, most + 1), (a, u32::MAX)]), 0, hm(8, 0));
+    let ends = p.ends(&q);
+    assert_eq!((ends.from, ends.to, ends.cut), (vec![(a, most - 1)], vec![], false));
 }
 
 #[test]
