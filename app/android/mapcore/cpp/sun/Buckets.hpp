@@ -396,7 +396,7 @@ private:
     std::atomic<bool> stale_{false};     ///< the run under way winds up (a newer request; cleared as one is taken)
     /// Whether a newer request makes the run under way stale: always, as the library is made. request reads it on the
     /// same line in every build, and only a test turns it off (stop_stale).
-    std::atomic<bool> stop_stale_{true};
+    std::atomic<bool> stop_stale_{false};
 #if defined(ATLAS_TESTS)
     RunGate gate_; ///< the tests' (hold_at)
 #endif
