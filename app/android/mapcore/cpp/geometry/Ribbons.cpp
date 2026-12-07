@@ -4,18 +4,64 @@
 
 #include "base/pymath/PyMath.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cmath>
+#include <optional>
 
 namespace atlas::geometry {
 
 namespace pm = atlas::pymath;
 
-void ribbon(std::span<const P2> pts, double w, std::vector<P2>& out, [[maybe_unused]] Bend bend) {
+namespace {
+
+/// Inner point i of pts moved `off` sideways (left positive), mitred (Ribbons.hpp's Bend::mitre): on the bisector of
+/// its two segments' left normals, |off| / cos(turn / 2) out, at most mitre_limit · |off|, and on the inside of the
+/// bend no farther along either segment than that segment's length. Nothing where a segment beside it has no length
+/// or the line turns straight back: the renders' chord normal stands there.
+std::optional<P2> mitred(std::span<const P2> pts, std::size_t i, double off) {
+    const P2& a = pts[i - 1];
+    const P2& p = pts[i];
+    const P2& b = pts[i + 1];
+    const double l1 = std::hypot(p.x - a.x, p.z - a.z);
+    const double l2 = std::hypot(b.x - p.x, b.z - p.z);
+    if (!(l1 > 0.0) || !(l2 > 0.0)) return std::nullopt;
+    const double d1x = (p.x - a.x) / l1;
+    const double d1z = (p.z - a.z) / l1;
+    const double d2x = (b.x - p.x) / l2;
+    const double d2z = (b.z - p.z) / l2;
+    // the sum of the left normals (-dz, dx), 2 cos(turn / 2) long
+    const double mx = -(d1z + d2z);
+    const double mz = d1x + d2x;
+    const double ml = std::hypot(mx, mz);
+    if (!(ml > 1e-9)) return std::nullopt;
+    double out = std::min(std::abs(off) / (ml / 2), mitre_limit * std::abs(off));
+    // the inside: the side the second segment turns toward (d1 × d2 > 0: the left normal's)
+    const double turn = (d1x * d2z) - (d1z * d2x);
+    if ((turn > 0.0) == (off > 0.0) && turn != 0.0) {
+        const double sin_half = std::sqrt(std::max(0.0, (1.0 - ((d1x * d2x) + (d1z * d2z))) / 2));
+        if (sin_half > 0.0) out = std::min(out, std::min(l1, l2) / sin_half);
+    }
+    const double k = (off > 0.0 ? out : -out) / ml;
+    return P2{.x = p.x + (mx * k), .z = p.z + (mz * k)};
+}
+
+} // namespace
+
+void ribbon(std::span<const P2> pts, double w, std::vector<P2>& out, Bend bend) {
     const std::size_t n = pts.size();
     const std::size_t at = out.size();
     out.resize(at + (2 * n));
     for (std::size_t i = 0; i < n; ++i) {
+        if (bend == Bend::mitre && i > 0 && i + 1 < n) {
+            const std::optional<P2> l = mitred(pts, i, w / 2);
+            const std::optional<P2> r = mitred(pts, i, -(w / 2));
+            if (l && r) {
+                out[at + i] = *l;
+                out[at + (2 * n) - 1 - i] = *r;
+                continue;
+            }
+        }
         double dx = 0;
         double dz = 0;
         if (i == 0) {
@@ -38,9 +84,15 @@ void ribbon(std::span<const P2> pts, double w, std::vector<P2>& out, [[maybe_unu
     }
 }
 
-void offset_line(std::span<const P2> pts, double off, std::vector<P2>& out, [[maybe_unused]] Bend bend) {
+void offset_line(std::span<const P2> pts, double off, std::vector<P2>& out, Bend bend) {
     const std::size_t n = pts.size();
     for (std::size_t i = 0; i < n; ++i) {
+        if (bend == Bend::mitre && i > 0 && i + 1 < n && off != 0.0) {
+            if (const std::optional<P2> m = mitred(pts, i, off)) {
+                out.push_back(*m);
+                continue;
+            }
+        }
         const P2& p = pts[i];
         const P2& a = pts[i == 0 ? 0 : i - 1];
         const P2& b = pts[i + 1 < n ? i + 1 : n - 1];
