@@ -19,6 +19,7 @@ import org.robolectric.annotation.Config
 import java.io.FileNotFoundException
 import java.io.IOException
 import java.net.ConnectException
+import java.net.NoRouteToHostException
 import java.net.SocketException
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
@@ -54,6 +55,8 @@ class ProblemsTest {
         assertKind(Problem.OFFLINE, OfflineException())
         assertKind(Problem.OFFLINE, UnknownHostException("overpass-api.de"))
         assertKind(Problem.OFFLINE, ConnectException("failed to connect"))
+        // Android's own for EHOSTUNREACH and EADDRNOTAVAIL, a SocketException that would otherwise be NO_ANSWER
+        assertKind(Problem.OFFLINE, NoRouteToHostException("Host unreachable"))
         // a bare IOException saying "offline" is not known by its words
         assertKind(Problem.OTHER, IOException("offline"))
     }
@@ -139,14 +142,20 @@ class ProblemsTest {
             val res = KitWords.res(lang)
             val said = Problem.entries.map { it.words(res) }
             assertEquals("$lang: each kind its own words", said.size, said.toSet().size)
+            val next = Problem.entries.map { it.next(res) }
+            assertEquals("$lang: each kind its own next step: $next", next.size, next.toSet().size)
             for (k in Problem.entries) {
                 assertTrue("$k in $lang", k.words(res).isNotBlank() && k.next(res).isNotBlank())
+                // a next step that names a Settings row gives its name, never the bare %1$s
+                assertFalse("$k in $lang: ${k.next(res)}", "%" in k.next(res))
                 assertTrue("$k: ${k.symbol}", hasSymbol(k.symbol))
             }
         }
         val en = KitWords.res("en")
         assertEquals("No connection", Problem.OFFLINE.words(en))
         assertEquals("Switch it on under Data sources & keys", Problem.SWITCHED_OFF.next(en))
+        assertEquals("Add one under Data sources & keys", Problem.NEEDS_KEY.next(en))
+        assertEquals("Voeg er een toe onder Gegevensbronnen & sleutels", Problem.NEEDS_KEY.next(KitWords.res("nl")))
         assertEquals("Le serveur est surchargé", Problem.BUSY.words(KitWords.res("fr")))
         assertEquals("Keine Verbindung", Problem.OFFLINE.words(KitWords.res("de")))
         assertEquals("De server gaf geen antwoord", Problem.NO_ANSWER.words(KitWords.res("nl")))

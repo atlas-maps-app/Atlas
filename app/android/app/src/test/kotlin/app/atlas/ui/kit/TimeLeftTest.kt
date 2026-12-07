@@ -37,6 +37,15 @@ class TimeLeftTest {
         }
     }
 
+    /** Half done in a second shows no time before 5 s: an early rate is a guess, however much it has done. */
+    @Test
+    fun halfDoneInASecondShowsNoTimeBeforeFiveSeconds() {
+        // 50 MB of 100 in the first second, then 2 MB a second
+        val shown = run(6, 100 * mb) { s -> if (s == 0) 0L else (48 + 2 * s) * mb }
+        for (s in 0..4) assertNull("at $s s", shown[s])
+        assertNotNull(shown[5])
+    }
+
     @Test
     fun aSmallShareIsNotTrustedEvenLate() {
         // 0.1 MB a second of 100 MB: 5 % only at 50 s

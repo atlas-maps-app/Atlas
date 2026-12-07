@@ -1,6 +1,9 @@
 package app.atlas.ui.kit
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.Text
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -10,8 +13,13 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.Snapshot
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -21,9 +29,11 @@ import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertWidthIsAtLeast
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
@@ -33,6 +43,7 @@ import app.atlas.testing.settle
 import app.atlas.testing.waiting
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -123,6 +134,79 @@ class WaitsTest {
     }
 
     private val marked = SemanticsMatcher.keyIsDefined(WaitMark)
+
+    /** The pixels of the node tagged [tag], as drawn. */
+    private fun drawn(tag: String): IntArray {
+        val image = compose.onNodeWithTag(tag).captureToImage().asAndroidBitmap()
+        return IntArray(image.width * image.height).also { image.getPixels(it, 0, image.width, 0, 0, image.width, image.height) }
+    }
+
+    /**
+     * Under its delay the line is not drawn: its box is the paper alone, though its node is there; the semantics alone
+     * would not tell, as they hold no words until it shows. Then its words are drawn.
+     */
+    @Test
+    fun underItsDelayTheLineIsNotDrawn() {
+        var paper = 0
+        clocked {
+            paper = Atlas.colors.paper.toArgb()
+            Box(Modifier.fillMaxWidth().background(Atlas.colors.paper).testTag("slot")) { WaitLine("Looking…") }
+        }
+        compose.mainClock.advanceTimeBy(300)
+        assertTrue("the paper alone at 300 ms", drawn("slot").all { it == paper })
+        compose.mainClock.advanceTimeBy(150)
+        assertTrue("the words at 450 ms", drawn("slot").any { it != paper })
+    }
+
+    /**
+     * What is drawn holds the time gone by from 5 s, and the stall when there is one: the line is drawn as a plain text
+     * of those words is. TalkBack's words leave the seconds out, so only the pixels tell.
+     */
+    @Test
+    fun theDrawnLineHoldsTheTimeAndTheStall() {
+        var words by mutableStateOf("")
+        clocked {
+            Column {
+                Box(Modifier.fillMaxWidth().background(Atlas.colors.paper).testTag("line")) { WaitLine("Looking…") }
+                Box(Modifier.fillMaxWidth().background(Atlas.colors.paper).testTag("words")) {
+                    Text(words, Modifier.fillMaxWidth().alpha(1f), style = Atlas.type.caption, color = Atlas.colors.inkSoft)
+                }
+            }
+        }
+        compose.mainClock.advanceTimeBy(7_500)
+        words = "Looking… · 7${nb}s"
+        Snapshot.sendApplyNotifications()
+        compose.mainClock.advanceTimeByFrame()
+        assertArrayEquals("drawn at 7.5 s: $words", drawn("words"), drawn("line"))
+        compose.mainClock.advanceTimeBy(5_000)
+        words = "Looking… · slow right now · 12${nb}s"
+        Snapshot.sendApplyNotifications()
+        compose.mainClock.advanceTimeByFrame()
+        assertArrayEquals("drawn at 12.5 s: $words", drawn("words"), drawn("line"))
+    }
+
+    /** A wait bears its mark while its line shows, not only under its delay: `settle()` waits for it as long. */
+    @Test
+    fun aShownWaitStillBearsItsMark() {
+        clocked { WaitLine("Asking OpenStreetMap") }
+        compose.mainClock.advanceTimeBy(450)
+        compose.onNodeWithText("Asking OpenStreetMap").assertIsDisplayed()
+        compose.onNode(marked, useUnmergedTree = true).assertExists("marked while it shows")
+        assertTrue(compose.waiting())
+        compose.mainClock.advanceTimeBy(6_000)
+        compose.onNode(marked, useUnmergedTree = true).assertExists("marked while it counts")
+    }
+
+    /** Long work with no stall to say (a map built on the phone: `stallMs = null`) never says "slow", however long. */
+    @Test
+    fun longWorkWithNoStallNeverSaysSlow() {
+        val hour = Waits.at(0, 3_600_000, stallMs = null)
+        assertFalse("an hour with nothing moved", hour.stalled)
+        assertEquals("Building on this phone · 1${nb}h", Waits.line(KitWords.res("en"), "Building on this phone", hour))
+        clocked { WaitLine("Building on this phone", stallMs = null) }
+        compose.mainClock.advanceTimeBy(30_000)
+        compose.onNodeWithText("Building on this phone").assertIsDisplayed()
+    }
 
     @Test
     fun theLineShowsAfterItsDelayAndGoesInTheFrameTheWorkEnds() {
