@@ -26,6 +26,16 @@ internal object MapStatusRule {
     fun drawn(picture: CorePicture, cover: StartCover): MapStatus =
         if (picture.whole && cover.showing) MapStatus.Ready else MapStatus.Loading(null)
 
+    /**
+     * Whether the picture is final (MapController.settled, which HiddenScript and the scripts' "final" read), the map's
+     * own animations aside: where the core draws the camera's place, and wherever the status says ready (the windows'
+     * place while they rest takes the picture's), its picture complete and the start's paper begun
+     * ([CorePicture.complete], [StartCover.started]), as before loadfacts part 2 made ready mean whole (decision 2:
+     * `settled` does not move); elsewhere once nothing is loading, so a place with no data settles as it did.
+     */
+    fun settled(place: MapPlace, status: MapStatus, loading: Boolean, picture: CorePicture, cover: StartCover): Boolean =
+        if (place == MapPlace.DRAWN || status == MapStatus.Ready) picture.complete && cover.started else !loading
+
     /** What the map waits for where the core draws the camera's place ([drawn] said [status]): its picture, until ready. */
     fun drawnWait(status: MapStatus): MapWait? = if (status == MapStatus.Ready) null else MapWait(MapWait.Phase.PICTURE)
 

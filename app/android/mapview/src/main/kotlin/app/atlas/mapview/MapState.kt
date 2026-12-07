@@ -76,6 +76,13 @@ class MapState(initial: CameraPosition) {
     /** The view drawing this state, while it is on screen. */
     internal var controller: MapController? = null
 
+    /**
+     * Whether the map's picture is final ([MapController.settled], which HiddenScript reads too): nothing loading, fading
+     * in, animating or on its way; where the status is ready, the picture complete. False while the map is not on screen.
+     * No snapshot state: read it again to see it change.
+     */
+    val settled: Boolean get() = controller?.settled ?: false
+
     suspend fun animateTo(target: CameraPosition, durationMs: Int = 600) {
         animator?.invoke(target, durationMs) ?: run { camera = target }
     }

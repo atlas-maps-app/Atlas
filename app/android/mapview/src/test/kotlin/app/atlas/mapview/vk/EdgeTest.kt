@@ -321,6 +321,35 @@ class EdgeTest {
     }
 
     @Test
+    fun whereTheStatusIsReadyThePictureSettlesOnlyOnceItIsCompleteAsBeforeReadyMeantWhole() {
+        val fading = object : CorePicture {
+            override val complete = false
+            override val whole = true
+        }
+        val final = object : CorePicture {
+            override val complete = true
+            override val whole = true
+        }
+        // the start's paper gone: the core's picture shows alone
+        val cover = StartCover()
+        var now = 0L
+        while (cover.update(now, coreReady = true)) now += 16L
+        assertTrue(cover.started)
+        // the windows' place while they rest: its status the picture's, ready at the whole picture though its tiles
+        // still fade; settled only once the picture is complete, as where the core draws the place
+        val ready = MapStatusRule.drawn(fading, cover)
+        assertEquals(MapStatus.Ready, ready)
+        assertFalse("a whole picture whose tiles still fade", MapStatusRule.settled(WINDOWS, ready, false, fading, cover))
+        assertTrue("the complete picture", MapStatusRule.settled(WINDOWS, ready, false, final, cover))
+        assertFalse(MapStatusRule.settled(DRAWN, ready, false, fading, cover))
+        assertTrue(MapStatusRule.settled(DRAWN, ready, false, final, cover))
+        // a place with no data settles as it did, whatever the picture; one whose window comes does not
+        val zoomIn = MapStatus.NoData(MapController.ZOOM_IN, NoDataWhy.ZOOM_IN)
+        assertTrue(MapStatusRule.settled(NEAR, zoomIn, false, fading, cover))
+        assertFalse(MapStatusRule.settled(WINDOWS, MapStatus.Loading("Netherlands"), true, final, cover))
+    }
+
+    @Test
     fun whereTheCoreHasNoTilesTheMapSaysWhatThePlaceAndTheWindowsAre() {
         val none: () -> MapStatus? = { null }
         assertNull(MapStatusRule.place(DRAWN, { true }, { true }, none))

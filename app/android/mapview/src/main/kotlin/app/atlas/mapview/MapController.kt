@@ -1109,10 +1109,7 @@ internal class MapController(initial: MapState, private val scope: CoroutineScop
             if (animation?.isActive == true || warming) return false
             val c = core ?: return !coreExpected
             if (coverJob?.isActive == true) return false
-            return when (place) {
-                MapPlace.DRAWN -> c.complete && c.cover.started
-                else -> !state.loading
-            }
+            return MapStatusRule.settled(place, state.status, state.loading, c, c.cover)
         }
 
     /** The engine's view of [cam] in [v]: the screen in dp (whole, as the engine's frame), the principal point in those dp. */
