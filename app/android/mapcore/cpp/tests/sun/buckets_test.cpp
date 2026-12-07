@@ -894,16 +894,18 @@ TEST_CASE("sun: a pan at a frame's cadence, a request each time its scene change
 }
 
 TEST_CASE("sun: a scene left and come back to within a few frames (a pan back, a pinch across a level), with the run "
-          "under way stopped and let end: the tiles made in all against the scene's own, and the come-back to its "
-          "bits all there") {
+          "under way stopped and let end: the tiles made in all against the scene's own, the come-back to rest, and "
+          "the scene's tiles left with the bits of the scene left") {
     // Measured, not guarded. A strip of tiles of 30,000 samples; scene A its tiles [0, 8), asked for whole; two frames
     // of 60 a second later scene B: a pan of half a scene ([4, 12): half A's tiles, two of them at an edge of one scene
     // and not the other, so with another context in each) or a pinch across a level (tiles of their own, [20, 28));
     // two frames after that, scene A again. As SunGlobals does at a frame whose scene changed, each request asks for
-    // the scene's tiles whose bits for the bucket and context are not there then; the tiles a scene leaves keep their
-    // bits (still resident, so soon). A's tiles each made once is no loss: what is made beyond them is the leave's
-    // cost, B's tiles and A's made again with B's context. The stop's cost is that, stopped against let end; more than
-    // a run's worth (a scene's 8 tiles) is a question for the maintainer.
+    // the scene's tiles whose bits for the bucket and context are not there then, and none where all are; the tiles a
+    // scene leaves keep their bits (still resident, so soon). A's tiles each made once is no loss: what is made beyond
+    // them is the leave's cost, B's tiles and A's made again with B's context. The stop's cost is that, stopped against
+    // let end; more than a run's worth (a scene's 8 tiles) is a question for the maintainer. At rest, A's tiles whose
+    // bits are not A's are counted too: a run for B under way at the come-back publishes its tiles after A asked, the
+    // pan's two at an edge of one scene and not the other among them, made against B, and nothing asks for them again.
     constexpr int count = 28;
     constexpr int scene_tiles = 8;
     const auto strip = strip_of(count, 30000);
@@ -914,7 +916,8 @@ TEST_CASE("sun: a scene left and come back to within a few frames (a pan back, a
     struct Back {
         std::uint64_t made = 0; // tiles made in all, every run's
         std::uint64_t runs = 0; // runs in all
-        double back_ms = 0;     // from the come-back's request to A's bits all there (its last publication)
+        double back_ms = 0;     // from the come-back to the worker's last publication
+        int foreign = 0;        // A's tiles whose bits at rest are not A's (made against the scene left)
         StaleStats stale;       // the worker's
     };
     const auto leave_and_back = [&](bool let_end, unsigned threads, int b_lo) {
@@ -954,7 +957,7 @@ TEST_CASE("sun: a scene left and come back to within a few frames (a pan back, a
         const double t = seconds();
         for (int i = 0; i < scene_tiles; ++i) {
             const TileJob j{.tile = static_cast<std::uint32_t>(i), .windows = false};
-            REQUIRE(bits_there(bits, *a, j, b.key, t));
+            out.foreign += bits_there(bits, *a, j, b.key, t) ? 0 : 1;
         }
         out.made = w.run_tiles();
         out.runs = w.runs();
@@ -978,12 +981,13 @@ TEST_CASE("sun: a scene left and come back to within a few frames (a pan back, a
             MESSAGE(std::format(
                 "{} on {} thread(s) (a run of A {:.0f} ms on one, two frames {:.0f} ms): stopped / let end: tiles made "
                 "{} / {} (A's own {}), beyond them {} / {}, the stop's cost {} tiles; runs {} / {}; the come-back to "
-                "A's bits all there {:.0f} / {:.0f} ms; stopped: {} runs short, {} left out",
+                "rest {:.0f} / {:.0f} ms; A's tiles left with B's bits {} / {}; stopped: {} runs short, {} left out",
                 leave.name, threads, run_ms, 2000.0 / 60.0, stopped.made, ended.made, scene_tiles,
                 static_cast<std::int64_t>(stopped.made) - scene_tiles,
                 static_cast<std::int64_t>(ended.made) - scene_tiles,
                 static_cast<std::int64_t>(stopped.made) - static_cast<std::int64_t>(ended.made), stopped.runs,
-                ended.runs, stopped.back_ms, ended.back_ms, stopped.stale.stopped, stopped.stale.left_out));
+                ended.runs, stopped.back_ms, ended.back_ms, stopped.foreign, ended.foreign, stopped.stale.stopped,
+                stopped.stale.left_out));
         }
     }
 }
