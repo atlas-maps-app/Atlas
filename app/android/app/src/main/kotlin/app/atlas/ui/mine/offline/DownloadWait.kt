@@ -122,7 +122,7 @@ data class DownloadFacts(
  * facts. There is no "another download first": each region is its own work, and they run side by side.
  */
 sealed interface DownloadWait {
-    /** Nothing to wait for: the region is on the phone, or nothing was asked. */
+    /** Nothing to wait for: the region is all on the phone, and no work of it is queued, running or failed. */
     data object None : DownloadWait
 
     /** At work: the bar and its figure. */
@@ -159,7 +159,10 @@ sealed interface DownloadWait {
      */
     data class Failed(val kind: Problem, val failure: Failure?) : DownloadWait
 
-    /** Stopped by the person (cancelled) before it was done: "Download the rest" takes it on from where it stopped. */
+    /**
+     * Not all on the phone, with no work queued or running and no failure known: stopped by the person (cancelled), or
+     * a record Android has since pruned. "Download the rest" takes it on from where it stopped.
+     */
     data object Stopped : DownloadWait
 
     companion object {
@@ -206,7 +209,7 @@ sealed interface DownloadWait {
 
         /**
          * A region with no work queued or running: on the phone, ended for lack of room ([held], [short] more needed where
-         * known), failed ([recorded] is the kind its record kept, null where the run did not fail), or stopped by the person.
+         * known), failed ([recorded] is the kind its record kept, null where the run did not fail), or else stopped.
          */
         private fun ended(f: DownloadFacts, recorded: Problem?, held: Boolean, short: Long?): DownloadWait {
             val kind = f.failure?.kind ?: recorded
@@ -214,7 +217,6 @@ sealed interface DownloadWait {
                 f.complete && kind == null -> None
                 held || kind == Problem.NO_SPACE -> NoSpace(short, queued = false)
                 kind != null -> Failed(kind, f.failure)
-                f.complete -> None
                 else -> Stopped
             }
         }
