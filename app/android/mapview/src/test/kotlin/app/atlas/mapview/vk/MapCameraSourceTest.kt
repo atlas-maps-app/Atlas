@@ -177,21 +177,21 @@ class MapCameraSourceTest {
         bean.isThreadAllocatedMemoryEnabled = true
         var revision = 1L
         val frame = 16_666_667L
-        val presented = MapCameraSource.Presented { _, _, _, _ -> }
+        val presented = MapCameraSource.Presented { _, _, _, _, _ -> }
         val s = MapCameraSource(presented)
         // Warm up (the JIT, the classes), then measure many vsyncs of an animation and of rest.
         val list = (0 until 64).map { samples(revision++, t0 = it * frame, t1 = (it + 1) * frame, lat0 = 52.0 + it * 1e-4, lat1 = 52.0 + (it + 1) * 1e-4, rest = false) }
         repeat(20_000) { i ->
             s.publish(list[i % list.size])
             s.camera(i * frame, out)
-            s.presented(i.toLong(), i * frame, true, true)
+            s.presented(i.toLong(), i * frame, true, true, 0)
         }
         val id = Thread.currentThread().id
         val before = bean.getThreadAllocatedBytes(id)
         for (i in 0 until 100_000) {
             if (i % 2 == 0) s.publish(list[i % list.size]) // a reference swap: the main thread's samples, made already
             s.camera(i * frame, out)
-            s.presented(i.toLong(), i * frame, i % 3 == 0, i % 2 == 0)
+            s.presented(i.toLong(), i * frame, i % 3 == 0, i % 2 == 0, i and 0xFF)
         }
         val allocated = bean.getThreadAllocatedBytes(id) - before
         println("MapCameraSourceTest: the render thread's upcalls allocated $allocated bytes over 100 000 vsyncs")

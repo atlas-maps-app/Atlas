@@ -22,9 +22,10 @@ interface FrameSource {
 
     /**
      * Frame [frame] was presented at [nanos] (CLOCK_MONOTONIC), its picture [complete] (final: every tile drawn, every
-     * fade done) and [whole] (every tile drawn, whatever still fades); post elsewhere to act on it.
+     * fade done) and [whole] (every tile drawn, whatever still fades), and what it had at the camera's target, [at]
+     * packed ([AtTarget]; 0 with the map off); post elsewhere to act on it.
      */
-    fun presented(frame: Long, nanos: Long, complete: Boolean, whole: Boolean)
+    fun presented(frame: Long, nanos: Long, complete: Boolean, whole: Boolean, at: Int)
 
     /**
      * The core turned the map off for this session ([reason]: the device lost three times in a row, or not made again

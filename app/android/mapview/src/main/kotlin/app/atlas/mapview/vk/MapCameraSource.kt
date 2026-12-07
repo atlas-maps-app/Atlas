@@ -26,16 +26,17 @@ import kotlin.math.ln
  */
 internal class MapCameraSource(
     /** Told on the render thread when a frame was presented, complete and whole or not; it must allocate nothing. */
-    private val onPresented: Presented = Presented { _, _, _, _ -> },
+    private val onPresented: Presented = Presented { _, _, _, _, _ -> },
     /** Told on the render thread, once, when the core turned the map off for the session, with why. */
     private val onOff: (String) -> Unit = {},
 ) : FrameSource {
     /**
      * A frame presented: its number, whether its picture was complete (final) and whole (every tile drawn, whatever
-     * still fades), and the publication it drew (no boxing).
+     * still fades), what it had at the camera's target (packed: [app.atlas.mapcore.AtTarget]), and the publication it
+     * drew (no boxing).
      */
     fun interface Presented {
-        fun presented(frame: Long, complete: Boolean, whole: Boolean, revision: Long)
+        fun presented(frame: Long, complete: Boolean, whole: Boolean, at: Int, revision: Long)
     }
 
     /**
@@ -180,9 +181,9 @@ internal class MapCameraSource(
         return true
     }
 
-    override fun presented(frame: Long, nanos: Long, complete: Boolean, whole: Boolean) {
+    override fun presented(frame: Long, nanos: Long, complete: Boolean, whole: Boolean, at: Int) {
         lastPresentedRevision = drawnRevision
-        onPresented.presented(frame, complete, whole, lastPresentedRevision)
+        onPresented.presented(frame, complete, whole, at, lastPresentedRevision)
     }
 
     override fun off(reason: String) = onOff(reason)

@@ -5,6 +5,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
+import app.atlas.mapcore.AtTarget
 import app.atlas.mapcore.CameraState
 import app.atlas.mapcore.FrameRecords
 import app.atlas.mapcore.MapCore
@@ -72,6 +73,16 @@ internal class CoreMap(
     var wholeRevision = -1L
         private set
 
+    /**
+     * What the last frame the core presented had at the camera's target, packed ([AtTarget]; 0 before any frame): the
+     * map's place follows from it ([MapPlace.of]). The main thread hears of it only when it changes.
+     */
+    @Volatile
+    private var at = 0
+
+    /** The same, read. */
+    val atTarget: AtTarget get() = AtTarget(at)
+
     /** When the core presented its first whole frame (SystemClock.uptimeMillis), -1 until it has. */
     @Volatile
     var firstWholeAt = -1L
@@ -94,19 +105,24 @@ internal class CoreMap(
 
     /** The render thread's upcalls: the camera at each vsync, and each frame presented (allocation-free). */
     val source = MapCameraSource(
-        { _, done, drawn, revision ->
+        { _, done, drawn, there, revision ->
             val was = complete
             val wasWhole = whole
             val before = wholeRevision
+            val wasAt = at
             complete = done
             whole = drawn
+            at = there
             if (drawn) {
                 wholeRevision = revision
                 if (firstWholeAt < 0) firstWholeAt = SystemClock.uptimeMillis()
             }
             // the start's paper waits for a whole picture of the camera published once the packs were known: while it
             // is up, a newer whole picture is news to it, though the last was whole too
-            if (done != was || drawn != wasWhole || (drawn && revision != before && !cover.started)) main.post(onChange)
+            // and the fact at the target only when it changed, never once a frame (loadfacts part 4)
+            if (done != was || drawn != wasWhole || there != wasAt || (drawn && revision != before && !cover.started)) {
+                main.post(onChange)
+            }
             names.framePresented()
         },
         onOff = { reason ->

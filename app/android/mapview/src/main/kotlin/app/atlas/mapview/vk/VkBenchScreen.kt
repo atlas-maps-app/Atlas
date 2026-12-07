@@ -537,7 +537,7 @@ internal class BenchSource(private val state: CameraState, private val shapes: C
         return true
     }
 
-    override fun presented(frame: Long, nanos: Long, complete: Boolean, whole: Boolean) {
+    override fun presented(frame: Long, nanos: Long, complete: Boolean, whole: Boolean, at: Int) {
         presentedFrames = frame
         val n = presentedCount + 1
         presentedCount = n

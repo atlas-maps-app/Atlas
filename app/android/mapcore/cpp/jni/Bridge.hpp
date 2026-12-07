@@ -56,8 +56,10 @@ namespace atlas::jni {
 /// followed). 36: Native.updateScene gone again (nothing called it: the screens' location stops at the window's
 /// ON_STOP, the event that hides; part 2b's point 6). 37: the camera state's version 4, with the location's look (live,
 /// or old: a last known position, its puck drawn grey). 38: FrameSource.presented carries whether the frame's picture
-/// was whole beside whether it was complete (loadfacts: the start's paper fades from the first whole picture).
-inline constexpr jint abi = 38;
+/// was whole beside whether it was complete (loadfacts: the start's paper fades from the first whole picture). 39:
+/// FrameSource.presented carries what the frame had at the camera's target, packed (scene::AtTarget::packed;
+/// loadfacts part 4: the map's place follows from it).
+inline constexpr jint abi = 39;
 
 /// The Kotlin class whose static natives the library registers.
 inline constexpr const char* native_class = "app/atlas/mapcore/Native";

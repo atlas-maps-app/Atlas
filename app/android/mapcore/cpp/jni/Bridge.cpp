@@ -648,14 +648,14 @@ public:
         }
         jclass cls = env->GetObjectClass(source);
         jmethodID camera_mid = env->GetMethodID(cls, "camera", "(JLjava/nio/ByteBuffer;)Z");
-        jmethodID presented_mid = env->GetMethodID(cls, "presented", "(JJZZ)V");
+        jmethodID presented_mid = env->GetMethodID(cls, "presented", "(JJZZI)V");
         // Optional: told once when the core turns the map off for the session (FrameSource.off's default does nothing).
         jmethodID off_mid = env->GetMethodID(cls, "off", "(Ljava/lang/String;)V");
         if (off_mid == nullptr) env->ExceptionClear();
         env->DeleteLocalRef(cls);
         if (camera_mid == nullptr || presented_mid == nullptr) {
             env->ExceptionClear();
-            why = "the frame source lacks camera(long, ByteBuffer) or presented(long, long, boolean, boolean)";
+            why = "the frame source lacks camera(long, ByteBuffer) or presented(long, long, boolean, boolean, int)";
             return false;
         }
         // The source and the camera buffer are the frame loop's from here: handed over on the render thread, which
@@ -1010,10 +1010,12 @@ private:
         }
         // Complete: the map's picture final for this camera (every tile resident and drawn, every fade done). Whole:
         // every tile drawn, whatever still fades (the start's paper fades from it).
+        // At: what the frame had at the camera's target (scene::AtTarget::packed; 0 with the map off: none).
         const bool complete = !map_on_ || map_->complete();
         const bool whole = !map_on_ || map_->whole();
+        const jint at = map_on_ ? static_cast<jint>(map_->at_target().packed()) : 0;
         render_env_->CallVoidMethod(source_, presented_mid_, static_cast<jlong>(r.frame), static_cast<jlong>(r.end_ns),
-                                    complete ? JNI_TRUE : JNI_FALSE, whole ? JNI_TRUE : JNI_FALSE);
+                                    complete ? JNI_TRUE : JNI_FALSE, whole ? JNI_TRUE : JNI_FALSE, at);
         if (render_env_->ExceptionCheck() == JNI_TRUE) render_env_->ExceptionClear();
         if (d.stale) session_->remake();
         // A frame the swapchain did not show (out of date, as the first after the app comes back from the background
