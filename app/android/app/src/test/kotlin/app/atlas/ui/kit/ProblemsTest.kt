@@ -64,6 +64,25 @@ class ProblemsTest {
         assertKind(Problem.NO_ANSWER, SocketException("Connection reset"))
     }
 
+    /**
+     * A connection's failure read by its cause, as Android's IoBridge gives it (an ErrnoException), also under OkHttp's
+     * own ConnectException: refused is the server not answering, an unreachable network or host is no connection, and
+     * without a cause it is no connection, as before.
+     */
+    @Test
+    fun aConnectionThatFailedIsReadByItsCause() {
+        fun connect(errno: Int) = ConnectException("failed to connect to overpass-api.de/1.2.3.4 (port 443)").apply { initCause(ErrnoException("isConnected", errno)) }
+        fun okhttp(inner: Throwable) = ConnectException("Failed to connect to overpass-api.de/1.2.3.4:443").apply { initCause(inner) }
+        assertKind(Problem.NO_ANSWER, connect(OsConstants.ECONNREFUSED))
+        assertKind(Problem.NO_ANSWER, okhttp(connect(OsConstants.ECONNREFUSED)))
+        assertKind(Problem.NO_ANSWER, connect(OsConstants.ETIMEDOUT))
+        assertKind(Problem.OFFLINE, connect(OsConstants.ENETUNREACH))
+        assertKind(Problem.OFFLINE, okhttp(connect(OsConstants.ENETUNREACH)))
+        assertKind(Problem.OFFLINE, connect(OsConstants.EHOSTUNREACH))
+        assertKind(Problem.OFFLINE, connect(OsConstants.ENETDOWN))
+        assertKind(Problem.OFFLINE, ConnectException("failed to connect"))
+    }
+
     @Test
     fun busyOrRefusingForNow() {
         for (code in listOf(429, 502, 503, 504)) {

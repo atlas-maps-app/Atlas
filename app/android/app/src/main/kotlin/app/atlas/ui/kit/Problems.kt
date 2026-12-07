@@ -54,10 +54,16 @@ enum class Problem(
     /** No room left: the kit's own check ([NoSpaceException]) or the system's ENOSPC. */
     NO_SPACE(R.string.kit_problem_no_space, R.string.kit_problem_no_space_next, "ui-smartphone", { it is NoSpaceException || it is ErrnoException && it.errno == OsConstants.ENOSPC }),
 
-    /** No network: the kit's own [OfflineException], or a name or a host that cannot be reached at all. */
-    OFFLINE(R.string.kit_problem_offline, R.string.kit_problem_offline_next, "ui-wifi-off", { it is OfflineException || it is UnknownHostException || it is ConnectException || it is NoRouteToHostException }),
+    /**
+     * No network: the kit's own [OfflineException], or a name or a host that cannot be reached at all (a connection's
+     * failure as its cause tells it, [unreachable]).
+     */
+    OFFLINE(R.string.kit_problem_offline, R.string.kit_problem_offline_next, "ui-wifi-off", { it is OfflineException || it is UnknownHostException || it is ConnectException && unreachable(it) || it is NoRouteToHostException }),
 
-    /** A server that did not answer in time, or a connection lost while it answered (the map's NO_ANSWER and LOST). */
+    /**
+     * A server that did not answer in time or refused the connection (ECONNREFUSED: the phone is online, the server's
+     * port closed), or a connection lost while it answered (the map's NO_ANSWER and LOST).
+     */
     NO_ANSWER(R.string.kit_problem_no_answer, R.string.kit_problem_no_answer_next, "ui-hourglass", { it is InterruptedIOException || it is SocketException }),
 
     /** A server busy or refusing for now: 429, 502, 503, 504 (the map's BUSY). */
@@ -97,6 +103,18 @@ enum class Problem(
             is HttpStatusException -> t.code
             is OsmRefusedException -> t.code
             else -> null
+        }
+
+        /**
+         * Whether a connection that failed ([t]) failed for want of a network, read by its cause as ENOSPC is: Android's
+         * IoBridge puts an [ErrnoException] under it (and OkHttp its own ConnectException over that). ENETUNREACH,
+         * EHOSTUNREACH and ENETDOWN are no network; any other errno is the server's side (ECONNREFUSED, ETIMEDOUT), a
+         * [SocketException] that [NO_ANSWER] knows; with no errno to read, no network, as before.
+         */
+        private fun unreachable(t: ConnectException): Boolean {
+            val errno = generateSequence(t.cause) { c -> c.cause?.takeIf { it !== c } }.take(MAX_CAUSES)
+                .filterIsInstance<ErrnoException>().firstOrNull()?.errno ?: return true
+            return errno == OsConstants.ENETUNREACH || errno == OsConstants.EHOSTUNREACH || errno == OsConstants.ENETDOWN
         }
 
         /** A file that is there but cannot be opened (Android says EACCES with a FileNotFoundException): not missing. */
