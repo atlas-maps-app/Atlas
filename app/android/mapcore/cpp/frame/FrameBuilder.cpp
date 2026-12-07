@@ -424,6 +424,8 @@ bool FrameBuilder::derive(std::uint64_t number, std::uint32_t slot, const gpu::O
     if (state_.asked && state_.asked->own_wall) state_.asked.reset();
     state_.house = nullptr;
     state_.house_place = {};
+    state_.chosen = inputs_.chosen;
+    state_.chosen_outlines.clear();
     state_.palette = inputs_.palette;
     state_.terrain = inputs_.terrain && !cam.has(style::camera_flag::engine_mode);
     state_.sky_view = inputs_.sky_view;
@@ -665,6 +667,23 @@ void FrameBuilder::stage_f() {
                 options.replaced =
                     scene::owner_key(scene::owner_kind_area, static_cast<std::uint64_t>(inputs_.asked->id));
                 break;
+            }
+        }
+        // the chosen buildings' outlines, each where the cover draws the tile it was read from (at their true depth
+        // alone: not under the painter switch, nor in the owner mode)
+        if (inputs_.chosen != nullptr && state_.cover != nullptr && !options_.painter && !options_.owners) {
+            for (const std::shared_ptr<const scene::Outline>& o : inputs_.outlines) {
+                if (o == nullptr) continue;
+                const auto b = std::ranges::find_if(inputs_.chosen->buildings, [&o](const ChosenBuilding& c) {
+                    return c.id == o->id && c.relation == o->relation;
+                });
+                if (b == inputs_.chosen->buildings.end()) continue;
+                for (const scene::CoverTile& t : state_.cover->tiles()) {
+                    if (t.drawn == nullptr || t.under || t.drawn->key != o->key || t.drawn->pack != o->pack) continue;
+                    state_.chosen_outlines.push_back(
+                        {.outline = o.get(), .place = t.place, .rgb = b->rgb, .listed = b->listed});
+                    break;
+                }
             }
         }
         const trace::Section traced("atlas ranks");

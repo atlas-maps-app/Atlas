@@ -142,6 +142,12 @@ public:
     void set_asked(std::optional<AskedBuilding> asked);
     /// The house the frames draw in the asked building's place (null: none), for tests and logs.
     [[nodiscard]] const scene::House* house() const noexcept { return house_.get(); }
+    /// What the app has chosen from now on (MapCore.chosen; null: nothing): each chosen building's outline is read
+    /// from the tile that draws it, now where one does and else as one comes (next), and the frames draw them
+    /// (frame/Chosen.hpp).
+    void set_chosen(std::shared_ptr<const Chosen> chosen);
+    /// The chosen buildings' outlines read so far (null where none is yet), in the chosen set's order, for tests.
+    [[nodiscard]] std::span<const std::shared_ptr<const scene::Outline>> outlines() const noexcept { return outlines_; }
     /// The screen's haze, vignette and grain on or off from now on (the app's Look settings: FrameOptions::steps
     /// without their composite steps when off; the grain off takes the materials' grain off the fills too,
     /// FrameOptions::grain), kept for every frame builder made.
@@ -290,6 +296,14 @@ private:
     /// Reads the asked building's house where a resident tile draws the building and the house kept is not that
     /// tile's.
     void read_house();
+    /// What the app has chosen; each chosen building's outline (null: none read yet), the tile that said it draws none
+    /// of it as itself (not read again from that tile), and when the tiles are next looked through for those missing.
+    std::shared_ptr<const Chosen> chosen_;
+    std::vector<std::shared_ptr<const scene::Outline>> outlines_;
+    std::vector<std::optional<std::pair<tiles::TileKey, std::string>>> outlines_refused_;
+    double outlines_due_ = 0;
+    /// Reads each chosen building's outline where a resident tile draws it and the outline kept is not that tile's.
+    void read_outlines();
     bool gpu_noise_ = false;
     std::uint32_t steps_ = ~0U;
     bool grain_ = true;

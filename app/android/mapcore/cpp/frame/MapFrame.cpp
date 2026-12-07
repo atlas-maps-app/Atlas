@@ -391,6 +391,11 @@ void MapFrame::next(const style::CameraState& camera, double seconds) {
         read_house();
         house_due_ = seconds + 0.5;
     }
+    // The chosen buildings' outlines, twice a second while any is missing or its tile is not the finest drawing it.
+    if (chosen_ && !chosen_->buildings.empty() && seconds >= outlines_due_) {
+        read_outlines();
+        outlines_due_ = seconds + 0.5;
+    }
     builder_->set_inputs({.camera = camera,
                           .theme = theme,
                           .seconds = seconds,
@@ -403,6 +408,8 @@ void MapFrame::next(const style::CameraState& camera, double seconds) {
                           .routes = routes_.get(),
                           .asked = asked_,
                           .house = house_.get(),
+                          .chosen = chosen_.get(),
+                          .outlines = outlines_,
                           .palette = &palette_,
                           .terrain = terrain_,
                           .sky_view = sky_view_});
@@ -417,6 +424,52 @@ void MapFrame::set_asked(std::optional<AskedBuilding> asked) {
     house_refused_.reset();
     house_due_ = 0;
     if (asked_ && asked_->roof != 0 && made() && world_) read_house();
+}
+
+void MapFrame::set_chosen(std::shared_ptr<const Chosen> chosen) {
+    // the outlines already read of the buildings still chosen are kept
+    std::vector<std::shared_ptr<const scene::Outline>> kept;
+    std::vector<std::optional<std::pair<tiles::TileKey, std::string>>> refused;
+    if (chosen) {
+        for (const ChosenBuilding& b : chosen->buildings) {
+            std::shared_ptr<const scene::Outline> had;
+            std::optional<std::pair<tiles::TileKey, std::string>> no;
+            for (std::size_t k = 0; k < outlines_.size() && chosen_ && k < chosen_->buildings.size(); ++k) {
+                const ChosenBuilding& o = chosen_->buildings[k];
+                if (o.id != b.id || o.relation != b.relation) continue;
+                had = outlines_[k];
+                no = outlines_refused_[k];
+                break;
+            }
+            kept.push_back(std::move(had));
+            refused.push_back(std::move(no));
+        }
+    }
+    chosen_ = std::move(chosen);
+    outlines_ = std::move(kept);
+    outlines_refused_ = std::move(refused);
+    outlines_due_ = 0;
+    if (chosen_ && made() && world_) read_outlines();
+}
+
+void MapFrame::read_outlines() {
+    if (!chosen_ || !world_) return;
+    const auto resident = world_->residency().resident();
+    for (std::size_t k = 0; k < chosen_->buildings.size() && k < outlines_.size(); ++k) {
+        const ChosenBuilding& b = chosen_->buildings[k];
+        const scene::ResidentTile* from = scene::house_tile(resident, b.id);
+        if (from == nullptr) continue;
+        const std::shared_ptr<const scene::Outline>& had = outlines_[k];
+        if (had && had->key == from->key && had->pack == from->pack) continue;
+        const auto& no = outlines_refused_[k];
+        if (no && no->first == from->key && no->second == from->pack) continue;
+        outlines_[k] = scene::outline_of(world_->store(), *from, b.id, b.relation);
+        if (!outlines_[k]) {
+            outlines_refused_[k].emplace(from->key, from->pack);
+            log::info("vk chosen: no outline of {} {} from tile {}/{}/{} of {} (its pin stays)",
+                      b.relation ? "relation" : "way", b.id, from->key.z, from->key.x, from->key.y, from->pack);
+        }
+    }
 }
 
 void MapFrame::read_house() {

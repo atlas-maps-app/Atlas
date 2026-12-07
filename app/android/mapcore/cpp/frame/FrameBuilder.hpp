@@ -21,6 +21,7 @@
 #pragma once
 
 #include "frame/Asked.hpp"
+#include "frame/Chosen.hpp"
 #include "frame/Counters.hpp"
 #include "frame/FrameBlock.hpp"
 #include "frame/FrameLayout.hpp"
@@ -53,6 +54,7 @@ namespace atlas::scene {
 class Cover;         // scene/Cover.hpp
 class Heaps;         // scene/Heaps.hpp
 struct House;        // scene/House.hpp
+struct Outline;      // scene/House.hpp
 class ItemTable;     // scene/ItemTable.hpp
 struct ResidentPack; // scene/Packs.hpp
 struct WorldFrame;   // scene/WorldTiles.hpp
@@ -171,6 +173,17 @@ struct FrameState {
     /// them where the app does not ask about it) and whether the board's hatch lies over them.
     std::uint32_t house_wall = 0;
     bool house_hatched = false;
+    /// What the app has chosen this frame (FrameInputs::chosen; null: nothing): the buildings pass tints the buildings
+    /// (passes/Light.cpp) and the chosen pass draws their rims and the ground shapes (passes/Chosen.hpp). And each
+    /// chosen building's outline the cover draws this frame, with its tile's place.
+    const Chosen* chosen = nullptr;
+    struct ChosenOutline {
+        const scene::Outline* outline = nullptr;
+        shaders::TilePlace place{};
+        std::uint32_t rgb = 0;
+        bool listed = false;
+    };
+    std::vector<ChosenOutline> chosen_outlines;
     /// The frame slot (0 or 1): set 0's slice and the passes' own per-frame buffers.
     std::uint32_t slot = 0;
     /// The text runs the passes lay on the ground this frame (the runways' designators) for the ground's text pass,
@@ -289,6 +302,10 @@ struct FrameInputs {
     /// That building's house in the roof asked about (scene/House.hpp; null: none), drawn by the house's pass in the
     /// building's place.
     const scene::House* house = nullptr;
+    /// What the app has chosen (MapCore.chosen; null: nothing), and the chosen buildings' outlines read from their
+    /// tiles (scene/House.hpp's outline_of), drawn by the chosen pass where the cover draws their tiles.
+    const Chosen* chosen = nullptr;
+    std::span<const std::shared_ptr<const scene::Outline>> outlines;
     /// The user's palette (MapCore.palette; null: today's).
     const style::PaletteBlock* palette = nullptr;
     /// The terrain's relief (ENGINE.md part 6, terrain; MapCore.terrain): off by default, so a frame whose inputs do
