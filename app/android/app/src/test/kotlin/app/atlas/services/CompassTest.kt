@@ -432,13 +432,16 @@ class CompassTest {
 
     @Test
     fun theAppHasOneCompass() {
-        // Only Compass.kt reads a compass sensor: no second one with its own north (CompassHeadings read the azimuth
-        // from getOrientation, with no declination, and swung with the phone upright).
+        // Only Compass.kt reads a compass: no second sensor with its own north (CompassHeadings read the azimuth from
+        // getOrientation, with no declination, and swung with the phone upright), and no second declination.
+        // ROTATION_VECTOR takes the game and the geomagnetic rotation vectors with it.
+        val names = listOf("ROTATION_VECTOR", "TYPE_MAGNETIC_FIELD", "TYPE_ORIENTATION", "getOrientation(", "getRotationMatrix(", "GeomagneticField")
         val main = File(System.getProperty("atlas.repo") ?: "../..", "app/android/app/src/main/kotlin/app/atlas")
-        val readers = main.walk().filter { it.isFile && it.extension == "kt" }.filter { f ->
-            val text = f.readText()
-            listOf("TYPE_ROTATION_VECTOR", "TYPE_GEOMAGNETIC_ROTATION_VECTOR", "TYPE_MAGNETIC_FIELD", "getOrientation(").any { it in text }
-        }.map { it.relativeTo(main).path }.sorted().toList()
-        assertEquals(listOf("services/Compass.kt"), readers)
+        val compass = File(main, "services/Compass.kt")
+        assertTrue("services/Compass.kt reads the rotation vector", "ROTATION_VECTOR" in compass.readText())
+        val elsewhere = main.walk().filter { it.isFile && it.extension == "kt" && it != compass }.flatMap { f ->
+            f.readLines().withIndex().flatMap { (i, line) -> names.filter { it in line }.map { "${f.relativeTo(main).path}:${i + 1}: $it" } }
+        }.sorted().toList()
+        assertEquals("a compass read outside services/Compass.kt", emptyList<String>(), elsewhere)
     }
 }
