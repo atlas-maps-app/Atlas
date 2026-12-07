@@ -444,14 +444,14 @@ int32_t atlas_transit_trim(atlas_transit *t);
  *   stops along routes and 263,264 walks, were every one found so in one count). What a search found, before
  *   the best are chosen, is 20 bytes a journey's end: 4,096 at the most (82 KB; a search that finds more is
  *   cut short, ATLAS_TRANSIT_CUT_OPTIONS), and beside them those that no other beats, as many as there are.
- *   The trips ridden along the route being walked are 36 bytes each, one more than _Q_BAG at the most, with 64
- *   beside them that ride no further; what the rules of one arrival have named is 16 bytes each, 1,024 at the
- *   most. All of these keep their room from one plan to the next, as the labels do. A list that grows may have
- *   room for twice what is in it. These are bounds read off the code and held by no test; what was
- *   measured counts every byte, these lists among them, and they were small beside the others: on the tests'
- *   two days of Utrecht a question over an hour at the most rides kept 0.69 MB in all, 0.21 MB of it the lists
- *   by the file, 0.26 MB the labels' list, and 0.22 MB the days' lists and these together (the planner's
- *   tests/memory.rs prints them);
+ *   The trips ridden along the route being walked are 36 bytes each, one more than _Q_BAG at the most (3 where
+ *   that is 1, as it is without wishes that cost), with 64 beside them that ride no further; what the rules of
+ *   one arrival have named is 16 bytes each, 1,024 at the most. All of these keep their room from one plan to
+ *   the next, as the labels do. A list that grows may have room for twice what is in it. These are bounds read
+ *   off the code and held by no test; what was measured counts every byte, these lists among them, and they
+ *   were small beside the others: on the tests' two days of Utrecht a question over an hour at the most rides
+ *   kept 0.69 MB in all, 0.21 MB of it the lists by the file, 0.26 MB the labels' list, and 0.22 MB the days'
+ *   lists and these together (the planner's tests/memory.rs prints them);
  * - the moments a journey can begin at, which `memory_most` does not count. Before a window is searched
  *   (_Q_WINDOW above 0), and before a plan for one moment looks whether its journeys could leave later, every
  *   boarding inside that time at every stop the place the search begins at stands for is listed: 8 bytes

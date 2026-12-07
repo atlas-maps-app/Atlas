@@ -12,7 +12,7 @@
 
 use super::*;
 use atlas_transit::fuzz::{self, Rng};
-use atlas_transit::plan::{FOUND_BYTES, MAX_COULD, MAX_FOUND, REMEMBERED, RIDING_BYTES};
+use atlas_transit::plan::{riding_most, FOUND_BYTES, LEAVING_BYTES, MAX_COULD, MAX_FOUND, MOMENT_BYTES, NAMED_BYTES, REMEMBERED, RIDING_BYTES};
 use atlas_transit::{Journey, Leg};
 use std::mem::size_of;
 use std::ptr::{null, null_mut};
@@ -331,10 +331,16 @@ fn the_header_names_the_same_numbers() {
         // (what a search found and keeps from plan to plan, the trips it rides along a route and what an arrival's
         // rules have named: each by the planner's own size and cap)
         format!("is {FOUND_BYTES} bytes a journey's end: {} at the most ({} KB; a search that finds more is cut short, ATLAS_TRANSIT_CUT_OPTIONS)", thousands(MAX_FOUND), (MAX_FOUND * FOUND_BYTES + 500) / 1000),
-        format!("are {RIDING_BYTES} bytes each, one more than _Q_BAG at the most, with {MAX_COULD} beside them that ride no further"),
-        format!("is {} bytes each, {} at the most. All of these keep their room", size_of::<((u32, u32, u32), u8)>(), thousands(REMEMBERED)),
-        format!("the {} stops a place may stand for list some 460,000 for a day, {:.1} MB", thousands(MAX_ENDS), 460_000.0 * 8.0 / 1e6),
-        "_Q_STEPS_K bounds the list and nothing else does: 8 bytes a step".to_string(),
+        format!(
+            "are {RIDING_BYTES} bytes each, one more than _Q_BAG at the most ({} where that is 1, as it is without wishes that cost), with {MAX_COULD} beside them that ride no further",
+            riding_most(1)
+        ),
+        format!("is {NAMED_BYTES} bytes each, {} at the most. All of these keep their room", thousands(REMEMBERED)),
+        // (the moments a journey can begin at: a boarding listed, the moment beside it where a later leaving is
+        // looked for, and the list at the most stops a place may stand for)
+        format!("is listed: {LEAVING_BYTES} bytes each, and {MOMENT_BYTES} more for each where a later leaving is looked for"),
+        format!("the {} stops a place may stand for list some 460,000 for a day, {:.1} MB", thousands(MAX_ENDS), (460_000 * LEAVING_BYTES) as f64 / 1e6),
+        format!("_Q_STEPS_K bounds the list and nothing else does: {LEAVING_BYTES} bytes a step"),
         format!("and {} bytes a wish beside", size_of::<Wish>()),
         // (and the stops still open in the count from a journey's end, 8 bytes each)
         format!("({:.1} MB for the Netherlands' 274,474 stops along routes and 263,264 walks", ((274_474 + 263_264) * 8) as f64 / 1e6),
@@ -344,6 +350,8 @@ fn the_header_names_the_same_numbers() {
         assert!(said.contains(&words), "the header no longer says: {words}");
     }
     assert_eq!((own.limits.labels, own.limits.steps), (2_000_000, 100_000_000));
+    // ("one more than _Q_BAG" is so from a bag of two on, and the least bag, one, rides three)
+    assert!((2..=MAX_BAG as usize).all(|bag| riding_most(bag) == bag + 1) && riding_most(1) == 3);
     // (those bytes a stop, a route and a pattern are what the planner counts for a file: on Utrecht's day)
     let b = bytes("utrecht-20261117.tt");
     let tt = Timetable::open(&b).unwrap();

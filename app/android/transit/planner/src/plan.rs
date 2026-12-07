@@ -162,6 +162,23 @@ pub const MAX_COULD: usize = 64;
 pub const FOUND_BYTES: usize = size_of::<Found>();
 pub const RIDING_BYTES: usize = size_of::<Riding>();
 
+/// A moment a journey can begin at; one boarding in the list of them (`Search::departures`: the moment, and its
+/// stop's place among those the search begins at); and one thing the rules of an arrival have named (the list
+/// `said`: a stop, a trip and a line, with a bit for what the rule named of the near side). With what each takes
+/// in memory: the header's figures for these lists, which its test reads here.
+type Moment = i32;
+type Leaving = (Moment, u32);
+type Named = ((u32, u32, u32), u8);
+pub const MOMENT_BYTES: usize = size_of::<Moment>();
+pub const LEAVING_BYTES: usize = size_of::<Leaving>();
+pub const NAMED_BYTES: usize = size_of::<Named>();
+
+/// The most trips ridden along a route at once (`Search::join`): one more than the bag holds, and a bag holds two
+/// at the least here, so three with a bag of one. The one too many goes as it comes.
+pub fn riding_most(bag: usize) -> usize {
+    bag.max(2) + 1
+}
+
 /// A trip being ridden along a route, in a round.
 #[derive(Clone, Copy)]
 struct Riding {
@@ -647,7 +664,7 @@ struct Work {
     /// For the arrival whose rules are being read: what their far sides have named so far (stop, trip, line), in
     /// that order, each with a bit for what the rule named of the near side (`Search::hold_what_waits`).
     /// [`REMEMBERED`] at most.
-    said: Vec<((u32, u32, u32), u8)>,
+    said: Vec<Named>,
     /// By round: the labels held apart, and where those of the search under way begin (the earlier ones boarded
     /// all they could in the search that made them); and a bit a round for each stop that has one.
     held: Vec<Vec<Held>>,
@@ -1668,7 +1685,7 @@ impl<'s> Search<'s, '_> {
         if whole >= span {
             return 0;
         }
-        let mut moments: Vec<i32> = self.departures(first, start.saturating_add(1), (span - whole - 1) as i32).iter().map(|e| e.0).collect();
+        let mut moments: Vec<Moment> = self.departures(first, start.saturating_add(1), (span - whole - 1) as i32).iter().map(|e| e.0).collect();
         moments.sort_unstable();
         moments.dedup();
         let n = moments.len() as i32;
@@ -2371,7 +2388,7 @@ impl<'s> Search<'s, '_> {
 
     /// The moments, inside the window, at which a trip can be boarded at a first stop: each less the seconds on
     /// foot to that stop, with the stop's place in `first`.
-    fn departures(&mut self, first: &[(u32, u32)], start: i32, window: i32) -> Vec<(i32, u32)> {
+    fn departures(&mut self, first: &[(u32, u32)], start: i32, window: i32) -> Vec<Leaving> {
         let mut out = Vec::new();
         for (at, &(stop, secs)) in first.iter().enumerate() {
             if bit(&self.prefs.closed, stop) {
@@ -3325,7 +3342,8 @@ impl<'s> Search<'s, '_> {
     }
 
     /// Adds a trip to those ridden along the route, unless one ridden already is here no later and no dearer. Of
-    /// more than the bag holds (two at least), the one whose time and cost together are worst goes.
+    /// more than the bag holds (two at least: [`riding_most`] is the one more), the one whose time and cost
+    /// together are worst goes.
     fn join(&mut self, riding: &mut Vec<Riding>, new: Riding, pos: u32) {
         let time = self.board_time(new.times, pos, new.off);
         let mut i = 0;
@@ -3348,7 +3366,7 @@ impl<'s> Search<'s, '_> {
             }
         }
         riding.push(new);
-        if riding.len() > self.bag.max(2) {
+        if riding.len() >= riding_most(self.bag) {
             let worst = (0..riding.len()).max_by_key(|i| (self.board_time(riding[*i].times, pos, riding[*i].off) as i64 + riding[*i].cost as i64, *i));
             if let Some(worst) = worst {
                 riding.swap_remove(worst);
