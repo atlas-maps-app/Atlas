@@ -180,6 +180,21 @@ public:
     void stop_stale(bool on) noexcept {
         for (Lane& l : lanes_) l.worker->stop_stale(on);
     }
+    /// The tests' gate on every lane's worker (sun::Worker::hold_at): their runs wait before they take piece `piece` of
+    /// their tile `tile` until let_runs_go.
+    void hold_runs_at(std::size_t tile, std::uint32_t piece = 0) {
+        for (Lane& l : lanes_) l.worker->hold_at(tile, piece);
+    }
+    /// Whether a lane's run waits at the gate.
+    [[nodiscard]] bool runs_held() const {
+        bool held = false;
+        for (const Lane& l : lanes_) held = held || l.worker->held();
+        return held;
+    }
+    /// Opens every lane's gate (sun::Worker::let_go).
+    void let_runs_go() {
+        for (Lane& l : lanes_) l.worker->let_go();
+    }
 #endif
     /// A lane's role this frame: the active pack's, the coarser pack's, a neighbour's.
     enum class LaneOf : std::uint8_t { active = 0, coarser = 1, neighbour = 2 };

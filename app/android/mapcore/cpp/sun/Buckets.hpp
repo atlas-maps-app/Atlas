@@ -216,6 +216,36 @@ RunEnd run(const Scene& scene, const Bucket& bucket, std::span<const TileJob> jo
            const std::function<void(std::uint32_t tile, TileBits bits)>& done, const std::atomic<bool>* stop = nullptr,
            const std::atomic<bool>* wind_up = nullptr);
 
+#if defined(ATLAS_TESTS)
+/// The tests' gate (Worker::hold_at): closed as a run begins, the run's threads wait before they take the piece it is
+/// closed at, every piece before it taken and made meanwhile, until it opens; open as a run begins, the run passes it
+/// as if it were not there. A thread let go reads the run's wind-up before it takes a piece, so a run a newer request
+/// made stale meanwhile winds up there.
+class RunGate {
+public:
+    /// Closes it at piece `nth` of a run's tile `tile` (its jobs' order; piece 0: at the tile's edge).
+    void close(std::size_t tile, std::uint32_t nth);
+    /// Opens it: the threads waiting go on, and the runs after them pass.
+    void open();
+    /// Whether a thread waits at it.
+    [[nodiscard]] bool waiting() const;
+    /// Waits until a thread waits at it, `most` at most; whether one does.
+    [[nodiscard]] bool wait_waiting(std::chrono::milliseconds most) const;
+    /// A run's side: the piece it is closed at, of a run whose jobs' pieces end at `after` (none: open, or past them).
+    [[nodiscard]] std::optional<std::size_t> edge(std::span<const std::size_t> after) const;
+    /// A run's side: its lock, held from a wind-up's read to the take, once `next` is past `edge` or it is open.
+    [[nodiscard]] std::unique_lock<std::mutex> take(const std::atomic<std::size_t>& next, std::size_t edge);
+
+private:
+    mutable std::mutex mutex_;
+    mutable std::condition_variable changed_;
+    bool closed_ = false;
+    std::size_t tile_ = 0;
+    std::uint32_t piece_ = 0;
+    int waiting_ = 0;
+};
+#endif
+
 /// Whether `bits` holds tile `j`'s bits for the bucket `bucket` (its key) made against what `scene` holds near it
 /// (Scene::context), its window group among them where `j` asks for it: a run need not make them again. `t` is the
 /// frame's time, for the view.
@@ -305,9 +335,10 @@ public:
     Worker& operator=(Worker&&) = delete;
 
     /// Asks for `bucket` over `scene`'s tiles in `jobs`' order, on `threads` threads (0: the worker's own count, at
-    /// most that); it replaces a request not yet begun. A run under way is stale then: it begins no tile more, and
-    /// publishes the tiles it made, those it had begun among them (run's `wind_up`). This request, as it is taken,
-    /// leaves out the tiles whose bits are there by then (bits_there), so that none is made twice.
+    /// most that); it replaces a request not yet begun. A run under way is stale then, always: it begins no tile more,
+    /// and publishes the tiles it made, those it had begun among them, its first at least (run's `wind_up`). This
+    /// request, as it is taken, leaves out the tiles whose bits are there by then (bits_there), so that none is made
+    /// twice.
     void request(std::shared_ptr<const Scene> scene, const Bucket& bucket, std::vector<TileJob> jobs,
                  unsigned threads = 0);
 
@@ -327,9 +358,18 @@ public:
     /// What its stale runs did so far.
     [[nodiscard]] StaleStats stale() const;
 #if defined(ATLAS_TESTS)
-    /// The tests' switch: off, a run under way goes to its end whatever is asked after it, and a request leaves out
-    /// nothing as it is taken (the base a stale run's stop is held to).
+    /// The tests' switch: off, a run under way goes to its end whatever is asked after it (the base a stale run's stop
+    /// is held to), and a request asked meanwhile still leaves out the tiles it made as it is taken.
     void stop_stale(bool on) noexcept { stop_stale_.store(on, std::memory_order_relaxed); }
+    /// The tests' gate (RunGate): every run from now on waits before it takes piece `piece` of its tile `tile` (its
+    /// jobs' order, once the tiles whose bits are there are left out; piece 0: at the tile's edge) until let_go.
+    void hold_at(std::size_t tile, std::uint32_t piece = 0) { gate_.close(tile, piece); }
+    /// Whether a run waits at the gate.
+    [[nodiscard]] bool held() const { return gate_.waiting(); }
+    /// Waits until a run waits at the gate, `most` at most; whether one does.
+    [[nodiscard]] bool wait_held(std::chrono::milliseconds most) const { return gate_.wait_waiting(most); }
+    /// Opens the gate: the run waiting at it goes on, a newer request's wind-up read first, and the runs after pass.
+    void let_go() { gate_.open(); }
 #endif
 
 private:
@@ -354,8 +394,11 @@ private:
     bool busy_ = false;
     std::atomic<bool> cancelled_{false}; ///< the run under way stops (cancel; cleared as a request is taken)
     std::atomic<bool> stale_{false};     ///< the run under way winds up (a newer request; cleared as one is taken)
+    /// Whether a newer request makes the run under way stale: always, as the library is made. request reads it on the
+    /// same line in every build, and only a test turns it off (stop_stale).
+    std::atomic<bool> stop_stale_{true};
 #if defined(ATLAS_TESTS)
-    std::atomic<bool> stop_stale_{true}; ///< a newer request makes the run under way stale (stop_stale)
+    RunGate gate_; ///< the tests' (hold_at)
 #endif
     /// When the first request after the one under way came (none: none came yet).
     std::optional<std::chrono::steady_clock::time_point> newer_;
