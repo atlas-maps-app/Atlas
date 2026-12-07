@@ -165,7 +165,8 @@ class Timetable private constructor(private var handle: Long, val bounds: Bounds
 
     /**
      * The words to stop, counted, and the plan whose call is in the library: the count that plan read as its
-     * call was made, or [NO_PLAN]. Both under [gate]; [returned] is told when a call has come back.
+     * call was made, or [NO_PLAN]. The count is read and written under [gate], and so is the plan as it enters;
+     * a plan that comes back says so without the gate (below), and [returned] is told when it has.
      *
      * The library hears a word to stop only from its call's first line on, and no thread can see another's call
      * reach that line. So [stop] does not rely on one word. A plan reads the count as its call is made; a word
@@ -174,11 +175,21 @@ class Timetable private constructor(private var handle: Long, val bounds: Bounds
      * says its word until the call has returned.
      *
      * The gate is fair: whoever has waited for it longest has it next. A stop gives it up between two words, and
-     * the plan that has come back and stands before it, to say so, is then let in before the stop has it again.
+     * the plan that has come back and stands before it, to tell the stop so, is then let in before the stop has
+     * it again.
+     *
+     * A plan that comes back writes [NO_PLAN] without the gate, and only then takes it to tell whoever waits:
+     * taking the gate can need memory (a fair lock that must queue makes a place for its thread), and the way
+     * out of a plan that had none is the one that may find none again. Had it to take the gate first, a plan
+     * that could not was in the library for good by these books, with every later [stop] saying its word to it
+     * for ever and a [close] waiting behind that stop. A stop that is not told looks again a millisecond after
+     * its word.
      */
     private val gate = ReentrantLock(true)
     private val returned = gate.newCondition()
     private var words = 0L
+
+    @Volatile
     private var under = NO_PLAN
 
     /** One close at a time. */
@@ -205,6 +216,14 @@ class Timetable private constructor(private var handle: Long, val bounds: Bounds
     /** For this module's tests: run before a name or a line of the file's description is read. */
     @Volatile
     internal var beforeAName: (() -> Unit)? = null
+
+    /**
+     * For this module's tests, which hold that a plan throws nothing and is back where the gate has no memory
+     * for it: run where a plan takes the gate on its way in (the count of words, read as its call is made) and on
+     * its way out (to tell a stop that waits), before it is taken.
+     */
+    @Volatile
+    internal var atTheGate: (() -> Unit)? = null
 
     /**
      * For this module's tests, which hold that no call meets a close: run by every call that reads the timetable
@@ -288,9 +307,9 @@ class Timetable private constructor(private var handle: Long, val bounds: Bounds
      * coroutine's cancel ends neither.
      */
     fun plan(query: Query): Planned {
-        // the call is made: a word to stop said from here on is for this plan, while its numbers are made too
-        val made = said()
         return orNoMemory {
+            // the call is made: a word to stop said from here on is for this plan, while its numbers are made too
+            val made = said()
             if (query.wishes.size > Wire.MAX_WISHES) {
                 return Planned.Refused(NoAnswer.UNREADABLE, "${query.wishes.size} wishes: ${Wire.MAX_WISHES} at the most")
             }
@@ -305,14 +324,20 @@ class Timetable private constructor(private var handle: Long, val bounds: Bounds
         }
     }
 
-    /** The words to stop said so far: what a plan reads as its call is made. */
-    private fun said(): Long = gate.withLock { words }
+    /**
+     * The words to stop said so far: what a plan reads as its call is made. (Under the gate, which may have no
+     * memory for whoever must wait before it: an OutOfMemoryError then, which every caller ends.)
+     */
+    private fun said(): Long {
+        atTheGate?.invoke()
+        return gate.withLock { words }
+    }
 
     /**
      * The same by the numbers that cross (the header's arrays), for whoever holds this side to the library's.
      * [made] is the count of words as the call was made, where that was before the numbers were.
      */
-    internal fun planned(query: IntArray, fromWalks: IntArray?, toWalks: IntArray?, wishes: IntArray?, made: Long = said()): Planned = orNoMemory {
+    internal fun planned(query: IntArray, fromWalks: IntArray?, toWalks: IntArray?, wishes: IntArray?, made: Long? = null): Planned = orNoMemory {
         val why = IntArray(1)
         val answer = plan(query, fromWalks, toWalks, wishes, why, made) ?: return Planned.Refused(NoAnswer.of(why[0]), "reason ${why[0]}")
         val read = Answer.of(answer) ?: return Planned.Refused(NoAnswer.UNKNOWN, "an answer of ${answer.size} numbers that does not read")
@@ -322,13 +347,20 @@ class Timetable private constructor(private var handle: Long, val bounds: Bounds
     /**
      * The answer's numbers as they cross, or null with the reason in `why[0]`: the library's, [Wire.NO_TIMETABLE]
      * for a timetable that is closed or closing, or [Native.NO_MEMORY_TO_PLAN], which is also said where the JVM had
-     * no memory for the answer's array (its OutOfMemoryError ends here).
+     * no memory for the answer's array, or for a place before the gate as the call is made (its OutOfMemoryError
+     * ends here).
      */
     internal fun plan(
-        query: IntArray, fromWalks: IntArray?, toWalks: IntArray?, wishes: IntArray?, why: IntArray = IntArray(1), made: Long = said(),
+        query: IntArray, fromWalks: IntArray?, toWalks: IntArray?, wishes: IntArray?, why: IntArray = IntArray(1), called: Long? = null,
     ): IntArray? {
+        // (the call was made when the count was read: a word to stop said since is for this plan)
+        val made = try {
+            called ?: said()
+        } catch (e: OutOfMemoryError) {
+            why[0] = Native.NO_MEMORY_TO_PLAN
+            return null
+        }
         why[0] = Wire.NO_TIMETABLE
-        // (the call was made when `made` was read: a word to stop said since is for this plan)
         return planning.withLock {
             read(null) {
                 if (closed) return@read null
@@ -342,9 +374,13 @@ class Timetable private constructor(private var handle: Long, val bounds: Bounds
                     why[0] = Native.NO_MEMORY_TO_PLAN
                     null
                 } finally {
-                    gate.withLock {
-                        under = NO_PLAN
-                        returned.signalAll()
+                    // back, and said so before the gate is asked for anything (see `gate`)
+                    under = NO_PLAN
+                    try {
+                        atTheGate?.invoke()
+                        gate.withLock { returned.signalAll() }
+                    } catch (e: OutOfMemoryError) {
+                        // (nobody is told: the stop that waits looks again a millisecond after its word)
                     }
                 }
             }
@@ -369,7 +405,7 @@ class Timetable private constructor(private var handle: Long, val bounds: Bounds
                 // The plan in the library whose call was made before this word is told, and told again until its
                 // call has returned: a word said before the library took the call is lost there, and nothing
                 // shows from here whether it was. (A plan that entered after this word is none of this word's.)
-                while (under != NO_PLAN && under < word) {
+                while (under.let { it != NO_PLAN && it < word }) {
                     Native.stop(open)
                     wordsSaid.incrementAndGet()
                     afterAWord?.invoke()
@@ -378,9 +414,11 @@ class Timetable private constructor(private var handle: Long, val bounds: Bounds
                     } catch (e: InterruptedException) {
                         interrupted = true // the word is said to its end whoever interrupts; passed on after
                         // A wait that finds its thread interrupted throws before it lets the gate go. The gate is
-                        // given up here all the same, between two words: the plan that is back stands before it
-                        // (and holds the timetable for every plan that waits, and for a close), and a stop that
-                        // is interrupted before each of its waits would otherwise keep it there for good.
+                        // given up here all the same, between two words, as a wait gives it up: whoever stands
+                        // before it goes on (a plan whose call is being made, another stop, the plan that is back
+                        // and tells this one). Since a plan says that it is back without the gate, nobody is
+                        // kept there for good without this: a stop interrupted before each of its waits ends at
+                        // its next look, and holds those others up for the plan's last milliseconds.
                         gate.unlock()
                         gate.lock()
                     }

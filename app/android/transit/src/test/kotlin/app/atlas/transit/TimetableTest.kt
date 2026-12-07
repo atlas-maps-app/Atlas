@@ -917,6 +917,43 @@ class TimetableTest {
     }
 
     /**
+     * A plan throws nothing where the gate has no memory for it, on its way in or out, and it is back all the
+     * same. Taking the gate can need memory (a fair lock that must queue makes a place for its thread); the hook
+     * stands for a gate that has none. On the way in the plan gives no answer and says why. On the way out it
+     * gives its answer, and by the façade's books its call is back: the stop after it returns, the next plan is
+     * whole, the close ends. (A plan said that it was back under the gate alone: one whose way out found no
+     * memory there threw nothing, as its OutOfMemoryError became "no memory", and was in the library for good by
+     * those books, so that the next stop said its word to it for ever and a close waited behind that stop.)
+     */
+    @Test
+    fun aPlanThatFindsNoMemoryAtTheGateThrowsNothingAndIsBack() {
+        val t = Host.open(Host.data("utrecht-20261117"))
+        val q = Host.aLongQuestion(t)
+        val whole = t.plan(q).answered!!
+        // on its way in: the first time the gate is asked for
+        val asked = AtomicInteger()
+        t.atTheGate = { if (asked.incrementAndGet() == 1) throw OutOfMemoryError("no place before the gate") }
+        val none = t.plan(q)
+        assertEquals(NoAnswer.NO_MEMORY, (none as? Planned.Refused)?.why)
+        assertEquals(1, asked.get())
+        // on its way out: the second time (the first is the way in)
+        asked.set(0)
+        t.atTheGate = { if (asked.incrementAndGet() == 2) throw OutOfMemoryError("no place before the gate") }
+        val out = t.plan(q)
+        t.atTheGate = null
+        assertEquals(2, asked.get())
+        assertTrue("a plan whose way out found no memory at the gate gives its answer: ${(out as? Planned.Refused)?.said}", out is Planned.Answered)
+        assertEquals(whole.journeys, out.answered!!.journeys)
+        // and it is back: a stop has nobody to wait for, the next plan is whole, a close ends (the timetable is
+        // left open where one of them does not: a close would wait behind the stop)
+        val stopper = thread { t.stop() }
+        assertTrue("the stop after such a plan returns", came(10) { !stopper.isAlive })
+        assertEquals(whole.journeys, t.plan(q).answered!!.journeys)
+        val closer = thread { t.close() }
+        assertTrue("and the close", came(10) { !closer.isAlive })
+    }
+
+    /**
      * One plan at a time, and here a second waits: threads that plan the same question with nothing between them
      * each get the whole answer, never "busy"; numbers and names are read meanwhile, and are right; and the
      * working memory, asked back while a plan runs, is not given back and the plan is not harmed.
@@ -1129,10 +1166,10 @@ class TimetableTest {
     }
 
     /**
-     * A stop that is interrupted again and again lets the plan it waits for return: between two words it gives up
-     * what that plan needs to say that it is back, whoever interrupts and however often. A plan is held on its way
-     * into the library until a stop waits for it, and let go: it is told, ends, and its call returns while the
-     * interrupts still come; then the stop returns, its thread interrupted still.
+     * A stop that is interrupted again and again lets the plan it waits for return, and ends when it has,
+     * whoever interrupts and however often. A plan is held on its way into the library until a stop waits for it,
+     * and let go: it is told, ends, and its call returns while the interrupts still come; then the stop returns,
+     * its thread interrupted still.
      *
      * Interrupted before every one of its waits (the first six rounds: the stopping thread interrupts itself
      * after each word), a stop never waited at all, since a wait that finds its thread interrupted throws before
@@ -1140,6 +1177,10 @@ class TimetableTest {
      * came, and with it every plan that waited its turn and any close. Two threads that interrupt without a pause
      * (the last six rounds) did not show that: an interrupt missed the moment often enough, and the plan was back
      * within milliseconds.
+     *
+     * Two things keep that from happening now, and either does alone: the stop gives up what it holds between two
+     * words though its wait threw, and a plan says that it is back without taking it. This test fails where
+     * neither is so, and passes with one of them.
      */
     @Test
     fun aStopInterruptedAllTheWhileLetsItsPlanReturn() {
