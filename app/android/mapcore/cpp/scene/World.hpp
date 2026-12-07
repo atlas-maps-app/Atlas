@@ -33,6 +33,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -242,6 +243,13 @@ public:
     /// The pack drawn now (null: none holds the camera's target).
     [[nodiscard]] const tiles::StorePack* active() const noexcept { return active_.get(); }
     [[nodiscard]] Residency& residency() noexcept { return *residency_; }
+#if defined(ATLAS_TESTS)
+    /// Lets go, in the next frame, of the resident tiles the cover drew before but not in that frame, as
+    /// `forget_seconds` lets them go once they have not been drawn that long (tests: a view measured with the tiles of
+    /// the view before it gone, not going 30 s after it was left, mid-way through the measurement, their packs' sun
+    /// scenes built again).
+    void forget_undrawn() noexcept { forget_undrawn_.store(true, std::memory_order_relaxed); }
+#endif
     [[nodiscard]] const view::Frames& frames() const noexcept { return frames_; }
     /// The resident tiles and the heaps' use, for the `vk tiles <n> resident <MB> build <ms>` line (Appendix C).
     [[nodiscard]] std::string tiles_line() const;
@@ -420,6 +428,9 @@ private:
     std::vector<Request> asked_; ///< the frame's requests, then the incoming pack's, then the landing's
     /// Per resident tile (its handle): when the cover last drew it.
     std::vector<std::pair<std::uint32_t, double>> last_drawn_;
+#if defined(ATLAS_TESTS)
+    std::atomic<bool> forget_undrawn_{false}; // forget_undrawn
+#endif
     bool animating_ = false;
     Governor governor_;
     std::uint64_t planned_triangles_ = 0;
