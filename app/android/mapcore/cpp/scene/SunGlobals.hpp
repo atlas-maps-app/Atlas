@@ -312,6 +312,7 @@ private:
         std::vector<std::pair<std::uint64_t, std::uint8_t>> held;
         std::vector<Other> others;       ///< the other packs' solids to hold, sorted
         std::vector<Other> asked_others; ///< those its scene was last asked with
+        sun::Region asked_region;        ///< its pack's region (its style's values) its scene was last asked in
         /// Its tiles drawn last frame before their first bits, or cross-fading from by day to them (packed key).
         std::unordered_map<std::uint64_t, FirstLight> first_light;
         std::uint8_t level = 0;
@@ -325,6 +326,7 @@ private:
         std::vector<Asked> built;
         std::vector<Other> built_others;
         std::string built_pack;
+        sun::Region built_region; ///< the region its scene was built in
         /// The scene's decks (every tile's bridges), and its own tiles' chunks (built's order), for its halo's tiles
         /// to be made whole as they come resident (make_whole).
         std::vector<sun::Deck> built_decks;

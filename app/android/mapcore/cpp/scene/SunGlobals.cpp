@@ -379,6 +379,14 @@ void SunGlobals::prepare_lane(Lane& lane, const frame::FrameState& state, const 
         lane.asked_others = lane.others;
         scene_changed = true;
     }
+    // a pack composed again under its id in another region (its style's values, sun::Region): its scene asked again,
+    // to be built in that region (work's same check), its tiles' contexts with it
+    if (const tiles::Style* style = pack->pack.style()) {
+        if (const sun::Region region = sun::region_of(*style); region != lane.asked_region) {
+            lane.asked_region = region;
+            scene_changed = true;
+        }
+    }
     if (!lane.asked.empty() && (scene_changed || wanted_more || !lane.have_bucket || bucket.key != lane.bucket)) {
         Build b;
         b.pack = pack;
@@ -452,8 +460,11 @@ void SunGlobals::work(const std::stop_token& stop) {
             const std::scoped_lock lock(mutex_);
             scene = lane->scene;
         }
-        const bool same =
-            scene && b.pack->id == lane->built_pack && b.tiles == lane->built && b.others == lane->built_others;
+        // the same scene: the same pack's tiles and others, in the same region (a pack composed again under its id
+        // in another keeps its id and its tiles' chunks)
+        const tiles::Style* style = b.pack->pack.style();
+        const bool same = scene && style != nullptr && b.pack->id == lane->built_pack && b.tiles == lane->built &&
+                          b.others == lane->built_others && sun::region_of(*style) == lane->built_region;
         // A tile of the scene's halo is its solids alone (ask makes the wanted tiles' bits alone); come resident at the
         // level the scene took it at, the scene stays as built and that tile is made whole.
         const bool whole = same && std::ranges::all_of(b.wanted, [&scene](const tiles::TileKey& k) {
@@ -510,6 +521,7 @@ void SunGlobals::work(const std::stop_token& stop) {
                 lane->built = b.tiles;
                 lane->built_others = b.others;
                 lane->built_pack = b.pack->id;
+                if (style != nullptr) lane->built_region = sun::region_of(*style);
                 lane->parts = scene ? std::move(parts) : Parts{};
                 if (!made_whole) {
                     lane->built_decks = std::move(decks);
