@@ -261,6 +261,59 @@ class WaitsTest {
     }
 
     /**
+     * Without a start from a model, a retry is a new wait: once a failure is taken away, the delay, the count and the
+     * stall start again from that frame, not from the first try.
+     */
+    @Test
+    fun withoutAStartARetryIsANewWait() {
+        var failure by mutableStateOf<Failure?>(null)
+        clocked { WaitLine("Looking…", failure = failure, onRetry = {}) }
+        compose.mainClock.advanceTimeBy(3_000)
+        failure = Failure(UnknownHostException("overpass-api.de"))
+        Snapshot.sendApplyNotifications()
+        compose.mainClock.advanceTimeBy(60_000)
+        // Try again
+        failure = null
+        Snapshot.sendApplyNotifications()
+        compose.mainClock.advanceTimeBy(300)
+        compose.onNodeWithText("Looking…", substring = true).assertDoesNotExist()
+        compose.mainClock.advanceTimeBy(150)
+        compose.onNodeWithText("Looking…").assertIsDisplayed()
+        compose.mainClock.advanceTimeBy(9_000)
+        compose.onNodeWithText("Looking…").assertIsDisplayed()
+        compose.mainClock.advanceTimeBy(1_000)
+        compose.onNodeWithText("slow right now", substring = true).assertIsDisplayed()
+    }
+
+    /**
+     * A start from the screen's model goes on: a line scrolled away and back shows at once, its count where the work is,
+     * not started again.
+     */
+    @Test
+    fun aStartFromTheModelGoesOnWhenTheLineComesBack() {
+        val started = compose.mainClock.currentTime
+        var there by mutableStateOf(true)
+        var line: String? = null
+        clocked {
+            if (there) {
+                WaitLine("Looking…", since = started, stallMs = null)
+                val w = rememberWait(since = started, stallMs = null)
+                line = if (w.shown) Waits.line(LocalContext.current.resources, "Looking…", w) else null
+            }
+        }
+        compose.mainClock.advanceTimeBy(12_500)
+        assertEquals("Looking… · 12${nb}s", line)
+        there = false
+        Snapshot.sendApplyNotifications()
+        compose.mainClock.advanceTimeBy(8_000)
+        there = true
+        Snapshot.sendApplyNotifications()
+        compose.mainClock.advanceTimeByFrame()
+        compose.onNodeWithText("Looking…").assertIsDisplayed()
+        assertEquals("Looking… · 20${nb}s", line)
+    }
+
+    /**
      * A person's wait that ends ("waiting for Wi-Fi", then Wi-Fi) goes on as the work's wait without blinking out: after
      * half a minute, and also when it ended before the delay would have shown the line.
      */

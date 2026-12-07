@@ -138,7 +138,8 @@ fun Modifier.waitMark(what: String): Modifier = semantics { waitMark = what }
 
 /**
  * Where a wait begun at [since] (on [clock]; by default when this first composes) stands now, recomposed only when
- * that changes ([Waits.nextChange]): its delay ending, the time gone by stepping on (where [counts]), a stall.
+ * that changes ([Waits.nextChange]): its delay ending, the time gone by stepping on (where [counts]), a stall. A screen
+ * with a model passes [since] (see [WaitLine]); the default is for a wait that lives and ends with its composition.
  *
  * The clock is read whenever the wait is told something new ([since], [movedAt], [needsPerson]…) and at each of its
  * wakes, never kept from an earlier moment: work whose [movedAt] changes many times a second still shows after its
@@ -176,6 +177,11 @@ fun rememberWait(
  *
  * One node for every state, waiting or failed, marked as a wait from its first frame ([WaitMark]) while it waits; for
  * TalkBack a polite live region whose words change with the state, never with the seconds ([spokenStatus]).
+ *
+ * [since] is when the work began, stamped by the screen's model when it starts the work, so that a row scrolled away
+ * and back, or a screen turned, goes on counting. Left out, the wait begins when the line first composes and again in
+ * the frame a [failure] is taken away (a retry is a new wait: its delay, its count and its stall start again): that is
+ * only for a wait that lives and ends with its composition.
  */
 @Composable
 fun WaitLine(
@@ -196,7 +202,9 @@ fun WaitLine(
 ) {
     val res = LocalContext.current.resources
     val failed = failure != null
-    val now = rememberWait(since, movedAt, needsPerson || failed, delayMs, counts && !failed, stallMs)
+    val clock = LocalWaitClock.current
+    val begun = remember(failed) { clock() }
+    val now = rememberWait(since ?: begun, movedAt, needsPerson || failed, delayMs, counts && !failed, stallMs, clock)
     // once shown, the line stays while it is the same wait: a person's state that ends, or a new step of the work (a
     // later [since]), does not blink it out; a failure taken away starts a new wait, with its delay
     var shownOnce by remember(failed) { mutableStateOf(false) }
