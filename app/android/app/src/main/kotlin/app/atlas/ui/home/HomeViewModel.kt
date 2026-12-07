@@ -259,7 +259,7 @@ class HomeViewModel(
     private suspend fun awayScript() {
         val log = { line: String -> android.util.Log.i("AtlasMap", line) }
         val start = map.camera
-        awaitStatus(SCRIPT_WAIT_MS) { it is MapStatus.Ready }
+        awaitFinal(SCRIPT_WAIT_MS)
         delay(SCRIPT_SETTLE_MS)
         log("vk script: away to ${AWAY.lat},${AWAY.lon}")
         map.camera = start.copy(target = AWAY)
@@ -270,7 +270,7 @@ class HomeViewModel(
         log("vk script: back")
         map.camera = start
         delay(SCRIPT_SETTLE_MS)
-        awaitStatus(SCRIPT_WAIT_MS) { it is MapStatus.Ready }
+        awaitFinal(SCRIPT_WAIT_MS)
         log("vk script: back ${said(map.status)}")
         delay(SCRIPT_SETTLE_MS)
         log("vk script done")
@@ -299,7 +299,7 @@ class HomeViewModel(
     private suspend fun worldScript() {
         val log = { line: String -> android.util.Log.i("AtlasMap", line) }
         val start = map.camera
-        awaitStatus(SCRIPT_WAIT_MS) { it is MapStatus.Ready }
+        awaitFinal(SCRIPT_WAIT_MS)
         delay(SCRIPT_SETTLE_MS)
         for ((km, pitch) in WORLD_VIEWS) {
             log("vk script: world out to $km km")
@@ -310,7 +310,7 @@ class HomeViewModel(
             log("vk script: world's packs ${if (here) "on the phone" else "not on the phone within ${WORLD_WAIT_MS / 1_000} s"}")
             // the maps handed the packs, and the core's frames with them under way
             delay(WORLD_SETTLE_MS)
-            val final = awaitStatus(WORLD_WAIT_MS) { it is MapStatus.Ready }
+            val final = awaitFinal(WORLD_WAIT_MS)
             log("vk script: world at $km km ${if (final) "final" else "not final: ${map.status}"}")
             delay(WORLD_HOLD_MS)
         }
@@ -323,7 +323,7 @@ class HomeViewModel(
         } != null
         log("vk script: world's packs under ${if (there) "on the phone" else "not on the phone within ${WORLD_WAIT_MS / 1_000} s"}")
         delay(WORLD_SETTLE_MS)
-        val under = awaitStatus(WORLD_WAIT_MS) { it is MapStatus.Ready }
+        val under = awaitFinal(WORLD_WAIT_MS)
         log("vk script: world under at $WORLD_UNDER_KM km ${if (under) "final" else "not final: ${map.status}"}")
         delay(WORLD_HOLD_MS)
         // within a country's box beyond its border: no levels there either, once the country's tiles' index is on the
@@ -345,13 +345,13 @@ class HomeViewModel(
         } != null
         log("vk script: world's packs beyond the border ${if (across) "on the phone" else "not on the phone within ${WORLD_WAIT_MS / 1_000} s"}")
         delay(WORLD_SETTLE_MS)
-        val beyond = awaitStatus(WORLD_WAIT_MS) { it is MapStatus.Ready }
+        val beyond = awaitFinal(WORLD_WAIT_MS)
         log("vk script: world beyond the border at $WORLD_UNDER_KM km ${if (beyond) "final" else "not final: ${map.status}"}")
         delay(WORLD_HOLD_MS)
         log("vk script: back")
         map.camera = start
         delay(SCRIPT_SETTLE_MS)
-        awaitStatus(SCRIPT_WAIT_MS) { it is MapStatus.Ready }
+        awaitFinal(SCRIPT_WAIT_MS)
         delay(SCRIPT_SETTLE_MS)
         log("vk script done")
     }
@@ -368,7 +368,7 @@ class HomeViewModel(
     private suspend fun namesScript() {
         val log = { line: String -> android.util.Log.i("AtlasMap", line) }
         val start = map.camera
-        awaitStatus(SCRIPT_WAIT_MS) { it is MapStatus.Ready }
+        awaitFinal(SCRIPT_WAIT_MS)
         delay(SCRIPT_SETTLE_MS)
         val core = (MapEngine.core as? CoreState.Ready)?.core
         if (core == null) {
@@ -428,6 +428,12 @@ class HomeViewModel(
     /** Waits until the map's status passes [test], at most [timeoutMs]; false where it did not. */
     private suspend fun awaitStatus(timeoutMs: Long, test: (MapStatus) -> Boolean): Boolean =
         kotlinx.coroutines.withTimeoutOrNull(timeoutMs) { androidx.compose.runtime.snapshotFlow { map.status }.first(test) } != null
+
+    /**
+     * Waits until the map is ready and its picture final ([awaitFinal]: ready is the whole picture, final its tiles faded
+     * in too, as "final" meant before loadfacts), both within [timeoutMs]; false where the limit ran out first.
+     */
+    private suspend fun awaitFinal(timeoutMs: Long): Boolean = awaitFinal(timeoutMs, { map.status is MapStatus.Ready }, { map.settled })
 
     fun onCameraMove(camera: CameraPosition, byUser: Boolean) {
         if (byUser) {
@@ -605,6 +611,18 @@ class HomeViewModel(
         private const val WORLD_WAIT_MS = 300_000L
         private const val WORLD_SETTLE_MS = 10_000L
         private const val WORLD_HOLD_MS = 15_000L
+
+        /**
+         * Waits until [ready] and [settled] hold together, both within [timeoutMs]; false where the limit ran out first
+         * (the script then goes on as it did). Read every [FINAL_POLL_MS], as HiddenScript reads them: `settled` is no
+         * state a snapshot sees.
+         */
+        internal suspend fun awaitFinal(timeoutMs: Long, ready: () -> Boolean, settled: () -> Boolean): Boolean =
+            kotlinx.coroutines.withTimeoutOrNull(timeoutMs) {
+                while (!(ready() && settled())) delay(FINAL_POLL_MS)
+            } != null
+
+        private const val FINAL_POLL_MS = 250L
     }
 }
 
