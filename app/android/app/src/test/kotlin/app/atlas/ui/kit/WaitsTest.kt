@@ -1,5 +1,6 @@
 package app.atlas.ui.kit
 
+import androidx.compose.foundation.layout.Column
 import androidx.compose.material3.Text
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -14,6 +15,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertWidthIsAtLeast
@@ -134,6 +136,19 @@ class WaitsTest {
         clocked { WaitLine("Waiting for Wi-Fi", needsPerson = true, counts = false) }
         compose.mainClock.advanceTimeByFrame()
         compose.onNodeWithText("Waiting for Wi-Fi").assertIsDisplayed()
+    }
+
+    /**
+     * The mark is for a wait that ends by itself: one that needs the person bears none, as the screen is at rest until
+     * they act, and `settle()` goes at once.
+     */
+    @Test
+    fun aWaitThatNeedsThePersonBearsNoMark() {
+        clocked { WaitLine("Waiting for Wi-Fi", needsPerson = true, counts = false) }
+        compose.mainClock.advanceTimeByFrame()
+        compose.onNodeWithText("Waiting for Wi-Fi").assertIsDisplayed()
+        compose.onAllNodes(marked, useUnmergedTree = true).assertCountEquals(0)
+        assertFalse(compose.waiting())
     }
 
     @Test
@@ -357,5 +372,31 @@ class WaitsTest {
         }
         compose.settle()
         compose.onNodeWithText("Café Papeneiland").assertIsDisplayed()
+    }
+
+    /**
+     * A picture of a wait that stands for as long as its test runs (a map built on the phone) names it by its words, and
+     * `settle()` goes once every other wait has ended: here it waits for "Asking OpenStreetMap", not for the building.
+     */
+    @Test
+    fun settleWaitsForEveryWaitButTheOneThePictureNames() {
+        compose.setContent {
+            AtlasTheme {
+                var answer by remember { mutableStateOf<String?>(null) }
+                LaunchedEffect(Unit) { answer = withContext(Dispatchers.IO) { Thread.sleep(600); "Café Papeneiland" } }
+                Column {
+                    WaitLine("Building on this phone", stallMs = null)
+                    val a = answer
+                    if (a == null) WaitLine("Asking OpenStreetMap", delayMs = 3_600_000) else Text(a)
+                }
+            }
+        }
+        val began = System.currentTimeMillis()
+        compose.settle(staying = setOf("Building on this phone"))
+        val took = System.currentTimeMillis() - began
+        compose.onNodeWithText("Café Papeneiland").assertIsDisplayed()
+        assertTrue("settled when the answer came, not at the bound: $took ms", took < 5_000)
+        assertTrue("the building still stands", compose.waiting())
+        assertFalse(compose.waiting(staying = setOf("Building on this phone")))
     }
 }

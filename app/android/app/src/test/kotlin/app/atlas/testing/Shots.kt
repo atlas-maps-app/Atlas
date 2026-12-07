@@ -20,17 +20,22 @@ fun shot(name: String, content: @Composable () -> Unit): File {
  * show: without it a shot would settle at once on a list still empty), so a screenshot shows the answer rather than
  * the wait. Background work (tile decoding, the place store) runs off the main thread, which `waitForIdle` alone does
  * not wait for.
+ *
+ * A wait that needs the person bears no mark (the screen is at rest until they act). A picture of a wait that stands
+ * for as long as its test runs (a map built on the phone, "building on this phone") names it in [staying] by its words,
+ * the mark's value, and every other wait is waited for.
  */
-fun androidx.compose.ui.test.junit4.ComposeContentTestRule.settle(timeoutMillis: Long = 10_000, loading: String = "Looking…") {
+fun androidx.compose.ui.test.junit4.ComposeContentTestRule.settle(timeoutMillis: Long = 10_000, loading: String = "Looking…", staying: Set<String> = emptySet()) {
     val end = System.currentTimeMillis() + timeoutMillis
     while (System.currentTimeMillis() < end) {
         waitForIdle()
-        if (onAllNodes(androidx.compose.ui.test.hasText(loading, substring = true)).fetchSemanticsNodes().isEmpty() && !waiting()) break
+        if (onAllNodes(androidx.compose.ui.test.hasText(loading, substring = true)).fetchSemanticsNodes().isEmpty() && !waiting(staying)) break
         Thread.sleep(100)
     }
     waitForIdle()
 }
 
-/** Whether a node on screen is marked as a wait ([app.atlas.ui.kit.WaitMark]), shown yet or not. */
-fun androidx.compose.ui.test.junit4.ComposeContentTestRule.waiting(): Boolean =
-    onAllNodes(androidx.compose.ui.test.SemanticsMatcher.keyIsDefined(app.atlas.ui.kit.WaitMark), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+/** Whether a node on screen is marked as a wait ([app.atlas.ui.kit.WaitMark]), shown yet or not, but for those in [staying] (by their words). */
+fun androidx.compose.ui.test.junit4.ComposeContentTestRule.waiting(staying: Set<String> = emptySet()): Boolean =
+    onAllNodes(androidx.compose.ui.test.SemanticsMatcher.keyIsDefined(app.atlas.ui.kit.WaitMark), useUnmergedTree = true).fetchSemanticsNodes()
+        .any { it.config[app.atlas.ui.kit.WaitMark] !in staying }

@@ -126,9 +126,11 @@ data class WaitNow(val shown: Boolean, val elapsedMs: Long, val stalled: Boolean
 val LocalWaitClock = staticCompositionLocalOf<() -> Long> { { SystemClock.elapsedRealtime() } }
 
 /**
- * The mark of a wait in the semantics, set from its first frame, before it shows (and while it shows): the tests'
- * `settle()` waits until no node bears it, so a screenshot shows the answer, not a wait still under its delay. Its
- * value is what the wait is for, for a failing test to say.
+ * The mark of a wait that ends by itself in the semantics, set from its first frame, before it shows (and while it
+ * shows): the tests' `settle()` waits until no node bears it, so a screenshot shows the answer, not a wait still under
+ * its delay. Its value is what the wait is for, by which a picture of a wait that stands (a map built on the phone)
+ * names the one it expects to stay, and a failing test says what it waited for. A wait that needs the person (offline,
+ * waiting for Wi-Fi) bears none: the screen is at rest until they act.
  */
 val WaitMark = SemanticsPropertyKey<String>("AtlasWait")
 var SemanticsPropertyReceiver.waitMark by WaitMark
@@ -175,8 +177,9 @@ fun rememberWait(
  * once, in plain words with the next step ([Problem]), a "Try again" where [onRetry] is given, and the raw text behind
  * a details line.
  *
- * One node for every state, waiting or failed, marked as a wait from its first frame ([WaitMark]) while it waits; for
- * TalkBack a polite live region whose words change with the state, never with the seconds ([spokenStatus]).
+ * One node for every state, waiting or failed, marked as a wait from its first frame ([WaitMark]) while it waits for
+ * its work, not where it [needsPerson]; for TalkBack a polite live region whose words change with the state, never
+ * with the seconds ([spokenStatus]).
  *
  * [since] is when the work began, stamped by the screen's model when it starts the work, so that a row scrolled away
  * and back, or a screen turned, goes on counting. Left out, the wait begins when the line first composes and again in
@@ -219,7 +222,7 @@ fun WaitLine(
                 .fillMaxWidth()
                 .alpha(if (shown) 1f else 0f)
                 .clearAndSetSemantics {
-                    if (!failed) waitMark = words
+                    if (!failed && !needsPerson) waitMark = words
                     spokenStatus(if (shown) heard else null, failed)
                 },
             style = style,
