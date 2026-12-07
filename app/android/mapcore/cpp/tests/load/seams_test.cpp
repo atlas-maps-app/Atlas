@@ -72,6 +72,11 @@ struct AtLevel {
     std::size_t bad = 0;    ///< drawn pieces whose own edges enclose an area of 0 or less
     std::size_t gone = 0;   ///< pieces a level leaves no area, or turns inside out: they draw nothing there
     std::size_t small = 0;  ///< pieces under the level's least face, with an area: they draw nothing there
+    /// Rings whose edges with a wall do not all come round into loops, as the twin strokes them (open_loops): it
+    /// leaves such a run open, and the frame draws no line from its end to its start either.
+    std::size_t open = 0;
+    double gap = 0;                 ///< the widest such run's end from its start, metres
+    std::string gap_of;             ///< its ring
     std::vector<std::string> named; ///< the rings of any of these
 };
 
@@ -122,6 +127,37 @@ using Mark = std::tuple<std::int32_t, std::int32_t, std::int32_t, std::int32_t, 
     return twice / 2;
 }
 
+/// The runs of a ring's edges with a wall that do not come round to where they began, and the widest one's end from
+/// its start, metres. The runs are the twin's (twin/building/BuildingTwin.cpp's outline_of): from an edge with a
+/// wall, the first such edge on from the corner it ends at, round the ring.
+[[nodiscard]] std::pair<std::size_t, double> open_loops(std::span<const load::V2> poly,
+                                                        std::span<const std::uint8_t> off) {
+    const std::size_t n = off.size();
+    const auto same = [&](std::size_t i, std::size_t j) { return poly[i].x == poly[j].x && poly[i].z == poly[j].z; };
+    std::vector<std::uint8_t> done(n, 0);
+    std::size_t open = 0;
+    double gap = 0.0;
+    for (std::size_t first = 0; first < n; ++first) {
+        if (off[first] != 0 || done[first] != 0) continue;
+        for (std::size_t e = first;;) {
+            done[e] = 1;
+            const std::size_t end = (e + 1) % n;
+            std::size_t next = n;
+            for (std::size_t step = 0, k = end; step < n && next == n; ++step, k = (k + 1) % n) {
+                if (off[k] == 0 && same(k, end)) next = k;
+            }
+            if (next == first) break;
+            if (next == n || done[next] != 0) {
+                ++open;
+                gap = std::max(gap, atlas::pymath::hypot(poly[end].x - poly[first].x, poly[end].z - poly[first].z));
+                break;
+            }
+            e = next;
+        }
+    }
+    return {open, gap};
+}
+
 /// One level's reading of a ring with marks: `kept` its corners there, `whole` its marks and `drawn` its drawn pieces
 /// as its tile holds it.
 void read_at(const tl::RingView& ring, std::span<const std::uint32_t> kept, const tl::Frame& frame, double least_face,
@@ -147,6 +183,14 @@ void read_at(const tl::RingView& ring, std::span<const std::uint32_t> kept, cons
     out.bad += bad;
     out.gone += gone;
     out.small += small;
+    if (s.off.size() == poly.size()) {
+        const auto [runs, gap] = open_loops(poly, s.off);
+        out.open += runs != 0 ? 1 : 0;
+        if (gap > out.gap) {
+            out.gap = gap;
+            out.gap_of = name;
+        }
+    }
     if (unlike || bad != 0 || gone != 0 || small != 0) out.named.push_back(name);
 }
 
@@ -264,6 +308,11 @@ void report(std::string_view region, std::string_view source, const Seams& s) {
         "pieces without an area{}, pieces left no area that draw nothing{}, pieces under the least face{}{}",
         region, source, s.rings, s.pieces, s.unmarked.size(), first_of(s.unmarked), by_level(s, &AtLevel::unlike),
         by_level(s, &AtLevel::bad), by_level(s, &AtLevel::gone), by_level(s, &AtLevel::small), first_of(named)));
+    const auto widest = std::ranges::max_element(s.levels, {}, &AtLevel::gap);
+    say(std::format("{}'s seams, {}: by the ladder's level, rings whose edges with a wall do not all come round into "
+                    "loops, which the twin leaves open{}; the widest from its end to its start {:.2f} m ({})",
+                    region, source, by_level(s, &AtLevel::open), widest->gap,
+                    widest->gap_of.empty() ? "none" : widest->gap_of));
     if (s.walls != 0) {
         say(std::format("{}'s footprints, {}: the ring's own corner mean lies over 1 m from its corners' mean with a "
                         "seam's ends counted once in {} of the {} rings with marks, at most {:.1f} m ({}); of {} walls "
