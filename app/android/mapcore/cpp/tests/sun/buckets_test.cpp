@@ -489,9 +489,9 @@ TEST_CASE("sun: a run told to wind up before its first piece still makes its fir
     CHECK(end.dropped == 0);
 }
 
-TEST_CASE("sun: a run a newer request makes stale finishes the tiles it began and begins no other, within the time of "
-          "a tile on its threads; it publishes them, the newer run leaves them out, and the newer scene's bits are a "
-          "whole run's, word for word") {
+TEST_CASE("sun: a run a newer request makes stale finishes the tile it is in and begins no other, the rest of that "
+          "tile its only pieces once told; it publishes its tiles, the newer run leaves them out, and the newer "
+          "scene's bits are a whole run's, word for word") {
     // 48 tiles of 4 pieces each (13,000 to 14,739 samples, windows among them) on 2 threads, a low sun. The run is held
     // at the tests' gate in its tile 12, that tile's first piece taken (Worker::hold_at), and the newer request comes
     // there: no sleep, and no catching it in time. The newer scene holds the same tiles, tile 5's chunk another (so its
