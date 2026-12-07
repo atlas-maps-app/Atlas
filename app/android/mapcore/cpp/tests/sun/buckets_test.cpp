@@ -684,6 +684,73 @@ TEST_CASE("sun: a tile's context holds the ladder level it is made at, so its bi
     CHECK_FALSE(bits_there(bits, at3, job, bucket.key, 2.0));
 }
 
+TEST_CASE("sun: a tile's context holds its pack's region (the values its samples read), so its bits made in one region "
+          "are not there for it in another, and a pack in the port's defaults keeps its contexts") {
+    // The level case's row: chunks' reaches (the grid's units), the march's reach `margin` of them, a and b 20 apart,
+    // c alone. A pack composed again under its id in another region keeps its tiles' chunks (the region is its style's)
+    // while their samples change (Paris's bays on a stone front, a kit's band and eaves, the water's level).
+    constexpr std::int32_t margin = 50;
+    const auto box = [](std::int32_t west) {
+        return tl::GridBox{.south = 0, .west = west, .north = 100, .east = west + 100};
+    };
+    const auto chunk = [](int k) {
+        tl::Sha256Digest d{};
+        d[0] = static_cast<std::byte>(k);
+        return d;
+    };
+    const auto of = [](const std::vector<HeldTile>& held, std::size_t own, const Region& region) {
+        return contexts(held, own, margin, margin, region);
+    };
+    const HeldTile a{.reach = box(0), .chunk = chunk(1)};
+    const HeldTile b{.reach = box(120), .chunk = chunk(2)};
+    const HeldTile c{.reach = box(10'000), .chunk = chunk(3)};
+    const Region plain{};
+
+    // Alone, at the finest level, taking every cell: in the defaults its chunk (its files on disk kept), and with each
+    // value moved alone, and a kit's two together, a context of its own.
+    CHECK(of({c}, 1, plain)[0] == c.chunk);
+    const std::array<Region, 7> moved{{{.water_y = -2.0},
+                                       {.paris = true},
+                                       {.tone = true},
+                                       {.no_shadows = true},
+                                       {.kit_eaves = 9.5},
+                                       {.kit_band = 3.5},
+                                       {.kit_eaves = 9.5, .kit_band = 3.5}}};
+    std::vector<tl::Sha256Digest> seen{c.chunk};
+    for (const Region& r : moved) {
+        const tl::Sha256Digest d = of({c}, 1, r)[0];
+        CHECK(std::ranges::find(seen, d) == seen.end());
+        seen.push_back(d);
+    }
+    // a kit's eaves of 0 is not no kit
+    CHECK(of({c}, 1, Region{.kit_eaves = 0.0})[0] != c.chunk);
+    // Beside another of its pack's tiles, both contexts move with the region; another pack's tile keeps its chunk.
+    const std::vector<tl::Sha256Digest> both = of({a, b}, 2, plain);
+    const std::vector<tl::Sha256Digest> paris = of({a, b}, 2, Region{.paris = true});
+    CHECK(paris[0] != both[0]);
+    CHECK(paris[1] != both[1]);
+    CHECK(of({a, b}, 1, Region{.paris = true})[1] == b.chunk);
+
+    // c's bits made in the defaults and published by a worker's run: there for c in them, and not for c in Paris's
+    // values (the same chunk, level and cells), whose samples read the other bays.
+    pm::PyRandom rnd(5);
+    const SunTile tile = drawn_tile(rnd, 8400, 10, 640);
+    double maxh = 0.0;
+    for (const double h : tile.solids.h) maxh = pm::max(maxh, h);
+    const auto in_plain = std::make_shared<const Scene>(std::vector{tile}, maxh, of({c}, 1, plain));
+    const Scene in_paris(std::vector{tile}, maxh, of({c}, 1, Region{.paris = true}));
+    const Bucket bucket = bucket_of(sun_vector(200.0, 30.0), true);
+    BitTiles bits;
+    {
+        Worker w(bits, 1, nullptr, [] { return 1.0; });
+        w.request(in_plain, bucket, {{.tile = 0}});
+        w.wait_idle();
+    }
+    const TileJob job{.tile = 0};
+    CHECK(bits_there(bits, *in_plain, job, bucket.key, 2.0));
+    CHECK_FALSE(bits_there(bits, in_paris, job, bucket.key, 2.0));
+}
+
 namespace {
 
 /// A strip of `count` tiles drawn from PyRandom(7), tile k of `samples` samples at column 8400 + k of the Westerkerk's
