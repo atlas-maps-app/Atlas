@@ -125,10 +125,10 @@ fun fastRefreshOn(p: Preferences): Boolean = p[SettingsKeys.MAP_FAST_REFRESH] ?:
 
 /**
  * The screen's haze, vignette and grain over the map, in that order (SettingsKeys.MAP_HAZE, MAP_VIGNETTE and
- * MAP_GRAIN): each on when unset.
+ * MAP_GRAIN): each off when unset.
  */
 fun screenEffectsOn(p: Preferences): Triple<Boolean, Boolean, Boolean> =
-    Triple(p[SettingsKeys.MAP_HAZE] ?: true, p[SettingsKeys.MAP_VIGNETTE] ?: true, p[SettingsKeys.MAP_GRAIN] ?: true)
+    Triple(p[SettingsKeys.MAP_HAZE] ?: false, p[SettingsKeys.MAP_VIGNETTE] ?: false, p[SettingsKeys.MAP_GRAIN] ?: false)
 
 /**
  * The map's palette where the user has picked none: the Map look's Alpha 22 (the first New look: the Tone off, the red
@@ -170,9 +170,10 @@ object SettingsKeys {
     val MAP_TILT = doublePreferencesKey("map.tilt")
 
     /**
-     * The screen's haze, vignette and grain over the map ([screenEffectsOn]): on when unset, the renders' look, since 4
-     * November, for now (the user: "Alpha 22s look by default for now. Haze, vignette and grain on"); from 27 October
-     * off when unset, as each costs frame time ("disabled by default if they add performance overhead").
+     * The screen's haze, vignette and grain over the map ([screenEffectsOn]): off when unset (the user, 2 December
+     * 2026: "grain, haze, vignette off by default"). They were on when unset, the renders' look, from 4 November ("Alpha
+     * 22s look by default for now. Haze, vignette and grain on"), and off from 27 October before that, as each costs
+     * frame time ("disabled by default if they add performance overhead").
      */
     val MAP_HAZE = booleanPreferencesKey("map.haze")
 
