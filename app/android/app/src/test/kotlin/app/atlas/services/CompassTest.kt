@@ -135,6 +135,10 @@ class CompassTest {
         shadowOf(sm).sendSensorEventToListeners(SensorEventBuilder.newBuilder(sensor, values).setTimestamp(1L).build())
     }
 
+    /** A reading of the raw rotation-vector [values]. */
+    private fun sendValues(sensor: Sensor, values: FloatArray) =
+        shadowOf(sm).sendSensorEventToListeners(SensorEventBuilder.newBuilder(sensor, values).setTimestamp(1L).build())
+
     private fun compass() = Compass.flow(RuntimeEnvironment.getApplication(), { amsterdam }, clock)
 
     @Test
@@ -194,6 +198,51 @@ class CompassTest {
         assertEquals(30.0, out.last()!!, 0.0)
         assertTrue(out.all { it == Math.rint(it!!) })
         assertEquals(out.size, out.zipWithNext().count { (a, b) -> a != b } + 1)
+    }
+
+    @Test
+    fun aReadingThatIsNotANumberIsSkipped() = runTest {
+        val rotation = add(Sensor.TYPE_ROTATION_VECTOR)
+        val out = mutableListOf<Double?>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { compass().toList(out) }
+        runCurrent()
+        val d = model(amsterdam)
+        send(rotation, 10.0 - d)
+        sendValues(rotation, floatArrayOf(Float.NaN, 0f, 0f, 1f, 0f))
+        runCurrent()
+        assertEquals("nothing is emitted for a reading that is not a number", listOf<Double?>(10.0), out)
+        // The next good readings give their heading: the smoothing was left as it was.
+        repeat(60) { send(rotation, 40.0 - d) }
+        runCurrent()
+        assertEquals(40.0, out.last()!!, 0.0)
+    }
+
+    @Test
+    fun anInfiniteReadingIsSkipped() = runTest {
+        // Infinite values give a rotation matrix of infinities, whose heading can still come out as a number (135°).
+        val rotation = add(Sensor.TYPE_ROTATION_VECTOR)
+        val out = mutableListOf<Double?>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { compass().toList(out) }
+        runCurrent()
+        val d = model(amsterdam)
+        send(rotation, 10.0 - d)
+        sendValues(rotation, floatArrayOf(Float.POSITIVE_INFINITY, Float.POSITIVE_INFINITY, 0f, 1f, 0f))
+        runCurrent()
+        assertEquals("nothing is emitted for an infinite reading", listOf<Double?>(10.0), out)
+        repeat(60) { send(rotation, 40.0 - d) }
+        runCurrent()
+        assertEquals(40.0, out.last()!!, 0.0)
+    }
+
+    @Test
+    fun aHeadingThatIsNotANumberLeavesTheSmoothingAsItWas() {
+        val reading = CompassReading({ amsterdam }, Declination(clock) { _, _ -> 0.0 })
+        assertEquals(20.0, reading.add(flat(20.0))!!, 1e-4)
+        assertNull(reading.add(FloatArray(9) { Float.NaN }))
+        // As if the NaN had never come: 0.18 of the way from 20 to 60, on the unit circle.
+        val x = cos(Math.toRadians(20.0)) + 0.18 * (cos(Math.toRadians(60.0)) - cos(Math.toRadians(20.0)))
+        val y = sin(Math.toRadians(20.0)) + 0.18 * (sin(Math.toRadians(60.0)) - sin(Math.toRadians(20.0)))
+        assertEquals(Math.toDegrees(kotlin.math.atan2(y, x)), reading.add(flat(60.0))!!, 1e-4)
     }
 
     @Test

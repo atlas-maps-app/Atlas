@@ -43,9 +43,10 @@ object Compass {
             val matrix = FloatArray(9)
             val listener = object : SensorEventListener {
                 override fun onSensorChanged(e: SensorEvent) {
-                    if (e.values.size < 3) return
+                    if (!usable(e.values)) return
                     SensorManager.getRotationMatrixFromVector(matrix, e.values)
-                    trySend(reading.add(matrix))
+                    // A reading that comes out as no heading is skipped: it must not end the compass.
+                    reading.add(matrix)?.let { trySend(it) }
                 }
 
                 override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
@@ -61,6 +62,12 @@ object Compass {
      */
     internal fun sensorOf(sm: SensorManager): Sensor? =
         sm.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR) ?: sm.getDefaultSensor(Sensor.TYPE_GEOMAGNETIC_ROTATION_VECTOR)
+
+    /**
+     * Whether a rotation vector's [values] can be read: three or more, and the quaternion's (the first four) all
+     * numbers. One that is not a number, or infinite, is skipped, so that one bad reading leaves the smoothing as it was.
+     */
+    internal fun usable(values: FloatArray): Boolean = values.size >= 3 && (0 until minOf(values.size, 4)).all { values[it].isFinite() }
 
     /** The way a phone with rotation matrix [rotation] faces from true north, where the magnetic north lies [declination] degrees east of it (west negative). */
     internal fun trueHeading(rotation: FloatArray, declination: Double): Double = Geo.normalize(HeadingFilter.fromRotation(rotation) + declination)
@@ -90,7 +97,11 @@ internal class Declination(private val clock: Clock, private val model: (LatLon,
 
 /** One compass's readings: each rotation matrix to the smoothed heading from true north. */
 internal class CompassReading(private val place: () -> LatLon, private val declination: Declination, private val filter: HeadingFilter = HeadingFilter()) {
-    fun add(rotation: FloatArray): Double = filter.add(Compass.trueHeading(rotation, declination.at(place())))
+    /** The smoothed heading after [rotation]; null, with the smoothing untouched, where its heading is not a finite number. */
+    fun add(rotation: FloatArray): Double? {
+        val heading = Compass.trueHeading(rotation, declination.at(place()))
+        return if (heading.isFinite()) filter.add(heading) else null
+    }
 }
 
 /**
