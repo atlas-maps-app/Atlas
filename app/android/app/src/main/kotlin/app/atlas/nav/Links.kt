@@ -43,11 +43,13 @@ object Links {
         return listOf(Dest.Home(), Dest.Search(t.take(200)))
     }
 
-    /** A palette's code in [text] (the QR's `app.atlas:` link, a shared message): the Map look, handed the text to add. */
+    /**
+     * A palette's code in [text] (the QR's `app.atlas:` link, a shared message): the Map look, handed the text to add, as
+     * long as its field takes. A code written with spaces between its groups is one where it reads whole.
+     */
     private fun palette(text: String): List<Dest>? =
-        MapLookModel.codeIn(text)?.let { listOf(Dest.Home(), Dest.MapLook(text.take(MAX_SHARED))) }
-
-    private const val MAX_SHARED = 400
+        text.takeIf { MapLookModel.codeIn(it) != null || MapLookModel.find(it) is MapLookModel.Found.Ok }
+            ?.let { listOf(Dest.Home(), Dest.MapLook(it.take(MapLookModel.TEXT_MAX))) }
 
     private fun geo(u: String): List<Dest>? {
         val zoom = GEO_ZOOM.find(u)?.groupValues?.get(1)?.toDoubleOrNull()

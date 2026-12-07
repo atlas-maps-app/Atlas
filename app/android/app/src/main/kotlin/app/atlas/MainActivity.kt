@@ -42,7 +42,7 @@ class MainActivity : ComponentActivity() {
         val splash = installSplashScreen()
         super.onCreate(savedInstanceState)
         val services = services
-        val intent = intent
+        val intent = launchIntent(intent).also { setIntent(it) }
 
         // CI: list the screens it can open, and leave.
         if (intent.getStringExtra(EXTRA_SCREEN) == SCREEN_LIST) {
@@ -102,8 +102,9 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    override fun onNewIntent(intent: Intent) {
-        super.onNewIntent(intent)
+    override fun onNewIntent(sent: Intent) {
+        super.onNewIntent(sent)
+        val intent = launchIntent(sent)
         setIntent(intent)
         // Already running: write the list, and stay where the user is.
         if (intent.getStringExtra(EXTRA_SCREEN) == SCREEN_LIST) {
@@ -353,6 +354,25 @@ class MainActivity : ComponentActivity() {
 
         /** Every screen CI opens: the app's ([CiScreens]). */
         fun screenList(): String = CiScreens.list()
+
+        /** Every extra above: CI's, the bench's and the core's debug switches, which only debug and bench builds read. */
+        private val DEBUG_EXTRAS = listOf(
+            EXTRA_SCREEN, EXTRA_CI, EXTRA_CI_THEME, EXTRA_CI_GLASS, EXTRA_CI_WORLD, EXTRA_BENCH, EXTRA_VK_BENCH,
+            EXTRA_VK_PLANT, EXTRA_VK_VALIDATION, EXTRA_VK_CI, EXTRA_VK_OFF, EXTRA_VK_HOST, EXTRA_VK_SCRIPT,
+        )
+
+        /** Whether this build reads [DEBUG_EXTRAS]: [BuildConfig.TIMINGS], debug and bench builds; a test sets it either way. */
+        internal var timings: Boolean = BuildConfig.TIMINGS
+
+        /**
+         * The intent as this build reads it, at launch and while running alike: a release build drops [DEBUG_EXTRAS], so
+         * another app's intent can neither open CI's screens, VK bench or the demo location nor flip the core's switches;
+         * its link, shared text, action and type stay. Debug and bench builds read it whole (CI's runs, the shortcuts).
+         */
+        fun launchIntent(intent: Intent, timings: Boolean = this.timings): Intent {
+            if (timings || DEBUG_EXTRAS.none { intent.hasExtra(it) }) return intent
+            return Intent(intent).apply { DEBUG_EXTRAS.forEach { removeExtra(it) } }
+        }
 
         /** The back stack an intent asks for, or null to keep what is there. */
         fun stackFor(intent: Intent): List<Dest>? {
