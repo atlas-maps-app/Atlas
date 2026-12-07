@@ -445,7 +445,8 @@ Result<Style> Style::of(const StyleTables& tables) {
             if (const auto eaves = trad->find("eaves"); eaves && !eaves->is_null()) {
                 kit.eaves = r.number_of(eaves, "tradition", "eaves");
             }
-            // a detail's table, where the tradition has one (P.get(...) truthy: a map)
+            // a detail's table, where the tradition has one (P.get(...) truthy: a map, not empty; an empty one is none,
+            // as read_tradition's truthy reads it and the renderer draws it)
             const auto detail = [&](std::string_view key) -> std::optional<Value> {
                 std::optional<Value> v = trad->find(key);
                 if (!v || v->is_null()) return std::nullopt;
@@ -453,6 +454,7 @@ Result<Style> Style::of(const StyleTables& tables) {
                     r.fail(Fault::bad_value, "tradition", key);
                     return std::nullopt;
                 }
+                if (v->size() == 0) return std::nullopt;
                 return v;
             };
             if (const std::optional<Value> band = detail("base_band")) {
