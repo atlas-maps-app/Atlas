@@ -45,6 +45,15 @@ class TimeLeftTest {
         assertNotNull(shown[50])
     }
 
+    /** A job resumed at 60 %: its 5 % is of the 40 % it has left, not of the whole, which it passed before it began. */
+    @Test
+    fun aResumedJobsShareIsOfWhatItHasLeft() {
+        // 0.1 MB a second from 60 MB of 100: 5 % of the 40 MB left is 2 MB, at 20 s
+        val shown = run(25, 100 * mb) { 60 * mb + it * mb / 10 }
+        for (s in 0..19) assertNull("at $s s", shown[s])
+        assertNotNull(shown[20])
+    }
+
     @Test
     fun aJumpyRateIsSmoothed() {
         // bursts: 3 MB every third second, nothing between, 1 MB a second on the whole

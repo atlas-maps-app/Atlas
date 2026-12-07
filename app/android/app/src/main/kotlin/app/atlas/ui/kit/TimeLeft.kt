@@ -9,7 +9,8 @@ import kotlin.math.roundToLong
  * The time left of a job whose size is known (the loading states, 1 Dec 2026, K3): a download's bytes, never a server's
  * answer, whose length nobody knows (its wait says the time gone by instead, [WaitWords]).
  *
- * - Nothing until the job has run [TRUST_AFTER_MS] and done [TRUST_SHARE] of its work: an early rate is a guess.
+ * - Nothing until the job has run [TRUST_AFTER_MS] and done [TRUST_SHARE] of the work it had left when first fed: an
+ *   early rate is a guess, and a job resumed part way (its layers on the phone counted as done) brings no evidence.
  * - The rate is that of the last [WINDOW_MS] of work, up to its last move: a job that slows down is seen to, and one
  *   that comes in bursts (a part written whole) does not seem to slow between them.
  * - Smoothed as Firefox's downloads are: towards a lower estimate by 30 % of the way, towards a higher one by 10 %, and
@@ -25,6 +26,7 @@ import kotlin.math.roundToLong
  */
 class TimeLeft(private val now: () -> Long) {
     private var start = Long.MIN_VALUE
+    private var first = 0L
     private val samples = ArrayDeque<Pair<Long, Long>>() // (when, done)
     private var movedAt = Long.MIN_VALUE
     private var shown: Double? = null
@@ -37,7 +39,10 @@ class TimeLeft(private val now: () -> Long) {
      */
     fun update(done: Long, total: Long): Long? {
         val t = now()
-        if (start == Long.MIN_VALUE) start = t
+        if (start == Long.MIN_VALUE) {
+            start = t
+            first = done
+        }
         val last = samples.lastOrNull()
         if (last == null || done != last.second) {
             if (last == null || done > last.second) movedAt = t
@@ -49,7 +54,8 @@ class TimeLeft(private val now: () -> Long) {
             shown = null
             return if (finished) 0L else null
         }
-        if (t - start < TRUST_AFTER_MS || done < total * TRUST_SHARE) return null
+        // the share of what this one has seen done, not of the whole job
+        if (t - start < TRUST_AFTER_MS || done - first < (total - first) * TRUST_SHARE) return null
         if (t - movedAt >= Waits.STALL_MS) {
             shown = null
             return null
