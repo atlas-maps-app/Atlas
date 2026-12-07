@@ -95,7 +95,8 @@ class SeamMarksTest {
             val json = File(dir, "window.json").apply { writeText(document()) }
             val pack = File(dir, "window.atlas")
             assertEquals("the core refused the document", "", Native.buildWindow(14, X, Y, json.path, pack.path))
-            val r = Format3Reader(pack)
+            // a window's manifest is the app's own, not a region pack's: the container, the head and the tiles are read
+            val r = Format3Reader(pack, regionManifest = false)
             val h = r.head
             val tile = r.tile(14, X, Y) ?: error("the window's pack holds no tile 14/$X/$Y")
             val kinds = mapOf(BLOCK to Keep.SEAM_COURT, CUT to Keep.SEAM_PIECE, ANNEX to Keep.SEAM_PIECE)

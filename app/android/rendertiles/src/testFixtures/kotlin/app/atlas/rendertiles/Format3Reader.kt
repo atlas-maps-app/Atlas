@@ -20,6 +20,8 @@ import app.atlas.rendertiles.model.RenderTile
 import app.atlas.rendertiles.model.Schema
 import app.atlas.rendertiles.model.StyleTables
 import com.github.luben.zstd.Zstd
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
 import java.io.File
 import java.security.MessageDigest
 import java.util.zip.CRC32
@@ -33,8 +35,11 @@ import java.util.zip.CRC32
  * One check goes beyond what the core can make, to hold the writer to the format: the CRC-32 of the whole `chunks`
  * section ([checkChunksCrc]; a reader by ranges relies on each chunk's SHA-256). Each tile's bounds must be
  * [Grid.tileBox]'s, here as in the core.
+ *
+ * [regionManifest] false reads a pack whose manifest is not a region pack's: a window's as the core builds it, whose
+ * manifest is the one the app lists its packs by and names neither `format` nor `version`. Its JSON is kept as it is.
  */
-class Format3Reader(private val bytes: ByteArray, private val checkChunksCrc: Boolean = true) {
+class Format3Reader(private val bytes: ByteArray, private val checkChunksCrc: Boolean = true, regionManifest: Boolean = true) {
     /** One section of the directory. */
     class Section(val name: String, val offset: Long, val stored: Long, val raw: Long, val crc: Long, val method: Int)
 
@@ -51,7 +56,7 @@ class Format3Reader(private val bytes: ByteArray, private val checkChunksCrc: Bo
     val head: RenderHead
     val style: StyleTables
 
-    constructor(file: File, checkChunksCrc: Boolean = true) : this(file.readBytes(), checkChunksCrc)
+    constructor(file: File, checkChunksCrc: Boolean = true, regionManifest: Boolean = true) : this(file.readBytes(), checkChunksCrc, regionManifest)
 
     init {
         val h = ByteSource(bytes, 0, minOf(bytes.size, Format3Writer.HEADER))
@@ -63,8 +68,13 @@ class Format3Reader(private val bytes: ByteArray, private val checkChunksCrc: Bo
         val ml = h.u32()
         val dl = h.u32()
         if (Format3Writer.HEADER + ml + dl > bytes.size) throw TileFormatException("the manifest and directory run past the pack")
-        manifest = PackManifest.parse(String(bytes, Format3Writer.HEADER, ml.toInt(), Charsets.UTF_8))
-        if (manifest.version != version) throw TileFormatException("the manifest says format ${manifest.version}")
+        val text = String(bytes, Format3Writer.HEADER, ml.toInt(), Charsets.UTF_8)
+        manifest = if (regionManifest) {
+            PackManifest.parse(text)
+        } else {
+            PackManifest(Json.parseToJsonElement(text) as? JsonObject ?: throw TileFormatException("the manifest is not a JSON object"))
+        }
+        if (regionManifest && manifest.version != version) throw TileFormatException("the manifest says format ${manifest.version}")
         val dir = ByteSource(bytes, (Format3Writer.HEADER + ml).toInt(), (Format3Writer.HEADER + ml + dl).toInt())
         val m = LinkedHashMap<String, Section>()
         while (dir.remaining > 0) {
