@@ -194,6 +194,23 @@ TEST_CASE("the location's puck drawn: the dot, its ring, the heading's cone and 
         // the blue dot at the fix, the white ring 8.5 dp out
         const auto cx = static_cast<std::uint32_t>(dot->x);
         const auto cy = static_cast<std::uint32_t>(dot->y);
+        // THROWAWAY (oldpuck-picture2, never lands): the whole frame for a reader, a row a line, rrggbb each; the first
+        // configuration's only
+        const auto picture = [&](std::string_view look) {
+            if (&config != &configs.front()) return;
+            std::string rows;
+            for (std::uint32_t j = 0; j < frame_height; ++j) {
+                rows += '\n';
+                for (std::uint32_t i = 0; i < frame_width; ++i) {
+                    const Rgb c = at(i, j);
+                    rows += std::format("{:02x}{:02x}{:02x}", static_cast<int>(c[0]), static_cast<int>(c[1]),
+                                        static_cast<int>(c[2]));
+                }
+            }
+            MESSAGE(std::format("{} {}: the whole frame, the dot at {:.1f}, {:.1f}:{}", gpu::name_of(config), look,
+                                dot->x, dot->y, rows));
+        };
+        picture("live");
         CHECK_MESSAGE(near(at(cx, cy), blue, 1.0), gpu::name_of(config));
         CHECK_MESSAGE(near(at(cx - 17, cy), Rgb{255.0, 255.0, 255.0}, 1.0), gpu::name_of(config));
         // the cone: its axis toward the heading on screen; 30 dp from its pivot, 25 degrees left of the axis 40 % of
@@ -252,6 +269,7 @@ TEST_CASE("the location's puck drawn: the dot, its ring, the heading's cone and 
         style::CameraState old = camera;
         old.location.look = style::camera_look::old;
         rgba = draw(old);
+        picture("old");
         CHECK(overlays->parts(0) == (passes::Overlays::accuracy | passes::Overlays::puck));
         CHECK(overlays->location(0).flags[0] == 3U);
         MESSAGE(std::format("{} old: the dot {}, 17 px left of it {}, the cone 25 degrees left {} and right {}",
@@ -369,6 +387,7 @@ TEST_CASE("the location's puck drawn: the dot, its ring, the heading's cone and 
         CHECK(overlays->location(0).flags[0] == 0U);
         renderer->reset();
     }
+    CHECK_MESSAGE(false, "oldpuck-picture2: fails on purpose, so ctest prints this test's messages");
     const auto messages = session->take_messages();
     for (const auto& m : messages) MESSAGE("validation: " << m);
     CHECK(messages.empty());
