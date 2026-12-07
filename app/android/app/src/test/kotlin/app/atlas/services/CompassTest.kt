@@ -27,8 +27,10 @@ import java.io.File
 import java.time.Clock
 import java.time.Instant
 import java.time.ZoneOffset
+import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.sin
+import kotlin.math.sqrt
 
 /**
  * The app's one compass (`Compass`): true north by the declination, flat and upright, the sensor for a phone without a
@@ -57,6 +59,66 @@ class CompassTest {
     private val uprightWest = floatArrayOf(0f, 0f, 1f, 1f, 0f, 0f, 0f, 1f, 0f)
 
     private fun model(at: LatLon) = GeomagneticField(at.lat.toFloat(), at.lon.toFloat(), 0f, clock.millis()).declination.toDouble()
+
+    /**
+     * A phone held upright, its back camera towards [deg] from magnetic north, turned [roll] degrees in the screen's plane
+     * (its top edge leaning to the right of the way it faces).
+     */
+    private fun upright(deg: Double, roll: Double): FloatArray {
+        val a = Math.toRadians(deg)
+        val p = Math.toRadians(roll)
+        val ahead = doubleArrayOf(sin(a), cos(a), 0.0)
+        val up = doubleArrayOf(0.0, 0.0, 1.0)
+        val right = doubleArrayOf(cos(a), -sin(a), 0.0)
+        val x = DoubleArray(3) { cos(p) * right[it] + sin(p) * up[it] }
+        val y = DoubleArray(3) { -sin(p) * right[it] + cos(p) * up[it] }
+        val z = DoubleArray(3) { -ahead[it] }
+        return FloatArray(9) { i -> listOf(x, y, z)[i % 3][i / 3].toFloat() }
+    }
+
+    /** A phone with its top edge towards magnetic east, rolled about that edge until its screen's normal has [up] upwards. */
+    private fun rolled(up: Double): FloatArray {
+        val s = sqrt(1 - up * up)
+        return floatArrayOf(0f, 1f, 0f, (-up).toFloat(), 0f, (-s).toFloat(), (-s).toFloat(), 0f, up.toFloat())
+    }
+
+    /** The rotation vector (x, y, z, w, and no accuracy) of rotation matrix [r], as the sensor would send it. */
+    private fun rotationVectorOf(r: FloatArray): FloatArray {
+        val m = DoubleArray(9) { r[it].toDouble() }
+        val t = m[0] + m[4] + m[8]
+        val (x, y, z, w) = when {
+            t > 0 -> (sqrt(t + 1.0) * 2).let { s -> listOf((m[7] - m[5]) / s, (m[2] - m[6]) / s, (m[3] - m[1]) / s, 0.25 * s) }
+            m[0] > m[4] && m[0] > m[8] -> (sqrt(1.0 + m[0] - m[4] - m[8]) * 2).let { s -> listOf(0.25 * s, (m[1] + m[3]) / s, (m[2] + m[6]) / s, (m[7] - m[5]) / s) }
+            m[4] > m[8] -> (sqrt(1.0 + m[4] - m[0] - m[8]) * 2).let { s -> listOf((m[1] + m[3]) / s, 0.25 * s, (m[5] + m[7]) / s, (m[2] - m[6]) / s) }
+            else -> (sqrt(1.0 + m[8] - m[0] - m[4]) * 2).let { s -> listOf((m[2] + m[6]) / s, (m[5] + m[7]) / s, 0.25 * s, (m[3] - m[1]) / s) }
+        }
+        val sign = if (w < 0) -1.0 else 1.0
+        return floatArrayOf((sign * x).toFloat(), (sign * y).toFloat(), (sign * z).toFloat(), (sign * w).toFloat(), 0f)
+    }
+
+    @Test
+    fun theTestsRotationVectorsGiveTheirMatrices() {
+        for (r in listOf(flat(30.0), flat(200.0), upright(90.0, 30.0), upright(250.0, -20.0), rolled(0.65), uprightEast)) {
+            val back = FloatArray(9)
+            SensorManager.getRotationMatrixFromVector(back, rotationVectorOf(r))
+            for (i in 0 until 9) assertEquals("entry $i", r[i], back[i], 1e-5f)
+        }
+    }
+
+    @Test
+    fun aTiltedPhoneIsFlatAboveTheSwitchAndUprightBelowIt() {
+        // Rolled about its top edge, which points east: taken as flat it faces east by that edge; taken as upright, its
+        // back camera looks north. The switch lies at 0.7 of the screen's normal upwards.
+        assertEquals(90.0, HeadingFilter.fromRotation(rolled(0.75)), 1e-4)
+        assertEquals(0.0, HeadingFilter.fromRotation(rolled(0.65)), 1e-4)
+    }
+
+    @Test
+    fun aPhoneLyingFaceDownReadsAsFlat() {
+        // Its top edge towards magnetic east, the screen to the table.
+        val faceDown = floatArrayOf(0f, 1f, 0f, 1f, 0f, 0f, 0f, 0f, -1f)
+        assertEquals(90.0, HeadingFilter.fromRotation(faceDown), 1e-4)
+    }
 
     @Test
     fun theHeadingFollowsTheBackOfAPhoneHeldUpright() {
@@ -111,6 +173,24 @@ class CompassTest {
         assertEquals(clock.millis(), asked[0].second)
         // Groningen: a degree north.
         assertEquals(6.5665, d.at(LatLon(53.2194, 6.5665)), 0.0)
+        assertEquals(2, asked.size)
+    }
+
+    @Test
+    fun theLongitudeAloneMovingADegreeAsksAgain() {
+        val asked = mutableListOf<LatLon>()
+        val d = Declination(clock) { at, _ -> asked += at; 0.0 }
+        d.at(LatLon(52.37, 4.88))
+        d.at(LatLon(52.37, 6.2))
+        assertEquals(2, asked.size)
+    }
+
+    @Test
+    fun theLatitudeAloneMovingADegreeAsksAgain() {
+        val asked = mutableListOf<LatLon>()
+        val d = Declination(clock) { at, _ -> asked += at; 0.0 }
+        d.at(LatLon(52.37, 4.88))
+        d.at(LatLon(53.6, 4.88))
         assertEquals(2, asked.size)
     }
 
@@ -198,6 +278,56 @@ class CompassTest {
         assertEquals(30.0, out.last()!!, 0.0)
         assertTrue(out.all { it == Math.rint(it!!) })
         assertEquals(out.size, out.zipWithNext().count { (a, b) -> a != b } + 1)
+    }
+
+    @Test
+    fun anUprightPhoneTurnsTheFlowByItsBackCamera() = runTest {
+        // Upright, the back camera towards magnetic east, turned 30 degrees in the screen's plane: its top edge leans
+        // north, so a heading taken from the top edge (getOrientation's azimuth) would say north.
+        val rotation = add(Sensor.TYPE_ROTATION_VECTOR)
+        val out = mutableListOf<Double?>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { compass().toList(out) }
+        runCurrent()
+        sendValues(rotation, rotationVectorOf(upright(90.0, 30.0)))
+        runCurrent()
+        assertEquals(listOf(Compass.whole(90.0 + model(amsterdam))), out)
+    }
+
+    @Test
+    fun theFlowSmoothsWithItsGain() = runTest {
+        // A reading at 10 and then one at 30 from true north: the smoothing, at its gain of 0.18, has gone 0.18 of the
+        // way on the unit circle, to 13.56.
+        val rotation = add(Sensor.TYPE_ROTATION_VECTOR)
+        val out = mutableListOf<Double?>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { compass().toList(out) }
+        runCurrent()
+        val d = model(amsterdam)
+        send(rotation, 10.0 - d)
+        send(rotation, 30.0 - d)
+        runCurrent()
+        val x = cos(Math.toRadians(10.0)) + 0.18 * (cos(Math.toRadians(30.0)) - cos(Math.toRadians(10.0)))
+        val y = sin(Math.toRadians(10.0)) + 0.18 * (sin(Math.toRadians(30.0)) - sin(Math.toRadians(10.0)))
+        assertEquals(14.0, Compass.whole(Math.toDegrees(atan2(y, x)))!!, 0.0)
+        assertEquals(listOf<Double?>(10.0, 14.0), out)
+    }
+
+    @Test
+    fun theDeclinationFollowsThePlaceDuringAReading() = runTest {
+        // The same magnetic heading, 10 from true north in Amsterdam: once the place is Seattle (about 15 east), it is 22.
+        var at = amsterdam
+        val rotation = add(Sensor.TYPE_ROTATION_VECTOR)
+        val out = mutableListOf<Double?>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { Compass.flow(RuntimeEnvironment.getApplication(), { at }, clock).toList(out) }
+        runCurrent()
+        val magnetic = 10.0 - model(amsterdam)
+        send(rotation, magnetic)
+        runCurrent()
+        assertEquals(listOf<Double?>(10.0), out)
+        at = seattle
+        repeat(60) { send(rotation, magnetic) }
+        runCurrent()
+        assertEquals(22.0, Compass.whole(magnetic + model(seattle))!!, 0.0)
+        assertEquals(22.0, out.last()!!, 0.0)
     }
 
     /** The degrees a [ShownDegree] shows for [headings], in turn. */
