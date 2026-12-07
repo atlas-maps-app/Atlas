@@ -246,8 +246,8 @@ jobs:
           set -euo pipefail
           PBF="$WORK/$ID.osm.pbf"
           for attempt in 1 2; do
-            curl -fsSL --retry 5 --retry-delay 30 -A "$USER_AGENT" -o "$PBF" "$PBF_URL"
-            curl -fsSL --retry 5 -A "$USER_AGENT" -o "$PBF.md5" "$PBF_URL.md5"
+            curl -fsSL --retry 5 --retry-all-errors --retry-delay 30 -A "$USER_AGENT" -o "$PBF" "$PBF_URL"
+            curl -fsSL --retry 5 --retry-all-errors -A "$USER_AGENT" -o "$PBF.md5" "$PBF_URL.md5"
             # Geofabrik's checksum file names the file as published; compare the sums only
             if [ "$(cut -d' ' -f1 "$PBF.md5")" = "$(md5sum "$PBF" | cut -d' ' -f1)" ]; then break; fi
             # the extract may have been replaced between the two downloads
@@ -258,7 +258,7 @@ jobs:
           if [ "$PUBLISH" != true ]; then echo "- $ID: the extract $(basename "$PBF_URL"), $(stat -c %s "$PBF") bytes" >> "$GITHUB_STEP_SUMMARY"; fi
           if [ "$WINDOWS" = "true" ]; then
             # the polygon Geofabrik cut the extract with, beside it: <region>.poly for <region>-latest.osm.pbf
-            curl -fsSL --retry 5 --retry-delay 30 -A "$USER_AGENT" -o "$WORK/$ID.poly" "${REGION_URL%-latest.osm.pbf}.poly"
+            curl -fsSL --retry 5 --retry-all-errors --retry-delay 30 -A "$USER_AGENT" -o "$WORK/$ID.poly" "${REGION_URL%-latest.osm.pbf}.poly"
             head -2 "$WORK/$ID.poly"
           fi
       - name: Places
@@ -373,7 +373,14 @@ jobs:
             "https://github.com/$GH_REPO/releases/download/$TAG" --regions app/android/packs/regions.json
           rm -f "$WORK/out/packs.json"
           ls -l "$WORK/out"
-          gh release upload "$TAG" "$WORK"/out/"$ID".* --clobber
+          # the region's list goes up last, after every file it names: the publish job takes each *.pack.json it
+          # finds in the release, so a list is there only once all it names are, and an upload that fails partway
+          # leaves the region its previous entry (gh sends several files at once, and the list is the smallest)
+          LIST="$WORK/out/$ID.pack.json"
+          FILES=()
+          for f in "$WORK"/out/"$ID".*; do [ "$f" = "$LIST" ] || FILES+=("$f"); done
+          gh release upload "$TAG" "${FILES[@]}" --clobber
+          gh release upload "$TAG" "$LIST" --clobber
           jq -r '"- \(.id): " + ([.files[] | "\(.kind) \(.bytes / 1048576 | floor) MiB"] | join(", ")) + ", OSM data of \(.osm_timestamp // "?")"' \
             "$WORK/out/$ID.pack.json" >> "$GITHUB_STEP_SUMMARY"
       - name: The measures

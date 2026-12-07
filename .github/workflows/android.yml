@@ -939,7 +939,7 @@ jobs:
           work="$RUNNER_TEMP/terrain"
           mkdir -p "$work" bench-packs
           for id in ${ARTIFACTS//,/ }; do
-            curl -fsSL --retry 5 -H "Authorization: Bearer $GH_TOKEN" -o "$work/terrain-$id.zip" \
+            curl -fsSL --retry 5 --retry-all-errors -H "Authorization: Bearer $GH_TOKEN" -o "$work/terrain-$id.zip" \
               "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip"
             unzip -q -o "$work/terrain-$id.zip" -d "$work/terrain-$id"
             rm "$work/terrain-$id.zip"
