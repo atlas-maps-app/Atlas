@@ -705,7 +705,9 @@ fn more_costly_trips_in_a_row_than_a_boarding_looks_at() {
         }
     }
     println!("{asked} questions along those routes with 63 trips avoided and few steps: {by_steps} met the cap on steps, {reading} of those while reading on for a cheaper trip");
-    assert!(by_steps >= 20 && reading >= 1, "{asked} {by_steps} {reading}");
+    // (the counts themselves, which a change to what a boarding reads moves: nine said the word while a day out of
+    // reach was still read, five since)
+    assert_eq!((asked, by_steps, reading), (140, 88, 5));
 }
 
 /// A stop keeps so many labels a round and no more ([`atlas_transit::Limits::bag`]); the one that goes when a bag
