@@ -19,7 +19,11 @@
 # region's packs.json entry (every file's size and SHA-256), its indexes, its steps' reports and what each step took
 # (measure.tsv: seconds, the most memory a process held, its CPU) are the run's artifact measures-<id> instead. Such a
 # run waits for no other. extract names a dated Geofabrik extract instead of the latest (Geofabrik keeps the 1st of
-# each month's and the last few days'), so two runs can build from the same data.
+# each month's and the last few days'), so two runs can build from the same data. allow_past lets that many of a
+# region's tiles whose buildings can have more windows than a frame draws through the country's gate (packer country's
+# --allow-past), each named in a warning and in the summary: the run's first step refuses it, before anything is built,
+# unless it is a whole number from 0 to 100000 and, over 0, the run builds one region alone (app/android/ci/packs.py,
+# its cases packs_test.py).
 name: Packs
 
 on:
@@ -46,7 +50,7 @@ on:
         required: false
         default: ''
       allow_past:
-        description: "Tiles whose buildings can have more windows than the 1048576 a frame draws, let through (packer country's --allow-past, 0 to 100000): past it the run fails, naming them and the number that lets them through"
+        description: "Tiles whose buildings can have more windows than the 1048576 a frame draws, let through (packer country's --allow-past, 0 to 100000), in a run of one region: past it the run fails, naming them and the number that lets them through"
         required: false
         default: '0'
   # The monthly run (ENGINE.md step 11), the 2nd at 02:17 UTC, once Geofabrik's extracts of the 1st are out: the
@@ -102,6 +106,8 @@ jobs:
           EVENT: ${{ github.event_name }}
           EXTRACT: ${{ github.event.inputs.extract }}
           PUBLISH_INPUT: ${{ github.event.inputs.publish }}
+          # the gate's allowance, as the country step reads it (0 on a run without it)
+          ALLOW_PAST: ${{ github.event.inputs.allow_past || '0' }}
         run: |
           set -euo pipefail
           FILE=app/android/packs/regions.json
@@ -121,10 +127,15 @@ jobs:
           if [ "$(jq length <<< "$MATRIX")" -eq 0 ]; then echo "::error::No regions to build"; exit 1; fi
           BAD=$(jq -r '[.[] | select(.pbf == .url and ($date != "")) | .id] | join(",")' --arg date "${EXTRACT:-}" <<< "$MATRIX")
           if [ -n "$BAD" ]; then echo "::error::No dated extract for $BAD: its url does not end in -latest.osm.pbf"; exit 1; fi
+          # the gate's allowance, refused here before anything is built unless a whole number from 0 to 100000 and, over
+          # 0, for one region alone: every region of a run takes it (app/android/ci/packs.py, its cases packs_test.py)
+          read -ra IDS <<< "$(jq -r '[.[].id] | join(" ")' <<< "$MATRIX")"
+          python3 -I app/android/ci/packs.py allow-past "$ALLOW_PAST" "${IDS[@]}"
           echo "matrix=$MATRIX" >> "$GITHUB_OUTPUT"
           echo "tag=packs-$(date -u +%Y%m%d)" >> "$GITHUB_OUTPUT"
           jq -r '.[] | "- \(.id): \(.name) from \(.pbf)"' <<< "$MATRIX" >> "$GITHUB_STEP_SUMMARY"
           if [ "${PUBLISH_INPUT:-}" = no ]; then echo "- publishing nothing: the packs' lists, indexes and reports are the run's artifacts" >> "$GITHUB_STEP_SUMMARY"; fi
+          if [ "$ALLOW_PAST" != 0 ]; then echo "- allow_past $ALLOW_PAST for ${IDS[0]}: up to $ALLOW_PAST tiles whose buildings can have more windows than the 1048576 a frame draws are let through, each named in a warning" >> "$GITHUB_STEP_SUMMARY"; fi
       - name: Release
         if: ${{ github.event.inputs.publish != 'no' }}
         env:
@@ -329,7 +340,8 @@ jobs:
           # the windows' index and the packs being compressed (the packer's process took 380 MB at most for
           # Noord-Holland); the core's tool builds in its own memory, some 50 MB a thread
           JAVA_OPTS: -Xmx2g
-          # the gate's allowance (the input allow_past; 0 on a run without it), checked by the packer
+          # the gate's allowance (the input allow_past; 0 on a run without it), checked in the run's first step and
+          # by the packer
           ALLOW_PAST: ${{ github.event.inputs.allow_past || '0' }}
         run: |
           set -euo pipefail
@@ -342,18 +354,15 @@ jobs:
           /usr/bin/time -a -o "$RUNNER_TEMP/measure.tsv" -f 'country\t%e\t%M\t%P' \
             app/android/packer/build/install/packer/bin/packer country "$WORK/out/$ID.windows" "$WORK/out/$ID.windows.idx" "$WORK/out" \
             --core "$ATLAS_STAGEP" --id "$ID" --allow-failed 50 --allow-past "$ALLOW_PAST" | tee "$RUNNER_TEMP/country.txt"
-          { grep '^not built' "$RUNNER_TEMP/country.txt" || true; } | sed 's/^/::warning::/'
-          # the buildings: the cleaning's counts summed over the windows' scenes, and the most windows a tile can hold
-          # (`packer country`'s report; the Architect's audit of 19 November, 7.3). Their gate: a tile whose buildings
-          # can have more windows than the 1048576 a frame draws fails the run, named, unless the input allow_past lets
-          # that many through; the packer's message names the number that would. The cleaning's counts are a report,
-          # each window it left one in named on a line of its own.
-          {
-            echo "- $ID: the country's tiles"
-            { grep '^not built' "$RUNNER_TEMP/country.txt" || true; } | sed 's/^/  - /'
-            { grep -E '^  the buildings: |^the cleaning left ' "$RUNNER_TEMP/country.txt" || true; } | sed 's/^ */  - /'
-            tail -4 "$RUNNER_TEMP/country.txt" | sed 's/^/  - /'
-          } >> "$GITHUB_STEP_SUMMARY"
+          # The report (app/android/ci/packs.py, its cases packs_test.py): a warning for each window not built and for
+          # each tile the input allow_past let through; in the summary, under the region, the windows not built, the
+          # buildings (the cleaning's counts summed over the windows' scenes, and the most windows a tile can hold:
+          # `packer country`'s report, the Architect's audit of 19 November, 7.3), "allow_past N" with the tiles it let
+          # through, and the run's last four lines. The buildings' gate: a tile whose buildings can have more windows
+          # than the 1048576 a frame draws fails the run, named, unless the input allow_past lets that many through; the
+          # packer's message names the number that would. The cleaning's counts are a report, each window it left one
+          # in named on a line of its own.
+          python3 -I app/android/ci/packs.py country "$ID" "$RUNNER_TEMP/country.txt" "$ALLOW_PAST" "$GITHUB_STEP_SUMMARY"
           df -h "$WORK"
       - name: Upload
         if: env.PUBLISH == 'true'
