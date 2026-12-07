@@ -47,6 +47,26 @@ struct Dash {
 /// the near plane, which the frame decides. Appends to `out`.
 void dashes(std::span<const P2> pts, double on, double off, std::vector<Dash>& out);
 
+/// The turns of a loop `while (k < to) { ...; k = next(k); }` from `k`, counted without the loop's work, and at most
+/// `most` + 1 of them: how stage T bounds a loop that makes a thing a step along a tile's lines, whose length only the
+/// tile's coordinates bound (railcap.md's survey). `longest` is the longest step `next` takes (> 0): where
+/// (to - k) / longest alone passes `most`, no turn is walked. A `next` that does not move `k` forward (a step under
+/// k's precision) ends at most + 1 too, never in an endless loop.
+template <class Next>
+[[nodiscard]] std::uint64_t turns_upto(double k, double to, double longest, std::uint64_t most, Next next) {
+    if (!(k < to)) return 0;
+    if ((to - k) / longest > static_cast<double>(most)) return most + 1;
+    std::uint64_t n = 0;
+    while (k < to && n <= most) {
+        ++n;
+        k = next(k);
+    }
+    return n;
+}
+
+/// The turns `dashes` takes along `pts` (each makes at most one dash), at most `most` + 1 (turns_upto).
+[[nodiscard]] std::uint64_t dash_turns(std::span<const P2> pts, double on, double off, std::uint64_t most);
+
 /// draw_over's `near(pts)`: whether any of pts[::max(1, len // 8)] and the last point lies within `radius` of
 /// (tx, tz) (CPython's hypot, the port's), the engine's radius cut for the region's lines.
 [[nodiscard]] bool near_radius(std::span<const P2> pts, double tx, double tz, double radius) noexcept;

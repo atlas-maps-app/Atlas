@@ -8,9 +8,11 @@ import app.atlas.places.Brands
 import app.atlas.places.Categories
 import app.atlas.places.CompareOp
 import app.atlas.places.TagFilter
+import app.atlas.places.Text
 import app.atlas.places.Units
 import app.atlas.providers.OverpassArea
 import app.atlas.providers.OverpassQl
+import java.text.Normalizer
 import java.time.temporal.ChronoUnit
 import java.util.Locale
 
@@ -24,8 +26,8 @@ import java.util.Locale
  * compiles to a superset that the client checks again: [OnlineSearch] runs the same query over the answer.
  */
 object OverpassCompiler {
-    /** Keys whose values are often `;` lists, matched by their parts as the offline filters do. */
-    private val LIST_KEYS = setOf("cuisine", "sport", "vending", "healthcare:speciality", "diet", "religion", "craft", "service:vehicle")
+    /** Keys whose values are often `;` lists, matched by their parts as the offline filters do: TagFilter's list. */
+    private val LIST_KEYS = TagFilter.listKeys
 
     private val NAME_KEYS = "^(name|name:[a-z_-]+|alt_name|old_name|official_name|short_name|loc_name|brand)$"
 
@@ -258,6 +260,14 @@ object OverpassCompiler {
             }
         }
 
+        /**
+         * A comparison's other place among the places that say its measure, which alone can be compared: a statement for
+         * each key the client reads (OfflineEvaluator's measure), each with the name's filters, so that the server is not
+         * asked for every name in a box 100 km across (Search's S5).
+         */
+        private fun measured(q: Query.Than): Query =
+            Query.and(Query.or((THAN_MEASURE_KEYS[q.key] ?: listOf(q.key)).map { Query.Tags(TagFilter.Has(it)) }), q.other)
+
         private fun grow(area: OverpassArea?, metres: Double): OverpassArea? = when (area) {
             is OverpassArea.Box -> OverpassArea.Box(area.box.buffer(metres))
             is OverpassArea.Around -> OverpassArea.Around(area.center, area.metres + metres)
@@ -277,7 +287,7 @@ object OverpassCompiler {
                     Alt("nwr", listOf("[${OverpassQl.quote("brand")}=${OverpassQl.quote(b.brand)}]"), false),
                 )
             }
-            is Query.Name -> listOf(Alt("nwr", listOf("[~${OverpassQl.quote(NAME_KEYS)}~${OverpassQl.quote(nameRegex(q.text))},i]"), false))
+            is Query.Name -> listOf(Alt("nwr", nameWords(q.text).map { w -> "[~${OverpassQl.quote(NAME_KEYS)}~${OverpassQl.quote(w)},i]" }, false))
             // checked by the client; see Alt.selectors for when the server is asked for opening hours
             is Query.OpenAt, is Query.ClosedOn -> listOf(Alt("nwr", emptyList(), false, open = true))
             is Query.Type -> listOf(Alt(typeName(q.type), emptyList(), false))
@@ -310,7 +320,10 @@ object OverpassCompiler {
             }
             is Query.Prefer, Query.All -> listOf(Alt.ANY)
             // checked by the client over what the rest finds: a want keeps what does not say, a rating is not in the map
-            is Query.Want, is Query.Rated, is Query.Than -> listOf(Alt.ANY)
+            is Query.Want, is Query.Rated -> listOf(Alt.ANY)
+            // the measure is checked by the client against the other place's, which must be in the answer: fetched
+            // in the area grown by a town's reach, as it often lies outside the area searched ("taller than the Dom")
+            is Query.Than -> { nearSet(measured(q), area, THAN_REACH_M); listOf(Alt.ANY) }
             is Query.ChangesAt -> listOf(Alt("nwr", listOf("[${OverpassQl.quote("opening_hours")}]"), false))
             is Query.Coloured -> listOf(Alt("nwr", listOf("[~${OverpassQl.quote("^(colour|building:colour|roof:colour)$")}~${OverpassQl.quote(".")}]"), false))
             // containment needs set algebra (see set)
@@ -328,7 +341,8 @@ object OverpassCompiler {
             is Query.Not -> when (val p = q.part) {
                 is Query.Tags -> filterAlts(TagFilter.Not(p.filter))
                 is Query.Category -> categoryFilter(p.id)?.let { filterAlts(TagFilter.Not(it)) }
-                is Query.OpenAt, is Query.Prefer, is Query.Want, is Query.Rated, is Query.ChangesAt, is Query.Coloured, is Query.ClosedOn, is Query.Than -> listOf(Alt.ANY)
+                is Query.OpenAt, is Query.Prefer, is Query.Want, is Query.Rated, is Query.ChangesAt, is Query.Coloured, is Query.ClosedOn -> listOf(Alt.ANY)
+                is Query.Than -> { nearSet(measured(p), area, THAN_REACH_M); listOf(Alt.ANY) }
                 // "not in the centre" nobody could find narrows nothing
                 is Query.InArea -> if (p.bbox == null && p.name?.startsWith("@") == true) listOf(Alt.ANY) else null
                 else -> null
@@ -400,6 +414,18 @@ object OverpassCompiler {
 
     private const val MAX_ALTERNATIVES = 32
 
+    /**
+     * How far beyond the area searched the other place of a comparison is fetched ("taller than the Dom" asked in
+     * Amsterdam): offline it is looked for anywhere; online a name over the planet is too dear, 50 km takes a region.
+     */
+    private const val THAN_REACH_M = 50_000.0
+
+    /** The keys a comparison's measure is read from (OfflineEvaluator's `measure`); any other key is its own. */
+    private val THAN_MEASURE_KEYS = mapOf(
+        "height" to listOf("height", "building:height", "building:levels"),
+        "start_date" to listOf("start_date", "building:start_date"),
+    )
+
     /** How far from a container's outline a place counts as at it, online (a point container, a mall without an area). */
     private const val INSIDE_AROUND_M = 25.0
 
@@ -427,8 +453,125 @@ object OverpassCompiler {
 
     private fun op(o: CompareOp) = o.symbol
 
-    /** A name as a case-insensitive regex: its words in order, anything between them. */
-    private fun nameRegex(text: String): String = text.trim().split(Regex("\\s+")).joinToString(".*") { regexLiteral(it) }
+    /**
+     * A name as the server can look for it, as close to the offline match as a regex comes: a filter a word, so the
+     * words are found in any order (on one name key or another), and each letter with its accents and either case
+     * ("cafe de jaren" finds "Café de Jaren", "Muller" "Müller", "strasse" "Straße"). The text is walked as typed, not
+     * as folded: a Latin, Greek or Cyrillic letter becomes its letters with marks, and everything else is sent as it is
+     * written, so a Hangul syllable, a voiced kana or a Thai or Hindi vowel sign reaches the server whole. Words of one
+     * Latin, Greek or Cyrillic letter ("'t Smalle") narrow nothing and are left out; a digit is kept ("Bar 1"). What
+     * else the offline match forgives (a near spelling, the street, the operator) the server cannot, and the client
+     * checks the answer as it does offline ([OfflineEvaluator]). The accents are alternatives, not a bracket, so a
+     * server that reads its regex by bytes finds them too. What has no row goes exactly as typed, neither lower-cased nor
+     * recomposed, so a server whose case folding knows ASCII alone finds "Երևան" typed as it is spelled (the search
+     * maintainer, 19 November); only a letter of the three alphabets with the marks typed after it is recomposed, for its
+     * row. Words that are all of one letter go as their rows one after the other ("c a" finds "C&A").
+     */
+    internal fun nameWords(text: String): List<String> {
+        val typed = text.split(NOT_WORD).filter { it.isNotEmpty() }
+        if (typed.isEmpty()) return listOf(regexLiteral(text.trim()))
+        // "C&A", "Q-Park", "E.ON": a piece of one letter that touches its neighbour through signs alone, no space typed,
+        // is one word with it, the signs as typed, so that it narrows (Search's S4); an apostrophe joins nothing, as
+        // names write it in several ways ("l'opéra", "'t Smalle")
+        val words = ArrayList<String>()
+        for (chunk in text.split(SPACE)) {
+            val pieces = PIECE.findAll(chunk).toList()
+            var k = 0
+            while (k < pieces.size) {
+                var e = k
+                while (e + 1 < pieces.size && chunk.substring(pieces[e].range.last + 1, pieces[e + 1].range.first).none { it in APOSTROPHES }) e++
+                val group = pieces.subList(k, e + 1)
+                if (group.size > 1 && group.any { !kept(it.value) }) {
+                    words += buildString {
+                        for ((g, p) in group.withIndex()) {
+                            if (g > 0) append(regexLiteral(chunk.substring(group[g - 1].range.last + 1, p.range.first)))
+                            append(word(p.value))
+                        }
+                    }
+                } else for (p in group) if (kept(p.value)) words += word(p.value)
+                k = e + 1
+            }
+        }
+        if (words.isEmpty()) return listOf(typed.joinToString(".*") { word(it) })
+        return words.distinct()
+    }
+
+    /** A piece that narrows by itself: two letters, a number of any kind, or a letter of another script. */
+    private fun kept(w: String): Boolean =
+        w.codePoints().filter { Character.isLetter(it) }.count() >= 2 || NUMBER.containsMatchIn(w) || w.any { it.isLetter() && !alphabetic(it) }
+
+    private val SPACE = Regex("\\s+")
+    private val PIECE = Regex("[\\p{L}\\p{N}\\p{M}]+")
+    private const val APOSTROPHES = "'\u2019\u2018\u02BC`\u00B4"
+
+    /** One word as the server looks for it: each letter of the three alphabets as its row, anything else as typed. */
+    private fun word(w: String): String = buildString {
+        var i = 0
+        while (i < w.length) {
+            // a letter and the marks typed after it ("e" and a combining acute are "é")
+            var j = i + 1
+            while (j < w.length && isMark(w[j])) j++
+            if (j == i + 1 && i + 1 < w.length && (i + 2 >= w.length || !isMark(w[i + 2]))) {
+                val pair = PAIRS[w.substring(i, i + 2).lowercase()]
+                if (pair != null) { append(pair); i += 2; continue }
+            }
+            val unit = w.substring(i, j)
+            val one = (if (j > i + 1 && alphabetic(w[i])) Normalizer.normalize(unit, Normalizer.Form.NFC) else unit).singleOrNull()
+            val row = one?.let { JOINED[it.lowercaseChar()] ?: rowOf(it) }
+            if (row != null) append(row)
+            else for (k in i until j) w[k].let { c -> append(if (c.isLetterOrDigit() || isMark(c)) c.toString() else regexLiteral(c.toString())) }
+            i = j
+        }
+    }
+
+    private fun isMark(c: Char): Boolean = Character.getType(c).let {
+        it == Character.NON_SPACING_MARK.toInt() || it == Character.COMBINING_SPACING_MARK.toInt() || it == Character.ENCLOSING_MARK.toInt()
+    }
+
+    private val NUMBER = Regex("\\p{N}")
+
+    /** What is neither a letter, a digit nor a mark: a Thai or Hindi word holds its vowel signs and tone marks. */
+    private val NOT_WORD = Regex("[^\\p{L}\\p{N}\\p{M}]+")
+
+    private val ALPHABETS = listOf('A'.code..'Z'.code, 'a'.code..'z'.code, 0x00C0..0x024F, 0x0370..0x03FF, 0x0400..0x04FF, 0x1E00..0x1EFF)
+
+    private fun alphabetic(c: Char): Boolean = ALPHABETS.any { c.code in it }
+
+    /**
+     * Each letter the offline match folds to ([Text.fold], which the stores' names are folded by), with every letter
+     * it folds from, both cases: the Latin, Greek and Cyrillic letters with marks ("ő", "ț", "ή", "й"), so a name
+     * typed as it is spelled is found as before, and one typed without its marks too; and the letters folded by name,
+     * not by their marks ("đ" with "d": "dakovo" finds "Đakovo", Search's N1; "ı" with "i": "kadikoy" finds
+     * "Kadıköy"; "ſ" with "s"). A letter that folds to two ("ǆ" to "dz") keeps the row of its own cases.
+     */
+    private val ACCENTED: Map<Char, String> = run {
+        val forms = HashMap<Char, MutableSet<Char>>()
+        for (range in ALPHABETS) for (cp in range) {
+            val ch = cp.toChar()
+            if (!ch.isLetter()) continue
+            keyOf(ch)?.let { forms.getOrPut(it) { sortedSetOf() } += ch }
+        }
+        forms.getValue('i') += listOf('ı', 'İ')
+        forms.filterValues { it.size > 1 }.mapValues { (_, all) -> all.joinToString("|", "(", ")") }
+    }
+
+    /** The letter [c] folds to offline, or for one that folds to two, the one [Words.fold] keeps it as. */
+    private fun keyOf(c: Char): Char? = Text.fold(c.toString()).singleOrNull() ?: Words.fold(c.toString()).singleOrNull()
+
+    /** The row of a letter of the three alphabets as typed ("é" and "e" alike), or null for any other character. */
+    private fun rowOf(c: Char): String? = if (!alphabetic(c)) null else keyOf(c)?.let { ACCENTED[it] }
+
+    /**
+     * Two letters that are also one ("ss" and "ß", "ae" and "æ", "oe" and "œ"): either the two, each with its own
+     * accents ("citroen" finds "Citroën", "michael" "Michaël"), or the one.
+     */
+    private val PAIRS: Map<String, String> = run {
+        fun r(c: Char) = ACCENTED.getValue(c)
+        mapOf("ss" to "(${r('s')}${r('s')}|ß|ẞ)", "ae" to "(${r('a')}${r('e')}|æ|Æ)", "oe" to "(${r('o')}${r('e')}|œ|Œ)")
+    }
+
+    /** The one letter typed for two: as its pair. */
+    private val JOINED: Map<Char, String> = mapOf('ß' to PAIRS.getValue("ss"), 'æ' to PAIRS.getValue("ae"), 'œ' to PAIRS.getValue("oe"))
 
     private fun regexLiteral(s: String): String = s.replace(Regex("""[.*+?^${'$'}()\[\]{}|\\]""")) { "\\" + it.value }
 

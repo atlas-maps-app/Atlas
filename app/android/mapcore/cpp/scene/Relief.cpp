@@ -105,10 +105,12 @@ ReliefStats ReliefTiles::stats() const {
     return s;
 }
 
+#if defined(ATLAS_TESTS)
 void ReliefTiles::wait_idle() {
     std::unique_lock lock(mutex_);
     idle_cv_.wait(lock, [this] { return queue_.empty() && building_ == ~std::uint64_t{0}; });
 }
+#endif
 
 const ReliefTile* ReliefTiles::resident(const tl::TileKey& key) const noexcept {
     const auto it = resident_.find(key.packed());
@@ -142,6 +144,7 @@ void ReliefTiles::rest() {
     frame_.draws.clear();
     frame_.wanted = 0;
     frame_.left = 0;
+    frame_.bare = 0;
     const std::scoped_lock lock(mutex_);
     queue_.clear();
     wants_.clear();
@@ -172,6 +175,7 @@ void ReliefTiles::update(const view::View& view, const view::GroundFrame& frame,
     frame_.draws.clear();
     frame_.wanted = 0;
     frame_.left = 0;
+    frame_.bare = 0;
 
     // the walk: every tile the frustum sees, to the level its distance asks for
     struct Leaf {
@@ -220,7 +224,7 @@ void ReliefTiles::update(const view::View& view, const view::GroundFrame& frame,
         if (hit.chunk == nullptr) continue; // no heights there: flat
         const tl::TileKey raster = hit.chunk->tile;
         if (raster.z > leaf.key.z || ancestor(leaf.key, raster.z) != raster) continue; // not the store's promise
-        if (!taken.contains(raster.packed()) && taken.size() >= max_tiles) {
+        if (!taken.contains(raster.packed()) && taken.size() >= cap()) {
             ++frame_.left;
             continue;
         }
@@ -245,14 +249,38 @@ void ReliefTiles::update(const view::View& view, const view::GroundFrame& frame,
             break;
         }
         if (draw.part.tile == nullptr) continue;
-        for (const ReliefPart* p : {&draw.part, &draw.under}) {
+        frame_.draws.push_back(draw);
+    }
+    frame_.wanted = wanted.size();
+    // the unders: with the rasters the frame takes, at most cap(), since a wanted raster's stand-in holds the layer it
+    // would. So the relief pass's layers, as many, hold all the frame draws. Over it an under goes, never a tile's own
+    // raster: the under whose nearest tile is farthest first, and its tiles are drawn flat until their own raster is up
+    {
+        std::vector<std::uint64_t> unders; // the unders kept, nearest first as the draws are
+        for (const ReliefDraw& d : frame_.draws) {
+            if (d.under.tile == nullptr) continue;
+            const std::uint64_t k = d.under.tile->key.packed();
+            if (!taken.contains(k) && std::ranges::find(unders, k) == unders.end()) unders.push_back(k);
+        }
+        const std::size_t room = cap() - std::min(cap(), taken.size());
+        if (unders.size() > room) {
+            unders.resize(room);
+            for (ReliefDraw& d : frame_.draws) {
+                if (d.under.tile == nullptr) continue;
+                const std::uint64_t k = d.under.tile->key.packed();
+                if (taken.contains(k) || std::ranges::find(unders, k) != unders.end()) continue;
+                d.under = {};
+                ++frame_.bare;
+            }
+        }
+    }
+    for (const ReliefDraw& d : frame_.draws) {
+        for (const ReliefPart* p : {&d.part, &d.under}) {
             if (p->tile == nullptr) continue;
             resident_.at(p->tile->key.packed())->drawn = number;
             for (const std::string& s : p->tile->sources) sources.insert(s);
         }
-        frame_.draws.push_back(draw);
     }
-    frame_.wanted = wanted.size();
     // room for what comes: the least lately drawn go, but what this frame draws
     while (resident_.size() > max_tiles) {
         auto oldest = resident_.end();
@@ -332,7 +360,9 @@ void ReliefTiles::run(const std::stop_token& stop) {
             building_ = ~std::uint64_t{0};
             wake = wake_;
         }
+#if defined(ATLAS_TESTS)
         idle_cv_.notify_all();
+#endif
         if (wake) wake();
     }
 }

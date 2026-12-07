@@ -75,6 +75,24 @@ class OutlinesTest {
 
     private fun outline(rings: List<IntArray>, inner: List<Boolean>): PlaceOutline? = Outlines.encode(rings, inner)?.let(Outlines::decode)
 
+    /**
+     * A count read from a damaged blob is checked against what the blob holds before it is used (the reviewer, 18
+     * November, finding 9: `ArrayList(count)` with a count of the file's, so a damaged row asked for gigabytes, or read a
+     * count past 2^31 as another).
+     */
+    @Test
+    fun aCountPastItsBlobIsRefusedBeforeItIsUsed() {
+        fun blob(vararg v: Long) = ByteSink().apply { for (x in v) varint(x) }.toByteArray()
+        for (b in listOf(blob(1, Int.MAX_VALUE.toLong()), blob(1, 1L shl 40), blob(1, 1, 4L * Int.MAX_VALUE))) {
+            val thrown = runCatching { Outlines.decode(b) }.exceptionOrNull()
+            assertTrue("rings: $thrown", thrown is IllegalStateException)
+        }
+        for (b in listOf(blob(1, Int.MAX_VALUE.toLong()), blob(1, 1L shl 40), blob(1, 1, Int.MAX_VALUE.toLong()))) {
+            val thrown = runCatching { Outlines.decodeLines(b) }.exceptionOrNull()
+            assertTrue("lines: $thrown", thrown is IllegalStateException)
+        }
+    }
+
     @Test
     fun anOutlineComesBackAsItWentIn() {
         val park = box(westerkerk, 200.0, 200.0)

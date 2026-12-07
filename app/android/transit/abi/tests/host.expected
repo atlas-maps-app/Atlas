@@ -1,4 +1,4 @@
-the interface: 2, and the header's: 2
+the interface: 3, and the header's: 3
 thirty bytes of something else: not opened, reason 1
 half the file: not opened, reason 3
 the file, its index held to a hundred bytes: not opened, reason 6
@@ -15,7 +15,7 @@ Wacht at 07:55, by the eight numbers a query needs: 1 journey(s)
     08:00 Wacht A ride to 08:10 Wacht B: trip W1a of line W1 to "WB"
     08:10 Wacht B walk to 08:12 Wacht C
     08:12 Wacht C ride to 08:30 Wacht Z: trip W2a of line W2 to "WZ"
-Wacht arriving by 08:29: 0 journey(s)
+Wacht arriving by 08:29: 0 journey(s), and the days asked about pass the file's
 Lijn at 07:55, the 08:11 avoided by forty minutes: 2 journey(s)
   08:00 to 08:25, 2 ride(s), 60 s on foot, cost 2400
     08:00 Lijn A ride to 08:10 Lijn B: trip N1a of line N1 to "NB"
@@ -30,8 +30,8 @@ the same, one option: 1 journey(s), cut short
     08:20 Lijn A ride to 08:30 Lijn B: trip N1b of line N1 to "NB"
     08:30 Lijn B walk to 08:41 Lijn C
     08:41 Lijn C ride to 08:55 Lijn Z: trip N2b of line N2 to "NZ"
-the same, the wish cut off: refused
-the same, a wish of no known kind: refused
+the same, the wish cut off: no answer: the query cannot be read
+the same, a wish of no known kind: no answer: the query cannot be read
 Lopen at 08:00, between two points: 2 journey(s)
   08:00 to 08:26, 0 ride(s), 1560 s on foot, cost 0
     08:00 the origin walk to 08:26 the destination

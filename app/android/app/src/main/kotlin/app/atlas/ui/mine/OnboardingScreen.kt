@@ -117,7 +117,8 @@ fun OnboardingScreen(args: Dest.Onboarding, nav: Navigator) {
 
 /**
  * A step's head as the board sets it: the serif title's line boxes from y 72 (38 on 39.9, 24 px in), the lead from y 158
- * (15 on 21, grey) or under a longer title, then [gap] to what follows.
+ * (15 on 21, grey) or under a longer title, then [gap] to what follows. The lead is shown whole, never cut to "…": the
+ * first step's says where your position goes, and is long on a narrow phone (`WelcomeWordsTest` holds each language to it).
  */
 @Composable
 private fun StepHead(title: String, text: String) {
@@ -125,7 +126,7 @@ private fun StepHead(title: String, text: String) {
         Box(Modifier.heightIn(min = 86.dp)) {
             BText(title, bt(38f, 400, 39.9f, SERIF), INK, Modifier.semantics { heading() }, lines = 3)
         }
-        BText(text, bt(15f, 400, 21f), SOFT, lines = 6)
+        BText(text, bt(15f, 400, 21f), SOFT, lines = 12)
     }
 }
 
@@ -164,7 +165,8 @@ private fun ColumnScope.LocationStep(onNext: () -> Unit, onSkip: () -> Unit) {
     val blocked = asked && !permitted && activity != null && !ActivityCompat.shouldShowRequestPermissionRationale(activity, Manifest.permission.ACCESS_FINE_LOCATION)
     Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
         StepHead(stringResource(R.string.mine_welcome_loc_title), stringResource(R.string.mine_welcome_loc_text))
-        // Pin → phone → lock: where you are stays on this phone (the board symbols, 30 px in 64 px rounds).
+        // Pin → phone → lock: where you are is found on this phone, and the lead says where it goes (the board symbols,
+        // 30 px in 64 px rounds).
         Row(Modifier.fillMaxWidth().padding(top = 22.dp, bottom = 14.dp), horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally), verticalAlignment = Alignment.CenterVertically) {
             Bubble("ui.pin.2", 0xFF2E7BFF)
             MSy("ui.arrow-right", 22f, FAINT)
