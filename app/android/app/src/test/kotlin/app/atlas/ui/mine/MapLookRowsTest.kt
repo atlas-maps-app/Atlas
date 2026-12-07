@@ -34,7 +34,7 @@ class MapLookRowsTest {
     private fun phone(theme: String?): Services = MineFixtures.withPalettes(testServices(places = false).apply { keepFixtureForecast() }, drawn = false).also { s ->
         runBlocking {
             s.settings.edit { m ->
-                MapLookWrites.take(m, MineFixtures.CANAL_EVENING, MapLookModel.savedOf(m[SettingsKeys.MAP_PALETTES]).single().code)
+                MapLookWrites.take(m, MineFixtures.CANAL_EVENING, MapLookModel.savedOf(m[SettingsKeys.MAP_PALETTES]).single())
                 if (theme == null) m.remove(SettingsKeys.MAP_THEME) else m[SettingsKeys.MAP_THEME] = theme
             }
         }
@@ -55,4 +55,23 @@ class MapLookRowsTest {
 
     @Test
     fun settingsSaysTheLookAloneWhereTheThemeIsAuto() = says(Dest.Settings(), phone(null), "Canal evening")
+
+    /** A phone with two saved palettes on one code, its look taken from the second (round 1e's point 8). */
+    private fun phoneWithACopy(): Services = phone(null).also { s ->
+        runBlocking {
+            s.settings.edit { m ->
+                val canal = MapLookModel.savedOf(m[SettingsKeys.MAP_PALETTES]).single()
+                val copy = SavedPalette("Canal copy", canal.code)
+                m[SettingsKeys.MAP_PALETTES] = MapLookModel.textOf(listOf(canal, copy))!!
+                MapLookWrites.take(m, MineFixtures.CANAL_EVENING, copy)
+            }
+        }
+    }
+
+    /** Two palettes on one code, the look from the second: both rows say the second's name (round 1e's C12). */
+    @Test
+    fun settingsSaysTheSecondOfTwoPalettesOfOneCode() = says(Dest.Settings(), phoneWithACopy(), "Canal copy")
+
+    @Test
+    fun layersSaysTheSecondOfTwoPalettesOfOneCode() = says(Dest.Layers, phoneWithACopy(), "Canal copy")
 }

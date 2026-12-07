@@ -32,7 +32,7 @@ internal class Dictionaries(private val store: PlaceStore) {
     }
 
     fun value(id: Int): String {
-        if (id < valueNames.size) valueNames[id]?.let { return it }
+        if (id in valueNames.indices) valueNames[id]?.let { return it }
         val v = store.stmt("SELECT v FROM tagvalue WHERE id = ?1") { st ->
             st.bindLong(1, id.toLong())
             if (st.step()) st.getText(0) else throw IllegalStateException("tag value $id is not in the dictionary")

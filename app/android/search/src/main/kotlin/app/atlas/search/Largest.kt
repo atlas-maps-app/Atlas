@@ -22,7 +22,8 @@ object Largest {
 
     private fun read(s: PlaceSource, f: TagFilter, n: Int): List<PlaceRecord>? = when (s) {
         is Regions -> s.stores.flatMap { read(it, f, n).orEmpty() }
-        is PlaceStore -> seed(s, f, n)
+        // a store a region's update closed under the question answers nothing; the others' places stand (Search's S7)
+        is PlaceStore -> try { seed(s, f, n) } catch (_: StoreClosedException) { emptyList() }
         else -> s.byFilter(f)
     }
 

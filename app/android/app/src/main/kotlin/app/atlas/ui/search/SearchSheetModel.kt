@@ -401,7 +401,7 @@ class SearchSheetModel(
                 }
                 // a filter kept or let go applies at once to the kind open
                 val selection = if (s.inside) s.selection.minus(s.prefs.sticky - p.sticky) + FacetSelection.of(p.sticky - s.prefs.sticky) else s.selection
-                mutable.value = s.copy(prefs = p, moment = moment(s.centre, p), selection = selection)
+                mutable.value = s.copy(prefs = p, moment = moment(s.centre, p), selection = selection, at = timeStillAsked(s.at, selection))
                 settleRegion(s.centre)
                 refreshNow()
                 // another way of getting about looks again, a quarter of an hour of it around; the kind in view shown with
@@ -454,7 +454,7 @@ class SearchSheetModel(
         }
         mutable.value = s.copy(
             node = node, intent = null, results = null, loading = true, error = null, selection = selection, filtersOpen = false, order = null, aim = null,
-            asked = null, within = null, cameFrom = cameFrom, alsoSold = emptyList(), seeAlso = emptyList(),
+            asked = null, within = null, cameFrom = cameFrom, alsoSold = emptyList(), seeAlso = emptyList(), at = timeStillAsked(s.at, selection),
         )
         pick(node.id)
         fixedRadius = null
@@ -1019,9 +1019,17 @@ class SearchSheetModel(
     }
 
     private fun select(selection: FacetSelection) {
-        mutable.value = mutable.value.copy(selection = selection)
+        mutable.value = mutable.value.let { it.copy(selection = selection, at = timeStillAsked(it.at, selection)) }
         rerank()
     }
+
+    /**
+     * The time asked for ([openAt]) while [selection] still holds its value, else none: cleared with the filters, tapped
+     * off, let go where it was kept, or left behind in another kind, the rows read now again (the user, 6 December 2026:
+     * "When you clear a "when" time filter it still sits on the time and doesn't revert (to now) without showing you a
+     * filter is active").
+     */
+    private fun timeStillAsked(at: LocalDateTime?, selection: FacetSelection): LocalDateTime? = at?.takeIf { selection.has(Facets.OPEN, "at:$it") }
 
     // ------------------------------------------------------------------------------------------------- reading places
 

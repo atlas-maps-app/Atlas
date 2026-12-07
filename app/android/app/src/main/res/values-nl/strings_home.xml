@@ -30,7 +30,7 @@
     <string name="home_results_all">Alles</string>
     <string name="home_close_results">Lijst sluiten</string>
     <string name="home_location_title">Waar ben je?</string>
-    <string name="home_location_text">Je positie blijft op deze telefoon. Ze zet je op de kaart en geeft looptijden.</string>
+    <string name="home_location_text">Je positie zet je op de kaart en geeft looptijden. Ze gaat alleen naar bronnen waarvoor dat nodig is, zoals de voorspelling.</string>
     <string name="home_location_allow">Toestaan</string>
     <string name="home_location_later">Niet nu</string>
     <string name="home_location_settings">Instellingen openen</string>

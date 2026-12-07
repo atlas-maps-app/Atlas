@@ -13,7 +13,8 @@ import java.util.concurrent.atomic.AtomicBoolean
  * ([MapCore.worldBlocks]: open sea and the world beyond its blocks have none), then the chunks of the tiles the view
  * wants that the cache lacks ([MapCore.worldWants]), neighbours in a pack's order (its levels, each in Hilbert order)
  * merged into one range: [REQUESTS_PER_STEP] requests a step at most and none begun after [STEP_MS], as the levels'
- * reads are. A head kept makes the maps take their packs again (PackList lists a world pack once its head is in the
+ * reads are. A pack whose range failed is not asked for again until its wait is over ([chunks]). A head kept makes the
+ * maps take their packs again (PackList lists a world pack once its head is in the
  * cache, so a place seen once opens offline); a chunk kept makes the core build its tile with its next frame. [said]
  * gets the `vk world` lines (CI's world phase reads them). Blocking: call it off the main thread; a step asked for while
  * one runs does nothing.
@@ -38,8 +39,45 @@ class WorldReads(
     // the chunks whose bytes the core refused (not their chunk's, or not kept), by pack identity and tile: not asked for again
     private val refused = HashSet<String>()
 
+    // the packs whose range failed, by id and release, and until when none of their ranges is asked for
+    private val waits = ChunkWaits()
+
     /** A range of one pack to fetch: its entry, its pack's block, the bytes [start] to [end], and its first want's place in the core's order. */
     internal class Run(val entry: WorldIndex.Entry, val block: MapCore.Window, val start: Long, var end: Long, var rank: Int, var tiles: Int)
+
+    /**
+     * The packs whose range failed, by a key of each ([chunks]), and until when none of their ranges is asked for:
+     * [FIRST_CHUNK_WAIT_MS] after a first failure, then twice the last wait, up to [HEAD_AGAIN_MS]. A range of the pack
+     * fetched forgets its wait, and a pack the map no longer wants leaves the table, so it does not grow with the places
+     * a phone has been. Not thread-safe: one step at a time uses it.
+     */
+    internal class ChunkWaits {
+        private class Wait(val until: Long, val wait: Long)
+
+        private val waits = HashMap<String, Wait>()
+
+        /** The packs that wait. */
+        val size: Int get() = waits.size
+
+        /** Whether [pack]'s ranges may be asked for at [now]: it waits for nothing, or its wait is over. */
+        fun ready(pack: String, now: Long): Boolean = waits[pack]?.let { now >= it.until } ?: true
+
+        /** A range of [pack] failed at [now]: none of its ranges until its wait (the first, or twice the last) is over. */
+        fun failed(pack: String, now: Long) {
+            val wait = waits[pack]?.let { minOf(it.wait * 2, HEAD_AGAIN_MS) } ?: FIRST_CHUNK_WAIT_MS
+            waits[pack] = Wait(now + wait, wait)
+        }
+
+        /** A range of [pack] came: its wait is forgotten. */
+        fun fetched(pack: String) {
+            waits.remove(pack)
+        }
+
+        /** Only the packs of [wanted] stay. */
+        fun keepOnly(wanted: Set<String>) {
+            waits.keys.retainAll(wanted)
+        }
+    }
 
     /** One step for [core]'s map; returns whether a head came (the maps then take their packs again). */
     fun step(core: MapCore): Boolean {
@@ -92,20 +130,20 @@ class WorldReads(
         var kept = 0
         var bytes = 0L
         var fetched = 0
-        for (r in runs) {
-            if (requests >= REQUESTS_PER_STEP || clock() - started > STEP_MS) break
-            val got = runCatching { fetch.range(r.entry, r.start, (r.end - r.start).toInt()) }.getOrElse {
-                said("chunks of ${WorldFetch.idOf(r.entry)} not fetched: ${it.message}")
-                break
-            }
-            requests++
-            fetched++
-            bytes += got.size
-            val k = core.worldKeep(r.block, r.entry.sha256, r.start, got) ?: continue
-            kept += k.kept
-            for (t in k.refused) refused += refusedKey(r.entry.sha256, t)
-            if (k.refused.isNotEmpty()) said("${k.refused.size} chunks of ${WorldFetch.idOf(r.entry)} refused: not the ones its head names")
-        }
+        chunks(
+            runs, { "${WorldFetch.idOf(it.entry)}@${world.release.tag}" }, waits, clock, started, requests,
+            fetch = { r -> fetch.range(r.entry, r.start, (r.end - r.start).toInt()) },
+            keep = { r, got ->
+                fetched++
+                bytes += got.size
+                core.worldKeep(r.block, r.entry.sha256, r.start, got)?.let { k ->
+                    kept += k.kept
+                    for (t in k.refused) refused += refusedKey(r.entry.sha256, t)
+                    if (k.refused.isNotEmpty()) said("${k.refused.size} chunks of ${WorldFetch.idOf(r.entry)} refused: not the ones its head names")
+                }
+            },
+            failed = { r, e -> said("chunks of ${WorldFetch.idOf(r.entry)} not fetched: ${e.message}") },
+        )
         if (fetched > 0) said("$kept chunks (${bytes / 1024} kB) in $fetched ranges on the phone")
         return came > 0
     }
@@ -118,11 +156,50 @@ class WorldReads(
         /** A head asked for is not asked for again within this (its pack is listed once the head is kept). */
         const val HEAD_AGAIN_MS = 60_000L
 
+        /** A pack whose range failed waits this long before its ranges are asked for again, then twice as long each time, up to [HEAD_AGAIN_MS]. */
+        const val FIRST_CHUNK_WAIT_MS = 2_000L
+
         /** Chunks closer than this in a pack are fetched in one range with what lies between (kept too), up to [MAX_RANGE] bytes. */
         const val MERGE_GAP = WorldFetch.MERGE_GAP
         const val MAX_RANGE = WorldFetch.MAX_RANGE
 
         internal fun refusedKey(identity: ByteArray, tile: MapCore.Window): String = "${identity.contentHashCode()}/${tile.packed}"
+
+        /**
+         * The chunks' part of a step: [runs] in their order (nearest first), each fetched ([fetch]) and given to [keep],
+         * until the step has made [REQUESTS_PER_STEP] requests ([requests] were made before these) or [STEP_MS] have passed
+         * since it [started]. A range that fails ([failed]) counts as a request; its pack ([pack]'s key) then waits in
+         * [waits], none of its ranges asked for until the wait is over, and the step goes on with the other packs' runs. So
+         * a network that is down costs a request a pack, then none until the waits end. A range fetched forgets its pack's
+         * wait; a pack none of [runs] is of leaves [waits].
+         */
+        internal fun <R> chunks(
+            runs: List<R>,
+            pack: (R) -> String,
+            waits: ChunkWaits,
+            clock: () -> Long,
+            started: Long,
+            requests: Int,
+            fetch: (R) -> ByteArray,
+            keep: (R, ByteArray) -> Unit,
+            failed: (R, Throwable) -> Unit,
+        ) {
+            waits.keepOnly(runs.mapTo(HashSet(), pack))
+            var made = requests
+            for (r in runs) {
+                if (made >= REQUESTS_PER_STEP || clock() - started > STEP_MS) break
+                val p = pack(r)
+                if (!waits.ready(p, clock())) continue
+                made++
+                val got = runCatching { fetch(r) }.getOrElse {
+                    waits.failed(p, clock())
+                    failed(r, it)
+                    continue
+                }
+                waits.fetched(p)
+                keep(r, got)
+            }
+        }
 
         /**
          * The ranges to fetch for [wants] (the core's order, nearest first), in that order by each range's nearest want:

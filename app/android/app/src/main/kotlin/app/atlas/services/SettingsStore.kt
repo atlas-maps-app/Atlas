@@ -202,6 +202,13 @@ object SettingsKeys {
      * or the Tone changes it, and what Colour the map's Save offers to replace. Unset for a preset's look.
      */
     val MAP_LOOK_FROM = stringPreferencesKey("map.look.from")
+
+    /**
+     * The name of the saved palette the map's look came from, beside its code (MAP_LOOK_FROM): two saved palettes may
+     * share a code, so a look names its palette by both (the app maintainer, 30 November, round 1e's point 8). A phone
+     * with the code alone, from before, means the first palette saved with it, as then: no migration.
+     */
+    val MAP_LOOK_FROM_NAME = stringPreferencesKey("map.look.from.name")
     val MAP_VIGNETTE = booleanPreferencesKey("map.vignette")
     val MAP_GRAIN = booleanPreferencesKey("map.grain")
 

@@ -76,6 +76,8 @@ class LayoutTest {
         put("CameraWriter.FOLLOW", CameraWriter.FOLLOW)
         put("CameraWriter.LOCATION", CameraWriter.LOCATION)
         put("CameraWriter.HEADING", CameraWriter.HEADING)
+        put("CameraWriter.LOOK_LIVE", CameraWriter.LOOK_LIVE)
+        put("CameraWriter.LOOK_OLD", CameraWriter.LOOK_OLD)
         put("CameraWriter.WORLD_UNDER", CameraWriter.WORLD_UNDER)
         put("CameraWriter.LIGHT_CASCADES", CameraWriter.LIGHT_CASCADES)
         put("CameraWriter.PART_GROUND", CameraWriter.PART_GROUND)
@@ -213,7 +215,7 @@ class LayoutTest {
         val got = parse(StyleHost.cameraDump(b))
         fun bits(d: Double) = "%016x".format(java.lang.Double.doubleToRawLongBits(d))
         val want = linkedMapOf(
-            "version" to "3", "flags" to "9", "sequence" to "9000000001", "latitude" to bits(52.374_6), "longitude" to bits(4.884),
+            "version" to "4", "flags" to "9", "sequence" to "9000000001", "latitude" to bits(52.374_6), "longitude" to bits(4.884),
             "bearing" to bits(52.0), "pitch" to bits(46.0), "distance" to bits(2300.0), "principal_x" to bits(206.0),
             "principal_y" to bits(440.0), "density" to bits(2.621_359_2), "width_px" to "1080", "height_px" to "2400", "width_dp" to "412",
             "height_dp" to "916", "pack_id" to java.lang.Long.toUnsignedString(-0x5a1f_00c3_e2d4_b6a7L), "profile" to "2",
@@ -238,13 +240,16 @@ class LayoutTest {
         assertEquals("frame", parse(StyleHost.cameraDump(b))["error"])
         CameraWriter.frame(b, 1080, 2400, 412, 916, 2.621_359_2)
         assertTrue("error" !in parse(StyleHost.cameraDump(b)))
-        // where the user is: read back as written, with its heading; a stale one without the flag is refused
+        // where the user is: read back as written, with its heading and its look (a last known position: old); a stale
+        // one without the flag is refused
         CameraWriter.header(b, 9_000_000_002L, CameraWriter.REST or CameraWriter.locationFlags(271.5f))
-        CameraWriter.location(b, 52.374_66, 4.884_05, 12.5f, 271.5f)
+        CameraWriter.location(b, 52.374_66, 4.884_05, 12.5f, 271.5f, CameraWriter.LOOK_OLD)
         assertEquals(
-            "%s %s %08x %08x".format(bits(52.374_66), bits(4.884_05), 12.5f.toRawBits(), 271.5f.toRawBits()),
+            "%s %s %08x %08x 1".format(bits(52.374_66), bits(4.884_05), 12.5f.toRawBits(), 271.5f.toRawBits()),
             parse(StyleHost.cameraDump(b))["location"],
         )
+        CameraWriter.location(b, 52.374_66, 4.884_05, 12.5f, 271.5f)
+        assertEquals("0", parse(StyleHost.cameraDump(b))["location"]?.substringAfterLast(' '))
         CameraWriter.header(b, 9_000_000_003L, CameraWriter.REST)
         assertEquals("reserved", parse(StyleHost.cameraDump(b))["error"])
         CameraWriter.noLocation(b)

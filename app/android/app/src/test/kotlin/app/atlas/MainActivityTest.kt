@@ -36,6 +36,64 @@ class MainActivityTest {
         for (name in file.readText().split(' ')) assertTrue(name, CiScreens.stackFor(name) != null)
     }
 
+    /** Every extra CI, the bench and the core's debug switches read, with a value that would act on it. */
+    private fun debugExtras(i: Intent): Intent = i
+        .putExtra(MainActivity.EXTRA_SCREEN, MainActivity.SCREEN_VKBENCH).putExtra(MainActivity.EXTRA_CI, true)
+        .putExtra(MainActivity.EXTRA_CI_THEME, "NIGHT").putExtra(MainActivity.EXTRA_CI_GLASS, true)
+        .putExtra(MainActivity.EXTRA_CI_WORLD, true).putExtra(MainActivity.EXTRA_BENCH, true)
+        .putExtra(MainActivity.EXTRA_VK_BENCH, "ci").putExtra(MainActivity.EXTRA_VK_PLANT, "instance")
+        .putExtra(MainActivity.EXTRA_VK_VALIDATION, true).putExtra(MainActivity.EXTRA_VK_CI, true)
+        .putExtra(MainActivity.EXTRA_VK_OFF, true).putExtra(MainActivity.EXTRA_VK_HOST, "texture")
+        .putExtra(MainActivity.EXTRA_VK_SCRIPT, "transition")
+
+    @Test
+    fun aReleaseBuildReadsNoneOfCisOrTheBenchsExtras() {
+        val names = listOf(
+            MainActivity.EXTRA_SCREEN, MainActivity.EXTRA_CI, MainActivity.EXTRA_CI_THEME, MainActivity.EXTRA_CI_GLASS,
+            MainActivity.EXTRA_CI_WORLD, MainActivity.EXTRA_BENCH, MainActivity.EXTRA_VK_BENCH, MainActivity.EXTRA_VK_PLANT,
+            MainActivity.EXTRA_VK_VALIDATION, MainActivity.EXTRA_VK_CI, MainActivity.EXTRA_VK_OFF, MainActivity.EXTRA_VK_HOST,
+            MainActivity.EXTRA_VK_SCRIPT,
+        )
+        val shared = debugExtras(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, "52.3745, 4.8838"))
+        val release = MainActivity.launchIntent(shared, timings = false)
+        for (n in names) assertFalse(n, release.hasExtra(n))
+        // what a release build reads of the intent stays: the shared text, its action and type, a link's data
+        assertEquals("52.3745, 4.8838", release.getStringExtra(Intent.EXTRA_TEXT))
+        assertEquals(Intent.ACTION_SEND, release.action)
+        assertEquals("text/plain", release.type)
+        assertEquals(Dest.WhatsHere(52.3745, 4.8838, go = true), MainActivity.stackFor(release)!!.last())
+        val link = MainActivity.launchIntent(debugExtras(Intent(Intent.ACTION_VIEW, Uri.parse("geo:52.37452,4.88377"))), timings = false)
+        assertEquals(Dest.WhatsHere(52.37452, 4.88377, go = true), MainActivity.stackFor(link)!!.last())
+        // debug and bench builds read them all, as CI's runs and the bench shortcuts need
+        val bench = MainActivity.launchIntent(shared, timings = true)
+        for (n in names) assertTrue(n, bench.hasExtra(n))
+    }
+
+    @Test
+    fun aReleaseBuildNeitherListsNorOpensCisScreensAtLaunchOrWhileRunning() {
+        val was = MainActivity.timings
+        MainActivity.timings = false
+        try {
+            val list = Intent(Intent.ACTION_MAIN).putExtra(MainActivity.EXTRA_SCREEN, MainActivity.SCREEN_LIST)
+            val controller = Robolectric.buildActivity(MainActivity::class.java, list).create()
+            val activity = controller.get()
+            val file = File(activity.filesDir, MainActivity.CI_SCREENS_FILE)
+            assertFalse(file.exists())
+            assertFalse(activity.isFinishing)
+            assertFalse(activity.intent.hasExtra(MainActivity.EXTRA_SCREEN))
+            controller.start().resume()
+            assertFalse(activity.services.ciDemo)
+            controller.newIntent(debugExtras(Intent(Intent.ACTION_MAIN)).putExtra(MainActivity.EXTRA_SCREEN, MainActivity.SCREEN_LIST))
+            assertFalse(file.exists())
+            assertFalse(activity.services.ciDemo)
+            assertFalse(activity.services.ciGlass)
+            assertNull(activity.services.ciTheme)
+            assertFalse(activity.intent.hasExtra(MainActivity.EXTRA_CI))
+        } finally {
+            MainActivity.timings = was
+        }
+    }
+
     @Test
     fun ciScreenOpensOnTopOfTheMap() {
         val i = Intent(Intent.ACTION_MAIN).putExtra(MainActivity.EXTRA_SCREEN, "place").putExtra(MainActivity.EXTRA_CI, true)

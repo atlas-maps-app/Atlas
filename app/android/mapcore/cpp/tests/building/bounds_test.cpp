@@ -1,14 +1,16 @@
 // What a pack's values make past the buildings' records (twin/building/BuildingTile.cpp's heap_words, the frame's
 // window jobs): a height no building has (a double in the tile's column: 4.4e85 m, an infinity, a NaN) in a level's
-// tile, held at its grid's edge; a wall of more near cells than the cells' record holds (a byte each of its wall's
-// columns and rows), a shed 2.6 km long, whose long walls stage T cuts into 288 bays of 9 m, as a node mapped a degree
-// off makes one: its cells left out and the wall drawn as its one cell near too, never an end of the process, each
-// other wall keeping its cells; the windows of a job's walls, whose sum passes 32 bits where the tile's running
-// count wraps; a building past an item's 65,535 painter slots (a relation's joined ring of thousands of walls),
-// whose walls past them are drawn as one cell each; and the windows' bounds (tl::building::most_levels,
-// most_window_cols, most_tile_windows), which a building's walls and their sun samples keep alike: levels no building
-// has (201, 2^31 - 1, -7) as unmapped, a wall 140 km long without windows, and a tile's windows stopped at the most a
-// frame draws.
+// tile, held at its grid's edge; a wall of more columns of cells than the cells' record holds (a byte each of its
+// wall's columns and rows, tl::building::most_wall_cols), a shed 2.6 km long, whose long walls would be 288 bays of
+// 9 m, as a node mapped a degree off makes one: drawn as its one cell near and far, its walls and sun samples making
+// none of its cells, each other wall keeping its cells; the windows of a job's walls, whose sum passes 32 bits where
+// the tile's running count wraps; a building past an item's 65,535 painter slots (a relation's joined ring of
+// thousands of walls), whose walls past them are drawn as one cell each, every wall's cells reading their own sun
+// samples (the sun's samples of the cells it does not draw passed over); the windows' bounds
+// (tl::building::most_levels, most_window_cols, most_tile_windows), which a building's walls and their sun samples keep
+// alike: levels no building has (201, 2^31 - 1, -7) as unmapped, a wall 140 km long without windows, and a tile's
+// windows stopped at the most a frame draws; and a tile's kit boards and roof courses stopped at most_tile_boards and
+// most_tile_courses (houses 73 km long, roofs 242 km high).
 #include "base/arena.hpp"
 #include "base/pymath/PyMath.hpp"
 #include "geometry/Walls.hpp"
@@ -30,10 +32,12 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <format>
 #include <initializer_list>
 #include <limits>
 #include <map>
 #include <optional>
+#include <string_view>
 #include <vector>
 
 namespace gm = atlas::geometry;
@@ -124,7 +128,36 @@ TEST_CASE("buildings: a level's tile holds a height no building has at its grid'
     }
 }
 
-TEST_CASE("buildings: a wall of more cells than their record holds is drawn as its one cell near too") {
+namespace {
+
+/// Each wall's sun sample as its cells read it: a wall's one cell its record's Kind::wall sample, each near cell the
+/// Kind::cell sample of its place on the wall, all before the window group.
+void cells_agree(const gm::TileBuildings& g, const atlas::sun::SunTile& st) {
+    const atlas::sun::TileSamples& s = st.samples;
+    std::size_t walls = 0;
+    std::size_t cells = 0;
+    for (const gm::Prim& p : g.edged) {
+        if (p.kind != gm::PrimKind::cell) continue;
+        const bool near_cell = (p.flags & gm::prim_flag::near) != 0 && (p.flags & gm::prim_flag::far) == 0;
+        ATLAS_REQUIRE(p.sample < s.windows_first);
+        const auto kind = near_cell ? atlas::sun::Kind::cell : atlas::sun::Kind::wall;
+        const std::uint32_t part = near_cell ? p.part : 0;
+        if (s.kind[p.sample] != kind || s.owner[p.sample] != p.item || s.part[p.sample] != part) {
+            FAIL_CHECK(std::format("record {}'s {} at sample {}: the sun's is a {} of record {}, part {}", p.item,
+                                   near_cell ? "near cell" : "wall", p.sample, atlas::sun::name_of(s.kind[p.sample]),
+                                   s.owner[p.sample], s.part[p.sample]));
+            return;
+        }
+        (near_cell ? cells : walls) += 1;
+    }
+    CHECK(walls > 0);
+    MESSAGE(walls, " walls and ", cells, " near cells read their own samples");
+}
+
+} // namespace
+
+TEST_CASE("buildings: a wall of more columns of cells than their record holds is drawn as its one cell near and far, "
+          "in its walls and samples alike") {
     tl::RenderHead head;
     head.frame = tl::Frame{.lat0 = 52.374, .lon0 = 4.884, .kx = 67'908.9, .kz = 111'318.8};
     atlas::Arena arena(1U << 20U, atlas::Growth::grows, "long wall test");
@@ -133,20 +166,26 @@ TEST_CASE("buildings: a wall of more cells than their record holds is drawn as i
     auto tile = decoder.decode(raw, arena);
     ATLAS_REQUIRE(tile.has_value(), tl::describe(tile.error()));
     const gm::TileBuildings g = gm::build_buildings({.tile = &*tile, .head = &head, .level = 0, .kind = 1});
-    // stage T cuts the shed's long walls past the record, the house's within it
+    // stage T makes no cells of the shed's long walls, past the record, and the house's within it
     std::size_t past = 0;
     std::size_t within = 0;
+    std::array<std::size_t, 2> single{};
     for (const gm::Prim& p : g.edged) {
-        if (p.kind != gm::PrimKind::cell || (p.flags & gm::prim_flag::near) == 0 || (p.flags & gm::prim_flag::far) != 0)
-            continue;
-        (p.ncol > 0xFF ? past : within) += 1;
+        if (p.kind != gm::PrimKind::cell || p.item > 1) continue;
+        const bool near = (p.flags & gm::prim_flag::near) != 0;
+        const bool far = (p.flags & gm::prim_flag::far) != 0;
+        if (near && far) ++single.at(p.item);
+        if (near && !far) (p.ncol > tl::building::most_wall_cols ? past : within) += 1;
     }
-    REQUIRE(past == 2 * 288);
+    CHECK(past == 0);
     REQUIRE(within > 0);
+    CHECK(single[0] == 4); // the shed's walls, each its one cell near and far
+    CHECK(single[1] == 2); // the house's ends
     atlas::passes::BuildingTile layout;
     const std::vector<std::array<std::uint32_t, 4>> words = atlas::passes::heap_words(g, 0.0, 0.0, layout);
     CHECK(layout.cells == within); // the house's cells alone
-    // the heap's edged records are stage T's but its near cells, in order: each wall of cells left out is drawn near
+    // the heap's edged records are stage T's but its near cells, in order: a wall of cells is drawn far, its cells
+    // near; a wall of one cell near and far
     std::vector<const gm::Prim*> kept;
     for (const gm::Prim& p : g.edged) {
         const bool near_cell =
@@ -155,20 +194,31 @@ TEST_CASE("buildings: a wall of more cells than their record holds is drawn as i
     }
     REQUIRE(kept.size() == layout.edged);
     const std::uint32_t pv = layout.prim_vectors();
-    std::size_t near_walls = 0;
-    std::size_t far_walls = 0;
+    std::array<std::size_t, 2> near_walls{};
+    std::array<std::size_t, 2> far_walls{};
     for (std::size_t i = 0; i < kept.size(); ++i) {
         const gm::Prim& p = *kept[i];
-        if (p.kind != gm::PrimKind::cell || (p.flags & gm::prim_flag::near) != 0) continue; // a wall of cells
+        if (p.kind != gm::PrimKind::cell || p.item > 1) continue;
         const std::uint32_t flags = words.at(layout.prims_at + (i * pv) + 2)[3] >> 16U;
         if ((flags & atlas::shaders::BUILDING_NEAR) != 0U) {
-            ++near_walls;
+            ++near_walls.at(p.item);
         } else {
-            ++far_walls;
+            ++far_walls.at(p.item);
         }
     }
-    CHECK(near_walls == 2); // the shed's long walls
-    CHECK(far_walls == 2);  // the house's long walls, drawn by their cells up close
+    CHECK(near_walls[0] == 4); // the shed's walls
+    CHECK(far_walls[0] == 0);
+    CHECK(near_walls[1] == 2); // the house's ends
+    CHECK(far_walls[1] == 2);  // its long walls, drawn by their cells up close
+    // the sun samples the shed's walls as one cell each, and every wall's cells read their own
+    const atlas::sun::Region region;
+    const atlas::sun::SunTile st = atlas::sun::make_tile(*tile, head, region, 0, {});
+    std::size_t shed_cells = 0;
+    for (std::uint32_t i = 0; i < st.samples.windows_first; ++i) {
+        if (st.samples.kind[i] == atlas::sun::Kind::cell && st.samples.owner[i] == 0) ++shed_cells;
+    }
+    CHECK(shed_cells == 0);
+    cells_agree(g, st);
 }
 
 TEST_CASE("buildings: a job's windows are counted exactly though the tile's running count wraps") {
@@ -263,6 +313,10 @@ TEST_CASE("buildings: a building past an item's painter slots draws its walls pa
     const std::vector<std::array<std::uint32_t, 4>> words = atlas::passes::heap_words(g, 0.0, 0.0, layout);
     CHECK(!words.empty());
     CHECK(layout.cells > 3 * 8000);
+    // the sun samples every wall's cells, whose slots it does not count: the walls past them read their own samples,
+    // the samples of the cells they do not draw passed over, and the house's after them
+    const atlas::sun::Region region;
+    cells_agree(g, atlas::sun::make_tile(*tile, head, region, 0, {}));
 }
 
 namespace {
@@ -432,4 +486,112 @@ TEST_CASE(
     for (const gm::WindowWall& w : walls.at(0)) {
         if (w.elen > 1000 && w.cols > 0) CHECK(std::uint64_t{w.levels} * w.cols == 1'046'600);
     }
+}
+
+namespace {
+
+/// A tile of a tradition's kit (atlas::test::building::kit_tile's columns): three houses in the kit, each `long_m`
+/// metres east to west and `deep_m` north to south, `roof_h` metres of roof over 10 m of walls (none: flat), and a
+/// house of 10 × 8 m after them with 4 m of roof; all of `flags` (the kit's, and its boards' or none) and roofs of
+/// tiles; each walked clockwise, 20 m apart north to south (about 147 grid units a metre east, 90 north, here).
+[[nodiscard]] TileBytes kit_row_tile(double long_m, double deep_m, std::optional<double> roof_h, std::uint64_t flags) {
+    TileBytes t;
+    std::vector<Ring> rings;
+    rings.reserve(4);
+    for (int i = 0; i < 3; ++i) {
+        rings.push_back(atlas::test::building::rect_cw(0, 1800 * i,
+                                                       static_cast<std::int32_t>(std::lround(147 * long_m)),
+                                                       static_cast<std::int32_t>(std::lround(90 * deep_m))));
+    }
+    rings.push_back(atlas::test::building::rect_cw(0, 1800 * 3, 1470, 720));
+    const std::optional<std::string_view> roof = roof_h ? std::optional<std::string_view>("gabled") : std::nullopt;
+    const double h = 10.0 + roof_h.value_or(0.0);
+    const double small_h = roof_h ? 14.0 : 10.0;
+    LayerBytes b;
+    b.id = static_cast<std::uint8_t>(tl::LayerId::building);
+    b.cells = {0, 0, 0, 0};
+    b.columns = {
+        {"index", tl::Codec::delta, col::delta({0, 1, 2, 3})},
+        {"id", tl::Codec::delta, col::delta({700, 701, 702, 703})},
+        {"ring", tl::Codec::geom, col::geom(rings)},
+        {"h", tl::Codec::centi, col::centi({h, h, h, small_h})},
+        {"min", tl::Codec::centi, col::centi({0.0, 0.0, 0.0, 0.0})},
+        {"roof_h", tl::Codec::centi,
+         col::centi({roof_h, roof_h, roof_h, roof_h ? std::optional<double>(4.0) : std::nullopt})},
+        {"levels", tl::Codec::nvarz, col::nvarz({3, 3, 3, 3})},
+        {"roof", tl::Codec::str, col::str(t, {roof, roof, roof, roof})},
+        {"wall_rgb", tl::Codec::varu, col::varu({0xB8432F, 0xB8432F, 0xB8432F, 0xB8432F})},
+        {"roof_rgb", tl::Codec::varu, col::varu({0x4A4E54, 0x4A4E54, 0x4A4E54, 0x4A4E54})},
+        {"mat_draw", tl::Codec::str, col::str(t, {"wood", "wood", "wood", "wood"})},
+        {"rmat_draw", tl::Codec::str, col::str(t, {"roof_tiles", "roof_tiles", "roof_tiles", "roof_tiles"})},
+        {"kind", tl::Codec::str, col::str(t, {"home", "home", "home", "home"})},
+        {"flags", tl::Codec::varu, col::varu({flags, flags, flags, flags})},
+        {"tag:building", tl::Codec::str, col::str(t, {"house", "house", "house", "house"})},
+    };
+    t.layers = {b};
+    return t;
+}
+
+/// The kit tile's buildings as stage T makes them, its tradition's eaves and boards (0.2 m) given.
+[[nodiscard]] gm::TileBuildings kit_buildings(TileBytes t) {
+    tl::RenderHead head;
+    head.frame = tl::Frame{.lat0 = 52.374, .lon0 = 4.884, .kx = 67'908.9, .kz = 111'318.8};
+    atlas::Arena arena(1U << 22U, atlas::Growth::grows, "kit bounds test");
+    tl::TileDecoder decoder;
+    const std::vector<std::byte> raw = t.encode();
+    auto tile = decoder.decode(raw, arena);
+    ATLAS_REQUIRE_OR_RETURN(gm::TileBuildings{}, tile.has_value(), tl::describe(tile.error()));
+    return gm::build_buildings(
+        {.tile = &*tile,
+         .head = &head,
+         .level = 0,
+         .region = {.kit_eaves = 0.45, .kit_boards = tl::KitBoards{.spacing = 0.2, .corner = 0xF1EEE6}},
+         .kind = 1});
+}
+
+} // namespace
+
+TEST_CASE("buildings: a tile's kit walls take at most most_tile_boards boards, the walls past it none") {
+    // three boarded houses 1 m deep, their long walls some 0.175 of the most each (a house 0.35), then a small one:
+    // the third house's first long wall fits, its second does not, and from it every wall still to come has none
+    const double long_m = 0.35 * gm::most_tile_boards * 0.2 / 2.0;
+    const gm::TileBuildings g =
+        kit_buildings(kit_row_tile(long_m, 1.0, std::nullopt, tl::building::flag_kit | tl::building::flag_kit_boards));
+    std::uint64_t kept = 0;
+    std::size_t first_cut = g.kit_walls.size();
+    for (std::size_t i = 0; i < g.kit_walls.size(); ++i) {
+        const gm::KitWall& w = g.kit_walls[i];
+        if (w.boards == 0 && first_cut == g.kit_walls.size()) first_cut = i;
+        if (i > first_cut) CHECK(w.boards == 0);
+        kept += w.boards;
+    }
+    MESSAGE(std::format("{} kit walls, {} boards kept of at most {}, {} walls cut from the {}th", g.kit_walls.size(),
+                        kept, gm::most_tile_boards, g.boards_cut, first_cut));
+    ATLAS_REQUIRE(g.kit_walls.size() == 16);
+    CHECK(kept <= gm::most_tile_boards);
+    // the third house's second long wall: the tenth wall or the eleventh, by where its ring begins
+    ATLAS_REQUIRE((first_cut == 10 || first_cut == 11));
+    CHECK(g.boards_cut == g.kit_walls.size() - first_cut);
+    // it would have passed the most: its boards, int(elen / spacing)
+    const gm::KitWall& cut = g.kit_walls[first_cut];
+    CHECK(atlas::pymath::hypot(cut.ex, cut.ez) > 1000.0);
+    CHECK(kept + static_cast<std::uint64_t>(atlas::pymath::hypot(cut.ex, cut.ez) / 0.2) > gm::most_tile_boards);
+}
+
+TEST_CASE("buildings: a tile's kit roofs take at most most_tile_courses courses, the slopes past it none") {
+    // three gabled kit roofs of tiles some 242 km high (a slope's courses some 0.175 of the most, a roof's 0.35), then
+    // a small one: the third roof's first slope fits, its second does not, and from it every slope still to come has
+    // none, its record left out
+    const double roof_h = 0.175 * gm::most_tile_courses * 0.33;
+    const gm::TileBuildings g = kit_buildings(kit_row_tile(20.0, 8.0, roof_h, tl::building::flag_kit));
+    std::uint64_t kept = 0;
+    for (const gm::RoofCourses& c : g.courses) kept += c.k;
+    MESSAGE(std::format("{} slopes of courses, {} courses of at most {}, {} slopes cut", g.courses.size(), kept,
+                        gm::most_tile_courses, g.courses_cut));
+    ATLAS_REQUIRE(!g.courses.empty());
+    CHECK(kept <= gm::most_tile_courses);
+    CHECK(g.courses.size() == 5);
+    CHECK(g.courses_cut == 3);
+    // the slopes are alike: the next would have passed the most
+    CHECK(kept + g.courses.front().k > gm::most_tile_courses);
 }
