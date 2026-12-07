@@ -80,7 +80,8 @@ android {
 // word stays behind in a folder of an older configuration.)
 val linkedWords = layout.buildDirectory.dir("cxx")
 val linkedLibraries = layout.buildDirectory.dir("intermediates/cxx")
-tasks.matching { it.name.startsWith("buildCMake") }.configureEach {
+val nativeBuilds = "buildCMake" // (AGP's name for a native build: buildCMake<CMake's build type>[<ABI>][<target>])
+tasks.matching { it.name.startsWith(nativeBuilds) }.configureEach {
     val words = linkedWords
     val libraries = linkedLibraries
     doLast {
@@ -98,6 +99,23 @@ tasks.matching { it.name.startsWith("buildCMake") }.configureEach {
                     if (word.isFile) "$word is older than the library" else "there is no $word"
             }
         }
+    }
+}
+
+// That question hangs on the tasks' names, which are AGP's: a native build named otherwise would be asked nothing,
+// and nothing would be red. So the names are asked for too, once every project is evaluated and whatever the build
+// was asked to do: a debug build's and a release build's (bench is built as release is) for each ABI. Where one is
+// missing the build fails here and says which.
+gradle.projectsEvaluated {
+    val names = tasks.names
+    val missing = listOf("Debug[arm64-v8a]", "Debug[x86_64]", "RelWithDebInfo[arm64-v8a]", "RelWithDebInfo[x86_64]")
+        .map { nativeBuilds + it }.filter { expected -> names.none { it.startsWith(expected) } }
+    if (missing.isNotEmpty()) {
+        throw GradleException(
+            "transit/build.gradle.kts asks each native build for the link's word by the build's task, found by its name, " +
+                "and no task of this project is named ${missing.joinToString()}: those builds would be linked and asked nothing. " +
+                "Its tasks with CMake in their names: ${names.filter { "CMake" in it }.ifEmpty { listOf("none") }.joinToString()}"
+        )
     }
 }
 
