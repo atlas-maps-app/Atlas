@@ -21,7 +21,9 @@ import kotlin.math.roundToInt
  *   a listed pin on its neighbour and on one behind another from the view; at the park, the chosen pin on the park;
  * - `rim`, `tint`, `glow`: the same buildings chosen and listed, with no pins: the rim alone; the rim and the tint; and
  *   these with a soft glow at night (frame/Chosen.hpp's chosen_look);
- * - `run` (canal): the Leliegracht's south run as a line on the ground, and `runpin` its pin, at the run's middle;
+ * - `run` (canal): the Prinsengracht's quay in front of the buildings, from the Leliegracht's corner south, as a line
+ *   on the ground, and `runpin` its pin, at the run's middle; `lelie` the Leliegracht's south run, behind the
+ *   buildings that line it from the view;
  * - `area` (park): the park's outline as a polygon on the ground.
  *
  * The pins are drawn as MarkerPainter draws them, at its sizes (MarkerMetrics: a 30 dp disc of the place's colour in a
@@ -44,8 +46,14 @@ internal object ChosenScenes {
     private const val BEHIND = 266604539L // apartments, 16 m, behind another from the view (bearing 52)
     private val canalPins = listOf(Pin(52.375647, 4.884586, true), Pin(52.375669, 4.884450, false), Pin(52.375938, 4.885179, false))
 
+    /** The Prinsengracht's quay (way 7372636), south to the Leliegracht's corner. */
+    private val quay = listOf(
+        52.374182 to 4.8833605, 52.3742628 to 4.8833633, 52.3745659 to 4.8833911, 52.3746553 to 4.8834049, 52.3747173 to 4.8834404,
+        52.3750066 to 4.8837106, 52.3757589 to 4.8843817, 52.3758034 to 4.8844478,
+    )
+
     /** The Leliegracht's south run, west to east. */
-    private val run = listOf(
+    private val lelie = listOf(
         52.3758034 to 4.8844478, 52.3753844 to 4.8856358, 52.3752068 to 4.8861459, 52.3748814 to 4.8871428, 52.3747098 to 4.8875885,
     )
 
@@ -69,11 +77,12 @@ internal object ChosenScenes {
         "canal" to "rim" -> Scene(code, "look=1;$buildings", emptyList(), "the rim alone; one chosen, two listed")
         "canal" to "tint" -> Scene(code, "look=3;$buildings", emptyList(), "the rim and the tint; one chosen, two listed")
         "canal" to "glow" -> Scene(code, "look=7;$buildings", emptyList(), "the rim, the tint and the glow at night; one chosen, two listed")
-        "canal" to "run" -> Scene(code, "look=3;s=l,0,ff${hex(RGB)},4,${ring(run)}", emptyList(), "the Leliegracht's south run, a 4 dp line")
-        "canal" to "runpin" -> Scene(code, "", listOf(Pin(52.3752068, 4.8861459, true)), "today's pin of the Leliegracht's south run")
+        "canal" to "run" -> Scene(code, "look=3;s=l,0,ff${hex(RGB)},4,${ring(quay)}", emptyList(), "the Prinsengracht's quay, a 4 dp line")
+        "canal" to "runpin" -> Scene(code, "", listOf(Pin(52.3750066, 4.8837106, true)), "today's pin of the Prinsengracht's quay")
+        "canal" to "lelie" -> Scene(code, "look=3;s=l,0,ff${hex(RGB)},4,${ring(lelie)}", emptyList(), "the Leliegracht's south run, a 4 dp line")
         "park" to "pin" -> Scene(code, "", listOf(Pin(52.36778, 4.90866, true)), "today's pin of Wertheimpark")
         "park" to "area" -> Scene(code, "look=3;s=p,33${hex(RGB)},ff${hex(RGB)},2,${ring(park)}", emptyList(), "Wertheimpark's area, 20% fill, 2 dp stroke")
-        else -> error("no scene '$code' at '$place' (canal: pin, rim, tint, glow, run, runpin; park: pin, area)")
+        else -> error("no scene '$code' at '$place' (canal: pin, rim, tint, glow, run, runpin, lelie; park: pin, area)")
     }
 
     /** [pins] as a MarkerBlock's block at [density], as CoreMap hands the markers over. */
