@@ -160,7 +160,7 @@ struct HeldTile {
 /// none near that takes every cell keeps its chunk (its files on disk kept from before the level was hashed), and so
 /// do the other packs' tiles (after `own`: they want no bits).
 [[nodiscard]] std::vector<tiles::Sha256Digest> contexts(std::span<const HeldTile> held, std::size_t own,
-                                                        std::int32_t dlat, std::int32_t dlon);
+                                                        std::int32_t dlat, std::int32_t dlon, const Region& region);
 
 /// The tiles a sun scene holds for `resident` tiles of `pack`: every chunk of their level whose reach comes within
 /// `metres` (the march's reach) of a resident tile's reach, the resident among them, in the pack's order. The scene's

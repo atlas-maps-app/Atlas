@@ -49,6 +49,8 @@ struct Region {
     bool no_shadows = false;         ///< S['no_shadows']: no ground shadows
     std::optional<double> kit_eaves; ///< the tradition's eaves, where the pack has a kit (its style's `tradition`)
     std::optional<double> kit_band;  ///< its stucco ground floor's height, where its kit has one
+
+    [[nodiscard]] bool operator==(const Region&) const = default;
 };
 
 /// The region's values of a pack's style.

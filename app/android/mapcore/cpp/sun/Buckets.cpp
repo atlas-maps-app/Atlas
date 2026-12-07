@@ -154,7 +154,8 @@ std::optional<std::uint32_t> Scene::find(tiles::TileKey key) const noexcept {
 }
 
 std::vector<tiles::Sha256Digest> contexts(std::span<const HeldTile> held, std::size_t own, std::int32_t dlat,
-                                          std::int32_t dlon) {
+                                          std::int32_t dlon, const Region& region) {
+    (void)region;
     std::vector<tiles::Sha256Digest> chunks;
     chunks.reserve(held.size());
     for (const HeldTile& t : held) chunks.push_back(t.chunk);

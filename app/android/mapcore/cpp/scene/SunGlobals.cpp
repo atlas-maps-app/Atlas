@@ -743,7 +743,7 @@ std::shared_ptr<const sun::Scene> SunGlobals::build(const Build& b, std::vector<
     }
     const auto units = [](double k) { return static_cast<std::int32_t>(std::ceil((sun::reach / k) * 1e7)) + 1; };
     std::vector<tiles::Sha256Digest> chunks =
-        sun::contexts(all, b.tiles.size(), units(head->frame.kz), units(head->frame.kx));
+        sun::contexts(all, b.tiles.size(), units(head->frame.kz), units(head->frame.kx), region);
     std::vector<std::shared_ptr<const sun::SunTile>> tiles;
     tiles.reserve(got.size());
     for (const Part& part : got) tiles.push_back(part.tile);

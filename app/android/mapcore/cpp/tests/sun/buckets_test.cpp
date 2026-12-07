@@ -643,7 +643,7 @@ TEST_CASE("sun: a tile's context holds the ladder level it is made at, so its bi
         return t;
     };
     const auto of = [](const std::vector<HeldTile>& held, std::size_t own) {
-        return contexts(held, own, margin, margin);
+        return contexts(held, own, margin, margin, Region{});
     };
     const HeldTile a{.reach = box(0), .chunk = chunk(1)};
     const HeldTile b{.reach = box(120), .chunk = chunk(2)};
