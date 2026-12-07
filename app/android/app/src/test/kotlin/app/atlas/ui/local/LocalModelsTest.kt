@@ -447,6 +447,26 @@ class LocalModelsTest {
         assertEquals(listOf("place.national-park", "pinhead-leaf", "nature.peak", "nature.tree"), notes.map { it.art })
     }
 
+    /**
+     * A number a tag does not hold ("NaN", "Infinity": `toDoubleOrNull` reads both) gives no fact, never a figure: an
+     * elevation of NaN read "0 m up" (`NaN.toInt()` is 0), and an infinite elevation, height or girth 2147483647 (App's
+     * brief of 7 December 2026, point 3). A number the tag holds gives its fact as before.
+     */
+    @Test
+    fun aTagsNumberThatIsNoNumberGivesNoFact() {
+        fun found(vararg tags: Pair<String, String>) = Found(Place(OsmId(OsmType.NODE, 1), LatLon(52.4, 4.9), tags.toMap()), 0.0)
+        fun elevation(ele: String) = NatureNotes.placeNotes(NatureKind.WILD, listOf(found("natural" to "peak", "name" to "Top", "ele" to ele)))
+            .single().facts.filterIsInstance<NoteFact.Elevation>().map { it.metres }
+        assertEquals(listOf(322), elevation("322.5"))
+        for (bad in listOf("NaN", "Infinity", "-Infinity")) assertEquals(bad, emptyList<Int>(), elevation(bad))
+        val today = LocalDate.of(2026, 10, 13)
+        fun sizes(height: String, girth: String) = NatureNotes.treeNotes(
+            listOf(found("natural" to "tree", "name" to "Old Elm", "denotation" to "natural_monument", "height" to height, "circumference" to girth)), today,
+        ).single { it.title == "Old Elm" }.facts.filter { it is NoteFact.Height || it is NoteFact.Girth }
+        assertEquals(listOf(NoteFact.Height(25.0), NoteFact.Girth(300)), sizes("25", "300"))
+        for (bad in listOf("NaN", "Infinity")) assertEquals(bad, emptyList<NoteFact>(), sizes(bad, bad))
+    }
+
     @Test
     fun aNationalParksSignSaysItsOwnName() {
         val n = GreenKind.NATIONAL
