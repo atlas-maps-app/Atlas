@@ -283,13 +283,14 @@ struct Style {
     double ballast_half_width = 0.0;
     DayNight rails;
     double rails_width = 0.0;
-    /// `big_roads`: the asphalt, the edge and lane lines (their width in metres), the lane lines' dash and gap.
+    /// `big_roads`: the asphalt, the edge and lane lines (their width in metres), the lane lines' dash and gap (neither
+    /// under 0, their sum over 0; else the style is refused).
     DayNight asphalt;
     DayNight road_lines;
     double road_lines_width = 0.0;
     std::array<double, 2> lane_dash{};
     /// `runways`: the pavement; the designators', threshold bars' and centre line's colour; the centre line's width
-    /// (metres) and its dashes and gaps (metres along it).
+    /// (metres) and its dashes and gaps (metres along it; as the lane lines').
     DayNight runway_pavement;
     DayNight runway_marks;
     double runway_centre_width = 0.0;

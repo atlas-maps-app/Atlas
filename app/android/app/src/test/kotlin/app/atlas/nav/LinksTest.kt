@@ -2,12 +2,45 @@ package app.atlas.nav
 
 import app.atlas.geo.CoordinateFormat
 import app.atlas.geo.LatLon
+import app.atlas.mapview.palette.Palette
+import app.atlas.mapview.palette.PaletteCode
+import app.atlas.mapview.palette.Preset
+import app.atlas.mapview.palette.Slot
+import app.atlas.ui.mine.MapLookModel
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class LinksTest {
+    /**
+     * A palette's link and its message come through whole, however many colours it has of its own: they were cut at 400
+     * letters, so 49 colours or more did not (the app maintainer, 23 November, round 1d's point 11).
+     */
+    @Test
+    fun aPalettesLinkKeepsAsManyLettersAsTheMapLookDoes() {
+        val every = Palette(Preset.TODAY, Slot.entries.associateWith { (it.today + 0x010101) and 0xFFFFFF })
+        val code = PaletteCode.write(every)
+        assertTrue("${code.length} letters", code.length > 400)
+        val message = MapLookModel.message("Every colour", code)
+        assertTrue(message.length <= MapLookModel.TEXT_MAX)
+        assertEquals(listOf(Dest.Home(), Dest.MapLook(message)), Links.forText(message))
+        assertEquals(listOf(Dest.Home(), Dest.MapLook(MapLookModel.link(code))), Links.forUri(MapLookModel.link(code)))
+        val read = MapLookModel.find((Links.forText(message)!!.last() as Dest.MapLook).code)
+        assertEquals(MapLookModel.Found.Ok(every, "Every colour"), read)
+    }
+
+    /** A code written with spaces between its groups, as the Map look reads one typed so, is a palette, not a search. */
+    @Test
+    fun aPalettesCodeWrittenWithSpacesIsThePalette() {
+        val code = PaletteCode.write(Palette(Preset.SEPIA, mapOf(Slot.WATER to 0x123456)))
+        val spaced = code.replace('-', ' ')
+        assertEquals(listOf(Dest.Home(), Dest.MapLook(spaced)), Links.forText(spaced))
+        assertEquals(listOf(Dest.Home(), Dest.MapLook("Mine: $spaced")), Links.forText("Mine: $spaced"))
+        // words that only start like one stay a search
+        assertEquals(listOf(Dest.Home(), Dest.Search("AT1 tickets")), Links.forText("AT1 tickets"))
+    }
+
     @Test
     fun geoPointOpensTheMapThereWithWhatIsHere() {
         val s = Links.forUri("geo:52.37452,4.88377?z=18")!!

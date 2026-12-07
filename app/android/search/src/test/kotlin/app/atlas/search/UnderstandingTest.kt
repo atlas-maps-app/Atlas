@@ -267,10 +267,17 @@ class UnderstandingTest {
         return before <= 30
     }
 
+    /** "18:00" is a change about 18:00; "<=18:00" and ">=09:00" one at or before, at or after, and so is its query. */
     private fun changeFails(kind: ChangeKind, value: String, all: List<Query>): String? {
-        val at = LocalTime.parse(value)
+        val side = when {
+            value.startsWith("<=") -> ChangeSide.AT_OR_BEFORE
+            value.startsWith(">=") -> ChangeSide.AT_OR_AFTER
+            else -> null
+        }
+        val at = LocalTime.parse(value.removePrefix("<=").removePrefix(">="))
         val changes = all.filterIsInstance<Query.ChangesAt>()
-        return if (changes.any { it.kind == kind && it.at == at }) null else "changes ${changes.map { "${it.kind} ${it.at}" }}"
+        return if (changes.any { it.kind == kind && it.at == at && it.side == side }) null
+        else "changes ${changes.map { "${it.kind} ${it.side ?: "about"} ${it.at}" }}"
     }
 
     private fun withinFails(metres: Double, all: List<Query>): String? {
@@ -432,7 +439,7 @@ class UnderstandingTest {
 
     companion object {
         /** How many of the catalogue's queries read as meant: it only goes up. */
-        const val READ_RIGHT = 673
+        const val READ_RIGHT = 720
 
         const val SKIPPED = "beyond the model"
         private const val ANY = "*"

@@ -37,18 +37,19 @@ template <class T>
 }
 
 /// The location the map shows: within the globe, an accuracy of 0 to 100 km, a heading within ten turns of north (0
-/// without one), its reserved words 0.
+/// without one), a look live or old, its reserved word 0.
 [[nodiscard]] std::expected<void, CameraError> check_location(const Location& l, bool heading) noexcept {
     if (!std::isfinite(l.latitude) || !std::isfinite(l.longitude) || !std::isfinite(l.accuracy) ||
         !std::isfinite(l.heading)) {
         return std::unexpected(CameraError::not_finite);
     }
-    if (l.reserved0 != 0U || l.reserved1 != 0U) {
+    if (l.reserved1 != 0U) {
         return std::unexpected(CameraError::reserved);
     }
     if (!within(l.latitude, -90.0, 90.0) || !within(l.longitude, -180.0, 180.0) ||
         !within(static_cast<double>(l.accuracy), 0.0, 1e5) ||
-        !within(static_cast<double>(l.heading), heading ? -3600.0 : 0.0, heading ? 3600.0 : 0.0)) {
+        !within(static_cast<double>(l.heading), heading ? -3600.0 : 0.0, heading ? 3600.0 : 0.0) ||
+        l.look > camera_look::old) {
         return std::unexpected(CameraError::location);
     }
     return {};

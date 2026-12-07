@@ -19,11 +19,13 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdint>
 #include <memory>
 #include <span>
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <vector>
 
 namespace atlas::geometry {
 
@@ -588,12 +590,18 @@ bool walls(Builder& b, const Building& bl, std::uint16_t variant) {
             const double u1 = static_cast<double>(c + 1) / nc;
             return quad_at(a, bb, ya, yb, u0, u1);
         };
-        // a wall whose cells' slots would run past the item's last (Builder::slot) is drawn as its one cell near and
-        // far, as a wall of one cell is, so that each wall's cells keep a whole run (BuildingTile.cpp's heap_words)
+        // a wall whose columns pass what its cells' record holds (tl::building::most_wall_cols), as the sun has it, or
+        // whose cells' slots would run past the item's last (Builder::slot) is drawn as its one cell near and far, as a
+        // wall of one cell is, so that each wall's cells keep a whole run (BuildingTile.cpp's heap_words)
+        const bool past_cols = ncol > tl::building::most_wall_cols;
         const bool past_slots = std::uint64_t{b.near_slot} + (std::uint64_t(ncol) * std::uint64_t(nrow)) > 0xFFFFU;
-        if ((ncol == 1 && nrow == 1) || past_slots) {
+        if ((ncol == 1 && nrow == 1) || past_cols || past_slots) {
             b.edged(cell(0, 1, 0, 1), PrimKind::cell, static_cast<std::uint16_t>(variant | prim_flag::any | detailed),
                     face, one, Builder::slot(b.near_slot++), Builder::slot(b.far_slot++), {.edge = edge, .part = 0});
+            // the sun samples the cells of a wall past the slots, which it does not count: the walls after it read
+            // theirs past them
+            if (past_slots && !past_cols && (ncol != 1 || nrow != 1))
+                b.sample += static_cast<std::uint32_t>(ncol * nrow);
         } else {
             b.edged(cell(0, 1, 0, 1), PrimKind::cell, static_cast<std::uint16_t>(variant | prim_flag::far | detailed),
                     face, one, 0, Builder::slot(b.far_slot++), {.edge = edge, .part = 0});
@@ -690,14 +698,11 @@ bool walls(Builder& b, const Building& bl, std::uint16_t variant) {
         const bool windows = bays_along > 0 && bays_along <= tl::building::most_window_cols;
         const bool glazing = shop && elen > 2.4;
         // a church's own windows (`if church and d < 520 ...: church_windows(...)`, whatever its levels), at its
-        // windows' slots
-        std::size_t bays = 0;
-        std::size_t transoms = 0;
-        if (church && !b.lean) {
-            const std::vector<ChurchWindow> arched = church_windows(a, bb, y0, wall_top, {nrm.x, nrm.z});
-            bays = arched.size();
-            transoms = arched.empty() ? 0 : arched.front().lead.size() - 1;
-        }
+        // windows' slots: their counts alone, none made (at most what its record holds: church_window_counts)
+        const ChurchWindowCounts arched =
+            church && !b.lean ? church_window_counts(a, bb, y0, wall_top) : ChurchWindowCounts{};
+        const std::uint32_t bays = arched.bays;
+        const std::uint32_t transoms = arched.transoms;
         const Material faced = elen > 2.0 ? material : Material::none;
         if (windows || glazing || facade_flags != 0 || bays > 0 || faced != Material::none) {
             const int cols = windows ? bays_along : 0;
@@ -801,6 +806,33 @@ struct Block {
         n += std::uint32_t{w.levels} * w.cols;
     }
     return n;
+}
+
+/// Keeps a tile's kit walls' boards and its kit roofs' courses within the most it takes, in the walk's order: from the
+/// first wall whose boards (slope whose courses) would take the tile past most_tile_boards (most_tile_courses), every
+/// one after it has none, a wall keeping its record for its eaves' shadow, a slope's record left out. Counts the walls
+/// and the slopes cut in `boards_cut` and `courses_cut`.
+void bound_kit(std::vector<KitWall>& walls, std::vector<RoofCourses>& courses, std::uint32_t& boards_cut,
+               std::uint32_t& courses_cut) {
+    std::uint64_t boards = 0;
+    for (KitWall& w : walls) {
+        if (w.boards == 0) continue;
+        if (boards_cut > 0 || w.boards > most_tile_boards - boards) {
+            w.boards = 0;
+            ++boards_cut;
+            continue;
+        }
+        boards += w.boards;
+    }
+    std::uint64_t k = 0;
+    std::erase_if(courses, [&](const RoofCourses& r) {
+        if (courses_cut > 0 || r.k > most_tile_courses - k) {
+            ++courses_cut;
+            return true;
+        }
+        k += r.k;
+        return false;
+    });
 }
 
 /// Lays `bl`'s roof `rh` high over its ring (0: flat): the walls' top, and a skillion's slope.
@@ -1278,6 +1310,7 @@ TileBuildings build_buildings(const BuildingInput& in) {
     }
     out.samples = samples;
     out.windows = number_windows(made.window_walls, out.windows_cut);
+    bound_kit(made.kit_walls, made.courses, out.boards_cut, out.courses_cut);
     out.faces = std::move(made.faces);
     out.items = std::move(made.items);
     out.item_facades = std::move(made.item_facades);
