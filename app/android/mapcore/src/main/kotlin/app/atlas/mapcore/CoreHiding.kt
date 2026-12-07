@@ -18,6 +18,12 @@ class CoreHiding internal constructor(private val tell: (Boolean) -> Unit) {
     var hidden = false
         private set
 
+    // Planted (hiddencpu-b plant, never lands): a thread that spins while the core is hidden, drawing nothing, so that
+    // ci/smoke.sh's "CPU while hidden" line is seen to catch it. On Android alone (ART's vm name), not in a JVM test.
+    private val spinning = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    @Volatile private var spun = 0L
+
     /** [map] draws with the core from now on, its window [shown] or not (a map that joined before: its window now). */
     fun join(map: Any, shown: Boolean) {
         maps[map] = shown
@@ -41,6 +47,10 @@ class CoreHiding internal constructor(private val tell: (Boolean) -> Unit) {
         val now = maps.isNotEmpty() && maps.values.none { it }
         if (now == hidden) return
         hidden = now
+        spinning.set(now)
+        if (now && System.getProperty("java.vm.name") == "Dalvik") {
+            Thread({ while (spinning.get()) spun++ }, "atlas-plant").apply { isDaemon = true }.start()
+        }
         tell(now)
     }
 }

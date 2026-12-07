@@ -1121,7 +1121,7 @@ hidden_once() {
     surface="the surface kept"
   fi
   echo "map: hidden for $hidden s: $frames frames drawn; back: $back frames, the first ${delay:-none} s after 'vk hidden: off', $surface; $(since_marker "$m" | grep -o 'vk hidden: off.*' | tail -1)"
-  hidden_cpu "the home key" 20
+  hidden_cpu "the home key" 20 5
   [ "$frames" -eq 0 ] || { echo "MAP FAILED: the core drew $frames frames while the app was hidden (none, ENGINE.md's audit B1)"; FAIL=1; }
   if [ "$back" -gt 0 ]; then
     awk -v d="${delay:-x}" -v m="$most" 'BEGIN { exit !(d != "x" && d + 0 <= m + 0) }' ||
@@ -1179,7 +1179,7 @@ hidden_kept() {
   # refresh a vsync may wait for (60 Hz on the emulator)
   bound=$((frame_ms + 17))
   echo "map: hidden with the surface kept: $frames frames drawn while hidden, the swipe took the camera from ${from:-?} to ${left:-?}; back: the first frame begun ${begun:-never} ms after 'vk hidden: off' (at most $bound: the home's frames $frame_ms ms at the median, and a refresh), its own ${own:-?} ms, at ${drew:-?}"
-  hidden_cpu "the surface kept, a swipe" 300
+  hidden_cpu "the surface kept, a swipe" 300 5
   [ "$frames" -eq 0 ] || { echo "MAP FAILED: the core drew $frames frames while hidden with its surface kept (none, ENGINE.md's audit B1)"; FAIL=1; }
   [ -n "$left" ] && [ "$from" != "$left" ] || { echo "MAP FAILED: the swipe did not move the camera while hidden (${from:-?} to ${left:-?})"; FAIL=1; }
   echo "${drew:-x} ${left:-y}" | awk '{ split($1, a, ","); split($2, b, ","); d1 = a[1] - b[1]; d2 = a[2] - b[2]
