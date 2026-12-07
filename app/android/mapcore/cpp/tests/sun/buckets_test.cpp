@@ -492,10 +492,11 @@ TEST_CASE("sun: a run told to wind up before its first piece still makes its fir
 TEST_CASE("sun: a run a newer request makes stale finishes the tiles it began and begins no other, within the time of "
           "a tile on its threads; it publishes them, the newer run leaves them out, and the newer scene's bits are a "
           "whole run's, word for word") {
-    // 48 tiles of 4 pieces each (13,000 to 14,739 samples, windows among them) on 2 threads, a low sun: a run long
-    // enough to be under way a quarter of it in. The newer scene holds the same tiles, tile 5's chunk another (so its
+    // 48 tiles of 4 pieces each (13,000 to 14,739 samples, windows among them) on 2 threads, a low sun. The run is held
+    // at the tests' gate in its tile 12, that tile's first piece taken (Worker::hold_at), and the newer request comes
+    // there: no sleep, and no catching it in time. The newer scene holds the same tiles, tile 5's chunk another (so its
     // context: what its scene holds near it), and asks for the first 38 alone, the eye at the other end (its jobs the
-    // other way round).
+    // other way round). The stopped half runs on the library's own default; the base turns the stop off.
     constexpr std::uint32_t count = 48;
     constexpr std::uint32_t kept = 38;
     constexpr std::uint32_t changed = 5;
@@ -518,7 +519,7 @@ TEST_CASE("sun: a run a newer request makes stale finishes the tiles it began an
     CHECK(newer->context(changed) != scene->context(changed));
     CHECK(newer->context(changed + 1) == scene->context(changed + 1));
 
-    // A whole run of each, on as many threads: the bits the worker's are held to, and the times the bound is made of.
+    // A whole run of each, on as many threads: the bits the worker's are held to, and a piece's time (for the message).
     const auto since = [](std::chrono::steady_clock::time_point from) {
         return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - from).count();
     };
@@ -537,8 +538,8 @@ TEST_CASE("sun: a run a newer request makes stale finishes the tiles it began an
         std::uint64_t runs = 0;
         std::uint64_t run_tiles = 0;
     };
-    const std::chrono::duration<double, std::milli> under_way{whole_ms / 4.0};
-    const auto stale_run = [&](bool stop, Seen& seen) {
+    constexpr std::size_t held_tile = 12;
+    const auto stale_run = [&](bool let_end, Seen& seen) {
         BitTiles bits;
         std::atomic<int> published{0};
         std::mutex m;
@@ -552,11 +553,13 @@ TEST_CASE("sun: a run a newer request makes stale finishes the tiles it began an
         });
         std::atomic<int> ticks{0};
         Worker w(bits, threads, nullptr, [&ticks] { return 100.0 + ticks.fetch_add(1); });
-        w.stop_stale(stop);
+        if (let_end) w.stop_stale(false);
+        w.hold_at(held_tile, 1);
         w.request(scene, b, jobs);
-        std::this_thread::sleep_for(under_way);
+        ATLAS_REQUIRE(w.wait_held(std::chrono::seconds(60)), "the run never came to the gate");
         const auto asked = std::chrono::steady_clock::now();
         w.request(newer, b, newer_jobs);
+        w.let_go();
         w.wait_idle();
         seen.newer_all_ms = since(asked);
         seen.stale = w.stale();
@@ -580,14 +583,14 @@ TEST_CASE("sun: a run a newer request makes stale finishes the tiles it began an
     };
 
     Seen stopped;
-    stale_run(true, stopped);
+    stale_run(false, stopped);
     CHECK(stopped.runs == 2);
     CHECK(stopped.stale.stopped == 1);
-    // It began no tile after the newer request but those it had begun: its tiles, published whole, are the first of
-    // its jobs, and fewer than all.
+    // It finished the tile it had begun at the gate and began no other: its tiles, published whole, are its first 13
+    // jobs, the tile whose context changed among them, so the newer run makes it again.
     const std::size_t made = stopped.first.size();
-    CHECK(made > changed); // the tile whose context changed among them, so the newer run makes it again
-    CHECK(made < count);
+    CHECK(made == held_tile + 1);
+    REQUIRE(made > changed);
     for (std::size_t k = 0; k < made; ++k) CHECK(stopped.first[k] == k);
     // The newer run left out those it holds with the same context, and made the others alone: no tile made twice but
     // the one whose context changed.
@@ -595,32 +598,32 @@ TEST_CASE("sun: a run a newer request makes stale finishes the tiles it began an
     for (std::size_t t = 0; t < std::min<std::size_t>(made, kept); ++t) same += t == changed ? 0 : 1;
     CHECK(stopped.stale.left_out == same);
     CHECK(stopped.run_tiles == made + kept - same);
-    // The bound, in pieces: once told, its threads began the rest of the tile being taken (at most 3 of its 4 pieces)
-    // and at most one piece each, the next tile's first, taken as they were told (dropped). A tile too many begun once
-    // told (4 pieces more) goes past it unless the run was told in the last half of its tile.
-    const std::uint64_t bound = most - 1 + threads;
-    CHECK_MESSAGE(stopped.stale.late <= bound,
-                  std::format("{} pieces begun once told, beyond the bound {}", stopped.stale.late, bound));
-    CHECK(stopped.stale.dropped <= threads);
+    // Once told, its threads began the rest of the tile under way (its 3 pieces after the first), and none took the
+    // next tile's first: the gate let them go only after the newer request, so each read it before its next piece.
+    CHECK(stopped.stale.late == most - 1);
+    CHECK(stopped.stale.dropped == 0);
 
-    // The base: the run under way goes to its end, its tiles all made, and the newer run makes its scene's all again.
+    // The base: the run under way goes to its end, its tiles all made, and the newer run, leaving out what it made,
+    // makes again only the tile whose context changed.
     Seen ended;
-    stale_run(false, ended);
+    stale_run(true, ended);
     CHECK(ended.runs == 2);
     CHECK(ended.stale.stopped == 0);
     CHECK(ended.stale.late == 0);
-    CHECK(ended.stale.left_out == 0);
     CHECK(ended.first.size() == count);
-    CHECK(ended.run_tiles == count + kept);
-    CHECK(stopped.stale.newer_wait_ms < ended.stale.newer_wait_ms);
+    CHECK(ended.stale.left_out == kept - 1);
+    CHECK(ended.run_tiles == count + 1);
+    // The stop saves the tiles the stale run had not begun that the newer scene no longer asks for, and no more: those
+    // it still asks for, the newer run makes either way.
+    CHECK(ended.run_tiles - stopped.run_tiles == count - kept);
     MESSAGE(std::format(
-        "a whole run {:.1f} ms ({} pieces on {} threads, a piece {:.2f} ms on the mean); the newer "
-        "request a quarter in: stopped {:.2f} ms after it, pieces begun once told {} (bound {}), dropped {}, "
-        "{} tiles made and published, {} left out of the newer run, its scene's bits all "
-        "there {:.1f} ms after the request; let end, {:.1f} ms after it, all there {:.1f} ms after",
-        whole_ms, pieces, threads, piece_ms, stopped.stale.newer_wait_ms, stopped.stale.late, bound,
+        "a whole run {:.1f} ms ({} pieces on {} threads, a piece {:.2f} ms on the mean); the newer request at the "
+        "gate in tile {} (its first piece taken): stopped {:.2f} ms after it, pieces begun once told {}, dropped {}, "
+        "{} tiles made and published, {} left out of the newer run, its scene's bits all there {:.1f} ms after the "
+        "request; let end, {:.1f} ms after it, {} left out, all there {:.1f} ms after; tiles made in all {} / {}",
+        whole_ms, pieces, threads, piece_ms, held_tile, stopped.stale.newer_wait_ms, stopped.stale.late,
         stopped.stale.dropped, made, stopped.stale.left_out, stopped.newer_all_ms, ended.stale.newer_wait_ms,
-        ended.newer_all_ms));
+        ended.stale.left_out, ended.newer_all_ms, stopped.run_tiles, ended.run_tiles));
 }
 
 TEST_CASE("sun: a tile's context holds the ladder level it is made at, so its bits made at one level are not there for "
@@ -887,5 +890,100 @@ TEST_CASE("sun: a pan at a frame's cadence, a request each time its scene change
             ended.longest_wait_ms, ended.longest_wait_at, stopped.by_day, ended.by_day, stopped.most_by_day,
             ended.most_by_day, stopped.end_to_all_ms, ended.end_to_all_ms, stopped.stale.stopped,
             stopped.stale.left_out));
+    }
+}
+
+TEST_CASE("sun: a scene left and come back to within a few frames (a pan back, a pinch across a level), with the run "
+          "under way stopped and let end: the tiles made in all against the scene's own, and the come-back to its "
+          "bits all there") {
+    // Measured, not guarded. A strip of tiles of 30,000 samples; scene A its tiles [0, 8), asked for whole; two frames
+    // of 60 a second later scene B: a pan of half a scene ([4, 12): half A's tiles, two of them at an edge of one scene
+    // and not the other, so with another context in each) or a pinch across a level (tiles of their own, [20, 28));
+    // two frames after that, scene A again. As SunGlobals does at a frame whose scene changed, each request asks for
+    // the scene's tiles whose bits for the bucket and context are not there then; the tiles a scene leaves keep their
+    // bits (still resident, so soon). A's tiles each made once is no loss: what is made beyond them is the leave's
+    // cost, B's tiles and A's made again with B's context. The stop's cost is that, stopped against let end; more than
+    // a run's worth (a scene's 8 tiles) is a question for the maintainer.
+    constexpr int count = 28;
+    constexpr int scene_tiles = 8;
+    const auto strip = strip_of(count, 30000);
+    const Bucket b = bucket_of(sun_vector(200.0, 6.0), false);
+    const auto ms_since = [](std::chrono::steady_clock::time_point from) {
+        return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - from).count();
+    };
+    struct Back {
+        std::uint64_t made = 0; // tiles made in all, every run's
+        std::uint64_t runs = 0; // runs in all
+        double back_ms = 0;     // from the come-back's request to A's bits all there (its last publication)
+        StaleStats stale;       // the worker's
+    };
+    const auto leave_and_back = [&](bool let_end, unsigned threads, int b_lo) {
+        Back out;
+        BitTiles bits;
+        const auto start = std::chrono::steady_clock::now();
+        const auto seconds = [start] {
+            return std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+        };
+        std::atomic<double> last_publish{0.0};
+        bits.on_publish([&] { last_publish.store(seconds()); });
+        Worker w(bits, threads, nullptr, seconds);
+        if (let_end) w.stop_stale(false);
+        const std::shared_ptr<const Scene> a = strip_scene(strip, 0, scene_tiles);
+        const std::shared_ptr<const Scene> away = strip_scene(strip, b_lo, b_lo + scene_tiles);
+        const auto ask = [&](const std::shared_ptr<const Scene>& s) {
+            std::vector<TileJob> jobs;
+            const double t = seconds();
+            for (int i = 0; i < scene_tiles; ++i) {
+                const TileJob j{.tile = static_cast<std::uint32_t>(i), .windows = false};
+                if (!bits_there(bits, *s, j, b.key, t)) jobs.push_back(j);
+            }
+            if (!jobs.empty()) w.request(s, b, std::move(jobs));
+        };
+        const auto frames_from = std::chrono::steady_clock::now();
+        const auto at_frame = [&](int f) {
+            std::this_thread::sleep_until(frames_from + std::chrono::duration_cast<std::chrono::steady_clock::duration>(
+                                                            std::chrono::duration<double>(f / 60.0)));
+        };
+        ask(a);
+        at_frame(2);
+        ask(away);
+        at_frame(4);
+        const double came_back = seconds();
+        ask(a);
+        w.wait_idle();
+        const double t = seconds();
+        for (int i = 0; i < scene_tiles; ++i) {
+            const TileJob j{.tile = static_cast<std::uint32_t>(i), .windows = false};
+            REQUIRE(bits_there(bits, *a, j, b.key, t));
+        }
+        out.made = w.run_tiles();
+        out.runs = w.runs();
+        out.back_ms = std::max(0.0, last_publish.load() - came_back) * 1000.0;
+        out.stale = w.stale();
+        return out;
+    };
+
+    const auto timed = std::chrono::steady_clock::now();
+    (void)run_all(*strip_scene(strip, 0, scene_tiles), b, 1, false);
+    const double run_ms = ms_since(timed); // a run of A on one thread
+    struct Leave {
+        const char* name;
+        int b_lo;
+    };
+    for (const unsigned threads : {1U, 2U}) {
+        for (const Leave leave :
+             {Leave{.name = "a pan back", .b_lo = 4}, Leave{.name = "a pinch across a level", .b_lo = 20}}) {
+            const Back stopped = leave_and_back(false, threads, leave.b_lo);
+            const Back ended = leave_and_back(true, threads, leave.b_lo);
+            MESSAGE(std::format(
+                "{} on {} thread(s) (a run of A {:.0f} ms on one, two frames {:.0f} ms): stopped / let end: tiles made "
+                "{} / {} (A's own {}), beyond them {} / {}, the stop's cost {} tiles; runs {} / {}; the come-back to "
+                "A's bits all there {:.0f} / {:.0f} ms; stopped: {} runs short, {} left out",
+                leave.name, threads, run_ms, 2000.0 / 60.0, stopped.made, ended.made, scene_tiles,
+                static_cast<std::int64_t>(stopped.made) - scene_tiles,
+                static_cast<std::int64_t>(ended.made) - scene_tiles,
+                static_cast<std::int64_t>(stopped.made) - static_cast<std::int64_t>(ended.made), stopped.runs,
+                ended.runs, stopped.back_ms, ended.back_ms, stopped.stale.stopped, stopped.stale.left_out));
+        }
     }
 }
