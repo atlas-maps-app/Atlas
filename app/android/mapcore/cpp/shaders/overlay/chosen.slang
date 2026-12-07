@@ -10,8 +10,8 @@
 //     round caps, its coverage the pixel's distance from the piece as Skia's antialiased strokes take it. A rim's
 //     piece lies at its true depth, a little nearer than the faces it outlines (so it draws over them and under
 //     whatever stands in front); a ground stroke's at the pass's painter slot; a glow's is a soft fall-off round the
-//     piece, drawn with no depth.
-// The colours are premultiplied sRGB values, blended over (a glow: screened).
+//     piece, at the rim's depth.
+// The colours are premultiplied sRGB values, blended over (a glow: the lighter of it and the frame).
 //
 // The points are the pass's own set (2): this frame slot's segments, and its fills' corners, three a triangle.
 
@@ -47,7 +47,7 @@ static const uint CHOSEN_FILL = 0u;    // a polygon's triangles on the ground
 static const uint CHOSEN_STROKE = 1u;  // segments on the ground
 static const uint CHOSEN_RIM = 2u;     // segments at their true depth, over what they outline
 static const uint CHOSEN_THROUGH = 3u; // the same, where something stands in front of them: fainter, dashed
-static const uint CHOSEN_GLOW = 4u;    // segments' soft glow, no depth
+static const uint CHOSEN_GLOW = 4u;    // segments' soft glow, at their true depth as the rim
 
 /// How much nearer than the faces it outlines a rim's piece lies: metres at the eye, and a share of its distance.
 static const float CHOSEN_LEAD = 0.3f;
@@ -72,9 +72,6 @@ float2 chosen_px(FrameCamera c, float3 k) {
 float chosen_depth(FrameCamera c, uint kind, float kz) {
     if (kind == CHOSEN_FILL || kind == CHOSEN_STROKE) {
         return painter_depth(c, push.mode.y);
-    }
-    if (kind == CHOSEN_GLOW) {
-        return 1.0f;
     }
     float lead = CHOSEN_LEAD + CHOSEN_LEAD_SHARE * kz;
     float nearer = max(kz - lead, c.frame.w);

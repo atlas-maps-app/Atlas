@@ -101,6 +101,7 @@ void Chosen::update(const frame::FrameState& state) {
     s.strokes = {};
     s.glows = {};
     s.rims = {};
+    s.through = {};
     s.ground_slot = first_ground_slot();
     const frame::Chosen* chosen = state.chosen;
     if (chosen == nullptr || !segments_ || !*rim_ || !state.view.has_value()) return;
@@ -154,8 +155,9 @@ void Chosen::update(const frame::FrameState& state) {
     }
 
     // The rims (and their glows at night) of the chosen buildings the cover draws: listed ones first, the chosen one
-    // over them. Each its base, the top of its walls and its corners.
-    const auto rims = [&](double chosen_half, double listed_half, double chosen_reach, double listed_reach, bool glow) {
+    // over them. Each the top of its walls (`top`), else its base and its corners.
+    const auto rims = [&](double chosen_half, double listed_half, double chosen_reach, double listed_reach, bool glow,
+                          bool top) {
         for (const bool listed : {true, false}) {
             for (const frame::FrameState::ChosenOutline& o : state.chosen_outlines) {
                 if (o.listed != listed || o.outline == nullptr) continue;
@@ -166,28 +168,38 @@ void Chosen::update(const frame::FrameState& state) {
                 };
                 const double half = listed ? listed_half : chosen_half;
                 const double reach = listed ? listed_reach : chosen_reach;
-                const Colour c = glow ? lifted(o.rgb, 0.35, listed ? 0.35 : 0.55)
+                const Colour c = glow ? lifted(o.rgb, 0.35, listed ? 0.45 : 0.7)
                                       : lifted(o.rgb, listed ? listed_lift : (night ? night_rim_lift : rim_lift),
                                                listed ? 0.9 : 1.0);
                 const std::size_t n = ol.ring.size();
                 for (std::size_t k = 0; k < n; ++k) {
                     const std::array<float, 2>& a = ol.ring[k];
                     const std::array<float, 2>& b = ol.ring[(k + 1) % n];
-                    segment(placed(a, ol.base), placed(b, ol.base), half, reach, c);
-                    segment(placed(a, ol.eaves), placed(b, ol.eaves), half, reach, c);
-                    segment(placed(a, ol.base), placed(a, ol.eaves), half, reach, c);
+                    if (top) {
+                        segment(placed(a, ol.eaves), placed(b, ol.eaves), half, reach, c);
+                    } else {
+                        segment(placed(a, ol.base), placed(b, ol.base), half, reach, c);
+                        segment(placed(a, ol.base), placed(a, ol.eaves), half, reach, c);
+                    }
                 }
             }
         }
     };
     if (night && (chosen->look & frame::chosen_look::glow) != 0) {
         s.glows.first = static_cast<std::uint32_t>(s.segments.size());
-        rims(rim_dp * density / 2.0, listed_rim_dp * density / 2.0, glow_dp * density, listed_glow_dp * density, true);
+        for (const bool top : {true, false}) {
+            rims(rim_dp * density / 2.0, listed_rim_dp * density / 2.0, glow_dp * density, listed_glow_dp * density,
+                 true, top);
+        }
         s.glows.count = static_cast<std::uint32_t>(s.segments.size()) - s.glows.first;
     }
     if ((chosen->look & frame::chosen_look::rim) != 0) {
+        // the tops of the walls first: they alone show through what stands in front (a building's own walls hide its
+        // back corners and base, which would read as a wire frame)
         s.rims.first = static_cast<std::uint32_t>(s.segments.size());
-        rims(rim_dp * density / 2.0, listed_rim_dp * density / 2.0, 0.0, 0.0, false);
+        rims(rim_dp * density / 2.0, listed_rim_dp * density / 2.0, 0.0, 0.0, false, true);
+        s.through = {.first = s.rims.first, .count = static_cast<std::uint32_t>(s.segments.size()) - s.rims.first};
+        rims(rim_dp * density / 2.0, listed_rim_dp * density / 2.0, 0.0, 0.0, false, false);
         s.rims.count = static_cast<std::uint32_t>(s.segments.size()) - s.rims.first;
     }
 
@@ -279,11 +291,11 @@ gpu::Result<void> Chosen::prepare(const frame::PassContext& context) {
     through.depth_op = vk::CompareOp::eLess;
     ATLAS_GPU_LET(through_made, frame::make_pipeline(context, through, frame::Overdraw::translucent));
     through_ = std::move(through_made);
-    // The glows: screened over everything, no depth.
+    // The glows: at the rims' depth, so what stands in front hides them, each pixel the lighter of the glow and the
+    // frame (glows that overlap at a corner do not add up).
     gpu::GraphicsDesc glow = stroke;
     glow.label.name = "chosen glows";
-    glow.depth_test = false;
-    glow.blends[0] = gpu::Blend::screen();
+    glow.blends[0] = gpu::Blend::lighter();
     ATLAS_GPU_LET(glow_made, frame::make_pipeline(context, glow, frame::Overdraw::translucent));
     glow_ = std::move(glow_made);
     return {};
@@ -304,6 +316,7 @@ void Chosen::release() noexcept {
         s.strokes = {};
         s.glows = {};
         s.rims = {};
+        s.through = {};
     }
     pool_.clear();
     set_layout_.clear();
@@ -337,7 +350,7 @@ void Chosen::record(const frame::Recording& recording, std::uint32_t phase) {
         draw(stroke_, kind_stroke, s.strokes, true, 1.0F, "chosen strokes");
     } else {
         draw(glow_, kind_glow, s.glows, true, 1.0F, "chosen glows");
-        draw(through_, kind_through, s.rims, true, through_share, "chosen through");
+        draw(through_, kind_through, s.through, true, through_share, "chosen through");
         draw(rim_, kind_rim, s.rims, true, 1.0F, "chosen rims");
     }
 }

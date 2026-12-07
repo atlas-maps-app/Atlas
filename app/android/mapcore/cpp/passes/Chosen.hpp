@@ -4,9 +4,10 @@
 // A rim follows a chosen building's outline as its tile has it (scene/House.hpp's outline_of): its footprint at its
 // base, the top of its walls (its eaves, under a pitched roof) and its corners, drawn at their true depth a little
 // nearer than the faces they outline, so they show over the building and under whatever stands in front of it; where
-// something does, the rim shows through it, dashed and fainter. The chosen one's rim is its colour lit toward white,
-// 2.5 dp wide; a listed one's lighter and 1.75 dp. At night a soft glow of its colour lies round it, screened over what
-// the frame drew, with no depth. The buildings pass tints their walls and roofs (passes/Light.cpp).
+// something does, the top of its walls shows through it, dashed and fainter (its own walls hide its back corners and
+// base, which stay hidden). The chosen one's rim is its colour lit toward white, 2.5 dp wide; a listed one's lighter
+// and 1.75 dp. At night a soft glow of its colour lies round the rim at the rim's depth, each pixel the lighter of the
+// glow and the frame. The buildings pass tints their walls and roofs (passes/Light.cpp).
 //
 // A ground shape lies on the street at the pass's one painter slot, after every ground slot of the passes before it
 // in the registry (the ground's: its land, areas, roads and marks) and before the canal names and the ground's tail
@@ -89,6 +90,7 @@ private:
         Range strokes;
         Range glows;
         Range rims;
+        Range through; ///< the rims' part drawn through what stands in front: the tops of the walls
         std::uint32_t ground_slot = 0;
     };
     std::array<Slot, 2> slots_{};
