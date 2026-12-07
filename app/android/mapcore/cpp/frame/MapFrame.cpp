@@ -90,8 +90,19 @@ MapFrame::~MapFrame() {
 }
 
 double MapFrame::now() const noexcept {
+#if defined(ATLAS_TESTS)
+    if (const double t = test_now_.load(std::memory_order_relaxed); t >= 0) return t;
+#endif
     return std::chrono::duration<double>(std::chrono::steady_clock::now() - epoch_).count();
 }
+
+#if defined(ATLAS_TESTS)
+void MapFrame::step_seconds(double step) noexcept {
+    // the test's clock begins where the steady clock stands: nothing shown so far goes back before its start
+    if (test_now_.load(std::memory_order_relaxed) < 0) test_now_.store(now(), std::memory_order_relaxed);
+    test_step_ = step;
+}
+#endif
 
 std::optional<double> MapFrame::due_in() const noexcept {
     if (!made()) return std::nullopt;
@@ -183,10 +194,9 @@ std::string MapFrame::make(const gpu::Device& device, const gpu::PipelineCache& 
     if (options_.clear) frame_options.clear = *options_.clear;
     auto builder = FrameBuilder::create(device, cache, make_passes(), frame_options, watch);
     if (!builder) return std::format("the map's frame: {}", builder.error().text());
-    // The world's clock is the map's own: its workers stamp each tile's publication with it, the cover fades by it.
-    auto clock = [epoch = epoch_] {
-        return std::chrono::duration<double>(std::chrono::steady_clock::now() - epoch).count();
-    };
+    // The world's clock is the map's own (now): its workers stamp each tile's publication with it, the cover fades by
+    // it. The world goes before the map (~MapFrame), so the map outlives every call.
+    auto clock = [this] { return now(); };
     // The passes' own providers of set 1's globals come with the world, made with the map's resources.
     // The heaps' two buffers, each as large as the device binds (scene::heap_budget), and the resident tiles' native
     // bytes alike
@@ -371,6 +381,10 @@ void MapFrame::release(gpu::PipelineWatch* watch) noexcept {
 
 void MapFrame::next(const style::CameraState& camera, double seconds) {
     if (!made() || !theme_.has_value()) return; // not ready()
+#if defined(ATLAS_TESTS)
+    if (test_step_ > 0)
+        test_now_.store(test_now_.load(std::memory_order_relaxed) + test_step_, std::memory_order_relaxed);
+#endif
     seconds_ = seconds;
     // The pack the app names for this camera, else the world's own choice.
     if (camera.pack_id != active_number_) {

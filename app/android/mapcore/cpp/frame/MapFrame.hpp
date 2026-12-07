@@ -34,6 +34,7 @@
 #include "tiles/Store.hpp"
 
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
@@ -250,6 +251,11 @@ public:
 #if defined(ATLAS_TESTS)
     /// A test's: the frame builder, while made, to plant a failure in its next frame (FrameLayout::fail_next_begin).
     [[nodiscard]] FrameBuilder* builder() noexcept { return builder_.get(); }
+    /// A test's clock for the map (the world's: the cover's fades, the tiles' publication, the frames due): from the
+    /// next frame on it stands at the frame before's time plus `step` a frame, beginning where the steady clock
+    /// stands, so a fade spans as many frames as the test says however long lavapipe takes over them; for the rest of
+    /// the map's life.
+    void step_seconds(double step) noexcept;
 #endif
 
     // standin::SessionMap
@@ -285,6 +291,10 @@ private:
     MapOptions options_;
     std::shared_ptr<tiles::ExpandedCache> world_cache_; // set_world_cache
     std::chrono::steady_clock::time_point epoch_;
+#if defined(ATLAS_TESTS)
+    double test_step_ = 0;               // step_seconds': 0 while the steady clock runs
+    std::atomic<double> test_now_{-1.0}; // the test's clock, seconds since epoch_ (read on the world's workers too)
+#endif
     std::vector<MapPack> packs_;
     std::optional<style::ThemeBlock> theme_;
     style::PaletteBlock palette_{};

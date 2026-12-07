@@ -815,7 +815,11 @@ TEST_CASE("the countries' fades: a tile fades in over 0.18 s over what the frame
             const std::size_t pixels = a.rgba.size() / 4;
             return sum / static_cast<double>(pixels);
         };
-        // then 1.2 km, whose L14 tiles are not resident: the L12 stand in, and each L14 fades in over them as it lands
+        // then 1.2 km, whose L14 tiles are not resident: the L12 stand in, and each L14 fades in over them as it lands.
+        // The map's clock steps a quarter of a fade a frame from here (MapFrame::step_seconds): every fade spans four
+        // frames however long lavapipe takes over one, so the last tile to land fades with every other drawn
+        const double fade_step = scene::WorldOptions{}.fade_seconds / 4;
+        map.step_seconds(fade_step);
         cam.distance = 1'200.0;
         int drawn = 0;
         int frames = 0;
@@ -886,9 +890,14 @@ TEST_CASE("the countries' fades: a tile fades in over 0.18 s over what the frame
                             "them over an ancestor; {} kept under them)",
                             drawn, frames, fading_frames, fading, least, held, under));
         CHECK(drawn == frames);
-        CHECK(fading_frames > 0);
+        CHECK_MESSAGE(fading_frames > 0,
+                      std::format("no frame drew a tile at its fade, the map's clock stepping {:.3f} s "
+                                  "a frame",
+                                  fade_step));
         MESSAGE(std::format("{} of the fading frames whole", whole_frames));
-        CHECK(whole_frames > 0);
+        CHECK_MESSAGE(whole_frames > 0, std::format("no frame drew every tile while one faded in (the map's clock "
+                                                    "stepping {:.3f} s a frame, each fade four frames)",
+                                                    fade_step));
         CHECK(held == fading);
         CHECK(under > 0);
         // the app's map's streets off a bridge fade in with the rest of their tile, kept off the water as at rest
