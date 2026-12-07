@@ -11,8 +11,10 @@
 #include "gpu/Swapchain.hpp"
 #include "standin/Session.hpp"
 
+#include <functional>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace atlas::test {
@@ -46,12 +48,20 @@ public:
                                                                    const gpu::Output* /*old*/, gpu::Depth depth,
                                                                    gpu::Compression compression) override {
         compression_ = compression;
+        if (during_) {
+            const std::function<void()> during = std::exchange(during_, nullptr);
+            during();
+            return gpu::fail("planted: the window went while its swapchain was made");
+        }
         auto made = offscreen_output(device, wanted, depth, refuse_, ten_only_);
         if (made) ++made_;
         return made;
     }
     /// Refuses the next `n` outputs from now on (10-bit ones only where the window was made so).
     void refuse(int n) noexcept { refuse_ = n; }
+    /// The next output's making runs `during` first (a session's leave(), said from the UI thread while the swapchain
+    /// is made, as jni/Bridge.cpp's detach says it), then is refused, as a making that gave up once the word was said.
+    void during_next(std::function<void()> during) { during_ = std::move(during); }
     /// How many outputs it made (the swapchains a phone's window would have had made).
     [[nodiscard]] int made() const noexcept { return made_; }
     /// The compression the last output was asked for (a phone's swapchain's images).
@@ -71,6 +81,7 @@ public:
 
 private:
     int refuse_ = 0;
+    std::function<void()> during_;
     bool ten_only_ = false;
     int made_ = 0;
     gpu::Compression compression_ = gpu::Compression::driver;

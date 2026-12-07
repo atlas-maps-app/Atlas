@@ -314,6 +314,10 @@ void Session::remake_output() {
     if (!why.empty()) {
         output_error_ = why;
         log::error("vk swapchain: {}", why);
+        // A leave() said while it was made (read again here: the check above came before it), the refusal perhaps its
+        // own (Output::give_up_when): the window is going, and its detach keeps the frame for the next one
+        // (keep_renderer), as though no remake had been tried. The colour stage and the renderer's due stay theirs.
+        if (leaving_.load(std::memory_order_relaxed)) return;
         // Nothing to draw into: the frame goes, and with it the last of 10 bits (the old output went above), so the
         // colour stage closes; the next step that needs an output makes one (make_output), the stage opening for it.
         // The app's map makes its frame afresh at the first frame into that one, as after an attach (renderer_due_).

@@ -1069,6 +1069,51 @@ TEST_CASE("the app's map after a resize refused (its frame's targets at the new 
     }
 }
 
+TEST_CASE("a window going while its swapchain is made again, and the making refused: the app's map keeps its frame "
+          "for the next window, which makes no module and no pipeline, and no frame is let go of") {
+    // jni/Bridge.cpp's resize posted before the window's destroy, and its detach's leave() said from the UI thread
+    // while the session makes the swapchain again for it (Session::remake_output's check of the word came first); the
+    // making gives up once the word is said, refused. The detach that follows keeps the frame (keep_renderer).
+    if (!test::open_session()) return;
+    const Folder folder("leave-while-made");
+    const fs::path& dir = folder.path();
+    if (!can_start(dir)) return;
+    auto started = gpu::start_guarded(start_in(dir));
+    ATLAS_REQUIRE(started.has_value(), started.error().reason);
+    {
+        const gpu::Guard& guard = *started->guard;
+        ClearMap map;
+        standin::Session session(*started, session_in(dir));
+        CHECK(session.map(&map).empty());
+        auto made = std::make_unique<test::OffscreenWindow>();
+        test::OffscreenWindow& window = *made;
+        std::string why;
+        ATLAS_REQUIRE(session.attach(std::move(made), size, why), why);
+        CHECK(draw(session, 2) == 2);
+        const gpu::Guard::Made before = guard.made();
+        const std::size_t frames = guard.noted("release frame ");
+        window.during_next([&session] { session.leave(); });
+        session.resize(wider);
+        CHECK(window.made() == 1); // the first, the second refused
+        CHECK_FALSE(session.drawing());
+        CHECK(guard.noted("release frame ") == frames); // the frame stays, for the window's detach to keep
+        session.detach();
+        ATLAS_REQUIRE(session.attach(std::make_unique<test::OffscreenWindow>(), size, why), why);
+        CHECK(draw(session, 2) == 2);
+        CHECK(guard.made().modules == before.modules);
+        CHECK(guard.made().pipelines == before.pipelines);
+        CHECK(guard.noted("release frame ") == frames);
+        CHECK(session.off_reason().empty());
+        MESSAGE("the window going while its swapchain was made: "
+                << before.modules << " modules and " << before.pipelines << " pipelines before, "
+                << guard.made().pipelines - before.pipelines
+                << " made since; frames let go of: " << guard.noted("release frame ") - frames);
+        const std::vector<std::string> messages = started->instance->messages().take();
+        CHECK_MESSAGE(messages.empty(), (messages.empty() ? std::string() : messages.front()));
+        session.close();
+    }
+}
+
 TEST_CASE("the window is told 120 frames a second while the map moves and 60 at rest, once a change, and a window "
           "come back as it stands") {
     // ENGINE.md gain 11: the frame loop says the map moves from its second new camera since it last rested, and that
