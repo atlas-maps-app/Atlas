@@ -996,25 +996,56 @@ app_pid() { adb shell pidof $PKG | tr -d '\r' | awk '{print $1}'; }
 # The process's CPU while hidden (the Architect's reading of landing 4b, 1 December, 3.1): "0 frames drawn" does not see
 # a timer that spins or a worker that never rests without drawing, and what the process burns while it shows nothing is
 # the number the user's complaint was about. hidden_ticks $1 pid, $2 name: the process's ticks, the runner's clock and
-# each live thread's ticks (cpu_ticks, thread_ticks) into $OUT/.hidden-$2. hidden_cpu $1 the pass: from .hidden-from to
-# .hidden-to, "CPU while hidden: N ms over S s" and the three busiest threads, each with its name and ms (a thread born
-# meanwhile counts whole; one gone meanwhile only in the process's figure). No bound yet: the clean runs' floor first.
+# each live thread's ticks (cpu_ticks, thread_ticks) into $OUT/.hidden-$2. hidden_cpu $1 the pass, $2 its bound and $3
+# the core's (ms of CPU a second hidden; "" prints alone): from .hidden-from to .hidden-to, "CPU while hidden: N ms over
+# S s", the core's own threads (named atlas-…) summed, and the three busiest threads, each with its name and ms (a thread
+# born meanwhile counts whole; one gone meanwhile only in the process's figure). The bounds (the engine maintainer, 7
+# December, from three clean runs and a planted spin): the home key 20 ms a second (its floor 0.5 to 0.9), the surface
+# kept 300 (28 to 67: the swipe's UI work; the activity stays resumed); a spin is about 1,000. A bound per second, so
+# HIDDEN_S or HiddenScript's 20 s may change.
 hidden_ticks() { { cpu_ticks "$1"; date +%s.%N; thread_ticks "$1"; } > "$OUT/.hidden-$2"; }
 hidden_cpu() {
-  local a b busy
+  local a b busy core line
   a=$(sed -n 1p "$OUT/.hidden-from" 2>/dev/null)
   b=$(sed -n 1p "$OUT/.hidden-to" 2>/dev/null)
   if [[ $a =~ ^[0-9]+$ && $b =~ ^[0-9]+$ ]]; then
     busy=$(awk -F'|' -v hz=$CLK_TCK 'FNR <= 2 { next } NR == FNR { t[$1] = $3; next }
       { d = $3 - (($1 in t) ? t[$1] : 0); if (d > 0) printf "%d|%s\n", d * 1000 / hz, $2 }' "$OUT/.hidden-from" "$OUT/.hidden-to" |
       sort -t'|' -k1,1nr | head -3 | awk -F'|' '{ printf "%s%s %d ms", (NR > 1 ? ", " : ""), $2, $1 }')
-    awk -v d=$((b - a)) -v hz=$CLK_TCK -v t0="$(sed -n 2p "$OUT/.hidden-from")" -v t1="$(sed -n 2p "$OUT/.hidden-to")" \
-      -v pass="$1" -v busy="${busy:-none}" \
-      'BEGIN { printf "map: CPU while hidden: %d ms over %.1f s (%s); the busiest threads: %s\n", d * 1000 / hz, t1 - t0, pass, busy }'
+    core=$(awk -F'|' -v hz=$CLK_TCK 'FNR <= 2 { next } NR == FNR { t[$1] = $3; next }
+      $2 ~ /^atlas-/ { d = $3 - (($1 in t) ? t[$1] : 0); if (d > 0) s += d; n++ } END { printf "%d %d", s * 1000 / hz, n }' \
+      "$OUT/.hidden-from" "$OUT/.hidden-to")
+    line=$(awk -v d=$((b - a)) -v hz=$CLK_TCK -v t0="$(sed -n 2p "$OUT/.hidden-from")" -v t1="$(sed -n 2p "$OUT/.hidden-to")" \
+      -v pass="$1" -v most="$2" -v core_most="${3:-}" -v core="$core" -v busy="${busy:-none}" 'BEGIN {
+        s = t1 - t0; ms = d * 1000 / hz; split(core, c, " ")
+        rate = s > 0 ? ms / s : 0; crate = s > 0 ? c[1] / s : 0
+        printf "map: CPU while hidden: %d ms over %.1f s, %.1f ms a second (%s; at most %d); the core'"'"'s %d threads (atlas-…): %d ms, %.1f ms a second%s; the busiest threads: %s\n",
+          ms, s, rate, pass, most, c[2], c[1], crate, (core_most != "" ? sprintf(" (at most %d)", core_most) : ""), busy
+        if (rate > most) printf "MAP FAILED: the process used %d ms of CPU over %.1f s while hidden (%s), %.1f ms a second (at most %d): the busiest threads: %s\n",
+          ms, s, pass, rate, most, busy
+        if (core_most != "" && crate > core_most) printf "MAP FAILED: the core'"'"'s threads used %d ms of CPU over %.1f s while hidden (%s), %.1f ms a second (at most %d)\n",
+          c[1], s, pass, crate, core_most
+      }')
+    echo "$line"
+    case $line in *"MAP FAILED"*) FAIL=1 ;; esac
   else
     echo "map: CPU while hidden ($1): the process's CPU time was not read at both ends"
   fi
-  rm -f "$OUT/.hidden-from" "$OUT/.hidden-to" "$OUT/.hidden-next"
+  [ -s "$OUT/.hidden-memory" ] && cat "$OUT/.hidden-memory"
+  rm -f "$OUT/.hidden-from" "$OUT/.hidden-to" "$OUT/.hidden-next" "$OUT/.hidden-memory"
+}
+
+# The hidden process's memory (the Architect's reading of kept, 7 December, 3.1: what the kept frame costs while the app
+# is away), from `dumpsys meminfo` $1 pid, its App Summary: the total PSS, Graphics and the Native Heap, MB; printed
+# beside the CPU line, no bound (the emulator's Graphics is not a phone's). $2 says when it was read. dumpsys makes the
+# app process dump itself, so it is read outside the CPU's span.
+hidden_memory() {
+  adb shell dumpsys meminfo "$1" 2>/dev/null | tr -d '\r' | awk -v when="$2" '
+    /App Summary/ { on = 1 } !on { next }
+    /Native Heap:/ { nh = $3 } /Graphics:/ { g = $2 } /TOTAL PSS:/ { t = $3 } /^ *TOTAL:/ && t == "" { t = $2 }
+    function mb(k) { return k == "" ? "?" : sprintf("%.1f", k / 1024) }
+    END { printf "map: memory while hidden (%s): total PSS %s MB, Graphics %s MB, Native Heap %s MB\n", when, mb(t), mb(g), mb(nh) }' \
+    > "$OUT/.hidden-memory"
 }
 
 # The hidden phase (ENGINE.md's audit, B1) on the warm home: hidden_once under its launch's marker, and where the system
@@ -1051,6 +1082,7 @@ hidden_once() {
     return 1
   fi
   hidden_ticks "$before" to # right before the return, which is this script's
+  hidden_memory "$before" "the home key, read after its ${hidden} s"
   adb shell am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n $PKG/.MainActivity > /dev/null
   after=$(app_pid)
   if [ "$after" != "$before" ]; then
@@ -1089,7 +1121,7 @@ hidden_once() {
     surface="the surface kept"
   fi
   echo "map: hidden for $hidden s: $frames frames drawn; back: $back frames, the first ${delay:-none} s after 'vk hidden: off', $surface; $(since_marker "$m" | grep -o 'vk hidden: off.*' | tail -1)"
-  hidden_cpu "the home key"
+  hidden_cpu "the home key" 20
   [ "$frames" -eq 0 ] || { echo "MAP FAILED: the core drew $frames frames while the app was hidden (none, ENGINE.md's audit B1)"; FAIL=1; }
   if [ "$back" -gt 0 ]; then
     awk -v d="${delay:-x}" -v m="$most" 'BEGIN { exit !(d != "x" && d + 0 <= m + 0) }' ||
@@ -1121,6 +1153,7 @@ hidden_kept() {
     return
   fi
   pid=$(app_pid)
+  hidden_memory "$pid" "the surface kept, read at the hide"
   hidden_ticks "$pid" from
   frame_ms=$(vk_frame_ms mapkept)
   adb shell input swipe 540 1500 540 900 300
@@ -1146,7 +1179,7 @@ hidden_kept() {
   # refresh a vsync may wait for (60 Hz on the emulator)
   bound=$((frame_ms + 17))
   echo "map: hidden with the surface kept: $frames frames drawn while hidden, the swipe took the camera from ${from:-?} to ${left:-?}; back: the first frame begun ${begun:-never} ms after 'vk hidden: off' (at most $bound: the home's frames $frame_ms ms at the median, and a refresh), its own ${own:-?} ms, at ${drew:-?}"
-  hidden_cpu "the surface kept, a swipe"
+  hidden_cpu "the surface kept, a swipe" 300
   [ "$frames" -eq 0 ] || { echo "MAP FAILED: the core drew $frames frames while hidden with its surface kept (none, ENGINE.md's audit B1)"; FAIL=1; }
   [ -n "$left" ] && [ "$from" != "$left" ] || { echo "MAP FAILED: the swipe did not move the camera while hidden (${from:-?} to ${left:-?})"; FAIL=1; }
   echo "${drew:-x} ${left:-y}" | awk '{ split($1, a, ","); split($2, b, ","); d1 = a[1] - b[1]; d2 = a[2] - b[2]
