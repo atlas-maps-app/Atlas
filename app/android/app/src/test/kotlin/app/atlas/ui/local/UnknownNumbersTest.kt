@@ -89,6 +89,11 @@ class UnknownNumbersTest {
         JsonObject(all + ("daily" to JsonObject(daily + (field to JsonArray(column)))))
     }
 
+    /** The Open-Meteo fixture kept with its current conditions' [field] null. */
+    private fun Services.keepForecastWithNullNow(field: String) = keepForecast { all ->
+        JsonObject(all + ("current" to JsonObject(all.getValue("current").jsonObject + (field to JsonNull))))
+    }
+
     /** [dest] over the map's home, through the real navigation, as `LocalScreenshotTest` shows it. */
     private fun show(s: Services, dest: Dest = Dest.Soon) {
         LocalFixtures.answerWith(s)
@@ -185,6 +190,41 @@ class UnknownNumbersTest {
         } finally {
             server.close()
         }
+    }
+
+    /** The Sky's pill as it reads: the temperature and the wind now (`R.string.sky_pill`). */
+    private fun skyPill(): String =
+        compose.onAllNodes(hasText("° · wind ", substring = true)).fetchSemanticsNodes().single().config[SemanticsProperties.Text].joinToString("") { it.text }
+
+    /**
+     * The Sky's pill with a wind speed the forecast does not have (Open-Meteo's current `wind_speed_10m` null, read as
+     * NaN): "–" for it, the direction and the temperature as they are. `roundToInt()` threw on it while the Sky was
+     * composed.
+     */
+    @Test
+    fun aWindSpeedTheForecastDoesNotHaveReadsADash() {
+        val s = testServices(places = true).apply { keepForecastWithNullNow("wind_speed_10m") }
+        show(s, Dest.Sky)
+        assertEquals("17° · wind W – →", skyPill())
+        s.close()
+    }
+
+    /** A wind direction the forecast does not have is not named: it was named "N" (`Astro.compass8` of NaN). */
+    @Test
+    fun aWindDirectionTheForecastDoesNotHaveIsNotNamed() {
+        val s = testServices(places = true).apply { keepForecastWithNullNow("wind_direction_10m") }
+        show(s, Dest.Sky)
+        assertEquals("17° · wind 19 →", skyPill())
+        s.close()
+    }
+
+    /** A wind the forecast has reads as before: the fixture's 283° and 19.4 km/h. */
+    @Test
+    fun aKnownWindReadsAsBefore() {
+        val s = testServices(places = true).apply { keepForecast { it } }
+        show(s, Dest.Sky)
+        assertEquals("17° · wind W 19 →", skyPill())
+        s.close()
     }
 
     /**
