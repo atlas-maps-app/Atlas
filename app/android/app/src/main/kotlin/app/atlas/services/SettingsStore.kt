@@ -132,10 +132,10 @@ fun screenEffectsOn(p: Preferences): Triple<Boolean, Boolean, Boolean> =
 
 /**
  * The map's palette where the user has picked none: the Map look's Alpha 22 (the first New look: the Tone off, the red
- * tiles as tiles_red, each guessed flat roof one of three mid greys). With [screenEffectsOn]'s effects and
- * MapParts.byDefault's parts the map then draws alpha 22's look, for now (the user, 4 November 2026: "Alpha 22s look by
- * default for now"; 94716e80 took its parts and effects, and its colours followed on 11 November: "Alpha 22 doesnt work
- * as the default look?").
+ * tiles as tiles_red, each guessed flat roof one of three mid greys). With MapParts.byDefault's parts the map then
+ * draws alpha 22's look, for now (the user, 4 November 2026: "Alpha 22s look by default for now"; 94716e80 took its
+ * parts and effects, and its colours followed on 11 November: "Alpha 22 doesnt work as the default look?"), but
+ * without that look's haze, vignette and grain, which are off when unset since 2 December ([screenEffectsOn]).
  */
 val DEFAULT_PALETTE: Palette = Palette(Preset.ALPHA_22)
 
