@@ -254,7 +254,12 @@ private fun daySymbol(sky: Sky): String = when (sky) {
 private fun DayColumn(d: WeatherDay, on: Boolean, modifier: Modifier, zone: ZoneId, onClick: () -> Unit) {
     val name = d.date.dayOfWeek.getDisplayName(DateStyle.FULL, Locale.getDefault())
     val letter = d.date.dayOfWeek.getDisplayName(DateStyle.NARROW, Locale.getDefault()).uppercase()
-    val rain = d.precipitationProbabilityMax.roundToInt()
+    // A number the forecast does not have (NaN: Open-Meteo's null, a MET Norway day without it) reads "–", never a
+    // figure: roundToInt() throws on NaN, and a throw while the week is composed takes the app down. The description
+    // names what is known.
+    val high = d.temperatureMax.takeIf { it.isFinite() }?.roundToInt()
+    val rain = d.precipitationProbabilityMax.takeIf { it.isFinite() }?.roundToInt()
+    val known = listOfNotNull(high?.let { "$it°" }, rain?.let { "$it%" })
     val tint = when {
         d.sky.wet -> 0xFF2E7BC4
         d.sky == Sky.CLEAR || d.sky == Sky.MAINLY_CLEAR -> 0xFFE89A0C
@@ -262,14 +267,17 @@ private fun DayColumn(d: WeatherDay, on: Boolean, modifier: Modifier, zone: Zone
         else -> 0xFF6F7686
     }
     Column(
-        modifier.clickable(onClick = onClick).semantics { contentDescription = "$name ${d.date.dayOfMonth}: ${d.temperatureMax.roundToInt()}°, $rain%"; selected = on },
+        modifier.clickable(onClick = onClick).semantics {
+            contentDescription = "$name ${d.date.dayOfMonth}" + (if (known.isEmpty()) "" else ": " + known.joinToString(", "))
+            selected = on
+        },
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(3.dp),
     ) {
         BoardLine(letter, boardStyle(12f, 800, if (on) Violet.css() else Ink.css(), 15.5f, tnum = true))
         BoardLine(d.date.dayOfMonth.toString(), boardStyle(11f, 400, Soft.css(), 14f, tnum = true))
         Box(Modifier.height(24.dp), contentAlignment = Alignment.Center) { Symbol(daySymbol(d.sky), tint = argb(tint), size = 22.dp) }
-        BoardLine("${d.temperatureMax.roundToInt()}°", boardStyle(14f, 700, Ink.css(), 18f, tnum = true))
-        BoardLine("$rain%", boardStyle(11f, 400, if (rain >= 20) 0xFF2E7BC4 else 0xFF8A8170, 14f, tnum = true))
+        BoardLine(high?.let { "$it°" } ?: "–", boardStyle(14f, 700, Ink.css(), 18f, tnum = true))
+        BoardLine(rain?.let { "$it%" } ?: "–", boardStyle(11f, 400, if (rain != null && rain >= 20) 0xFF2E7BC4 else 0xFF8A8170, 14f, tnum = true))
     }
 }
 
