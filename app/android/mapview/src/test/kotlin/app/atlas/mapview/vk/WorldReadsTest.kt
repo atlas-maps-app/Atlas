@@ -4,13 +4,14 @@ import app.atlas.mapcore.MapCore
 import app.atlas.tiles.WorldIndex
 import org.junit.Assert.assertEquals
 import org.junit.Test
+import java.io.IOException
 import java.time.Instant
 
 /**
  * The world's ranges as WorldReads asks for them (ENGINE.md step 6, "Fetch and keep"): the core's wants of a pack the
  * index holds at their identity, neighbours in the pack's order merged into one range within MERGE_GAP of each other
  * up to MAX_RANGE, each range ranked by its nearest want; another version's wants, refused tiles and ranges outside a
- * pack left out.
+ * pack left out. A pack whose range failed waits before its ranges are asked for again, while the other packs' come.
  */
 class WorldReadsTest {
     private val a = ByteArray(32) { 1 }
@@ -71,5 +72,89 @@ class WorldReadsTest {
         )
         // the same tile of another version is not the refused one
         assertEquals(listOf("33 300-400 1 0"), runs(listOf(want(blockB, b, 2, 300, 100)), refused))
+    }
+
+    /** Steps of [WorldReads.chunks] on a clock of their own: each run is its pack's name, the packs in [down] fail. */
+    private class Steps {
+        val waits = WorldReads.ChunkWaits()
+        var t = 0L
+        val down = HashSet<String>()
+        val asked = ArrayList<Pair<String, Long>>()
+        val kept = ArrayList<Pair<String, Long>>()
+
+        fun step(vararg runs: String) = WorldReads.chunks(
+            runs.toList(), { it }, waits, { t }, t, 0,
+            fetch = { r ->
+                asked += r to t
+                if (r in down) throw IOException("HTTP 503")
+                ByteArray(1)
+            },
+            keep = { r, _ -> kept += r to t },
+            failed = { _, _ -> },
+        )
+
+        fun askedOf(pack: String) = asked.filter { it.first == pack }.map { it.second }
+        fun keptOf(pack: String) = kept.filter { it.first == pack }.map { it.second }
+    }
+
+    @Test
+    fun aPackWhoseRangeFailedWaitsWhileTheOtherPacksRangesComeInTheSameSteps() {
+        val s = Steps()
+        s.down += "a"
+        // a step twice a second for 10 s, a's range nearest: a is asked at 0, 2 and 6 s (its waits 2, 4, then 8 s), and
+        // b's range comes in every step, those where a failed first among them
+        while (s.t <= 10_000) {
+            s.step("a", "b")
+            s.t += 500
+        }
+        assertEquals(listOf(0L, 2_000L, 6_000L), s.askedOf("a"))
+        assertEquals((0..20).map { it * 500L }, s.keptOf("b"))
+        assertEquals(1, s.waits.size)
+        // a answers once its wait is over (at 14 s), and its wait is forgotten: failing again, it waits 2 s, not 16
+        while (s.t < 14_000) {
+            s.step("a", "b")
+            s.t += 500
+        }
+        s.down -= "a"
+        s.step("a", "b")
+        assertEquals(listOf(14_000L), s.keptOf("a"))
+        assertEquals(0, s.waits.size)
+        s.down += "a"
+        s.t += 500
+        s.step("a", "b")
+        s.t += 1_500
+        s.step("a", "b")
+        s.t += 500
+        s.step("a", "b")
+        assertEquals(listOf(0L, 2_000L, 6_000L, 14_000L, 14_500L, 16_500L), s.askedOf("a"))
+        // a pack the map no longer wants leaves the table
+        assertEquals(1, s.waits.size)
+        s.step("b")
+        assertEquals(0, s.waits.size)
+    }
+
+    @Test
+    fun aPacksWaitDoublesToTheHeadsAndANetworkDownCostsARequestAPack() {
+        val s = Steps()
+        s.down += "a"
+        while (s.t <= 300_000) {
+            s.step("a")
+            s.t += 500
+        }
+        val at = s.askedOf("a")
+        assertEquals(listOf(2_000L, 4_000L, 8_000L, 16_000L, 32_000L, 60_000L, 60_000L, 60_000L), at.zipWithNext { x, y -> y - x })
+        // ten packs down: the step's requests at most, each pack's first; the next step the other two; then none till
+        // their waits end
+        val t = Steps()
+        val packs = (0 until 10).map { "p$it" }
+        t.down += packs
+        t.step(*packs.toTypedArray())
+        assertEquals(packs.take(WorldReads.REQUESTS_PER_STEP), t.asked.map { it.first })
+        t.t += 500
+        t.step(*packs.toTypedArray())
+        assertEquals(packs, t.asked.map { it.first })
+        t.t += 500
+        t.step(*packs.toTypedArray())
+        assertEquals(10, t.asked.size)
     }
 }
