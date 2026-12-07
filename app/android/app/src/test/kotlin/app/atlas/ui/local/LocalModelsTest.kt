@@ -303,7 +303,39 @@ class LocalModelsTest {
     fun theBestDayIsDryAndMild() {
         val days = listOf(day(Sky.RAIN, 14.0, 90.0, 9.0), day(Sky.CLEAR, 21.0, 0.0, 0.0), day(Sky.CLEAR, 30.0, 0.0, 0.0), day(Sky.CLEAR, 3.0, 0.0, 0.0))
         assertEquals(1, Moments.bestDay(days))
-        assertEquals(0, Moments.bestDay(emptyList()))
+        assertNull(Moments.bestDay(emptyList()))
+    }
+
+    /**
+     * A day whose chance of rain is unknown (NaN: Open-Meteo's null, a MET Norway day without it) is not called dry:
+     * the notes past rain say so, and an unknown chance does not tell it. The sky and the day's rain still say what
+     * they say, and with only the high unknown the rain does (App's brief of 7 December 2026, decided 2).
+     */
+    @Test
+    fun aDayWhoseChanceOfRainIsUnknownIsNotCalledDry() {
+        val nan = Double.NaN
+        assertNull("not dry", Moments.note(day(Sky.OVERCAST, 12.0, nan, 0.0)))
+        assertNull("not dry and warm", Moments.note(day(Sky.CLEAR, 22.0, nan, 0.0)))
+        assertNull("not cold, but dry", Moments.note(day(Sky.CLEAR, 3.0, nan, 0.0)))
+        assertEquals(Moments.DayNote.STORM, Moments.note(day(Sky.THUNDERSTORM, 20.0, nan, 0.0)))
+        assertEquals(Moments.DayNote.SNOW, Moments.note(day(Sky.SNOW, 0.0, nan, 0.0)))
+        assertEquals(Moments.DayNote.WET, Moments.note(day(Sky.RAIN, 12.0, nan, 8.0)))
+        assertEquals(Moments.DayNote.SHOWERS, Moments.note(day(Sky.SHOWERS, nan, 50.0, 1.0)))
+        assertEquals(Moments.DayNote.DRY, Moments.note(day(Sky.CLEAR, nan, 0.0, 0.0)))
+    }
+
+    /**
+     * A day with a number unknown is never the best: its score is NaN, which sorts above every number, so the first
+     * such day was always the one the board circles, however wet. The best is the best of the days whose numbers are
+     * known, and with none there is none (App's brief of 7 December 2026, decided 2).
+     */
+    @Test
+    fun aDayWithAnUnknownNumberIsNeverTheBest() {
+        val nan = Double.NaN
+        val days = listOf(day(Sky.RAIN, 14.0, 90.0, 9.0), day(Sky.CLEAR, 18.0, 10.0, 0.0), day(Sky.CLEAR, 21.0, nan, 0.0), day(Sky.CLEAR, nan, 0.0, 0.0))
+        assertEquals("the best of the days whose numbers are known", 1, Moments.bestDay(days))
+        assertEquals("nor for an unknown wind", 0, Moments.bestDay(listOf(day(Sky.CLEAR, 18.0, 10.0, 0.0), day(Sky.CLEAR, 21.0, 0.0, 0.0, wind = nan))))
+        assertNull("no day known, no best day", Moments.bestDay(listOf(day(Sky.CLEAR, 21.0, nan, 0.0))))
     }
 
     // ---- parks ----------------------------------------------------------------------------------------------------------

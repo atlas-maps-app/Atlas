@@ -174,21 +174,31 @@ object Moments {
     /** What a day's forecast says in a few words. */
     enum class DayNote { DRY_WARM, DRY, SHOWERS, WET, STORM, SNOW, COLD }
 
-    /** The day's note: how wet it is first, then how cold. */
-    fun note(d: WeatherDay): DayNote = when {
+    /**
+     * The day's note: how wet it is first, then how cold. None where the chance of rain is unknown (NaN) and neither
+     * the sky nor the day's rain says what the day is: the notes past rain call it dry, which an unknown chance does
+     * not tell (App's brief of 7 December 2026).
+     */
+    fun note(d: WeatherDay): DayNote? = when {
         d.sky == app.atlas.providers.Sky.THUNDERSTORM || d.sky == app.atlas.providers.Sky.THUNDERSTORM_HAIL -> DayNote.STORM
         d.sky.wet && d.temperatureMax <= 1.0 -> DayNote.SNOW
         d.precipitationProbabilityMax >= 70 || d.precipitationSum >= 5.0 -> DayNote.WET
         d.precipitationProbabilityMax >= 40 -> DayNote.SHOWERS
+        d.precipitationProbabilityMax.isNaN() -> null
         d.temperatureMax <= 5.0 -> DayNote.COLD
         d.temperatureMax >= 18.0 -> DayNote.DRY_WARM
         else -> DayNote.DRY
     }
 
-    /** The index of the best day to be outside: dry first, then mild; the day the board circles by hand. */
-    fun bestDay(days: List<WeatherDay>): Int = days.indices.maxByOrNull { idx ->
-        val d = days[idx]
+    /**
+     * The index of the best day to be outside: dry first, then mild; the day the board circles by hand. Only a day
+     * whose numbers are all known can be it, and with none such there is none: a day without one scored NaN, which
+     * sorts above every number, and so was the best for it (App's brief of 7 December 2026).
+     */
+    fun bestDay(days: List<WeatherDay>): Int? = days.indices.filter { !score(days[it]).isNaN() }.maxByOrNull { score(days[it]) }
+
+    private fun score(d: WeatherDay): Double {
         val comfort = -kotlin.math.abs(d.temperatureMax - 21.0)
-        -d.precipitationProbabilityMax * 1.0 - d.precipitationSum * 4 + comfort * 0.8 - d.windSpeedMax * 0.3
-    } ?: 0
+        return -d.precipitationProbabilityMax * 1.0 - d.precipitationSum * 4 + comfort * 0.8 - d.windSpeedMax * 0.3
+    }
 }

@@ -103,8 +103,9 @@ fun SoonScreen(args: Dest.Soon, nav: Navigator) {
     val today = remember(now) { LocalDate.ofInstant(now, zone) }
     val days = snap?.forecast?.days.orEmpty().filter { !it.date.isBefore(today) }.take(7)
     var picked by rememberSaveable { mutableIntStateOf(-1) }
-    val best = remember(days) { if (days.isEmpty()) 0 else Moments.bestDay(days) }
-    val selected = if (picked in days.indices) picked else best
+    // where no day's numbers are all known there is no best day: the first is ringed, and not called the one
+    val best = remember(days) { Moments.bestDay(days) }
+    val selected = if (picked in days.indices) picked else best ?: 0
 
     Box(Modifier.fillMaxSize().background(Color(0xFFF5EFE2)).dotGrid()) {
         Column(Modifier.fillMaxSize().padding(top = boardShift()).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp)) {
@@ -207,7 +208,7 @@ private fun ToolCard(t: Tool, modifier: Modifier, onClick: () -> Unit) {
  * the letter, the date, the 24 px sky, the high and the chance of rain; the chosen day ringed by the board's hand.
  */
 @Composable
-private fun WeekCard(days: List<WeatherDay>, selected: Int, best: Int, noForecast: Boolean, zone: ZoneId, now: Instant, onPick: (Int) -> Unit, onOpen: () -> Unit) {
+private fun WeekCard(days: List<WeatherDay>, selected: Int, best: Int?, noForecast: Boolean, zone: ZoneId, now: Instant, onPick: (Int) -> Unit, onOpen: () -> Unit) {
     Column(
         Modifier.fillMaxWidth().height(142.dp)
             .boardBox(PaperCard.css(), corners(18f), listOf(CssShadow(0f, 1f, 0f, 0f, 0xCCFFFFFF, inset = true), CssShadow(0f, 8f, 20f, 0f, 0x1A503C14), CssShadow(0f, 0f, 0f, 1f, 0x14503C14)), clip = false)
@@ -287,6 +288,7 @@ private fun dayNoteText(d: WeatherDay, best: Boolean): String {
     if (best) return stringResource(R.string.soon_note_best, name)
     val short = d.date.dayOfWeek.getDisplayName(DateStyle.SHORT, Locale.getDefault()).trimEnd('.')
     val phrase = when (Moments.note(d)) {
+        null -> return ""
         Moments.DayNote.DRY_WARM -> R.string.soon_note_dry_warm
         Moments.DayNote.DRY -> R.string.soon_note_dry
         Moments.DayNote.SHOWERS -> R.string.soon_note_showers

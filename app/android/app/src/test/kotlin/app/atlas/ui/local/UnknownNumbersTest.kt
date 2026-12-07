@@ -7,6 +7,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.text.TextLayoutResult
@@ -126,11 +127,23 @@ class UnknownNumbersTest {
         assertEquals(week.toMutableList().apply { this[2] = Triple("Thursday 15: 20°", "20°", "–") }, columns())
         assertEquals("an unknown chance is not tinted as rain", Color(0xFF8A8170), rainColour("Thursday 15: 20°"))
         assertEquals("a known one as before", Color(0xFF2E7BC4), rainColour("Friday 16: 18°, 59%"))
+        // Thursday, the best with all its numbers, is not known to be dry: the best is the best of the days known
+        assertEquals("the note", 1, compose.onAllNodes(hasText("Wednesday is the one")).fetchSemanticsNodes().size)
         repeat(4) { compose.waitForIdle(); Thread.sleep(120) }
         compose.settle()
         val f = File(shotsDir, "soon_unknown_day.png")
         compose.onRoot().captureRoboImage(f.absolutePath)
         assertTrue(f.isFile && f.length() > 1000)
+        s.close()
+    }
+
+    /** A week whose every chance of rain is unknown has no best day: the first is ringed, and not called the one. */
+    @Test
+    fun aWeekWithNoChanceOfRainKnownHasNoBestDay() {
+        val s = testServices(places = true).apply { keepForecastWithNull("precipitation_probability_max", 0, 1, 2, 3, 4, 5, 6) }
+        show(s)
+        assertEquals(List(7) { "–" }, columns().map { it.third })
+        assertEquals("no day is the one", 0, compose.onAllNodes(hasText("is the one", substring = true)).fetchSemanticsNodes().size)
         s.close()
     }
 
