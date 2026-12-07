@@ -28,6 +28,7 @@
 #include "tiles/Sections.hpp"
 
 #include <array>
+#include <cstddef>
 #include <expected>
 #include <memory>
 #include <optional>
@@ -78,5 +79,18 @@ struct RegionConfig {
 /// simplified, as a view or a band of the live map loads it).
 [[nodiscard]] std::expected<Scene, LoadError> load_region(const osm::Document& doc, const RegionConfig& region,
                                                           double tolerance = 0.0);
+
+/// coastwindows-census, a probe never to land: what region_water did with the coastline in the last scene this thread
+/// loaded (build_window prints it a window, with what covers the window's tile).
+struct CoastCensus {
+    std::size_t coast = 0;     ///< coastline ways in the data
+    std::size_t closed = 0;    ///< seas sea_from_coast closed from them
+    std::size_t dropped = 0;   ///< of those, dropped by the buildings' rule
+    std::size_t sample = 0;    ///< building centroids the rule sampled
+    double most = 0;           ///< the most of them a sea may hold
+    std::size_t buildings = 0; ///< the scene's buildings
+    std::size_t bays = 0;      ///< bay rings drawn as water where no sea was left
+};
+extern thread_local CoastCensus coast_census;
 
 } // namespace atlas::load

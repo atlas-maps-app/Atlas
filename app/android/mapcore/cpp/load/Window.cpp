@@ -30,6 +30,7 @@
 #include <cstdio>
 #include <format>
 #include <initializer_list>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <string_view>
@@ -185,6 +186,84 @@ namespace {
     return b;
 }
 
+/// coastwindows-census, a probe never to land: one line a window on stderr. region_water's counts (coast_census), the
+/// scene's water and the land kinds at a water's edge (rings), and on a grid of 16 x 16 points over the window's own
+/// tile, how many lie in the sea, in other water, in wetland, in tidal flats (wetland=tidalflat), in sand and on a
+/// beach.
+void census_line(const Scene& s, const tiles::Frame& frame, const tiles::TileKey& tile) {
+    const CoastCensus c = coast_census;
+    struct Ring {
+        std::span<const V2> pts;
+        double x0 = 0;
+        double x1 = 0;
+        double z0 = 0;
+        double z1 = 0;
+    };
+    const auto boxed = [](std::span<const V2> pts) {
+        Ring r{.pts = pts,
+               .x0 = std::numeric_limits<double>::infinity(),
+               .x1 = -std::numeric_limits<double>::infinity(),
+               .z0 = std::numeric_limits<double>::infinity(),
+               .z1 = -std::numeric_limits<double>::infinity()};
+        for (const V2& p : pts) {
+            r.x0 = std::min(r.x0, p.x);
+            r.x1 = std::max(r.x1, p.x);
+            r.z0 = std::min(r.z0, p.z);
+            r.z1 = std::max(r.z1, p.z);
+        }
+        return r;
+    };
+    std::vector<Ring> sea;
+    std::vector<Ring> water;
+    std::vector<Ring> wetland;
+    std::vector<Ring> tidal;
+    std::vector<Ring> sand;
+    std::vector<Ring> beach;
+    for (std::size_t i = 0; i < s.water.size(); ++i) {
+        if (s.water[i].size() < 3) continue;
+        (i < s.sea.size() && s.sea[i] ? sea : water).push_back(boxed(s.water[i]));
+    }
+    for (const Land& l : s.land) {
+        if (l.poly.size() < 3) continue;
+        if (l.kind == "wetland") {
+            wetland.push_back(boxed(l.poly));
+            if (l.tags.is("wetland", "tidalflat")) tidal.push_back(boxed(l.poly));
+        } else if (l.kind == "sand") {
+            sand.push_back(boxed(l.poly));
+        } else if (l.kind == "beach") {
+            beach.push_back(boxed(l.poly));
+        }
+    }
+    const auto in = [](const std::vector<Ring>& rings, const V2& p) {
+        return std::ranges::any_of(rings, [&](const Ring& r) {
+            return r.x0 <= p.x && p.x <= r.x1 && r.z0 <= p.z && p.z <= r.z1 && geometry::pip(p.x, p.z, r.pts);
+        });
+    };
+    const std::array<double, 4> b = window_box(tile, 0.0);
+    constexpr int n = 16;
+    std::array<int, 6> g{};
+    for (int i = 0; i < n; ++i) {
+        for (int j = 0; j < n; ++j) {
+            const double lat = b[0] + ((b[2] - b[0]) * (i + 0.5) / n);
+            const double lon = b[1] + ((b[3] - b[1]) * (j + 0.5) / n);
+            const V2 p = xz(frame, lat, lon);
+            g[0] += in(sea, p) ? 1 : 0;
+            g[1] += in(water, p) ? 1 : 0;
+            g[2] += in(wetland, p) ? 1 : 0;
+            g[3] += in(tidal, p) ? 1 : 0;
+            g[4] += in(sand, p) ? 1 : 0;
+            g[5] += in(beach, p) ? 1 : 0;
+        }
+    }
+    const std::string line = std::format(
+        "coastcensus {}-{}-{} coast={} closed={} dropped={} sample={} most={} buildings={} bays={} sea_rings={} "
+        "water_rings={} wetland={} tidalflat={} sand={} beach={} grid_sea={} grid_water={} grid_wetland={} "
+        "grid_tidalflat={} grid_sand={} grid_beach={}\n",
+        tile.z, tile.x, tile.y, c.coast, c.closed, c.dropped, c.sample, c.most, c.buildings, c.bays, sea.size(),
+        water.size(), wetland.size(), tidal.size(), sand.size(), beach.size(), g[0], g[1], g[2], g[3], g[4], g[5]);
+    (void)std::fwrite(line.data(), 1, line.size(), stderr);
+}
+
 } // namespace
 
 std::expected<BuiltWindow, WindowError> build_window(const osm::Document& doc, const tiles::Sha256Digest& source,
@@ -230,6 +309,7 @@ std::expected<BuiltWindow, WindowError> build_window(const osm::Document& doc, c
     {
         auto base = loaded(0.0);
         if (!base) return std::unexpected(base.error());
+        census_line(*base, place.frame, tile);
         if (auto taken = steps.base(*base); !taken) {
             return std::unexpected(WindowError{"the scene does not cut: " + taken.error().what});
         }

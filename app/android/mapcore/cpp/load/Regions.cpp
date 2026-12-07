@@ -26,6 +26,8 @@
 
 namespace atlas::load {
 
+thread_local CoastCensus coast_census;
+
 namespace {
 
 using geometry::centroid;
@@ -614,6 +616,7 @@ void region_water(const osm::Document& doc, Scene& s, Frame& frame, const Region
     s.sea.assign(s.water.size(), false);
     s.close_up = region.close_up;
     std::vector<std::vector<V2>> seas = sea_from_coast(coast, region.bbox, frame);
+    coast_census = CoastCensus{.coast = coast.size(), .closed = seas.size(), .buildings = s.buildings.size()};
     if (!seas.empty() && !s.buildings.empty()) {
         // a coastline closed round the wrong side covers the town: no sea holds more than a few buildings
         std::vector<V2> cents;
@@ -624,6 +627,9 @@ void region_water(const osm::Document& doc, Scene& s, Frame& frame, const Region
             const auto in = std::ranges::count_if(cents, [&](const V2& c) { return pip(c.x, c.z, poly); });
             return !(static_cast<double>(in) <= most);
         });
+        coast_census.sample = cents.size();
+        coast_census.most = most;
+        coast_census.dropped = coast_census.closed - seas.size();
     }
     for (std::vector<V2>& poly : seas) {
         s.water.push_back(std::move(poly));
@@ -634,6 +640,7 @@ void region_water(const osm::Document& doc, Scene& s, Frame& frame, const Region
         for (const osm::Element* e : bays) {
             for (std::vector<V2>& r : frame.rings_of(doc, *e)) {
                 if (std::fabs(signed_area(r)) > 2000) {
+                    ++coast_census.bays;
                     s.water.push_back(std::move(r)); // a harbour's edges are quays, drawn as such
                     s.natural_shore.push_back(false);
                     s.sea.push_back(false);
