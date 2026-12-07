@@ -408,6 +408,12 @@ fn adds(r: &Rule, stops: u32) -> Adds {
 /// worked out all the same, counted, with the cap looked at.
 pub const REMEMBERED: usize = 1024;
 
+/// That list is kept in order, so a thing named goes to its place in it and whatever stands after it there is
+/// moved: nothing where a file's rules name things in rising order, every one before it in falling order, half a
+/// million moves for one arrival under [`REMEMBERED`] rules that each name another trip. So many things moved are
+/// a step, as [`crate::query::UNITS_A_STEP`] units of reading a wish are (a move is [`NAMED_BYTES`] bytes copied).
+pub const MOVED_A_STEP: u64 = 16;
+
 /// The fewest steps a plan is given, whatever its query asks for: [`MIN_STEPS`]. This crate's own tests give a
 /// plan as few as they ask (plan/tests.rs): a question on a feed written by hand takes a few hundred steps, and is
 /// cut short there at every one of them.
@@ -2553,9 +2559,12 @@ impl<'s> Search<'s, '_> {
         // line. Back the far side too, where the label is held and whose rides may board it, with what the rule
         // names of this vehicle, its trip or none and its line or none: all that the vehicle before it depends
         // on, and that is worked out once for each of the four. (The list of what was named is no longer than
-        // `REMEMBERED`, whatever the file; a thing named past it is worked out and held as often as it is named.)
+        // `REMEMBERED`, whatever the file; a thing named past it is worked out and held as often as it is named.
+        // It is kept in order, and what a thing named moves on its way in is counted: `MOVED_A_STEP`.)
         self.w.said.clear();
         let mut befores = [None; 4];
+        // (what this arrival's rules have moved in that list and no step has counted yet: less than a step's)
+        let mut moved = 0;
         for i in lo..hi {
             let (rule, r) = self.rule_at(i);
             let (from, to) = self.sides(&r);
@@ -2571,7 +2580,15 @@ impl<'s> Search<'s, '_> {
             match self.w.said.binary_search_by_key(&to, |known| known.0) {
                 Ok(at) if self.w.said[at].1 >> named & 1 == 1 => continue,
                 Ok(at) => self.w.said[at].1 |= 1 << named,
-                Err(at) if self.w.said.len() < REMEMBERED => self.w.said.insert(at, (to, 1 << named)),
+                Err(at) if self.w.said.len() < REMEMBERED => {
+                    // (whatever stands after its place is moved, and counted before the cap is next looked at)
+                    moved += (self.w.said.len() - at) as u64;
+                    if moved >= MOVED_A_STEP {
+                        self.steps.add(moved / MOVED_A_STEP);
+                        moved %= MOVED_A_STEP;
+                    }
+                    self.w.said.insert(at, (to, 1 << named));
+                }
                 Err(_) => {}
             }
             let held = if self.back {

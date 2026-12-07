@@ -12,7 +12,7 @@
 
 use atlas_transit::file::{StopText, TripText};
 use atlas_transit::reference::{Reference, between_mm, day_start, impossible, places};
-use atlas_transit::plan::{LOOK_EVERY, REMEMBERED};
+use atlas_transit::plan::{LOOK_EVERY, MOVED_A_STEP, REMEMBERED};
 use atlas_transit::{Answer, How, Journey, Leg, Limits, Place, Planner, Query, Timetable, What, Wish};
 use std::cell::Cell;
 
@@ -963,6 +963,63 @@ fn what_is_remembered_for_an_arrival_is_a_list_no_longer_than_it_says() {
     println!("{n} trips named: {once} steps with a rule each, {twice} with two; the {} past the first {REMEMBERED} take {working_out_past} to work out", past.len());
     assert!(past.len() >= 1000 && working_out_past >= 20 * past.len() as u64 && first_alone > plain.steps + 20 * REMEMBERED as u64);
     assert_eq!(twice - once - n, working_out_past);
+}
+
+/// That list is kept in order, so a thing named goes to its place in it and what stands after it there is moved:
+/// nothing where a file names them in rising order, every one before it in falling order, 0 + 1 + … + 1,023 moves
+/// for one arrival under 1,024 rules that each name another trip. They are counted, `MOVED_A_STEP` things moved a
+/// step, to the step: the same file with the rules of that pair of stops the other way round finds the same in
+/// that many steps more, and a cap that the rising order stays under cuts the falling one short, which says the
+/// steps. (They were not counted: here the falling order took 118 µs more for that one arrival, where the 25,671
+/// steps of its rules took 197.)
+#[test]
+fn what_an_arrivals_rules_move_in_the_remembered_list_is_counted() {
+    let b = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/utrecht-20261117.tt")).unwrap();
+    let tt = Timetable::open(&b).unwrap();
+    let (hub, _, a, x) = hub_and_an_arrival(&tt);
+    let (lo, hi) = tt.routes_at(hub);
+    let mut trips: Vec<u32> = (lo..hi).map(|e| tt.route(tt.route_at(e).0)).flat_map(|r| r.first_trip..r.first_trip + r.trips).collect();
+    trips.sort_unstable();
+    trips.dedup();
+    trips.truncate(REMEMBERED);
+    assert_eq!(trips.len(), REMEMBERED);
+    let mut rules: Vec<[u32; 8]> = section(&b, b"TRUL").chunks_exact(8).map(|r| r.try_into().unwrap()).collect();
+    // (the file has no rule of its own from that stop into the hub: the 1,024 are all the arrival reads there)
+    assert!(!rules.iter().any(|r| (r[0], r[1]) == (x, hub)));
+    rules.extend(trips.iter().map(|t| [x, hub, NONE, NONE, NONE, *t, 1, 0]));
+    rules.sort_unstable();
+    let rising = with_section(&b, b"TRUL", &rules.concat(), rules.len() as u32);
+    // (the rules of one pair of stops lie together, and in any order the file opens)
+    let first = rules.iter().position(|r| (r[0], r[1]) == (x, hub)).unwrap();
+    rules[first..first + REMEMBERED].reverse();
+    let falling = with_section(&b, b"TRUL", &rules.concat(), rules.len() as u32);
+    let mut q = Query::new(Place::Stop(a), Place::Stop(x), 0, hm(8, 0));
+    q.max_rides = 1;
+    let plan = |file: &[u8], q: &Query| Planner::new(Timetable::open(file).unwrap()).unwrap().plan(q);
+    let (up, down) = (plan(&rising, &q), plan(&falling, &q));
+    assert!(!up.cut_short && !down.cut_short && !up.journeys.is_empty() && down.journeys == up.journeys);
+    let moved = (REMEMBERED * (REMEMBERED - 1) / 2) as u64;
+    println!("{} steps in rising order and {} in falling: {moved} things moved, {MOVED_A_STEP} a step", up.steps, down.steps);
+    assert_eq!(down.steps - up.steps, moved / MOVED_A_STEP);
+    // In rising order nothing is counted for them, to the step: what eight such rules add to a file that has eight
+    // others is what they add to one that has four others, the reading and the working out of each. (A thing named
+    // that counted as moved itself would make the sixteen of the one file a step, and the twelve of the other none.)
+    let steps = |named: &[u32]| {
+        let got = plan(&with_rules(&b, named.iter().map(|t| [x, hub, NONE, NONE, NONE, *t, 1, 0])), &q);
+        assert!(!got.cut_short && got.journeys == up.journeys);
+        got.steps
+    };
+    let n = MOVED_A_STEP as usize;
+    let (others, eight, four) = (&trips[..n / 2], &trips[n / 2..n], &trips[n..n + n / 4]);
+    let (to_others, to_four) = (steps(&trips[..n]) - steps(others), steps(&[eight, four].concat()) - steps(four));
+    println!("{} rules in rising order add {to_others} steps to {} others and {to_four} to {}", eight.len(), others.len(), four.len());
+    assert_eq!(to_others, to_four);
+    // and the cap sees them, between two rules
+    q.limits.steps = up.steps + moved / MOVED_A_STEP / 2;
+    let (under, cut) = (plan(&rising, &q), plan(&falling, &q));
+    assert!(!under.cut_short && under.steps == up.steps && under.journeys == up.journeys);
+    assert_eq!((cut.cut_short, cut.cut_by), (true, Answer::STEPS));
+    assert!(cut.steps > q.limits.steps && cut.steps <= q.limits.steps + (hi - lo) as u64 + 8 + (REMEMBERED as u64).div_ceil(MOVED_A_STEP), "{} steps with a cap of {}", cut.steps, q.limits.steps);
 }
 
 /// Searching back the arrival is a vehicle that leaves, and what is remembered for it is the vehicle that left
