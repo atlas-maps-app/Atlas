@@ -1,8 +1,10 @@
 // The night's light on the ground (passes/Ground.hpp; ENGINE.md step 4, the night; render/amsterdam.py:812's `pools`,
 // R/Amsterdam.kt): at night, after the quay walls, each street lamp's pool, `<ellipse cx cy rx ry fill="url(#pool)"/>`
 // of 10 m about its foot: its centre the foot's point on the picture, rx 10 m at its depth (10 · focal / z), ry the
-// picture's height of 10 m along z from it (at least .6), from 2 m ahead, within the radius cut, in S['nodes']'s order
-// across the drawn tiles; the `pool` gradient over its box (#FFB45E at .55, #FFA848 at .18 at .5, at 0 at its edge).
+// picture's height of 10 m from it toward the eye along the ground (at least .6), from 2 m ahead, within the radius
+// cut, in S['nodes']'s order across the drawn tiles; the `pool` gradient over its box (#FFB45E at .55, #FFA848 at .18
+// at .5, at 0 at its edge). The port takes ry 10 m along z, which is that with north up: its camera never turns, the
+// map's does, and along z every pool flattened to a line as the map turned a quarter.
 // The lit streets' glow and their wet cores take the group's first two subs (passes/LitGlow.cpp).
 //
 // On the GPU one quad an ellipse (pool_vs, instanced in their order at the lamps' slot), the gradient at each pixel's
@@ -60,7 +62,13 @@ std::optional<LampPool> pool_of(const view::Camera& cam, geo::P2 at) noexcept {
     if (c.z < 2) return std::nullopt;
     const view::Vec2 p = cam.pc(c);
     const double rx = (pool_reach * cam.focal()) / c.z;
-    const std::optional<view::Vec2> q = cam.proj({at.x, 0.0, at.z + pool_reach});
+    // 10 m from the foot toward the eye along the ground (the camera's forward on the ground turned back, a unit before
+    // the 10 m). North up it is +z to the bit, the port's 10 m along z: the yaw is 0, so the forward's x is 0 and its
+    // length on the ground is its z's size (√(z²) is |z| to the bit)
+    const view::Vec3& ahead = cam.forward();
+    const double flat = std::sqrt((ahead.x * ahead.x) + (ahead.z * ahead.z));
+    const std::optional<view::Vec2> q =
+        cam.proj({at.x + (pool_reach * -(ahead.x / flat)), 0.0, at.z + (pool_reach * -(ahead.z / flat))});
     const double ry = pm::max(0.6, std::abs((q ? q->y : p.y) - p.y));
     return LampPool{.cx = p.x, .cy = p.y, .rx = rx, .ry = ry};
 }

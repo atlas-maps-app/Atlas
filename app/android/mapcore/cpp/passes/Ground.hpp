@@ -893,7 +893,8 @@ private:
 
 /// A street lamp's pool on the picture (passes/Pools.cpp), unprinted: its foot `at` seen by `cam`, the camera in the
 /// lamp's tile's own frame; nothing for a foot less than 2 m ahead of the eye. Its centre the foot's point, rx 10 m at
-/// its depth, ry the picture's height of 10 m along z from it (at least .6).
+/// its depth, ry the picture's height of 10 m from it toward the eye along the ground (at least .6): the port's 10 m
+/// along z with north up, to the bit.
 [[nodiscard]] std::optional<LampPool> pool_of(const view::Camera& cam, geometry::P2 at) noexcept;
 
 /// face()'s test (amsterdam.py:610) of a face's corners: Camera.poly (camera coordinates clipped at the near plane,
