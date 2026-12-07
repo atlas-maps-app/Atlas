@@ -1934,7 +1934,8 @@ impl<'s> Search<'s, '_> {
     /// Whether any trip of a day's run can be boarded at `time` or later and no later than `until`: by the run's
     /// first and last moments alone, so with no trip read. (A trip is boarded no sooner than the day's first
     /// leaves its first stop; searching back, no sooner than the day's latest time.) A day that is not in reach
-    /// is not read: no step is taken for it, and no reading is on for a trip of it.
+    /// is not read: no step is taken for it, and no reading is on for a trip of it. The route's two ends are a
+    /// bound and no more for a stop between them: [`Search::past`] says the rest, of the stop itself.
     #[inline]
     fn in_reach(&self, run: &Run, off: i32, time: i32, until: i32) -> bool {
         if run.trips.is_empty() {
@@ -1942,6 +1943,18 @@ impl<'s> Search<'s, '_> {
         }
         let (first, last) = (self.zero(off) + run.span.0 as i32, self.zero(off) + run.span.1 as i32);
         if self.back { -first >= time && -last <= until } else { last >= time && first <= until }
+    }
+
+    /// Whether the first trip of a day's run to catch at a place (`rank`, from [`Search::first_rank`]) is boarded
+    /// there after `until`: then so is every trip after it, and nothing of the day can be boarded at this place.
+    /// [`Search::in_reach`] asks the route's two ends, and at a stop in the route's middle a day can be in reach
+    /// by them whose first trip to catch has left the first stop by `until` and is here after it. Such a day is
+    /// not read either: one trip's time looked at, no step, and no reading on for a trip of it. (Read, it took
+    /// the one step at which its first trip was seen to lie past `until`, and steps that ran out before that
+    /// step said that a cheaper trip of the day was left unread.)
+    #[inline]
+    fn past(&self, run: &Run, rank: u32, pos: u32, off: i32, until: i32) -> bool {
+        (rank as usize) < run.trips.len() && self.board_time(self.trip_at(run, rank).1, pos, off) > until
     }
 
     /// The trip of a rank in a day's run of a route, with its times: the ranks rise with the time of boarding.
@@ -3155,6 +3168,9 @@ impl<'s> Search<'s, '_> {
                 continue;
             }
             let mut rank = self.first_rank(&run, pos, off, lab.time);
+            if self.past(&run, rank, pos, off, until) {
+                continue;
+            }
             let mut cheapest = u32::MAX;
             while (rank as usize) < run.trips.len() {
                 // (the steps ran out with a trip boarded and the reading on for a cheaper one unfinished: what
@@ -3225,8 +3241,8 @@ impl<'s> Search<'s, '_> {
         let mut best = NEVER;
         // Whether the boarding is reading on for a cheaper trip: one was read that can be boarded and costs more
         // than the route's least, and none at the least has ended the reading since. That holds over a day's end
-        // (the cheaper trip may be the next day's, where one of its trips can lie within the limit: a day of which
-        // none can is not read, `in_reach`), and steps that run out meanwhile are said apart.
+        // (the cheaper trip may be the next day's, where one of its trips can be boarded here within the limit: a
+        // day of which none can is not read, `in_reach` and `past`), and steps that run out meanwhile are said apart.
         let mut on = false;
         let step = if self.back { -1 } else { 1 };
         let mut off = if self.back { self.off_hi } else { self.off_lo };
@@ -3242,6 +3258,10 @@ impl<'s> Search<'s, '_> {
                 continue;
             }
             let mut rank = self.first_rank(&run, pos, off, lab.time);
+            if self.past(&run, rank, pos, off, self.limit) {
+                off += step;
+                continue;
+            }
             let mut cheapest = u32::MAX;
             // (a trip the rules bar is passed over for the next, and reading the rules for it is counted: a file
             // may bar every trip of a day, with any number of rules; and so is each costlier trip passed over for

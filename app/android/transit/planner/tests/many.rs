@@ -1156,14 +1156,15 @@ fn leaving(tt: &Timetable, stop: u32, line: u32) -> Vec<(u32, u32, u32, u32)> {
 /// by line it waits for what arrives at the stop most routes call at (22). A wish closes the 58 arrivals it waits
 /// for, so its wait has nothing to board, and the answer is the one of a file in which the day's first bus alone
 /// waits (a rule by trip). What its wait costs on top of that file's question is then the looking up of the bus
-/// before and the reading at the 22 routes, a step for each closed arrival and one to end: 1,297 steps where the
-/// search may read two hours back, 1,299 with eight, 1,301 with a day (it was 1,464, 2,150 and 2,910: a step for
-/// each of the 1,631 arrivals earlier in the day that the limit let it reach). Held: no further apart than a step
-/// a route, and with a day less than those earlier arrivals would take to read.
+/// before and the reading at the 22 routes, a step for each closed arrival and one to end (none where the first
+/// arrival of a day to read already lies past the wait: that day is not read): 1,277 steps where the search may
+/// read two hours back, 1,292 with eight, 1,299 with a day (it was 1,464, 2,150 and 2,910: a step for each of the
+/// 1,631 arrivals earlier in the day that the limit let it reach). Held: no further apart than a step a route,
+/// and with a day less than those earlier arrivals would take to read.
 ///
 /// The hub's routes stand after that line's in the file. So the same again the other way about, at a stop whose
 /// routes all stand before the line's: the one with the most arrivals before such a line's first bus (17 routes,
-/// 291 arrivals before line 67's first of the day, 8 while its second waits): 144, 144 and 145 steps, where it
+/// 291 arrivals before line 67's first of the day, 8 while its second waits): 137, 137 and 138 steps, where it
 /// was 196, 403 and 423.
 #[test]
 fn searching_back_a_vehicle_that_waits_reads_no_route_past_its_wait() {
@@ -1236,7 +1237,10 @@ fn searching_back_a_vehicle_that_waits_reads_no_route_past_its_wait() {
     assert!(first < trips_at(hub).0, "trip {first}, the hub's from {}", trips_at(hub).0);
     let (more, routes, waited, earlier) = wait(hub, second, line);
     assert!(routes >= 20 && waited >= 20 && earlier >= 1000, "{routes} routes, {waited} arrivals waited for, {earlier} earlier");
-    assert!(more.iter().all(|m| *m < more[0] + routes) && more[2] < earlier, "{more:?}");
+    assert!(more.iter().all(|m| *m <= more[0] + routes) && more[2] < earlier, "{more:?}");
+    // (the numbers themselves, as the words above have them: a day whose first arrival to read lies past the
+    // wait is not read, which is a step fewer for each such day at each route)
+    assert_eq!(more, [1277, 1292, 1299]);
     // and the other way about: a stop whose routes all stand before a line's in the file, with the second bus of
     // that line where it has an arrival there to wait for; of those the one with the most arrivals before
     let (earlier, far, second, line) = served
@@ -1251,7 +1255,8 @@ fn searching_back_a_vehicle_that_waits_reads_no_route_past_its_wait() {
         .unwrap();
     let (more, routes, waited, _) = wait(far, second, line);
     assert!(waited >= 1 && earlier as u64 >= 10 * routes, "{routes} routes, {waited} arrivals waited for, {earlier} earlier");
-    assert!(more.iter().all(|m| *m < more[0] + routes) && more[2] < earlier as u64, "{more:?}");
+    assert!(more.iter().all(|m| *m <= more[0] + routes) && more[2] < earlier as u64, "{more:?}");
+    assert_eq!(more, [137, 137, 138]);
 }
 
 /// Where the feed has rules for a change, reading them is counted, a step a rule each time: where an arrival's

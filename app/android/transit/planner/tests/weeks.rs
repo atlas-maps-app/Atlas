@@ -14,6 +14,11 @@
 //!   at 00:40) and for the day's own 00:35 (in at 00:45). No walk leads from B to C. Between C and Z it calls at
 //!   Nacht D, the 00:20 in the minute it leaves C and the 00:50 in the minute it is at Z: a ride of no time, at
 //!   the day's first moment on that line and at its last.
+//! - Midden: a line of three stops, to be boarded at the middle one. M1 leaves Midden P at 07:30 and 23:00 of every
+//!   day (M1a, M1b), is at Midden Q fifty minutes later and at Midden R twenty after that (the evening bus at
+//!   24:10). So at Q a day's first bus has left the route's first stop long before it can be boarded there, and
+//!   its last is at the route's end after it was: what the planner knows of a day by the route's two ends is not
+//!   what holds at Q (src/plan/tests.rs asks there at every cap).
 //!
 //! Every answer is held to the connection scan as well (src/reference.rs).
 
@@ -71,7 +76,7 @@ fn the_file_is_sound() {
     let b = bytes();
     let tt = Timetable::open(&b).unwrap();
     tt.verify().unwrap();
-    assert_eq!((tt.first_day(), tt.days(), tt.stops(), tt.trips(), tt.walks(), tt.rules()), (20270104, 35, 9, 8, 0, 1));
+    assert_eq!((tt.first_day(), tt.days(), tt.stops(), tt.trips(), tt.walks(), tt.rules()), (20270104, 35, 12, 10, 0, 1));
     assert_eq!(tt.meta("odd_days"), None);
 }
 
@@ -147,6 +152,31 @@ fn a_night_bus_is_the_day_befores_or_the_days_own() {
     let mut q = query(&tt, "XD", "XZ", 30, hm(2, 0));
     (q.arrive_by, q.limits.horizon) = (true, 3600);
     assert_eq!(ask(&mut p, &q), [(hm(1, 0) as i32, hm(1, 0) as i32, "X2b".to_string(), 30)]);
+}
+
+/// A bus is boarded at a route's middle stop and left there, forward and back, the day's own and the next day's:
+/// each answer the scan's.
+#[test]
+fn a_bus_is_boarded_and_left_at_a_routes_middle_stop() {
+    let b = bytes();
+    let tt = Timetable::open(&b).unwrap();
+    let mut p = Planner::new(tt).unwrap();
+    // from Q after the morning bus: the evening's, and with a day followed nothing more (the next morning's
+    // leaves later and is no sooner there)
+    assert_eq!(ask(&mut p, &query(&tt, "MQ", "MR", 30, hm(8, 25))), [(hm(23, 50) as i32, hm(24, 10) as i32, "M1b".to_string(), 30)]);
+    // after the evening bus: the next day's morning bus
+    assert_eq!(ask(&mut p, &query(&tt, "MQ", "MR", 30, hm(23, 55))), [(DAY + hm(8, 20) as i32, DAY + hm(8, 40) as i32, "M1a".to_string(), 31)]);
+    // to be at Q before the morning bus is: the evening bus of the day before
+    let mut q = query(&tt, "MP", "MQ", 30, hm(8, 15));
+    q.arrive_by = true;
+    assert_eq!(ask(&mut p, &q), [(hm(23, 0) as i32 - DAY, hm(23, 50) as i32 - DAY, "M1b".to_string(), 29)]);
+    // and a window over a day at Q has both
+    let mut q = query(&tt, "MQ", "MR", 30, hm(8, 25));
+    q.window = 86_400;
+    assert_eq!(
+        ask(&mut p, &q),
+        [(hm(23, 50) as i32, hm(24, 10) as i32, "M1b".to_string(), 30), (DAY + hm(8, 20) as i32, DAY + hm(8, 40) as i32, "M1a".to_string(), 31)]
+    );
 }
 
 /// The lists of the days' trips. One search holds a list for every day of the file it touches, and on this file
