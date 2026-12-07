@@ -155,10 +155,12 @@ struct HeldTile {
 /// by them), `held` in the scene's order, its pack's first `own`: such a tile's chunk, its level (its samples are made
 /// at it) where that is not the finest (0), and the cells it takes, and every other tile whose reach comes within
 /// `dlat`, `dlon` of its own (the march's reach, the grid's units) with its level and cells, its own pack's or
-/// another's, hashed; so its bits are made again where it is drawn at another level, a window joins near it, a
-/// neighbouring cell's tile comes into the scene, or a place is drawn from another level. One at the finest level with
-/// none near that takes every cell keeps its chunk (its files on disk kept from before the level was hashed), and so
-/// do the other packs' tiles (after `own`: they want no bits).
+/// another's, and its pack's `region` (the values its samples read) where that is not the port's defaults, hashed; so
+/// its bits are made again where it is drawn at another level, a window joins near it, a neighbouring cell's tile
+/// comes into the scene, a place is drawn from another level, or its pack is composed again under its id in another
+/// region. One at the finest level with none near that takes every cell, its pack in the defaults, keeps its chunk
+/// (its files on disk kept from before the level and the region were hashed), and so do the other packs' tiles (after
+/// `own`: they want no bits).
 [[nodiscard]] std::vector<tiles::Sha256Digest> contexts(std::span<const HeldTile> held, std::size_t own,
                                                         std::int32_t dlat, std::int32_t dlon, const Region& region);
 

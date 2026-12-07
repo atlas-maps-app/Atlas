@@ -155,11 +155,12 @@ std::optional<std::uint32_t> Scene::find(tiles::TileKey key) const noexcept {
 
 std::vector<tiles::Sha256Digest> contexts(std::span<const HeldTile> held, std::size_t own, std::int32_t dlat,
                                           std::int32_t dlon, const Region& region) {
-    (void)region;
     std::vector<tiles::Sha256Digest> chunks;
     chunks.reserve(held.size());
     for (const HeldTile& t : held) chunks.push_back(t.chunk);
     std::vector<std::tuple<tiles::Sha256Digest, std::uint8_t, std::uint64_t>> near;
+    // a pack in the port's defaults hashes as before the region was hashed (its tiles' files on disk kept)
+    const bool plain = region == Region{};
     for (std::size_t i = 0; i < own; ++i) {
         const tiles::GridBox& r = held[i].reach;
         const tiles::Reach around{
@@ -168,7 +169,7 @@ std::vector<tiles::Sha256Digest> contexts(std::span<const HeldTile> held, std::s
         for (std::size_t j = 0; j < held.size(); ++j) {
             if (j != i && around.meets(held[j].reach)) near.emplace_back(held[j].chunk, held[j].level, held[j].live);
         }
-        if (near.empty() && held[i].live == all_cells && held[i].level == 0) continue;
+        if (near.empty() && held[i].live == all_cells && held[i].level == 0 && plain) continue;
         std::ranges::sort(near);
         tiles::Sha256 h;
         // a tile's cells where it takes some alone (a tile taking every cell hashes as before the levels)
@@ -189,6 +190,21 @@ std::vector<tiles::Sha256Digest> contexts(std::span<const HeldTile> held, std::s
             const std::array<std::byte, 1> lv{static_cast<std::byte>(level)};
             h.update(lv);
             cells(live);
+        }
+        if (!plain) { // the values its samples read (Region), a kit's presence with its own
+            const auto real = [&h](double v) {
+                const auto bits = std::bit_cast<std::uint64_t>(v);
+                std::array<std::byte, 8> word{};
+                for (std::size_t k = 0; k < word.size(); ++k) word.at(k) = static_cast<std::byte>(bits >> (8 * k));
+                h.update(word);
+            };
+            real(region.water_y);
+            const std::array<std::byte, 1> flags{static_cast<std::byte>(
+                (region.paris ? 1U : 0U) | (region.tone ? 2U : 0U) | (region.no_shadows ? 4U : 0U) |
+                (region.kit_eaves.has_value() ? 8U : 0U) | (region.kit_band.has_value() ? 16U : 0U))};
+            h.update(flags);
+            real(region.kit_eaves.value_or(0.0));
+            real(region.kit_band.value_or(0.0));
         }
         chunks[i] = h.finish();
     }
