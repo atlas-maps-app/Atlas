@@ -974,12 +974,17 @@ fn what_is_remembered_for_an_arrival_is_a_list_no_longer_than_it_says() {
 /// where it names that (T2a up to 10:10, T2b after), T2b alone where it names the trip. Five lines that arrive
 /// somewhere: two whose last bus by 10:14 is early (Q1a and R1a, in at 10:00), two whose last is in after T2a
 /// has left and no later than T4a leaves (ZX2 at 10:11, L2c at 10:12; ZX1 and L2b before them are in at 10:10,
-/// for T2a), one in after T4a (W2b at 10:14). Two rules in a file, for every two of the five and for every pair
-/// of what the two name: the answer from each line's first stop is its own rule's, on paper, whatever the other
-/// rule names and whichever of the two is read first; asked to be at S by 10:24, and to leave when that answer
-/// does. Each answer is the scan's too.
+/// for T2a), one in after T4a (W2b at 10:14). Two rules in a file, from two of the five lines' stops, for every
+/// two of the five and for every pair of what the two name: the answer from each line's first stop is its own
+/// rule's, on paper, whatever the other rule names and whichever of the two is read first; asked to be at S by
+/// 10:24, and to leave when that answer does. Each answer is the scan's too.
+///
+/// The two rules come from two stops. Leaving, an arrival stands under one of them and the other is a rule for
+/// another stop of the file; only arriving by, where what is asked about is the vehicle that leaves P, does one
+/// of them meet both, read in the order of the stops they come from. Two rules for one arrival both ways are the
+/// next test's.
 #[test]
-fn a_vehicle_waits_as_each_rule_names_it_whatever_another_rule_names() {
+fn a_vehicle_waits_as_the_rule_from_each_of_two_stops_names_it() {
     let b = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/keten.tt")).unwrap();
     let tt = Timetable::open(&b).unwrap();
     let line_of = |id: &str| tt.route(tt.route_of_trip(trip(&tt, id))).line;

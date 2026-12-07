@@ -403,14 +403,14 @@ fn adds(r: &Rule, stops: u32) -> Adds {
     Adds { general: false, own: NONE, waits: waiting && r.from_stop != r.to_stop, waiting, binds: (1..=4).contains(&r.kind) }
 }
 
-/// The fewest steps a plan is given, whatever its query asks for: [`MIN_STEPS`]. This crate's own tests give a
-/// plan as few as they ask (plan/tests.rs): a question on a feed written by hand takes a few hundred steps, and is
-/// cut short there at every one of them.
 /// How many of the things the rules of one arrival name are remembered, so that each is worked out and held once
 /// (`hold_what_waits`): a feed's rules for one arrival name a few, and a file may name any number, each of which is
 /// worked out all the same, counted, with the cap looked at.
 pub const REMEMBERED: usize = 1024;
 
+/// The fewest steps a plan is given, whatever its query asks for: [`MIN_STEPS`]. This crate's own tests give a
+/// plan as few as they ask (plan/tests.rs): a question on a feed written by hand takes a few hundred steps, and is
+/// cut short there at every one of them.
 #[cfg(not(test))]
 const LEAST_STEPS: u64 = MIN_STEPS;
 #[cfg(test)]
