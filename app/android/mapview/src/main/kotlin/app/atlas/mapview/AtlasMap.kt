@@ -1,6 +1,7 @@
 package app.atlas.mapview
 
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.calculateEndPadding
 import androidx.compose.foundation.layout.calculateStartPadding
@@ -17,7 +18,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
@@ -214,25 +215,7 @@ fun AtlasMap(
                     is MapStatus.NoData -> "no map data: ${st.reason}"
                 }
             }
-            .onSizeChanged { controller.size = it.width to it.height }
-            .pointerInput(controller) { pointers(controller) }
-            .drawWithContent {
-                // The core's window first (its view lets the core's picture show through), then the start's paper and the
-                // overlays over it; in the honest state, no map at all.
-                drawContent()
-                if (honest != null) return@drawWithContent
-                // Where the canvas draws nothing over the core's picture (ENGINE.md gain 12) it hands the core what
-                // changed and leaves the window as it is: it reads neither the frames' tick nor the camera, so the
-                // window over the map is not drawn again at each frame. Its own state's tick draws it again.
-                controller.canvasTick.intValue
-                if (controller.canvasIdle()) {
-                    controller.handOver()
-                    return@drawWithContent
-                }
-                // Reading the tick subscribes this draw (and only the draw) to new frames.
-                controller.frameTick.intValue
-                drawIntoCanvas { controller.draw(it.nativeCanvas) }
-            },
+            .onSizeChanged { controller.size = it.width to it.height },
     ) {
         if (coreMap != null) {
             // Its own window binding per core map: the camera source and buffer the core reads are this map's.
@@ -243,11 +226,43 @@ fun AtlasMap(
                 )
             }
         }
+        // The canvas's layer over the core's window (its view lets the core's picture show through): the start's paper,
+        // the line, the location and the markers; in the honest state nothing. It takes the map's gestures, so a touch
+        // reaches them wherever nothing over it (the honest state's button, the wait's slot) takes it first.
+        Box(
+            Modifier
+                .fillMaxSize()
+                .pointerInput(controller) { pointers(controller) }
+                .drawBehind {
+                    if (honest != null) return@drawBehind
+                    // Where the canvas draws nothing over the core's picture (ENGINE.md gain 12) it hands the core what
+                    // changed and leaves the window as it is: it reads neither the frames' tick nor the camera, so the
+                    // window over the map is not drawn again at each frame. Its own state's tick draws it again.
+                    controller.canvasTick.intValue
+                    if (controller.canvasIdle()) {
+                        controller.handOver()
+                        return@drawBehind
+                    }
+                    // Reading the tick subscribes this draw (and only the draw) to new frames.
+                    controller.frameTick.intValue
+                    drawIntoCanvas { controller.draw(it.nativeCanvas) }
+                },
+        )
         if (honest != null) HonestMap(honest)
-        // what the map waits for, drawn by whoever provides the slot (App's chip; nothing by default), over the core's
-        // picture and under the canvas's own drawing (its line, the location, the markers)
-        LocalMapWait.current(this, state.wait, contentPadding)
+        MapWaitSlot(state, contentPadding)
     }
+}
+
+/**
+ * What the map waits for, drawn by whoever provides [LocalMapWait] (App's chip; nothing by default): the map box's
+ * outermost layer, over the canvas's line, the location and the markers, so that no marker covers its words, and only
+ * its content takes touches (the slot gives the box no pointer input of its own: a touch beside the content reaches the
+ * map's gestures). It reads [MapState.wait] in its own scope, so a wait that changes (its bytes, every half second)
+ * recomposes the slot alone, never the map's box.
+ */
+@Composable
+private fun BoxScope.MapWaitSlot(state: MapState, padding: PaddingValues) {
+    LocalMapWait.current(this, state.wait, padding)
 }
 
 /** What a frame depends on, for change detection. */
