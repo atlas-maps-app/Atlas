@@ -210,19 +210,26 @@ class SignEverywhereTest {
     @Test fun aPageOfAChainOfUnknownColour() = page(eko, "unknown_colour", letter(eko))
     @Test fun aPageOfNoChain() = page(buurt, "no_chain", letter(buurt))
 
-    private fun opened(p: Place, name: String, dark: Boolean = false) {
+    /**
+     * [p] opened on the map from its kind's list of the four. Its row there keeps its light where it belongs, a chain's
+     * on its sign, any other place's on its kind's tile: [tile] and "OPEN" as [TileMark] and [TileLight] have them,
+     * today's, written out (all four are open but Ekoplaza, whose hours are not known).
+     */
+    private fun opened(p: Place, name: String, tile: String, dark: Boolean = false) {
         show(Dest.Category("preset:shop/supermarket"), places = shops, dark = dark)
         val row = hasTestTag(PLACE_TAG) and hasText(p.tags["name"]!!)
         compose.waitUntil(20_000) { compose.onAllNodes(row).fetchSemanticsNodes().isNotEmpty() }
+        val c = compose.onNode(row).fetchSemanticsNode().config
+        assertEquals("${p.tags["name"]}: its row's tile and light", tile to "OPEN", c.getOrNull(TileMark) to c.getOrNull(TileLight))
         compose.onNode(row).performClick()
         compose.settle(15_000)
         capture("sign_opened_$name")
     }
 
-    @Test fun aLogoChainOpenedOnTheMap() = opened(ah, "logo")
-    @Test fun aColourOnlyChainOpenedOnTheMap() = opened(jumbo, "colour_only")
-    @Test fun aColourOnlyChainOpenedOnTheMapAtNight() = opened(jumbo, "colour_only_dark", dark = true)
-    @Test fun aPlaceOfNoChainOpenedOnTheMap() = opened(buurt, "no_chain")
+    @Test fun aLogoChainOpenedOnTheMap() = opened(ah, "logo", "sign:albertheijn-1cf55d")
+    @Test fun aColourOnlyChainOpenedOnTheMap() = opened(jumbo, "colour_only", "sign:jumbo-1cf55d")
+    @Test fun aColourOnlyChainOpenedOnTheMapAtNight() = opened(jumbo, "colour_only_dark", "sign:jumbo-1cf55d", dark = true)
+    @Test fun aPlaceOfNoChainOpenedOnTheMap() = opened(buurt, "no_chain", "kind:maki-grocery")
 
     /**
      * The place alone, at the one point about the Westerkerk where What's here takes a place as its spot and not a
@@ -250,10 +257,10 @@ class SignEverywhereTest {
     @Test fun aSpotOfNoChain() = spot(buurt, "no_chain", null)
 
     /**
-     * What's here's "Nearest" rows wear the rule: the sign for a chain with a colour of its own, in the row's 40 dp with
-     * its status light; else the row's tile as before, [RowTile] (on `app`, 579703f6, a row's tile carries no
-     * [TileMark] at all: so Ekoplaza's and Buurtsuper's rows have none). The four about the Westerkerk, where the spot
-     * is the church's building.
+     * What's here's "Nearest" rows wear the rule: the sign for a chain with a colour of its own, in the row's 40 dp;
+     * else the row's tile as before, [RowTile] (on `app`, 579703f6, a row's tile carries no [TileMark] at all: so
+     * Ekoplaza's and Buurtsuper's rows have none). No row wears a light ([TileLight]): their tile never wore one, their
+     * line says the hours in words. The four about the Westerkerk, where the spot is the church's building.
      */
     @Test
     fun whatsHeresNearestRowsWearTheRule() {
@@ -274,6 +281,9 @@ class SignEverywhereTest {
             mapOf("Albert Heijn" to "sign:albertheijn-1cf55d", "Jumbo" to "sign:jumbo-1cf55d", "Ekoplaza" to null, "Buurtsuper" to null),
             tiles,
         )
+        // and no light on any of the four, a sign's no more than the row's tile
+        val lights = names.associateWith { compose.onAllNodes(row(it)).fetchSemanticsNodes().single().config.getOrNull(TileLight) }
+        assertEquals(names.associateWith { null }, lights)
         // a sign keeps the row's 40 dp tile
         val side = with(compose.density) { 40.dp.roundToPx() }
         for (t in compose.onAllNodes(SemanticsMatcher.keyIsDefined(TileMark), useUnmergedTree = true).fetchSemanticsNodes()) {

@@ -22,7 +22,8 @@ fun SearchScreen(args: Dest.Search, nav: Navigator) = SearchOverMap(nav, query =
 
 /**
  * A place in a result list: tile, name, the status words in colour then its kind and distance, and walk minutes. Its
- * tile is its chain's sign where the chain has a colour of its own in [country] ([signOf]), else its kind's mark.
+ * tile is its chain's sign where the chain has a colour of its own in [country] ([signOf]), else its kind's mark; neither
+ * wears a status light, as the kind's mark never did: the line says the hours in words.
  */
 @Composable
 internal fun PlaceResultRow(
@@ -39,14 +40,14 @@ internal fun PlaceResultRow(
     val stepFree = if (line.stepFree) stringResource(R.string.search_step_free) else null
     val distance = s.distanceM?.let { shortDistance(it) }
     val more = if (parts > 1) pluralStringResource(R.plurals.search_parts, parts, parts) else null
-    // a chain with a colour of its own on its sign, with the row's status light, as the search's rows ([signOf])
+    // a chain with a colour of its own on its sign ([signOf]), with no light and no fade, as [RowTile] has neither
     val sign = remember(line.place, country) { signOf(line.place, country) }
     ResultRow(
         title = s.name,
         line = statusLine(line, now, stepFree, subtitle ?: s.kind, more, distance.takeIf { line.trailing != distance }),
         symbol = s.symbol,
         tile = Color(s.colour),
-        leading = sign?.let { b -> { SignTile(b, line.tone) } },
+        leading = sign?.let { b -> { SignTile(b, tone = null) } },
         trailing = line.trailing,
         trailingColour = if (line.trailing == distance) Color(ROW_SOFT) else toneColour(line.tone),
         badge = badge,
