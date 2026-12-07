@@ -91,10 +91,16 @@ internal object MapStatusRule {
     /**
      * What the map waits for where the core draws a place whose window has not come yet, the facts beside
      * [MapStatusRule.windows]: offline, the connection; the place's pack coming, its bytes; else what the windows do
-     * ([status]): the source fetched, the bytes of its answer, building, or the wait after a failure, why and until when.
+     * ([status]): the source fetched, the bytes of its answer, building, or the wait after a failure, why and until when;
+     * a failure that is not the core's refusal while Overpass is switched off ([overpassOff]) is that, as the pill says.
      * Every time on the windows' clock. Null where the windows rest.
      */
-    fun windowsWait(online: Boolean, coming: () -> MapEngine.PackComing?, status: () -> Windows.Status?): MapWait? {
+    fun windowsWait(
+        online: Boolean,
+        coming: () -> MapEngine.PackComing?,
+        status: () -> Windows.Status?,
+        overpassOff: () -> Boolean = { false },
+    ): MapWait? {
         if (!online) return MapWait(MapWait.Phase.OFFLINE, cause = WaitCause.OFFLINE)
         coming()?.let { return MapWait(MapWait.Phase.PACK, bytes = it.done, totalBytes = it.bytes) }
         return when (val s = status()) {
@@ -106,7 +112,7 @@ internal object MapStatusRule {
                 MapWait.Phase.BUILDING, sinceMs = s.waitSince, stepSinceMs = s.since, failures = s.failures,
             )
             is Windows.Status.Waiting -> MapWait(
-                MapWait.Phase.WAITING, cause = s.cause, sinceMs = s.waitSince, host = s.host, turn = s.turn, others = s.others,
+                MapWait.Phase.WAITING, cause = if (!s.refused && overpassOff()) WaitCause.SWITCHED_OFF else s.cause, sinceMs = s.waitSince, host = s.host, turn = s.turn, others = s.others,
                 code = s.code, failures = s.failures, nextTryMs = s.until,
             )
             Windows.Status.Idle, null -> null

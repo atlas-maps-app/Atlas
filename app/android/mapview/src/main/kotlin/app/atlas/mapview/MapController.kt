@@ -465,7 +465,7 @@ internal class MapController(initial: MapState, private val scope: CoroutineScop
     /** What the map waits for where the core has no tiles at the camera's place, beside [placeStatus]. */
     private fun placeWait(windows: () -> Windows.Status?, coming: () -> MapEngine.PackComing?): MapWait? =
         MapStatusRule.placeWait(place, online = { MapEngine.online() }) {
-            if (place == MapPlace.WINDOWS) MapStatusRule.windowsWait(MapEngine.online(), coming, windows) else null
+            if (place == MapPlace.WINDOWS) MapStatusRule.windowsWait(MapEngine.online(), coming, windows) { MapEngine.overpassOff() } else null
         }
 
     /**

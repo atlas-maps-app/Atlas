@@ -395,8 +395,8 @@ class EdgeTest {
         assertEquals(MapWait(MapWait.Phase.WORLD, cause = WaitCause.OFFLINE), MapStatusRule.placeWait(WORLD, { false }, none))
         assertNull(MapStatusRule.placeWait(WINDOWS, { true }, none))
         // the windows' place: offline, a pack coming, or what the windows do, every time on the windows' clock
-        fun wait(s: Windows.Status?, online: Boolean = true, coming: MapEngine.PackComing? = null) =
-            MapStatusRule.windowsWait(online, { coming }, { s })
+        fun wait(s: Windows.Status?, online: Boolean = true, coming: MapEngine.PackComing? = null, off: Boolean = false) =
+            MapStatusRule.windowsWait(online, { coming }, { s }) { off }
         assertEquals(MapWait(MapWait.Phase.OFFLINE, cause = WaitCause.OFFLINE), wait(null, online = false))
         val paris = MapEngine.PackComing("Paris", 48.8, 2.2, 48.9, 2.5, 4_200_000L, 10_000_000L)
         assertEquals(MapWait(MapWait.Phase.PACK, bytes = 4_200_000L, totalBytes = 10_000_000L), wait(Windows.Status.Idle, coming = paris))
@@ -433,6 +433,13 @@ class EdgeTest {
             ),
         )
         assertNull(wait(Windows.Status.Idle))
+        // Overpass switched off in Settings: the wait after a failure is that, typed where the pill says it ("Overpass is
+        // switched off"); the core's refusal stays the core's, and a fetch under way is no wait
+        val failedOff = Windows.Status.Waiting(601_000L, refused = false, cause = WaitCause.OTHER, waitSince = 1_000L)
+        assertEquals(WaitCause.SWITCHED_OFF, wait(failedOff, off = true)?.cause)
+        assertEquals(WaitCause.OTHER, wait(failedOff)?.cause)
+        assertEquals(WaitCause.CORE_REFUSED, wait(Windows.Status.Waiting(601_000L, refused = true), off = true)?.cause)
+        assertNull(wait(Windows.Status.Fetching(4_000L), off = true)?.cause)
     }
 
     @Test

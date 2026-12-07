@@ -993,6 +993,8 @@ class WindowsTest {
         assertFalse(windows.step(core))
         assertEquals(1, core.built.size)
         assertEquals(String(answer("2026-10-22T11:59:00Z")), unzipped(windows.dataOf(w)))
+        // the window waits, and says why: every answer was older than its data
+        assertEquals(WaitCause.STALE, (windows.statusOf(w) as Windows.Status.Waiting).cause)
         // tried again after five minutes, not before
         now += Windows.RETRY_MS / 2
         assertFalse(windows.step(core))

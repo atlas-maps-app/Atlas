@@ -107,6 +107,9 @@ enum class WaitCause {
     /** No connection, and the place is not on the phone. */
     OFFLINE,
 
+    /** Overpass is switched off in Settings, and no pack held the place's data (the pill's own case). */
+    SWITCHED_OFF,
+
     /** Any other HTTP code ([MapWait.code]), or a failure none of the others is. */
     OTHER,
     ;
