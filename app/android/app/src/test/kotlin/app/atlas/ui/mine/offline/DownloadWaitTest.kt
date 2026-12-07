@@ -57,13 +57,41 @@ class DownloadWaitTest {
 
     @Test
     fun notEnoughSpaceBeforeItIsQueuedWhileQueuedAndWhenItStopsForIt() {
-        assertEquals("checked before it is queued", DownloadWait.NoSpace(1_300_000_000, queued = false), of(wifi.copy(work = null, bytesLeft = 1_800_000_000, freeBytes = 500_000_000)))
-        assertEquals("queued", DownloadWait.NoSpace(1_300_000_000, queued = true), of(wifi.copy(bytesLeft = 1_800_000_000, freeBytes = 500_000_000)))
+        // on an 8 GB volume Android keeps 400 MB: 1.8 GB left and 500 MB free needs 1.7 GB more
+        val small = 8_000_000_000L
+        assertEquals("checked before it is queued", DownloadWait.NoSpace(1_700_000_000, queued = false), of(wifi.copy(work = null, bytesLeft = 1_800_000_000, freeBytes = 500_000_000, volumeBytes = small)))
+        assertEquals("queued", DownloadWait.NoSpace(1_700_000_000, queued = true), of(wifi.copy(bytesLeft = 1_800_000_000, freeBytes = 500_000_000, volumeBytes = small)))
         assertEquals("the system's low-storage stop", DownloadWait.NoSpace(null, queued = true), of(wifi.copy(work = queued.copy(stop = WorkFacts.Stop.STORAGE, attempt = 1))))
         val full = Failure(IOException("write failed", ErrnoException("write", OsConstants.ENOSPC)))
         assertEquals("a run that ran out of room", DownloadWait.NoSpace(null, queued = false), of(wifi.copy(work = queued.copy(run = WorkFacts.Run.FAILED, attempt = 5), failure = full)))
         assertEquals("and so after the process died", DownloadWait.NoSpace(null, queued = false), of(wifi.copy(work = queued.copy(run = WorkFacts.Run.FAILED, kind = Problem.NO_SPACE))))
-        assertEquals("room enough", DownloadWait.Queued, of(wifi.copy(bytesLeft = 400_000_000, freeBytes = 500_000_000)))
+        assertEquals("room enough", DownloadWait.Queued, of(wifi.copy(bytesLeft = 400_000_000, freeBytes = 900_000_000, volumeBytes = small)))
+    }
+
+    /**
+     * The work needs storage that is not low, so it needs its bytes left and the room Android keeps once they are
+     * written (the smaller of 5 % of the volume and 500 MiB): where less is free it waits for space, never "queued", and
+     * the space it asks for counts both.
+     */
+    @Test
+    fun theSpaceItNeedsCountsTheRoomAndroidKeeps() {
+        val phone = 64_000_000_000L
+        // 300 MB and Android's 500 MiB (524 288 000 bytes) is 824 288 000
+        assertEquals("300 MB left, 450 MB free on 64 GB", DownloadWait.NoSpace(374_288_000, queued = true), of(wifi.copy(bytesLeft = 300_000_000, freeBytes = 450_000_000, volumeBytes = phone)))
+        assertEquals("2 GB free", DownloadWait.Queued, of(wifi.copy(bytesLeft = 300_000_000, freeBytes = 2_000_000_000, volumeBytes = phone)))
+        assertEquals("checked before it is queued", DownloadWait.NoSpace(374_288_000, queued = false), of(wifi.copy(work = null, bytesLeft = 300_000_000, freeBytes = 450_000_000, volumeBytes = phone)))
+        assertEquals("the volume not known: the most Android keeps", DownloadWait.NoSpace(374_288_000, queued = true), of(wifi.copy(bytesLeft = 300_000_000, freeBytes = 450_000_000)))
+        // a small volume keeps 5 %: 400 MB of 8 GB
+        val small = 8_000_000_000L
+        assertEquals(DownloadWait.NoSpace(50_000_000, queued = true), of(wifi.copy(bytesLeft = 300_000_000, freeBytes = 650_000_000, volumeBytes = small)))
+        assertEquals(DownloadWait.Queued, of(wifi.copy(bytesLeft = 300_000_000, freeBytes = 750_000_000, volumeBytes = small)))
+        // the size not known: held where the storage is low already, with no figure
+        assertEquals(DownloadWait.NoSpace(null, queued = true), of(wifi.copy(freeBytes = 300_000_000, volumeBytes = phone)))
+        assertEquals(DownloadWait.Queued, of(wifi.copy(freeBytes = 2_000_000_000, volumeBytes = phone)))
+        // nothing left to fetch needs no room: a failed update of a region on the phone keeps its cause
+        val f = Failure(SocketTimeoutException("timeout"))
+        assertEquals(DownloadWait.Failed(Problem.NO_ANSWER, f), of(wifi.copy(work = null, complete = true, failure = f, bytesLeft = 0, freeBytes = 100_000_000, volumeBytes = phone)))
+        assertEquals("needs 374\u00A0MB more space", DownloadWords.chip(KitWords.res("en"), DownloadWait.NoSpace(374_288_000, queued = true), twelve = false, zone = ZoneId.of("Europe/Amsterdam")))
     }
 
     @Test

@@ -113,6 +113,8 @@ data class DownloadFacts(
     val guess: Boolean = false,
     /** The bytes free where the region is written; null where unknown. */
     val freeBytes: Long? = null,
+    /** The size of the volume the region is written to, for the room Android keeps ([DownloadWait.reserve]); null where unknown. */
+    val volumeBytes: Long? = null,
 )
 
 /**
@@ -136,8 +138,9 @@ sealed interface DownloadWait {
     data object WaitingForConnection : DownloadWait
 
     /**
-     * The region does not fit in the free space, [neededBytes] more than there is where known: still [queued] (it goes on
-     * once there is room), or ended for it (the person tries again once there is).
+     * The region does not fit in the free space with the room Android keeps ([reserve]), [neededBytes] more than there
+     * is where known: still [queued] (Android holds it, and it goes on once there is room), or ended for it (the person
+     * tries again once there is).
      */
     data class NoSpace(val neededBytes: Long?, val queued: Boolean) : DownloadWait
 
@@ -160,13 +163,30 @@ sealed interface DownloadWait {
     data object Stopped : DownloadWait
 
     companion object {
+        /** Android's reserve at most, and its share of the volume ([reserve]). */
+        const val RESERVE_MAX = 500L * 1024 * 1024
+        const val RESERVE_PERCENT = 5
+
+        /**
+         * The room Android keeps before it calls the storage low and holds work that needs storage not low, as the
+         * region's does (`RegionWorker`'s constraints): the smaller of [RESERVE_PERCENT] % of the volume and
+         * [RESERVE_MAX], or that most where the volume's size is not known. Estimate: AOSP's default
+         * (`StorageManager.getStorageLowBytes`, from `sys_storage_threshold_percentage` and
+         * `sys_storage_threshold_max_bytes`), which a maker may set otherwise.
+         */
+        fun reserve(volumeBytes: Long?): Long = volumeBytes?.let { minOf(it * RESERVE_PERCENT / 100, RESERVE_MAX) } ?: RESERVE_MAX
+
         /** The card's state at [nowMs] (wall clock) from [f]. */
         fun of(f: DownloadFacts, nowMs: Long): DownloadWait {
-            val short = f.bytesLeft?.let { left -> f.freeBytes?.let { free -> (left - free).takeIf { it > 0 } } }
-            val w = f.work ?: return ended(f, null, short)
+            val reserve = reserve(f.volumeBytes)
+            // what is missing of the room the work needs: its bytes left, and the room Android keeps once they are written
+            val short = f.bytesLeft?.takeIf { it > 0 }?.let { left -> f.freeBytes?.let { free -> (left + reserve - free).takeIf { it > 0 } } }
+            // Android holds the work while the storage is low, whatever its size: of a size not known, no figure
+            val held = short != null || (f.bytesLeft == null && f.freeBytes != null && f.freeBytes <= reserve)
+            val w = f.work ?: return ended(f, null, held, short)
             return when (w.run) {
-                WorkFacts.Run.SUCCEEDED, WorkFacts.Run.CANCELLED -> ended(f, null, short)
-                WorkFacts.Run.FAILED -> ended(f, w.kind ?: Problem.OTHER, short)
+                WorkFacts.Run.SUCCEEDED, WorkFacts.Run.CANCELLED -> ended(f, null, held, short)
+                WorkFacts.Run.FAILED -> ended(f, w.kind ?: Problem.OTHER, held, short)
                 WorkFacts.Run.RUNNING -> when {
                     f.building -> Building
                     // the engine's own flag of a region asked for and not begun says nothing once the record says it runs
@@ -174,7 +194,7 @@ sealed interface DownloadWait {
                     else -> Running(RegionProgress(null, 0f))
                 }
                 WorkFacts.Run.QUEUED -> when {
-                    short != null || w.stop == WorkFacts.Stop.STORAGE -> NoSpace(short, queued = true)
+                    held || w.stop == WorkFacts.Stop.STORAGE -> NoSpace(short, queued = true)
                     !f.online -> WaitingForConnection
                     w.wifiOnly && f.metered -> WaitingForWifi(f.bytesLeft, f.guess)
                     w.attempt > 0 && w.stop == WorkFacts.Stop.NONE && w.nextRunAt != null && w.nextRunAt > nowMs -> RetryAt(w.nextRunAt)
@@ -185,14 +205,14 @@ sealed interface DownloadWait {
         }
 
         /**
-         * A region with no work queued or running: on the phone, ended for lack of room, failed ([recorded] is the kind its
-         * record kept, null where the run did not fail), or stopped by the person.
+         * A region with no work queued or running: on the phone, ended for lack of room ([held], [short] more needed where
+         * known), failed ([recorded] is the kind its record kept, null where the run did not fail), or stopped by the person.
          */
-        private fun ended(f: DownloadFacts, recorded: Problem?, short: Long?): DownloadWait {
+        private fun ended(f: DownloadFacts, recorded: Problem?, held: Boolean, short: Long?): DownloadWait {
             val kind = f.failure?.kind ?: recorded
             return when {
                 f.complete && kind == null -> None
-                short != null || kind == Problem.NO_SPACE -> NoSpace(short, queued = false)
+                held || kind == Problem.NO_SPACE -> NoSpace(short, queued = false)
                 kind != null -> Failed(kind, f.failure)
                 f.complete -> None
                 else -> Stopped
