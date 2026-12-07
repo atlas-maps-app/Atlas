@@ -118,6 +118,11 @@ inline constexpr std::uint64_t flag_kit_crenel = 32768;  // trad['crenel']: a to
 inline constexpr std::int64_t most_levels = 200;
 inline constexpr int most_window_cols = 0xFFFF;
 inline constexpr std::uint32_t most_tile_windows = 1U << 20U;
+/// The most columns of cells a wall is drawn in up close: its cells' record holds a byte of them (BuildingTile.cpp's
+/// cells_record_holds). A wall past them (over 255 bays of 9 m: a wall past 2.3 km, a node mapped a degree off) is
+/// drawn as its one cell near too, its walls (geometry/Walls.cpp) and its sun samples (sun/Samples.cpp) alike making
+/// none of its cells.
+inline constexpr int most_wall_cols = 0xFF;
 } // namespace building
 
 /// Buildings and parts whose loaded values differ at another tolerance of the ladder: each holds every attribute of
