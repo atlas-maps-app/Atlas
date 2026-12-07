@@ -22,6 +22,7 @@
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
+#include <numbers>
 #include <span>
 #include <string>
 #include <vector>
@@ -158,6 +159,136 @@ TEST_CASE("ground: ribbons, offset lines and dashes are the port's") {
     CHECK(geo::near_radius(line, 200, 0, 10));       // point 2 (step 2)
     CHECK_FALSE(geo::near_radius(line, 300, 0, 10)); // point 3 is not sampled
     CHECK(geo::signed_area(std::vector<geo::P2>{{0, 0}, {1, 0}, {1, 1}}) == 0.5);
+}
+
+namespace {
+
+/// The unit left normal of the segment a → b, the ribbon's (x east, z south: (-dz, dx) over its length).
+geo::P2 normal_of(const geo::P2& a, const geo::P2& b) {
+    const double l = std::hypot(b.x - a.x, b.z - a.z);
+    return {.x = -(b.z - a.z) / l, .z = (b.x - a.x) / l};
+}
+
+/// The signed distance of p from the line through a and b, positive on its left normal's side.
+double side_of(const geo::P2& p, const geo::P2& a, const geo::P2& b) {
+    const geo::P2 n = normal_of(a, b);
+    return ((p.x - a.x) * n.x) + ((p.z - a.z) * n.z);
+}
+
+double length_of(const geo::P2& a, const geo::P2& b) { return std::hypot(b.x - a.x, b.z - a.z); }
+
+} // namespace
+
+// roadjoins (the user, 2 Dec 2026: "streets the roads and paths have gaps and are not bounded together like smooth or
+// more (real) roads and train tracks"): the app's map mitres its lines' bends (geometry/Ribbons.hpp, Bend::mitre)
+
+TEST_CASE("ground: a mitred ribbon is as wide across each segment at a right angle as along it, the renders' 0.71") {
+    // 4 m wide: the bend's left point r[1] and its right r[4] lie 4 m apart across either segment; the renders' chord
+    // normal lays them 2.83 m apart (cos 45°)
+    const std::vector<geo::P2> pts{{0, 0}, {10, 0}, {10, 10}};
+    std::vector<geo::P2> chord;
+    geo::ribbon(pts, 4, chord);
+    std::vector<geo::P2> r;
+    geo::ribbon(pts, 4, r, geo::Bend::mitre);
+    ATLAS_REQUIRE(r.size() == 6);
+    CHECK(side_of(r[1], pts[0], pts[1]) - side_of(r[4], pts[0], pts[1]) == doctest::Approx(4).epsilon(1e-12));
+    CHECK(side_of(r[1], pts[1], pts[2]) - side_of(r[4], pts[1], pts[2]) == doctest::Approx(4).epsilon(1e-12));
+    // its ends square across their own segments, the renders' to the bit
+    CHECK(r[0] == chord[0]);
+    CHECK(r[2] == chord[2]);
+    CHECK(r[3] == chord[3]);
+    CHECK(r[5] == chord[5]);
+}
+
+TEST_CASE("ground: a mitred ribbon lays a bend's points on the bisector of its segments, however long they are") {
+    // 10 m, then 1 m at a right angle, 1 m wide: both points of the bend on the bisector (-1, 1) / √2, √0.5 out; the
+    // renders' chord normal leans them toward the long segment
+    const std::vector<geo::P2> pts{{0, 0}, {10, 0}, {10, 1}};
+    std::vector<geo::P2> r;
+    geo::ribbon(pts, 1, r, geo::Bend::mitre);
+    ATLAS_REQUIRE(r.size() == 6);
+    for (const geo::P2& q : {r[1], r[4]}) {
+        const double dx = q.x - pts[1].x;
+        const double dz = q.z - pts[1].z;
+        CHECK(std::abs(dx + dz) < 1e-12);
+        CHECK(std::hypot(dx, dz) == doctest::Approx(std::sqrt(0.5)).epsilon(1e-12));
+    }
+    // the left side inside the bend, the right outside
+    CHECK(r[1].x < pts[1].x);
+    CHECK(r[4].x > pts[1].x);
+}
+
+TEST_CASE("ground: a tram's mitred rails 0.72 m either side of a curve keep 1.44 m between them") {
+    // a curve of twelve points 12 m in radius, turning 12° to 18° a point: each rail's segment lies 1.44 m from the
+    // other rail's, within a centimetre; the renders' chord normals bring them up to 1.8 cm closer
+    std::vector<geo::P2> pts{{0, 0}};
+    double a = 0;
+    for (const double step : {12, 18, 14, 16, 12, 18, 14, 16, 12, 18, 15}) {
+        a += step * std::numbers::pi / 180;
+        pts.push_back({.x = 12 * std::sin(a), .z = 12 - (12 * std::cos(a))});
+    }
+    ATLAS_REQUIRE(pts.size() == 12);
+    std::vector<geo::P2> left;
+    std::vector<geo::P2> right;
+    geo::offset_line(pts, 0.72, left, geo::Bend::mitre);
+    geo::offset_line(pts, -0.72, right, geo::Bend::mitre);
+    ATLAS_REQUIRE(left.size() == 12);
+    ATLAS_REQUIRE(right.size() == 12);
+    double worst = 0;
+    for (std::size_t i = 0; i + 1 < pts.size(); ++i) {
+        for (const std::size_t k : {i, i + 1}) {
+            worst = std::max(worst, std::abs(side_of(left[k], right[i], right[i + 1]) - 1.44));
+        }
+    }
+    CHECK(worst < 0.01);
+}
+
+TEST_CASE("ground: a mitred ribbon at a hairpin is held at the limit and never folds past a short segment") {
+    const double turn = 170 * std::numbers::pi / 180;
+    for (const double second : {10.0, 1.0}) {
+        CAPTURE(second);
+        // 4 m wide, a turn of 170° (its mitre 11.5 half widths): the outside held at the limit, 4 m from the bend; the
+        // inside no farther along a segment than its far end, so past 1 m it stops at 1 / sin(85°)
+        const std::vector<geo::P2> pts{{0, 0}, {10, 0}, {10 + (second * std::cos(turn)), second * std::sin(turn)}};
+        std::vector<geo::P2> r;
+        geo::ribbon(pts, 4, r, geo::Bend::mitre);
+        ATLAS_REQUIRE(r.size() == 6);
+        const geo::P2 b = pts[1];
+        // the bend turns toward the left normal (0, 1): its left side is inside, its right outside
+        CHECK(length_of(b, r[4]) == doctest::Approx(geo::mitre_limit * 2).epsilon(1e-12));
+        CHECK(length_of(b, r[1]) <= (geo::mitre_limit * 2) + 1e-12);
+        const double ux = (pts[2].x - b.x) / second;
+        const double uz = (pts[2].z - b.z) / second;
+        CHECK(((r[1].x - b.x) * ux) + ((r[1].z - b.z) * uz) <= second + 1e-12);
+        CHECK(b.x - r[1].x <= 10 + 1e-12);
+        // both on one line through the bend, the bisector's
+        CHECK(std::abs(((r[1].x - b.x) * (r[4].z - b.z)) - ((r[1].z - b.z) * (r[4].x - b.x))) < 1e-9);
+    }
+}
+
+TEST_CASE("ground: a mitred line of two points is the renders' to the bit, and a doubled point leaves it finite") {
+    const std::vector<geo::P2> two{{1.25, -3.5}, {7.75, 2.125}};
+    std::vector<geo::P2> chord;
+    std::vector<geo::P2> mitre;
+    geo::ribbon(two, 3.3, chord);
+    geo::ribbon(two, 3.3, mitre, geo::Bend::mitre);
+    CHECK(chord == mitre);
+    chord.clear();
+    mitre.clear();
+    geo::offset_line(two, -0.72, chord);
+    geo::offset_line(two, -0.72, mitre, geo::Bend::mitre);
+    CHECK(chord == mitre);
+    // a point mapped twice (a segment of no length) and a way that turns back on itself
+    for (const std::vector<geo::P2>& pts :
+         {std::vector<geo::P2>{{0, 0}, {5, 0}, {5, 0}, {5, 5}}, std::vector<geo::P2>{{0, 0}, {5, 0}, {0, 0}}}) {
+        mitre.clear();
+        geo::ribbon(pts, 2, mitre, geo::Bend::mitre);
+        ATLAS_REQUIRE(mitre.size() == 2 * pts.size());
+        for (const geo::P2& q : mitre) CHECK((std::isfinite(q.x) && std::isfinite(q.z)));
+        mitre.clear();
+        geo::offset_line(pts, 0.72, mitre, geo::Bend::mitre);
+        for (const geo::P2& q : mitre) CHECK((std::isfinite(q.x) && std::isfinite(q.z)));
+    }
 }
 
 TEST_CASE("ground: the water's pieces turn as wound turns them, and their fans count their winding") {

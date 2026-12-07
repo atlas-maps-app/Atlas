@@ -5,6 +5,12 @@
 //     zero length taken as 1). Roads draw ribbon(pts, w / 2), so their ribbon is half the mapped width
 //     (amsterdam.py:688).
 //   - offset_line: render/regions.py:548 offset_line, a polyline moved sideways by `off` (left positive).
+//   - Bend::mitre, the app's map's bends (the user, 2 Dec 2026: "streets the roads and paths have gaps and are not
+//     bounded together like smooth or more (real) roads and train tracks"): where the renders move an inner point
+//     along its chord's normal, which narrows a line at a bend to cos(turn / 2) of its width, a mitred point lies on
+//     the bisector of its two segments' normals, (w / 2) / cos(turn / 2) out, so that the line keeps its width across
+//     each segment; held at mitre_limit times w / 2 past a turn of 120°, and on the inside of a sharp bend never past
+//     the shorter segment's far end. Its ends, and every point of a line of two, are the renders' to the bit.
 //   - dashes: render/regions.py:566 dashes, world-metre dashes along a polyline, `on` painted and `off` gap, measured
 //     along the whole line from its start, each dash a segment of its own.
 //   - near_radius: render/regions.py:587 draw_over's `near`, the engine's radius cut for a line (any of every
@@ -28,13 +34,22 @@ struct P2 {
     friend constexpr bool operator==(const P2&, const P2&) = default;
 };
 
+/// How a line's inner points move sideways: as the renders move them (along the normal of the chord from the point
+/// before to the point after, by the offset alone), or mitred, as the app's map draws its lines (the head's
+/// Bend::mitre).
+enum class Bend : std::uint8_t { chord = 0, mitre = 1 };
+
+/// A mitred point's offset at most, in its line's half widths: the mitre of a turn of 120°.
+inline constexpr double mitre_limit = 2.0;
+
 /// city.py's ribbon(pts, w): the left side (each point plus its unit normal times w / 2), then the right side
-/// reversed, 2·n points. Appends to `out`. `pts` has at least 2 points (the renders' roads and lines do).
-void ribbon(std::span<const P2> pts, double w, std::vector<P2>& out);
+/// reversed, 2·n points. Appends to `out`. `pts` has at least 2 points (the renders' roads and lines do). With
+/// Bend::mitre its inner points are mitred, the same 2·n points in the same order.
+void ribbon(std::span<const P2> pts, double w, std::vector<P2>& out, Bend bend = Bend::chord);
 
 /// regions.py's offset_line(pts, off): each point moved by `off` along the left normal of its neighbours' difference
-/// (the clamped neighbours at the ends). Appends to `out`.
-void offset_line(std::span<const P2> pts, double off, std::vector<P2>& out);
+/// (the clamped neighbours at the ends). Appends to `out`. With Bend::mitre its inner points are mitred.
+void offset_line(std::span<const P2> pts, double off, std::vector<P2>& out, Bend bend = Bend::chord);
 
 /// One dash of `dashes`: its two ends, in order along the line.
 struct Dash {

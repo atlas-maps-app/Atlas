@@ -11,7 +11,7 @@ namespace atlas::geometry {
 
 namespace pm = atlas::pymath;
 
-void ribbon(std::span<const P2> pts, double w, std::vector<P2>& out) {
+void ribbon(std::span<const P2> pts, double w, std::vector<P2>& out, [[maybe_unused]] Bend bend) {
     const std::size_t n = pts.size();
     const std::size_t at = out.size();
     out.resize(at + (2 * n));
@@ -38,7 +38,7 @@ void ribbon(std::span<const P2> pts, double w, std::vector<P2>& out) {
     }
 }
 
-void offset_line(std::span<const P2> pts, double off, std::vector<P2>& out) {
+void offset_line(std::span<const P2> pts, double off, std::vector<P2>& out, [[maybe_unused]] Bend bend) {
     const std::size_t n = pts.size();
     for (std::size_t i = 0; i < n; ++i) {
         const P2& p = pts[i];
