@@ -178,9 +178,10 @@ struct Pt {
     double y;
 };
 
-/// A closed loop's part in a signed distance: the least distance from p to its edges into `d`, and its winding number
-/// about p added to `winding`.
-void loop_at(Pt p, std::span<const Pt> poly, double& d, int& winding) {
+/// A loop's part in a signed distance: the least distance from p to its edges into `d`, and its winding number about
+/// p added to `winding`. An open one (`closed` false: a subpath the twin leaves open, twin::Element::closed) is closed
+/// for its winding, as a fill closes it, and not for the distance: no line is stroked from its end to its start.
+void loop_at(Pt p, std::span<const Pt> poly, double& d, int& winding, bool closed = true) {
     for (std::size_t i = 0; i < poly.size(); ++i) {
         const Pt a = poly[i];
         const Pt b = poly[(i + 1) % poly.size()];
@@ -191,7 +192,7 @@ void loop_at(Pt p, std::span<const Pt> poly, double& d, int& winding) {
         t = std::clamp(t, 0.0, 1.0);
         const double qx = a.x + (dx * t) - p.x;
         const double qy = a.y + (dy * t) - p.y;
-        d = std::min(d, std::sqrt((qx * qx) + (qy * qy)));
+        if (closed || i + 1 < poly.size()) d = std::min(d, std::sqrt((qx * qx) + (qy * qy)));
         const double c = (dx * (p.y - a.y)) - (dy * (p.x - a.x)); // p's side of a b
         if (a.y <= p.y && b.y > p.y && c > 0) ++winding;
         if (a.y > p.y && b.y <= p.y && c < 0) --winding;
@@ -233,8 +234,11 @@ struct Shape {
     std::vector<Pt> hole;
     /// Where `poly` is a path of several subpaths, each one's end among its points (twin::Element::subpath_ends): an
     /// n-gon whose ring has seams, its outer loop and its courtyards' (twin/building/BuildingTwin.cpp's outline_of).
-    /// Empty: one loop.
+    /// Empty: one closed loop.
     std::vector<std::size_t> ends;
+    /// Beside `ends`, each subpath's: whether the twin leaves it open (outline_of's: the edges a wall stands on do not
+    /// come round to where they began, where a piece between them is not drawn at the level).
+    std::vector<std::uint8_t> open;
     /// A window's glass: its paint and its path's box (CSS px), whose colour each pixel takes at its centre
     /// (window_glass_fs); `colour` is then its top's.
     bool glass = false;
@@ -247,12 +251,13 @@ struct Shape {
 /// loop's, negative where their winding numbers about p add up to other than 0 (SVG's nonzero rule over the whole
 /// path).
 [[nodiscard]] double signed_distance(Pt p, const Shape& sh) {
-    if (sh.ends.size() < 2) return signed_distance(p, sh.poly);
+    if (sh.ends.empty()) return signed_distance(p, sh.poly);
     double d = 1e300;
     int winding = 0;
     std::size_t from = 0;
-    for (const std::size_t end : sh.ends) {
-        loop_at(p, std::span<const Pt>(sh.poly).subspan(from, end - from), d, winding);
+    for (std::size_t k = 0; k < sh.ends.size(); ++k) {
+        const std::size_t end = sh.ends[k];
+        loop_at(p, std::span<const Pt>(sh.poly).subspan(from, end - from), d, winding, sh.open[k] == 0);
         from = end;
     }
     return winding != 0 ? -d : d;
@@ -568,8 +573,14 @@ void add_arches(std::vector<Shape>& out, const twin::ArchesDepth& ad, double den
             e->style.stroke.kind == twin::Paint::Kind::colour && std::abs(e->style.stroke_width - wall) < 1e-6F;
         sh.stroke = stroked ? static_cast<double>(e->style.stroke_width) * density / 2 : 0.0;
         sh.colour = e->style.fill.argb & 0xFF'FFFFU;
-        // a path of several subpaths is its loops, not one polygon of all its points
-        if (e->subpath_ends.size() > 1) sh.ends.assign(e->subpath_ends.begin(), e->subpath_ends.end());
+        // a path of several subpaths is its loops, not one polygon of all its points, and an open one has no line
+        // from its end to its start
+        if (e->subpath_ends.size() > 1 || std::ranges::any_of(e->closed, [](std::uint8_t c) { return c == 0; })) {
+            sh.ends.assign(e->subpath_ends.begin(), e->subpath_ends.end());
+            for (std::size_t k = 0; k < sh.ends.size(); ++k) {
+                sh.open.push_back(k < e->closed.size() && e->closed[k] == 0 ? std::uint8_t{1} : std::uint8_t{0});
+            }
+        }
         sh.sliver = sh.ends.empty() && (stroked || sh.poly.size() == 4) && turns_both_ways(sh.poly);
         sh.ngon = !stroked && sh.poly.size() >= 5;
         if (e->sequence < depths.size()) {
