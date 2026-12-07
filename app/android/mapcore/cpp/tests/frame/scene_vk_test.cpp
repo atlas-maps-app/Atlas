@@ -15,6 +15,8 @@
 #include "frame/Selectors.hpp"
 #include "gpu/PipelineCache.hpp"
 #include "load/Levels.hpp"
+#include "load/PackStyle.hpp"
+#include "load/Regions.hpp"
 #include "load/Window.hpp"
 #include "osm/Overpass.hpp"
 #include "scene/Heaps.hpp"
@@ -26,7 +28,13 @@
 #include "tests/load/corner.hpp"
 #include "tests/load/query.hpp"
 #include "tests/tiles/support.hpp"
+#include "tiles/Chunks.hpp"
+#include "tiles/Container.hpp"
+#include "tiles/Directory.hpp"
+#include "tiles/Error.hpp"
 #include "tiles/Grid.hpp"
+#include "tiles/PackWriter.hpp"
+#include "tiles/Source.hpp"
 #include "tiles/TileBox.hpp"
 #include "tiles/layers/Buildings.hpp"
 #include "view/Frames.hpp"
@@ -5270,6 +5278,219 @@ TEST_CASE("the sun's scenes take no part made in another frame: a lane whose pac
                         "tower's shadow; kept: {} scenes, {} parts kept, {} made; whole: {} scenes, {} parts made",
                         whole.steps.size(), tiles, whole.walls, kept.stats.scenes, kept.stats.parts_kept,
                         kept.stats.parts_made, whole.stats.scenes, whole.stats.parts_made));
+    (void)session->take_messages();
+}
+
+namespace {
+
+/// Window pack `built` (load::build_window's) written again in another style: the style section the core writes a
+/// window (load::style_section) with Amsterdam's palette, `state`'s module values, no scene and no tradition, and its
+/// tile, head and levels as they were (its chunk and the chunk's SHA-256 too); or why it was not.
+[[nodiscard]] std::expected<std::vector<std::byte>, std::string> restyled(std::span<const std::byte> built,
+                                                                          const load::ModuleState& state) {
+    auto pack = tiles::Pack::open(std::make_unique<tiles::MemorySource>(built));
+    if (!pack) return std::unexpected(tiles::describe(pack.error()));
+    if (pack->head() == nullptr) return std::unexpected(std::string("the window has no head"));
+    tiles::Zstd zstd;
+    std::vector<std::byte> scratch;
+    std::vector<tiles::PackTile> packed;
+    for (const tiles::ChunkRef& c : pack->chunks().chunks()) {
+        std::vector<std::byte> raw;
+        if (const auto unpacked = pack->unpack(c, zstd, raw, scratch); !unpacked) {
+            return std::unexpected(tiles::describe(unpacked.error()));
+        }
+        packed.push_back({.key = c.tile, .raw = std::move(raw), .count = c.count, .reach = c.reach});
+    }
+    const std::span<const tiles::Section> sections = pack->sections();
+    const auto rhead = std::ranges::find_if(sections, [](const tiles::Section& s) { return s.name == "rhead"; });
+    if (rhead == sections.end()) return std::unexpected(std::string("the window has no rhead"));
+    const auto head = tiles::read_section(pack->source(), *rhead, tiles::Site::head, rhead->raw, zstd);
+    if (!head) return std::unexpected(tiles::describe(head.error()));
+    const auto style = load::style_section({.palette = load::region_palette("window"), .state = state});
+    if (!style) return std::unexpected(std::string("the engine's style file does not read"));
+    auto out =
+        tiles::write_pack(packed, {.levels = pack->head()->levels, .manifest = "{}", .head = *head, .style = *style});
+    if (!out) return std::unexpected(tiles::describe(out.error()));
+    return std::move(*out);
+}
+
+} // namespace
+
+TEST_CASE("a frame cell's windows built again in another region as a tile of the sun's halo comes resident: the sun's "
+          "scene is built again, not kept and made whole, and every tile's bits are those of a world in that region "
+          "from the start") {
+    // Two windows of one frame cell (10/526/337, by Amsterdam), side by side, each built once (load::build_window)
+    // from the same made-up answer of Overpass's and written in two styles alike but for WIN_STYLE: none, and Paris's,
+    // whose window bays on a stone front are 2.9 m apart where they are 2.1 m elsewhere (sun::Region::paris). In the
+    // west window a stone house of four storeys, 30 m square, 100 m west of the windows' edge: the tile the scene
+    // keeps; in the east window a house 100 m east of the edge, in the west tile's halo (220 m). The west tile drawn
+    // alone from 700 m west of the edge, its scene holding the east tile's solids; then the eye at the edge, the east
+    // tile drawn and resident. Three worlds: one in the first style throughout, one in the second, and one in the
+    // first whose cell's windows are built again in the second (the store held while they are replaced) as the eye
+    // comes to the edge: the cell's pack composed again under its id in another region, as where an update changes a
+    // style's values and not its tiles.
+    const tiles::TileKey west{14, 526U << 4U, 337U << 4U};
+    const tiles::TileKey east{14, (526U << 4U) + 1U, 337U << 4U};
+    test::CornerWindows c; // its corner the west window's north-west one, for made_building's metres
+    c.corner = west;
+    c.lat0 = static_cast<double>(tiles::tile_box(west)[2]) / 1e7;
+    c.lon0 = static_cast<double>(tiles::tile_box(west)[1]) / 1e7;
+    c.kx = 111320.0 * pymath::cos(pymath::radians(c.lat0));
+    // the windows' edge, and the houses' middle, metres east and north of that corner
+    const double edge = ((static_cast<double>(tiles::tile_box(east)[1]) / 1e7) - c.lon0) * c.kx;
+    constexpr double middle = -700.0;
+    std::int64_t id = 1;
+    const std::string stone = test::made_building(
+        id, R"("building":"yes","building:levels":"4","building:material":"stone","start_date":"1890")", edge - 115.0,
+        middle - 15.0, edge - 85.0, middle + 15.0, c);
+    const std::string house = test::made_building(id, R"("building":"yes","building:levels":"4")", edge + 85.0,
+                                                  middle - 15.0, edge + 115.0, middle + 15.0, c);
+    const std::string json = std::format(R"({{"version":0.6,"elements":[{},{}]}})", stone, house);
+    const std::filesystem::path folder = std::filesystem::path(ATLAS_TEST_SCRATCH) / "world-cell-region";
+    std::error_code ignored;
+    std::filesystem::create_directories(folder, ignored);
+    // each window's id, and its pack in either style (0 none, 1 Paris's), as bytes and as a file
+    const std::array<tiles::TileKey, 2> places{west, east};
+    std::array<std::string, 2> ids;
+    std::array<std::array<std::vector<std::byte>, 2>, 2> packs;
+    std::array<std::array<std::filesystem::path, 2>, 2> files;
+    for (std::size_t i = 0; i < places.size(); ++i) {
+        const load::WindowPlace place = load::place_of(places[i]);
+        const auto built = load::build_window(std::as_bytes(std::span(json.data(), json.size())), places[i], place);
+        ATLAS_REQUIRE(built.has_value(), built.error().what);
+        ATLAS_REQUIRE(built->features > 0, place.name);
+        ids[i] = "window/" + place.name;
+        load::ModuleState state = load::region_state(place.region, place.tz_h);
+        for (std::size_t s = 0; s < 2; ++s) {
+            state.win_style = s == 0 ? std::nullopt : std::optional<std::string_view>("paris");
+            auto pack = restyled(built->pack, state);
+            ATLAS_REQUIRE(pack.has_value(), pack.error());
+            files[i][s] = folder / std::format("{}-{}-{}.atlas", places[i].x, places[i].y, s == 0 ? "plain" : "paris");
+            std::ofstream o(files[i][s], std::ios::binary | std::ios::trunc);
+            o.write(reinterpret_cast<const char*>(pack->data()), // NOLINT: the pack's bytes as chars
+                    static_cast<std::streamsize>(pack->size()));
+            o.close();
+            ATLAS_REQUIRE(!o.fail(), files[i][s].string());
+            packs[i][s] = std::move(*pack);
+        }
+    }
+
+    // Its premises, without each of which it would pass for another reason than the scene built again in the region:
+    // each tile's chunk the same in either style (the east tile made whole from the chunk the scene was built from, and
+    // a scene built again for another chunk); the regions other in WIN_STYLE alone; and the west tile's samples other
+    // in the two (Paris's bays on its stone front), so that its bits made over the one's are not the other's.
+    const auto read_pack = [](const std::vector<std::byte>& bytes) {
+        return tiles::Pack::open(std::make_unique<tiles::MemorySource>(std::span<const std::byte>(bytes)));
+    };
+    std::array<std::size_t, 2> samples{}; // the west tile's, in either region
+    for (std::size_t i = 0; i < places.size(); ++i) {
+        CAPTURE(i);
+        const auto in_plain = read_pack(packs[i][0]);
+        const auto in_paris = read_pack(packs[i][1]);
+        ATLAS_REQUIRE(in_plain.has_value() && in_paris.has_value());
+        const tiles::ChunkRef* plain_chunk = in_plain->chunks().find(places[i]);
+        const tiles::ChunkRef* paris_chunk = in_paris->chunks().find(places[i]);
+        ATLAS_REQUIRE(plain_chunk != nullptr && paris_chunk != nullptr);
+        REQUIRE(plain_chunk->sha256 == paris_chunk->sha256);
+        ATLAS_REQUIRE(in_plain->style() != nullptr && in_paris->style() != nullptr);
+        sun::Region region = sun::region_of(*in_paris->style());
+        REQUIRE(region.paris);
+        region.paris = false;
+        REQUIRE(region == sun::region_of(*in_plain->style()));
+        if (i != 0) continue;
+        tiles::Zstd zstd;
+        tiles::TileDecoder decoder;
+        Arena arena(std::size_t{1} << 20U, Growth::grows, "the sun's region test");
+        std::vector<std::byte> raw;
+        std::vector<std::byte> scratch;
+        const auto tile = in_plain->decode(*plain_chunk, zstd, decoder, arena, raw, scratch);
+        ATLAS_REQUIRE(tile.has_value(), tiles::describe(tile.error()));
+        const sun::SunTile a = sun::make_tile(*tile, *in_plain->head(), sun::region_of(*in_plain->style()), 0, {});
+        const sun::SunTile b = sun::make_tile(*tile, *in_paris->head(), sun::region_of(*in_paris->style()), 0, {});
+        REQUIRE((a.samples.x != b.samples.x || a.samples.y != b.samples.y || a.samples.z != b.samples.z));
+        samples = {a.samples.size(), b.samples.size()};
+    }
+
+    auto session = test::open_session();
+    if (!session) return;
+    auto cache = gpu::PipelineCache::open(session->device->handle(), session->device->facts(), {}, 0, false);
+    ATLAS_REQUIRE(cache.has_value(), cache.error().text());
+    // straight down from 300 m over the houses' row: 700 m west of the edge (the west tile alone in view), then on it
+    const auto above = [&c](double metres_east) {
+        style::CameraState camera = home();
+        const std::array<double, 2> p = c.at(metres_east, middle);
+        camera.latitude = p[0];
+        camera.longitude = p[1];
+        camera.bearing = 0.0;
+        camera.pitch = 0.0;
+        camera.distance = 300.0;
+        camera.flags = 0;
+        return camera;
+    };
+    const style::ThemeBlock afternoon = sun_at(215.0, 20.0);
+    struct Run {
+        bool east_alone = false;                // the east tile resident with the west one drawn alone
+        scene::SunStats alone;                  // the sun's, the west tile drawn alone
+        scene::SunStats both;                   // and at the edge
+        std::map<std::uint64_t, HeldBits> bits; // at the edge
+    };
+    // the windows in style `first` while the west tile is drawn alone, in style `then` at the edge
+    const auto run = [&](std::size_t first, std::size_t then, Run& out) {
+        auto made_world = corner_world(*session, *cache, true);
+        ATLAS_REQUIRE(made_world.has_value(), made_world.error());
+        CornerWorld& cw = *made_world;
+        scene::World& w = *cw.world;
+        const auto join = [&w, &ids, &files](std::size_t i, std::size_t s) {
+            const auto joined =
+                w.store().add({.id = ids[i], .kind = tiles::PackKind::window, .path = files[i][s].string()});
+            ATLAS_REQUIRE(joined.has_value(), tiles::describe(joined.error()));
+        };
+        join(0, first);
+        join(1, first);
+        w.set_active(ids[0]);
+        cw.settle(above(edge - 700.0), afternoon);
+        out.east_alone =
+            std::ranges::any_of(w.residency().resident(), [&east](const std::shared_ptr<const scene::ResidentTile>& t) {
+                return t->key == east;
+            });
+        out.alone = w.sun()->stats();
+        if (then != first) { // built again: both replaced while the store holds, the cell composed once
+            w.store().hold();
+            join(0, then);
+            join(1, then);
+            w.store().release();
+        }
+        cw.settle(above(edge), afternoon);
+        out.both = w.sun()->stats();
+        out.bits = cw.bits();
+    };
+    Run plain;
+    Run paris;
+    Run again;
+    run(0, 0, plain);
+    run(1, 1, paris);
+    run(0, 1, again);
+
+    // The east tile in the west one's halo, not resident while the west one is drawn alone; where the style stays, it
+    // comes resident at the edge and is made whole into the scene kept (the third premise: a scene kept over the
+    // windows' new region would make it whole there, but for make_whole's return).
+    REQUIRE_FALSE(plain.east_alone);
+    CHECK_FALSE(paris.east_alone);
+    CHECK_FALSE(again.east_alone);
+    REQUIRE(plain.both.wholes > plain.alone.wholes);
+    REQUIRE(plain.both.scenes == plain.alone.scenes);
+    // Built again in the second style, the scene is built again, and every resident tile's bits are the world's in
+    // that style throughout: the kept tile's made again over its samples in the new region, the east tile's in it.
+    CHECK(again.both.scenes > again.alone.scenes);
+    CHECK(again.bits.contains(west.packed()));
+    CHECK(again.bits.contains(east.packed()));
+    const std::size_t held = hold_steps(HeldSteps{again.bits}, HeldSteps{paris.bits});
+    MESSAGE(std::format("the west tile's samples {} in the first style, {} in Paris's; {} resident tiles' bits as the "
+                        "second style's throughout; built again: {} then {} scenes, {} then {} made whole; the style "
+                        "kept: {} then {} scenes, {} then {} made whole",
+                        samples[0], samples[1], held, again.alone.scenes, again.both.scenes, again.alone.wholes,
+                        again.both.wholes, plain.alone.scenes, plain.both.scenes, plain.alone.wholes,
+                        plain.both.wholes));
     (void)session->take_messages();
 }
 
