@@ -497,6 +497,19 @@ class LocalModelsTest {
         assertEquals("55 km²", Parkland.areaText(54_600_000.0, Locale.ENGLISH))
     }
 
+    /**
+     * A park whose area is not a number has no size: an outline with a coordinate read as infinite (a malformed
+     * answer's `1e999`) measures NaN, every comparison fails on it, and it read "0 km²" (App's brief of 7 December
+     * 2026, point 3).
+     */
+    @Test
+    fun aParkWhoseAreaIsNoNumberHasNoSize() {
+        val broken = ParkShape.areaOf(listOf(square(52.40, 4.90, 0.01) + LatLon(Double.POSITIVE_INFINITY, 4.90)), listOf(false))
+        assertTrue("$broken", broken.isNaN())
+        assertNull(Parkland.areaText(broken, Locale.ENGLISH))
+        assertNull(Parkland.areaText(Double.POSITIVE_INFINITY, Locale.ENGLISH))
+    }
+
     private fun square(south: Double, west: Double, side: Double) =
         listOf(LatLon(south, west), LatLon(south, west + side), LatLon(south + side, west + side), LatLon(south + side, west))
 
