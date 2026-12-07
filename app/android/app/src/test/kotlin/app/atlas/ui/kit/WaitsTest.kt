@@ -292,6 +292,8 @@ class WaitsTest {
         compose.onAllNodes(polite).assertCountEquals(2)
         compose.onNode(polite and hasText("overpass-api.de", substring = true)).assertDoesNotExist()
         details.performSemanticsAction(SemanticsActions.Expand)
+        // an action moves no clock, as a click's gesture does: its write is applied here, before the frame that shows it
+        Snapshot.sendApplyNotifications()
         compose.mainClock.advanceTimeByFrame()
         compose.onNode(polite and hasText("overpass-api.de", substring = true)).assertIsDisplayed()
         details.assert(SemanticsMatcher.keyIsDefined(SemanticsActions.Collapse)).assert(SemanticsMatcher.keyNotDefined(SemanticsActions.Expand))
