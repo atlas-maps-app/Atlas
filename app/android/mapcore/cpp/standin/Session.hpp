@@ -325,6 +325,8 @@ private:
     /// frame afresh at the next frame into an output, once (renderer_due_). Nothing while the window is going
     /// (leave): the detach behind it lets go of the output, the app's map keeping its frame for the next window.
     void remake_output();
+    /// Logs the output made again and the size the window was last given (`vk output remade …`).
+    void log_remade() const;
     /// The frame drawn is about to change (another configuration, its output made again, a new renderer): the frames
     /// stage ends with the old frame (its marker taken by the stage entered next, which behind does not leave for the
     /// frames stage again), and the next draw opens it under the new frame's name, its first 120 frames guarded.

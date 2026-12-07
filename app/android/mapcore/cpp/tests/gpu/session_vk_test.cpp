@@ -1114,6 +1114,54 @@ TEST_CASE("a window going while its swapchain is made again, and the making refu
     }
 }
 
+TEST_CASE("the app's map after a run of resizes to a card and back, the last one refused: within a few frames its "
+          "output is the window's size again, and the map draws") {
+    // The quests page lays the one map out in a card of 380 x 230 dp and back (mapview/MapStage.kt), each change of the
+    // surface a resize (VkSurface.surfaceChanged, jni/Bridge.cpp's resize). The user, 2 December: "sometimes the whole
+    // map is a lower resolution not native anymore and trees vanish until you restart". One refused remake in that run
+    // must not leave the map without its window's size.
+    if (!test::open_session()) return;
+    const Folder folder("card-and-back");
+    const fs::path& dir = folder.path();
+    if (!can_start(dir)) return;
+    auto started = gpu::start_guarded(start_in(dir));
+    ATLAS_REQUIRE(started.has_value(), started.error().reason);
+    {
+        constexpr vk::Extent2D card{.width = 64, .height = 40};
+        ClearMap map;
+        standin::Session session(*started, session_in(dir));
+        CHECK(session.map(&map).empty());
+        auto made = std::make_unique<test::OffscreenWindow>();
+        test::OffscreenWindow& window = *made;
+        std::string why;
+        ATLAS_REQUIRE(session.attach(std::move(made), size, why), why);
+        CHECK(draw(session, 2) == 2);
+        session.resize(card);
+        CHECK(draw(session, 1) == 1);
+        // back in steps, as the card's bounds grow each frame of the way back, the last one refused
+        session.resize({.width = 80, .height = 100});
+        CHECK(draw(session, 1) == 1);
+        window.refuse(1);
+        session.resize(size);
+        const int drawn = draw(session, 3);
+        const gpu::Output* output = session.output();
+        CHECK(output != nullptr);
+        if (output != nullptr) {
+            CHECK(output->extent().width == size.width);
+            CHECK(output->extent().height == size.height);
+        }
+        CHECK(drawn > 0);
+        CHECK(session.off_reason().empty());
+        MESSAGE("after the refused resize back: "
+                << drawn << " of 3 frames drawn, the output "
+                << (output != nullptr ? std::format("{}x{}", output->extent().width, output->extent().height)
+                                      : std::string("none")));
+        const std::vector<std::string> messages = started->instance->messages().take();
+        CHECK_MESSAGE(messages.empty(), (messages.empty() ? std::string() : messages.front()));
+        session.close();
+    }
+}
+
 TEST_CASE("the window is told 120 frames a second while the map moves and 60 at rest, once a change, and a window "
           "come back as it stands") {
     // ENGINE.md gain 11: the frame loop says the map moves from its second new camera since it last rested, and that

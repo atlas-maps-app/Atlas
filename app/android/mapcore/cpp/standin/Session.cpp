@@ -290,7 +290,11 @@ void Session::remake_output() {
     if (!output_) {
         // None to make again (refused before): one afresh, the colour stage opening for it at 10 bits (the renderer
         // went with the last one).
-        if (std::string why = make_output(); !why.empty()) log::error("vk swapchain: {}", why);
+        if (std::string why = make_output(); !why.empty()) {
+            log::error("vk swapchain: {}", why);
+        } else {
+            log_remade();
+        }
         return;
     }
     std::string why;
@@ -328,6 +332,7 @@ void Session::remake_output() {
     }
     output_error_.clear();
     note_colour();
+    log_remade();
     if (depth_ == gpu::Depth::deepest && !output_->colour().ten_bit()) {
         // Made again at 8 bits after all (the window's formats changed): the 10-bit frame goes inside the colour stage,
         // which then closes, and the next step draws the frame at 8 outside it.
@@ -346,6 +351,14 @@ void Session::remake_output() {
             renderer_due_ = mode_ == 2;
         }
     }
+}
+
+void Session::log_remade() const {
+    // Not `vk surface` (an attach's line, whose ranges ci/smoke.sh reads) nor a `vk frame` line: the size the window
+    // was last given against the one the output was made at (a phone's swapchain takes the window's own, its
+    // currentExtent; ci/smoke.sh's card pass compares them).
+    log::info("vk output remade {} x {} for a window of {} x {}", output_->extent().width, output_->extent().height,
+              wanted_.width, wanted_.height);
 }
 
 void Session::new_frame() noexcept {

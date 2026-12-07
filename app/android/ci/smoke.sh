@@ -937,6 +937,7 @@ map_phase() {
   hidden_check
   since_marker mapwarm | grep -E 'AtlasMap: (vk (first frame|map|tiles|config|path|surface|window|honest|swipe|hidden)|vk frame )' | sed 's/.*AtlasMap: //' > "$OUT/map.txt"
   hidden_kept
+  card_and_back
   # Away from the core's tiles (its own cover, and the map's line) and back to its picture.
   vk_launch mapaway --es atlas.screen home --ez atlas.ci true --es atlas.vk.script away
   wait_line mapaway 420 "vk script done" || { echo "MAP FAILED: the away script did not finish within 420 s"; FAIL=1; }
@@ -1142,6 +1143,38 @@ hidden_once() {
 # frames: none may come between `vk hidden: on` and `off`. Shown again, the core's first frame (its `vk hidden: back`
 # line) is at the camera the swipe left (the script's `shown again` line) and begins within a frame's time of `off`: the
 # home's own (the median of its last three before the hide) and a refresh, on the core's clock.
+# The map laid out in the quests' card and back (D9; the user, 2 December: "sometimes the whole map is a lower
+# resolution not native anymore and trees vanish until you restart"): the quests page shows the one map in its card of
+# 380 x 230 dp (mapview/MapStage.kt), so the surface changes size there and back, each change a resize. Five times on
+# the warm home, then the last size the window gave (`vk window: surface changed W x H`) must be the one the core's
+# output was last made at after it (`vk surface W x H` at an attach, `vk output remade W x H …` at a resize).
+card_and_back() {
+  local i last made changes
+  vk_launch mapcard --es atlas.screen home --ez atlas.ci true --ez atlas.vk.ci true
+  if ! wait_line mapcard 300 "vk first frame"; then
+    echo "MAP FAILED: no first picture within 300 s before the quests' card ($(since_marker mapcard | grep -o 'vk window: .*' | tail -1))"
+    FAIL=1
+    return
+  fi
+  for i in 1 2 3 4 5; do
+    adb shell am start -W -n $PKG/.MainActivity --es atlas.screen quests --ez atlas.ci true > /dev/null
+    sleep 5
+    adb shell input keyevent KEYCODE_BACK
+    sleep 5
+  done
+  since_marker mapcard | grep -E 'AtlasMap: vk (window|surface|output|swapchain|retarget|passes)' | sed 's/.*AtlasMap: //' | tr -d '\r' > "$OUT/map-card.txt"
+  changes=$(grep -c '^vk window: surface changed ' "$OUT/map-card.txt")
+  last=$(grep -o '^vk window: surface changed [0-9]* x [0-9]*' "$OUT/map-card.txt" | tail -1 | sed 's/.*changed //; s/ x /x/')
+  made=$(awk '/^vk window: surface changed / { m = "" } /^vk surface [0-9]+ x [0-9]+ / { m = $3 "x" $5 }
+    /^vk output remade [0-9]+ x [0-9]+ / { m = $4 "x" $6 } END { print m }' "$OUT/map-card.txt")
+  echo "map: the quests' card and back five times: $changes surface changes, the last ${last:-none}; the core's output after it ${made:-none made}"
+  grep -E '^vk (swapchain|retarget):' "$OUT/map-card.txt" | head -3
+  [ -n "$last" ] && [ "$last" = "$made" ] ||
+    { echo "MAP FAILED: after the quests' card the core's output is ${made:-none} for a window of ${last:-?} (D9)"; FAIL=1; }
+  adb exec-out screencap -p > "$OUT/map-card.png"
+  vk_crashes mapcard; vk_anr mapcard
+}
+
 hidden_kept() {
   local frames frame_ms bound back begun own from left drew pid off i
   vk_launch mapkept --es atlas.screen home --ez atlas.ci true --ez atlas.vk.ci true --es atlas.vk.script hidden
