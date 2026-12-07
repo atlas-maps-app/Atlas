@@ -687,7 +687,8 @@ class TimetableTest {
 
     /**
      * [Timetable.stop] ends the plan under way from another thread: its answer says so, by that alone, and the
-     * plan after it is whole. A stop with no plan under way stops nothing.
+     * plan after it is whole. A stop with no plan under way stops nothing. Each plan is in the library when its
+     * first word is said, so what ends the forty is the library's own stop, and the fewest steps are a begun plan's.
      */
     @Test
     fun aPlanIsStoppedFromAnotherThread() {
@@ -703,17 +704,20 @@ class TimetableTest {
             // the clock's: here nearly every one does, and a machine that keeps this thread from running for a
             // plan's whole time, again and again, takes more rounds (six hundred at the most) and fails nothing.
             var rounds = 0
+            // The first word is said once the plan's call counts as in the library, and no sooner. Said between
+            // the call's first line and that moment it is that plan's too, which then does not begin: an answer
+            // that says stopped, of no steps, whatever the library does with a word (other tests hold that a
+            // plan so stopped plans nothing). Forty of those were forty plans stopped here, and the fewest steps
+            // were theirs: a stop that told the library nothing passed.
+            val entered = AtomicReference(CountDownLatch(0))
+            t.beforeTheCall = { entered.get().countDown() }
             while (stopped < 40 && rounds < 600) {
                 rounds++
                 var got: Planned? = null
-                val begun = CountDownLatch(1)
-                val planning = thread {
-                    begun.countDown()
-                    got = t.plan(q)
-                }
-                begun.await()
-                // (the thread has begun; whether its call is made, nobody sees from here: a word said before the
-                // call is none of that plan's, so it is said until the plan has ended)
+                val inTheLibrary = CountDownLatch(1)
+                entered.set(inTheLibrary)
+                val planning = thread { got = t.plan(q) }
+                assertTrue("round $rounds: the plan's call reached the library", inTheLibrary.await(20, TimeUnit.SECONDS))
                 while (planning.isAlive) {
                     t.stop()
                     Thread.onSpinWait()
@@ -732,7 +736,8 @@ class TimetableTest {
                 }
                 assertEquals(whole.journeys, t.plan(q).answered!!.journeys)
             }
-            println("$rounds plans of ${whole.stepsK},000 steps told to stop from another thread: $stopped stopped, the soonest after $fewest,000 steps")
+            t.beforeTheCall = null
+            println("$rounds plans of ${whole.stepsK},000 steps told to stop from another thread once they were in the library: $stopped stopped, the soonest after $fewest,000 steps")
             assertTrue("of $rounds plans $stopped were stopped, the soonest after $fewest,000 of ${whole.stepsK},000 steps", stopped >= 40 && fewest * 4 < whole.stepsK)
         }
     }
