@@ -585,6 +585,14 @@ std::uint32_t Ground::slot(std::uint16_t group, std::uint32_t order, std::uint32
 gpu::Result<void> Ground::build(scene::TileBuild& b) const {
     auto ground = std::make_shared<geo::GroundTile>(
         geo::build_ground(b.tile(), b.head(), b.style(), b.level(), {.x = b.origin().x, .z = b.origin().z}));
+    if (const geo::GroundCut& cut = ground->cut; cut.any()) {
+        const tiles::TileHeader& h = b.tile().header;
+        log::warn(
+            "vk ground: {}/{}/{} holds more than a tile takes of sett lines ({}), dashes ({}) or lit points ({}): "
+            "{} sett roads' lines, {} dashed lines and {} lit roads' streaks are left out",
+            h.level, h.x, h.y, geo::most_tile_sett_lines, geo::most_tile_dashes, geo::most_tile_lit_points, cut.setts,
+            cut.dashed, cut.streaks);
+    }
     // the reflections' mirrors whatever the camera, here rather than on the render thread
     prepare_reflections(*ground);
     geo::GroundGpu gpu = geo::pack(*ground);

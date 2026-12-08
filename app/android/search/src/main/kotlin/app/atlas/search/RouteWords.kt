@@ -44,6 +44,11 @@ internal object RouteWords {
         val via: List<String> = emptyList(),
         val implied: Boolean = false,
         val streets: List<String> = emptyList(),
+        /**
+         * The word for "to" between a start and an end ("à", "naar", "tot"), as typed: with the end, it may say only
+         * when or how ("tot 22 uur", "à proximité"), and then no way was asked.
+         */
+        val toWord: String? = null,
     )
 
     /**
@@ -160,8 +165,10 @@ internal object RouteWords {
             val mid = (at + p.size + 1 until words.size - 1).firstOrNull { texts[it] == and } ?: continue
             val from = raw(at + p.size, mid) ?: continue
             val to = raw(mid + 1, words.size) ?: continue
-            // "open between noon and two" is a time
+            // "open between noon and two" is a time, and so are two clock times ("tussen 7:00 en 8:00", "between 10 pm
+            // and 11 pm": the reviewer, 18 November, W5)
             if ((at + p.size until words.size).any { texts[it] in TIME_WORDS }) continue
+            if (CLOCK.matches(from) && CLOCK.matches(to)) continue
             return Found(from, to, mode, null, explicit = true, along = raw(0, at))
         }
         // "fietsroute naar Zandvoort": a way by the mode the word names
@@ -170,13 +177,14 @@ internal object RouteWords {
             val to = raw(lead.size, words.size) ?: continue
             return Found(null, to, mode ?: m, null, explicit = true)
         }
-        // "from A to B"
+        // "from A to B"; "vom Flughafen ins Zentrum" (Search's W9)
         if (texts[0] in FROM) {
+            val tos = if (texts[0] in FROM_DE) TO_DE else TO
             for (j in 2 until texts.size) {
-                val toLen = TO.firstNotNullOfOrNull { p -> p.size.takeIf { j + it <= texts.size && texts.subList(j, j + it) == p } } ?: continue
+                val toLen = tos.firstNotNullOfOrNull { p -> p.size.takeIf { j + it <= texts.size && texts.subList(j, j + it) == p } } ?: continue
                 val from = raw(1, j) ?: continue
                 val to = raw(j + toLen, words.size) ?: continue
-                return Found(from, to, mode, words[0].raw, explicit = true)
+                return Found(from, to, mode, words[0].raw, explicit = true, toWord = raw(j, j + toLen))
             }
         }
         // "route to B", "how do I get to B" (and "… from A" after it)
@@ -289,6 +297,9 @@ internal object RouteWords {
     /** "Between A and B": the word before A, and the one between them. */
     private val BETWEEN = listOf(listOf("between") to "and", listOf("tussen") to "en", listOf("zwischen") to "und", listOf("entre") to "et")
 
+    /** A clock time as one end of "between … and …": "7:00", "7.30", "10 pm", "18h", "18 uur", "18 Uhr". */
+    private val CLOCK = Regex("""(?i)\d{1,2}([:.h]\d{2})?\s*(am|pm|a\.m\.|p\.m\.|h|u|uur|uhr)?""")
+
     /** Words that make "between … and …" a time, not two places. */
     private val TIME_WORDS = setOf("noon", "midday", "midnight", "midi", "minuit", "middag", "middernacht", "mittag", "mitternacht", "deux", "two", "twee", "zwei")
 
@@ -300,13 +311,19 @@ internal object RouteWords {
         m("CAR", "driving route to,autoroute naar,route met de auto naar")
     }.sortedByDescending { it.first.size }
 
-    private val FROM = setOf("from", "van", "vanaf", "von", "vom", "ab", "de", "du", "des", "depuis")
+    private val FROM = setOf("from", "van", "vanaf", "von", "vom", "ab", "de", "d", "du", "des", "depuis")
+
+    /** The German "from" words, after which "ins" and "in die" lead to the end as "zum" does ("vom Flughafen ins Zentrum"). */
+    private val FROM_DE = setOf("von", "vom")
 
     /** The start said after the end ("route to B from A"): only words that are not also parts of names ("van Gogh"). */
     private val FROM_AFTER = setOf("from", "vanaf", "ab", "depuis")
 
     /** The words between the start and the end, longest first. */
     private val TO = phrases("to,naar,tot,nach,zu,zum,zur,bis,bis zum,bis zur,a,au,aux,vers,jusqu a,jusqu au,jusque").sortedByDescending { it.size }
+
+    /** [TO] and, after "von" or "vom", "ins", "in die" and "in den". */
+    private val TO_DE = (TO + phrases("ins,in die,in den")).sortedByDescending { it.size }
 
     /** The words for "to" that lead a way alone ("naar Utrecht"); not "to", which leads "to go" and "to do". */
     private val BARE_LEADS = setOf("naar", "nach", "vers")

@@ -41,8 +41,17 @@ class PackDownloader(client: OkHttpClient) {
     /** Thrown when the bytes downloaded are not the file published. */
     class ChecksumException(message: String) : IOException(message)
 
-    /** Downloads [file] and returns [target]: the PMTiles or the unpacked store. Cancelling stops it at once. */
-    suspend fun download(file: PackFile, target: File, progress: (Progress) -> Unit = {}): File = withContext(Dispatchers.IO) {
+    /**
+     * Downloads [file] and returns [target]: the PMTiles or the unpacked store. Cancelling stops it at once. [moveIn] runs
+     * the last step, the whole file moved onto [target]'s path ([FileMoves.moveIn]: the old file stays where the new one
+     * cannot go in), so what holds the old file open can let it go first.
+     */
+    suspend fun download(
+        file: PackFile,
+        target: File,
+        moveIn: (move: () -> Unit) -> Unit = { it() },
+        progress: (Progress) -> Unit = {},
+    ): File = withContext(Dispatchers.IO) {
         target.absoluteFile.parentFile?.mkdirs()
         val partial = File(target.path + ".download")
         val marker = File(target.path + ".download.id")
@@ -74,14 +83,14 @@ class PackDownloader(client: OkHttpClient) {
                     tmp.outputStream().buffered(BUFFER).use { out -> input.copyTo(out, BUFFER) }
                 }
                 file.rawBytes?.let { if (tmp.length() != it) throw IOException("${file.name} unpacked to ${tmp.length()} bytes, $it published") }
-                replace(tmp, target)
+                moveIn { FileMoves.moveIn(tmp, target) }
             } catch (e: Throwable) {
                 tmp.delete()
                 throw e
             }
             partial.delete()
         } else {
-            replace(partial, target)
+            moveIn { FileMoves.moveIn(partial, target) }
         }
         marker.delete()
         target
@@ -146,12 +155,6 @@ class PackDownloader(client: OkHttpClient) {
         } finally {
             watchdog.cancel()
         }
-    }
-
-    private fun replace(from: File, to: File) {
-        if (from.renameTo(to)) return
-        to.delete()
-        if (!from.renameTo(to)) throw IOException("cannot move $from to $to")
     }
 
     companion object {

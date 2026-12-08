@@ -22,7 +22,7 @@ bool march(const Grid& grid, const Sun& sun, double px, double py, double pz, Pr
         const double z = pz + (sun.z * t);
         count.step();
         // steps of 1.6 m mostly stay in one 16 m cell: the cell is looked up again only when the key changes
-        const std::uint64_t key = cell_key(cell_of(x), cell_of(z));
+        const std::uint64_t key = grid.key_of(x, z);
         if (first || key != last) {
             cell = grid.cell(key);
             last = key;
