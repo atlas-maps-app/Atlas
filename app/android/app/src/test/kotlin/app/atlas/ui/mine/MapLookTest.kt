@@ -94,6 +94,64 @@ class MapLookModelTest {
         assertEquals(MapLookModel.Found.Newer, MapLookModel.find(code.replace("TODAY", "DUSK")))
     }
 
+    /**
+     * A code with a person's words after it on its line is still read (the reviewer, 18 November, finding 11: a word
+     * of up to five letters was taken as one more group); the check rules out a wrong yes, and a newer Atlas's code
+     * followed by a word is still from a newer Atlas.
+     */
+    @Test
+    fun aCodeWithShortWordsAfterItIsStillRead() {
+        val code = PaletteCode.write(red)
+        val said = listOf("enjoy", "ok", "try it", "thanks a lot", "ok :)", "x").associateWith { MapLookModel.find("$code $it") }
+        assertEquals(said.keys.associateWith { MapLookModel.Found.Ok(red, null) }, said)
+        assertEquals(MapLookModel.Found.Ok(red, "Canal red"), MapLookModel.find(MapLookModel.message("Canal red", code) + " enjoy"))
+        val switch = codeOf(Preset.TODAY, listOf(16, 255, 0))
+        assertEquals(MapLookModel.Found.Newer, MapLookModel.find("$switch ok"))
+        // a code cut short is still mistyped, words or not
+        assertEquals(MapLookModel.Found.Mistyped, MapLookModel.find(code.dropLast(2) + " ok"))
+    }
+
+    /** A code with a switch this Atlas does not know is from a newer Atlas (e3b28bf6's SWITCH; finding 12). */
+    @Test
+    fun aCodeWithASwitchThisAtlasDoesNotKnowIsNewer() {
+        // a Palette refuses such a switch, so the code is made here by the code's own rule (PaletteCode's doc)
+        for (flags in listOf(16, 32, 128, PaletteFlags.KNOWN or 64)) {
+            val code = codeOf(Preset.TODAY, listOf(flags, 255, 1, Slot.WATER.code, 0x12, 0x34, 0x56))
+            assertEquals("flags $flags", PaletteCode.Read.Bad(PaletteCode.Fault.SWITCH), PaletteCode.read(code))
+            assertEquals("flags $flags", MapLookModel.Found.Newer, MapLookModel.find(code))
+        }
+        val known = PaletteCode.write(Palette(Preset.TODAY, flags = PaletteFlags.KNOWN))
+        assertTrue(MapLookModel.find(known) is MapLookModel.Found.Ok)
+        // the code made here is the one PaletteCode writes, where both can say it
+        assertEquals(known, codeOf(Preset.TODAY, listOf(PaletteFlags.KNOWN, 255, 0)))
+        val water = Palette(Preset.TODAY, mapOf(Slot.WATER to 0x123456), flags = 0)
+        assertEquals(PaletteCode.write(water), codeOf(Preset.TODAY, listOf(0, 255, 1, Slot.WATER.code, 0x12, 0x34, 0x56)))
+        // a typo in the switches' letters is a letter wrong, not a newer Atlas: the check is read before the switches
+        // (the app maintainer, 23 November, round 1d's point 11)
+        val good = PaletteCode.write(water)
+        val at = good.indexOf('-', good.indexOf('-') + 1) + 1
+        var unknown = 0
+        for (letter in "123456789ABCDEFGHJKMNPQRSTVWXYZ") {
+            val typo = good.substring(0, at) + letter + good.substring(at + 1)
+            assertEquals(typo, MapLookModel.Found.Mistyped, MapLookModel.find(typo))
+            // the switches as the typo has them: the first letter is their top five bits
+            if (("0123456789ABCDEFGHJKMNPQRSTVWXYZ".indexOf(letter) shl 3) and PaletteFlags.KNOWN.inv() != 0) unknown++
+        }
+        assertTrue("typos that give a switch this Atlas does not know: $unknown", unknown > 0)
+    }
+
+    /** A code of [bytes] (switches, Tone, count, count × (slot, r, g, b)) on [preset], its check added: AT1's rule. */
+    private fun codeOf(preset: Preset, bytes: List<Int>): String {
+        val c = java.util.zip.CRC32()
+        c.update(preset.code.toByteArray(Charsets.US_ASCII))
+        c.update(ByteArray(bytes.size) { bytes[it].toByte() })
+        val crc = (c.value and 0xFFFF).toInt()
+        val all = bytes + listOf((crc shr 8) and 0xFF, crc and 0xFF)
+        val bits = all.joinToString("") { it.toString(2).padStart(8, '0') }.let { it.padEnd((it.length + 4) / 5 * 5, '0') }
+        val letters = bits.chunked(5).joinToString("") { "0123456789ABCDEFGHJKMNPQRSTVWXYZ"[it.toInt(2)].toString() }
+        return "AT1-${preset.code}-" + letters.chunked(5).joinToString("-")
+    }
+
     @Test
     fun theGlyphsThirdRoofIsAFlatGreyWhereTheFlatGreysAreOn() {
         val roof = MapLookModel.GLYPH.indexOf(Slot.BITUMEN)
@@ -244,7 +302,7 @@ class MapLookWritesTest {
     fun savingKeepsTheNameGivenReplacingThePaletteItCameFromOnlyUnderItsName() {
         val m = mutablePreferencesOf()
         MapLookWrites.add(m, red, "Mine", "Sunlit")
-        val from = MapLookModel.savedOf(m[SettingsKeys.MAP_PALETTES]).single().code
+        val from = MapLookModel.savedOf(m[SettingsKeys.MAP_PALETTES]).single()
         MapLookWrites.toneTo(m, 1.5f)
         val bluer = red.copy(colours = red.colours + (Slot.WATER to 0x2244AA))
         assertEquals("Mine", MapLookWrites.save(m, bluer, " Mine ", from))
@@ -254,7 +312,7 @@ class MapLookWritesTest {
         assertEquals(bluer, MapLookModel.current(m[SettingsKeys.MAP_PALETTE]))
         assertEquals(MapLookModel.Line.Saved("Mine"), MapLookModel.line(MapLookModel.drawn(m), saved, m[SettingsKeys.MAP_LOOK_FROM]))
         // under another name: a new one, the first kept
-        assertEquals("Bluer", MapLookWrites.save(m, bluer, "Bluer", saved.single().code.takeIf { false }))
+        assertEquals("Bluer", MapLookWrites.save(m, bluer, "Bluer", saved.single().takeIf { false }))
         assertEquals(listOf("Mine", "Bluer"), MapLookModel.savedOf(m[SettingsKeys.MAP_PALETTES]).map { it.name })
         // a palette's guesses are none of what it saves
         MapLookWrites.guesses(m, false)
@@ -269,18 +327,74 @@ class MapLookWritesTest {
         val m = mutablePreferencesOf()
         MapLookWrites.add(m, red, "Mine", "Sunlit")
         MapLookWrites.add(m, Palette(Preset.INK), "Ink", "Ink")
-        MapLookWrites.rename(m, 0, "  Canal\tred ")
-        MapLookWrites.rename(m, 1, "   ")
-        MapLookWrites.rename(m, 5, "Nowhere")
+        fun saved(i: Int) = MapLookModel.savedOf(m[SettingsKeys.MAP_PALETTES])[i]
+        MapLookWrites.rename(m, saved(0), "  Canal\tred ")
+        MapLookWrites.rename(m, saved(1), "   ")
+        MapLookWrites.rename(m, SavedPalette("Nowhere", PaletteCode.write(Palette(Preset.INK, flags = 0))), "Nowhere")
         assertEquals(listOf("Canal red", "Ink"), MapLookModel.savedOf(m[SettingsKeys.MAP_PALETTES]).map { it.name })
-        MapLookWrites.remove(m, 0)
+        // a palette no longer saved as the screen showed it (renamed since) is left alone
+        MapLookWrites.remove(m, saved(0).copy(name = "Mine"))
+        assertEquals(listOf("Canal red", "Ink"), MapLookModel.savedOf(m[SettingsKeys.MAP_PALETTES]).map { it.name })
+        MapLookWrites.remove(m, saved(0))
         assertEquals(listOf("Ink"), MapLookModel.savedOf(m[SettingsKeys.MAP_PALETTES]).map { it.name })
         assertEquals(MapLookModel.savedOf(m[SettingsKeys.MAP_PALETTES]).single().code, m[SettingsKeys.MAP_LOOK_FROM])
-        MapLookWrites.remove(m, 0)
+        MapLookWrites.remove(m, saved(0))
         assertNull(m[SettingsKeys.MAP_PALETTES])
         assertNull(m[SettingsKeys.MAP_LOOK_FROM])
         // the map draws what it drew
         assertEquals(Palette(Preset.INK), MapLookModel.current(m[SettingsKeys.MAP_PALETTE]))
+    }
+
+    /**
+     * A saved palette is its name and its code together: two of one code are each their own, and the map's palette
+     * still comes from that code while one of them is kept (the app maintainer, 23 November, round 1d's point 9).
+     */
+    @Test
+    fun twoPalettesOfOneCodeAreEachTheirOwn() {
+        val m = mutablePreferencesOf()
+        MapLookWrites.add(m, red, "Mine", "Sunlit")
+        val mine = MapLookModel.savedOf(m[SettingsKeys.MAP_PALETTES]).single()
+        m[SettingsKeys.MAP_PALETTES] = MapLookModel.textOf(listOf(mine, SavedPalette("Mine copy", mine.code)))!!
+        MapLookWrites.take(m, red, mine)
+        val copy = SavedPalette("Mine copy", mine.code)
+        MapLookWrites.rename(m, copy, "Ours")
+        assertEquals(listOf("Mine", "Ours"), MapLookModel.savedOf(m[SettingsKeys.MAP_PALETTES]).map { it.name })
+        // a save in place of the second replaces the second
+        val bluer = red.copy(colours = red.colours + (Slot.WATER to 0x2244AA))
+        assertEquals("Ours", MapLookWrites.save(m, bluer, "Ours", copy.copy(name = "Ours")))
+        assertEquals(listOf(mine.code, PaletteCode.write(MapLookModel.withTone(bluer, MapLookModel.tone(m).drawn))), MapLookModel.savedOf(m[SettingsKeys.MAP_PALETTES]).map { it.code })
+        m[SettingsKeys.MAP_PALETTES] = MapLookModel.textOf(listOf(mine, copy))!!
+        MapLookWrites.take(m, red, mine)
+        MapLookWrites.remove(m, copy)
+        assertEquals(listOf(mine), MapLookModel.savedOf(m[SettingsKeys.MAP_PALETTES]))
+        assertEquals(mine.code, m[SettingsKeys.MAP_LOOK_FROM])
+        MapLookWrites.remove(m, mine)
+        assertNull(m[SettingsKeys.MAP_LOOK_FROM])
+    }
+
+    /**
+     * A save that already landed is not saved again: under a name whose saved palette has this very code, the list
+     * stays as it is, and so where the palette to replace is gone (the app maintainer, 23 November, round 1d's point 10).
+     */
+    @Test
+    fun aSaveThatLandedAlreadyIsNotSavedAgain() {
+        val m = mutablePreferencesOf()
+        val bluer = red.copy(colours = red.colours + (Slot.WATER to 0x2244AA))
+        assertEquals("Brighter", MapLookWrites.save(m, bluer, "Brighter", null))
+        val once = m[SettingsKeys.MAP_PALETTES]
+        assertEquals("Brighter", MapLookWrites.save(m, bluer, "Brighter", null))
+        assertEquals("Brighter", MapLookWrites.save(m, bluer, " brighter ", SavedPalette("Gone", "AT1-TODAY-00000")))
+        assertEquals(once, m[SettingsKeys.MAP_PALETTES])
+        // the map draws it, from it, though it drew another meanwhile (the palette alone: a take sets the Tone too, which
+        // is another code)
+        m[SettingsKeys.MAP_PALETTE] = MapLookModel.keep(red)!!
+        m.remove(SettingsKeys.MAP_LOOK_FROM)
+        assertEquals("Brighter", MapLookWrites.save(m, bluer, "Brighter", null))
+        assertEquals(once, m[SettingsKeys.MAP_PALETTES])
+        assertEquals(bluer, MapLookModel.current(m[SettingsKeys.MAP_PALETTE]))
+        assertEquals(MapLookModel.savedOf(once).single().code, m[SettingsKeys.MAP_LOOK_FROM])
+        // another palette under that name is still numbered
+        assertEquals("Brighter 2", MapLookWrites.save(m, red, "Brighter", null))
     }
 }
 

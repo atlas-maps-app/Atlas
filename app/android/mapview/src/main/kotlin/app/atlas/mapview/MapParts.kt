@@ -58,7 +58,13 @@ enum class MapPart(number: Int, val group: MapPartGroup, val drawn: Boolean = tr
 
     /** The night's light streaks on the water, which drew with the reflections until each part had its switch. */
     WATER_STREAKS(CameraWriter.PART_WATER_STREAKS, MapPartGroup.WATER_LIGHT, drawn = false),
-    LIT_STREETS(CameraWriter.PART_LIT_STREETS, MapPartGroup.NIGHT),
+
+    /**
+     * The lit streets' glow at night, left out by default (the user, 6 December 2026: "Glowing streets (maybe night
+     * effects in general but not as severe) cost too much (Off by default)"): each moving frame draws every lit road
+     * into a layer of its own and blurs it (passes/LitGlow.cpp). The night's other lights stay.
+     */
+    LIT_STREETS(CameraWriter.PART_LIT_STREETS, MapPartGroup.NIGHT, drawn = false),
     WET_CORES(CameraWriter.PART_WET_CORES, MapPartGroup.NIGHT),
     LAMP_POOLS(CameraWriter.PART_LAMP_POOLS, MapPartGroup.NIGHT),
     LAMP_HALOS(CameraWriter.PART_LAMP_HALOS, MapPartGroup.NIGHT),
@@ -156,7 +162,7 @@ enum class MapPartGroup(private val also: () -> Set<MapPart> = { emptySet() }) {
 object MapParts {
     /**
      * The parts left out until the user switches one: the plinths, the quays' brick faces, waterlines and tops,
-     * and the water's light but its reflections (alpha 22's look, for now).
+     * and the water's light but its reflections (alpha 22's look, for now); and the lit streets' glow, for its cost.
      */
     val byDefault: Set<MapPart> = MapPart.entries.filterTo(mutableSetOf()) { !it.drawn }
 

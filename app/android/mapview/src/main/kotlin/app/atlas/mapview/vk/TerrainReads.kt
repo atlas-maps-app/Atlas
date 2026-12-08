@@ -13,7 +13,8 @@ import java.util.concurrent.atomic.AtomicBoolean
  * nearest first; TerrainFetch.take), then the head of each of those blocks' packs that the cache does not hold, then the
  * chunks of the tiles the map wants that the cache lacks ([MapCore.terrainWants]), neighbours in a pack merged into one
  * range ([WorldReads.runsOf]): [WorldReads.REQUESTS_PER_STEP] requests a step at most and none begun after
- * [WorldReads.STEP_MS]. An index or a head kept makes the maps take their packs again (PackList lists a terrain pack once
+ * [WorldReads.STEP_MS], and a pack whose range failed not asked for again until its wait is over ([WorldReads.chunks]).
+ * An index or a head kept makes the maps take their packs again (PackList lists a terrain pack once
  * its head is in the cache, so a place seen once has its relief offline); a chunk kept gives the core its tile's heights
  * with its next frame. Where none have come, the ground draws flat. [said] gets the `vk terrain` lines. Blocking: call
  * it off the main thread; a step asked for while one runs does nothing.
@@ -39,6 +40,9 @@ class TerrainReads(
 
     // the chunks whose bytes the core refused, by pack identity and tile: not asked for again
     private val refused = HashSet<String>()
+
+    // the packs whose range failed, by id and release, and until when none of their ranges is asked for
+    private val waits = WorldReads.ChunkWaits()
 
     /** One step for [core]'s map; returns whether an index or a head came (the maps then take their packs again). */
     fun step(core: MapCore): Boolean {
@@ -106,20 +110,20 @@ class TerrainReads(
         var kept = 0
         var bytes = 0L
         var fetched = 0
-        for ((r, p) in runs) {
-            if (requests >= WorldReads.REQUESTS_PER_STEP || clock() - started > WorldReads.STEP_MS) break
-            val got = runCatching { fetch.range(p, r.start, (r.end - r.start).toInt()) }.getOrElse {
-                said("chunks of ${p.id} not fetched: ${it.message}")
-                break
-            }
-            requests++
-            fetched++
-            bytes += got.size
-            val k = core.terrainKeep(r.entry.sha256, r.start, got) ?: continue
-            kept += k.kept
-            for (t in k.refused) refused += WorldReads.refusedKey(r.entry.sha256, t)
-            if (k.refused.isNotEmpty()) said("${k.refused.size} chunks of ${p.id} refused: not the ones its head names")
-        }
+        WorldReads.chunks(
+            runs, { (_, p) -> "${p.id}@$release" }, waits, clock, started, requests,
+            fetch = { (r, p) -> fetch.range(p, r.start, (r.end - r.start).toInt()) },
+            keep = { (r, p), got ->
+                fetched++
+                bytes += got.size
+                core.terrainKeep(r.entry.sha256, r.start, got)?.let { k ->
+                    kept += k.kept
+                    for (t in k.refused) refused += WorldReads.refusedKey(r.entry.sha256, t)
+                    if (k.refused.isNotEmpty()) said("${k.refused.size} chunks of ${p.id} refused: not the ones its head names")
+                }
+            },
+            failed = { (_, p), e -> said("chunks of ${p.id} not fetched: ${e.message}") },
+        )
         if (fetched > 0) said("$kept chunks (${bytes / 1024} kB) in $fetched ranges on the phone")
         return came > 0
     }

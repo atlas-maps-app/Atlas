@@ -28,6 +28,7 @@ import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -97,14 +98,21 @@ fun MapLookScreen(args: Dest.MapLook, nav: Navigator) {
     val code by settings.flow(SettingsKeys.MAP_PALETTE).collectAsStateWithLifecycle(null)
     val savedText by settings.flow(SettingsKeys.MAP_PALETTES).collectAsStateWithLifecycle(null)
     val from by settings.flow(SettingsKeys.MAP_LOOK_FROM).collectAsStateWithLifecycle(null)
+    val fromName by settings.flow(SettingsKeys.MAP_LOOK_FROM_NAME).collectAsStateWithLifecycle(null)
     val toneOn by settings.flow(SettingsKeys.MAP_TONE_ON).collectAsStateWithLifecycle(null)
     val toneKept by settings.flow(SettingsKeys.MAP_TONE).collectAsStateWithLifecycle(null)
     val current = remember(code) { MapLookModel.current(code) }
     val tone = MapLookModel.tone(toneOn, toneKept)
     val drawn = MapLookModel.look(current, tone.drawn)
     val saved = remember(savedText) { MapLookModel.savedOf(savedText) }
-    val savedAt = MapLookModel.savedIndex(saved, drawn)
-    var sharing by rememberSaveable { mutableStateOf<Int?>(null) }
+    // the row ringed: the palette the look came from where it draws it, by its name and code (round 1e, point 8)
+    val savedAt = MapLookModel.savedIndex(saved, drawn, MapLookModel.from(saved, from, fromName))
+    // the palette whose sheet is open, by its name and its code together: two saved palettes may share a code (the app
+    // maintainer, 23 November, round 1d's point 9)
+    var sharing by rememberSaveable { mutableStateOf<String?>(null) }
+    var sharingName by rememberSaveable { mutableStateOf<String?>(null) }
+    // the name a rename in the sheet gives it, by which the sheet finds it once the list has it
+    var sharingAs by rememberSaveable { mutableStateOf<String?>(null) }
     // Add from a code: open, what is typed, and what was said of it
     var adding by rememberSaveable { mutableStateOf(false) }
     var typed by rememberSaveable { mutableStateOf("") }
@@ -134,7 +142,7 @@ fun MapLookScreen(args: Dest.MapLook, nav: Navigator) {
             stringResource(R.string.mine_settings_look), onBack = { nav.back() }, bottomPadding = 90.dp,
             trailing = { DayNight(theme) { t -> scope.launch { settings.set(SettingsKeys.MAP_THEME, t.name) } } },
         ) {
-            PresetsCard(drawn, lookLine(MapLookModel.line(drawn, saved, from), names), names) { p ->
+            PresetsCard(drawn, lookLine(MapLookModel.line(drawn, saved, from, fromName), names), names) { p ->
                 edit { MapLookWrites.pick(it, Palette(p)) }
             }
             ToneCard(
@@ -152,9 +160,14 @@ fun MapLookScreen(args: Dest.MapLook, nav: Navigator) {
             )
             PalettesCard(
                 saved, savedAt, names,
-                onTake = { i -> saved[i].palette?.let { p -> edit { MapLookWrites.pick(it, p, saved[i].code) } } },
-                onShare = { i -> sharing = i },
-                onDelete = { i -> edit { MapLookWrites.remove(it, i) } },
+                onTake = { i -> saved.getOrNull(i)?.let { s -> s.palette?.let { p -> edit { MapLookWrites.pick(it, p, s) } } } },
+                onShare = { i ->
+                    sharing = saved[i].code
+                    sharingName = saved[i].name
+                    sharingAs = null
+                },
+                // the palette shown at the tap, so a second tap before the list is drawn again deletes no other
+                onDelete = { i -> saved.getOrNull(i)?.let { which -> edit { MapLookWrites.remove(it, which) } } },
                 onAdd = {
                     said = null
                     adding = true
@@ -171,16 +184,21 @@ fun MapLookScreen(args: Dest.MapLook, nav: Navigator) {
             PathIcon(LookIcons.DROP, 20f, WHITE)
             BText(stringResource(R.string.mine_look_colour), bt(16f, 800, 20f), WHITE)
         }
-        val shown = sharing?.let { saved.getOrNull(it) }
+        val shown = sharing?.let { c ->
+            saved.firstOrNull { it.code == c && it.name == sharingName } ?: saved.firstOrNull { it.code == c && it.name == sharingAs }
+        }
+        SideEffect { if (shown != null && shown.name != sharingName) sharingName = shown.name }
         if (shown != null) {
-            val index = sharing!!
             PaletteSheet(
-                shown.name, shown.code, saved.filterIndexed { i, _ -> i != index }.map { it.name },
+                shown.name, shown.code, saved.filter { it != shown }.map { it.name },
                 onClose = { sharing = null },
-                onRename = { name -> edit { MapLookWrites.rename(it, index, name) } },
+                onRename = { name ->
+                    sharingAs = MapLookModel.clean(name)
+                    edit { MapLookWrites.rename(it, shown, name) }
+                },
                 onDelete = {
                     sharing = null
-                    edit { MapLookWrites.remove(it, index) }
+                    edit { MapLookWrites.remove(it, shown) }
                 },
             )
         }
@@ -213,7 +231,7 @@ fun MapLookScreen(args: Dest.MapLook, nav: Navigator) {
 }
 
 /** The most of a code's text the field keeps: a long palette's code and its message's name, with room to spare. */
-private const val MAX_TYPED = 2000
+private const val MAX_TYPED = MapLookModel.TEXT_MAX
 
 /**
  * The board's "auto day / night", made the control it names: Auto, day (the sun) and night (the moon) in a white pill
@@ -377,12 +395,13 @@ internal fun lookRowValue(settings: SettingsStore): String {
     val code by settings.flow(SettingsKeys.MAP_PALETTE).collectAsStateWithLifecycle(null)
     val savedText by settings.flow(SettingsKeys.MAP_PALETTES).collectAsStateWithLifecycle(null)
     val from by settings.flow(SettingsKeys.MAP_LOOK_FROM).collectAsStateWithLifecycle(null)
+    val fromName by settings.flow(SettingsKeys.MAP_LOOK_FROM_NAME).collectAsStateWithLifecycle(null)
     val toneOn by settings.flow(SettingsKeys.MAP_TONE_ON).collectAsStateWithLifecycle(null)
     val toneKept by settings.flow(SettingsKeys.MAP_TONE).collectAsStateWithLifecycle(null)
     val theme by settings.flow(SettingsKeys.MAP_THEME).collectAsStateWithLifecycle(null)
     val look = MapLookModel.look(MapLookModel.current(code), MapLookModel.tone(toneOn, toneKept).drawn)
     val names = presetNames()
-    val name = when (val line = MapLookModel.line(look, MapLookModel.savedOf(savedText), from)) {
+    val name = when (val line = MapLookModel.line(look, MapLookModel.savedOf(savedText), from, fromName)) {
         is MapLookModel.Line.Saved -> line.name
         is MapLookModel.Line.Exact -> names.getValue(line.preset)
         is MapLookModel.Line.Changed -> stringResource(R.string.mine_look_changed_from, line.from ?: names.getValue(line.base))
