@@ -26,15 +26,18 @@
 // slots, its light copied in and none of it lit on the render thread. With the user's palette's guesses off, a guessed
 // roof's shape is drawn as the plain box in its place, held to the twin alike. At night the shop floors' glazing is
 // lit where one of its building's places is open and dark where none is (the Westerkerk home at 21:30), held to the
-// twin alike. The validation layer stays silent.
+// twin alike. The chosen pass (frame/Chosen.hpp) in the frame with nothing chosen leaves the frame today's, bit for bit,
+// and makes no pipeline. The validation layer stays silent.
 #if !defined(__ANDROID__)
 
 #include "base/pymath/PyMath.hpp"
+#include "frame/Chosen.hpp"
 #include "frame/FrameBuilder.hpp"
 #include "frame/PassRegistry.hpp"
 #include "gpu/Frames.hpp"
 #include "gpu/Offscreen.hpp"
 #include "gpu/PipelineCache.hpp"
+#include "passes/Chosen.hpp"
 #include "passes/Composite.hpp"
 #include "passes/House.hpp"
 #include "passes/Walls.hpp"
@@ -1214,6 +1217,7 @@ struct Scene {
     std::unique_ptr<gpu::Renderer> renderer;
     passes::Buildings* buildings = nullptr;
     passes::House* house = nullptr;
+    passes::Chosen* chosen = nullptr; ///< the chosen pass, where the scene has one
     double now = 0;
     bool settled = false; ///< every tile the cover wants built and faded in
     bool lit = false;     ///< every tile drawn with its own sun bits, their fade over
@@ -1635,7 +1639,8 @@ bool app_map = false; // NOLINT(cppcoreguidelines-avoid-non-const-global-variabl
 /// Makes the scene for `config` on a w × h output, drawing from `packs`.
 [[nodiscard]] std::optional<Scene> make_scene(const test::Session& session, const gpu::PipelineCache& cache,
                                               const gpu::Configuration& config, std::uint32_t w, std::uint32_t h,
-                                              std::span<const PackFile> packs, std::uint32_t clear) {
+                                              std::span<const PackFile> packs, std::uint32_t clear,
+                                              bool chosen = false) {
     const gpu::Device& device = *session.device;
     Scene s;
     auto output = gpu::Offscreen::create(device, {.width = w, .height = h}, 2);
@@ -1652,6 +1657,12 @@ bool app_map = false; // NOLINT(cppcoreguidelines-avoid-non-const-global-variabl
     auto house = std::make_unique<passes::House>();
     s.house = house.get();
     passes.push_back(std::move(house));
+    // with `chosen`, the chosen pass after them, as in the registry
+    if (chosen) {
+        auto pass = std::make_unique<passes::Chosen>();
+        s.chosen = pass.get();
+        passes.push_back(std::move(pass));
+    }
     const std::array<float, 4> c{static_cast<float>((clear >> 16U) & 0xFFU) / 255.0F,
                                  static_cast<float>((clear >> 8U) & 0xFFU) / 255.0F,
                                  static_cast<float>(clear & 0xFFU) / 255.0F, 1.0F};
@@ -2701,6 +2712,123 @@ TEST_CASE("buildings: the building the app asks about as the board's house under
     // another building's house, and none: the frame as it was but for the asked look of the other building (none)
     CHECK(changed(*closed) == 0);
     s.renderer.reset();
+    std::error_code ignored;
+    std::filesystem::remove(path, ignored);
+}
+
+namespace {
+
+/// Two frames of `cam` at moment `th` at `seconds` (both frame slots), with what is chosen (`chosen`; null: nothing) and
+/// its buildings' `outlines`, then the last one's pixels.
+[[nodiscard]] std::optional<gpu::Pixels> still(Scene& s, const style::CameraState& cam, const style::ThemeBlock& th,
+                                               double seconds, const frame::Chosen* chosen = nullptr,
+                                               std::span<const std::shared_ptr<const scene::Outline>> outlines = {}) {
+    for (int n = 0; n < 2; ++n) {
+        s.builder->set_inputs({.camera = cam,
+                               .theme = th,
+                               .seconds = seconds,
+                               .mode = frame::Mode::structural,
+                               .scene = s.world.get(),
+                               .chosen = chosen,
+                               .outlines = outlines});
+        auto report = s.renderer->draw(0);
+        ATLAS_REQUIRE_OR_RETURN(std::optional<gpu::Pixels>{}, report.has_value(), report.error().text());
+        s.renderer->drain();
+    }
+    auto pixels = s.output->read(s.output->latest());
+    ATLAS_REQUIRE_OR_RETURN(std::optional<gpu::Pixels>{}, pixels.has_value(), pixels.error().text());
+    return std::optional<gpu::Pixels>(std::move(*pixels));
+}
+
+/// The pass of `s`'s last frame named `name`, or null.
+[[nodiscard]] const frame::PassCounters* counted(const Scene& s, std::string_view name) {
+    for (const frame::PassCounters& c : s.builder->counters()) {
+        if (c.pass() == name) return &c;
+    }
+    return nullptr;
+}
+
+} // namespace
+
+TEST_CASE("buildings: with nothing chosen the frame is today's, bit for bit: the chosen pass makes no pipeline and "
+          "draws nothing") {
+    // frame/Chosen.hpp: the chosen pass in the frame after the house's, as in the registry, and nothing chosen: by day
+    // and at night, the pixels of today's frame without it, every pass's draws, dispatches and triangles today's, none
+    // of its own, the ground's painter slots today's, and no pipeline of its own made (they come with the first frame
+    // something is chosen)
+    auto session = test::open_session();
+    if (!session) return;
+    const gpu::Device& device = *session->device;
+    auto cache = gpu::PipelineCache::open(device.handle(), device.facts(), {}, 0, false);
+    ATLAS_REQUIRE(cache.has_value(), cache.error().text());
+    const std::string path = synthetic_pack();
+    const std::array<PackFile, 1> packs{PackFile{.id = "synthetic", .path = path}};
+    const double d = 1080.0 / 412.0;
+    style::CameraState cam = camera(52.37422, 4.88486, 20.0, 50.0, 260.0, 1080, 2400, d);
+    cam.flags |= style::camera_flag::rest;
+    const gpu::Configuration config{.config = gpu::FrameConfig::x1,
+                                    .route = gpu::Route::renderpass,
+                                    .form = gpu::FrameForm::composite,
+                                    .target = gpu::CompositeTarget::direct};
+    ATLAS_REQUIRE(device.facts().supports(config.config));
+    auto today = make_scene(*session, *cache, config, cam.width_px, cam.height_px, packs, 0x808080);
+    auto mine = make_scene(*session, *cache, config, cam.width_px, cam.height_px, packs, 0x808080, true);
+    ATLAS_REQUIRE(today.has_value());
+    ATLAS_REQUIRE(mine.has_value());
+    ATLAS_REQUIRE(mine->chosen != nullptr);
+    ATLAS_REQUIRE(draw(*today, cam, sunny()).has_value());
+    ATLAS_REQUIRE(draw(*mine, cam, sunny()).has_value());
+    ATLAS_REQUIRE(today->settled);
+    ATLAS_REQUIRE(mine->settled);
+    style::ThemeBlock night = sunny();
+    night.flags |= style::theme_flag::night;
+    const double at = std::max(today->now, mine->now) + 1.0;
+    for (const bool dark : {false, true}) {
+        CAPTURE(dark);
+        const style::ThemeBlock& th = dark ? night : sunny();
+        // each frame at the moment asked (a new moment is lit ahead, then taken)
+        const auto shown = [&](Scene& s) {
+            for (int n = 0; n < 60; ++n) {
+                if (!still(s, cam, th, at).has_value()) return false;
+                if (shaders::theme_has(s.builder->state().block.theme, shaders::THEME_NIGHT) == dark) return true;
+                std::this_thread::sleep_for(std::chrono::milliseconds(20));
+            }
+            return false;
+        };
+        ATLAS_REQUIRE(shown(*today));
+        ATLAS_REQUIRE(shown(*mine));
+        const auto a = still(*today, cam, th, at);
+        const auto b = still(*mine, cam, th, at);
+        ATLAS_REQUIRE(a.has_value());
+        ATLAS_REQUIRE(b.has_value());
+        ATLAS_REQUIRE(a->rgba.size() == b->rgba.size());
+        std::size_t differ = 0;
+        for (std::size_t i = 0; i < a->rgba.size(); ++i) differ += a->rgba[i] != b->rgba[i] ? 1 : 0;
+        CHECK(differ == 0);
+        for (const frame::PassCounters& c : today->builder->counters()) {
+            CAPTURE(c.pass());
+            const frame::PassCounters* m = counted(*mine, c.pass());
+            ATLAS_REQUIRE(m != nullptr);
+            CHECK(m->total().draws == c.total().draws);
+            CHECK(m->total().dispatches == c.total().dispatches);
+            CHECK(m->total().triangles == c.total().triangles);
+        }
+        const frame::PassCounters* own = counted(*mine, "chosen");
+        ATLAS_REQUIRE(own != nullptr);
+        CHECK(own->total().draws == 0);
+        CHECK(own->total().triangles == 0);
+        CHECK(mine->builder->state().ground_slots == today->builder->state().ground_slots);
+        std::uint32_t draws = 0;
+        for (const frame::PassCounters& c : today->builder->counters()) draws += c.total().draws;
+        MESSAGE(std::format("nothing chosen, {}: {} bytes differ; today's frame {} draws in {} passes",
+                            dark ? "at night" : "by day", differ, draws, today->builder->counters().size()));
+    }
+    // no pipeline of its own: today's count
+    MESSAGE(std::format("pipelines: today's {}, with the chosen pass {}", today->builder->pipeline_count(),
+                        mine->builder->pipeline_count()));
+    CHECK(mine->builder->pipeline_count() == today->builder->pipeline_count());
+    today->renderer.reset();
+    mine->renderer.reset();
     std::error_code ignored;
     std::filesystem::remove(path, ignored);
 }
