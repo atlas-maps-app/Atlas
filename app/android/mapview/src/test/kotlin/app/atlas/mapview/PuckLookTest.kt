@@ -80,8 +80,8 @@ class PuckLookTest {
             // the edge, 1 dp: the most opaque pixel across it
             val ring = (-4..4).map { b.getPixel((x - r).toInt() + it, y) }.maxBy { Color.alpha(it) }
             println("puck $look: the circle ${r / d} dp, its fill ${hex(fill)}, its edge ${hex(ring)}")
-            assertTrue("$look: the circle's fill ${hex(fill)}, not 13 % of ${hex(colour)}", near(fill, colour, 8) && Color.alpha(fill) in 28..38)
-            assertTrue("$look: the circle's edge ${hex(ring)}, not 35 % of ${hex(colour)}", near(ring, colour, 4) && Color.alpha(ring) in 60..120)
+            assertTrue("$look: the circle's fill ${hex(fill)}, not 13 % of ${hex(colour)}", faint(fill, colour) && Color.alpha(fill) in 28..38)
+            assertTrue("$look: the circle's edge ${hex(ring)}, not 35 % of ${hex(colour)}", faint(ring, colour) && Color.alpha(ring) in 60..120)
         }
     }
 
@@ -94,7 +94,7 @@ class PuckLookTest {
             // 18 dp west of the dot: past the ring (10 dp), in the halo (20 dp), the glow there under 2 %
             val halo = b.getPixel((pt[0] - 18f * d).toInt(), pt[1].toInt())
             println("puck $look: the halo ${hex(halo)}")
-            assertTrue("$look: the halo ${hex(halo)}, not 16 % of ${hex(colour)}", near(halo, colour, 6) && Color.alpha(halo) in 38..52)
+            assertTrue("$look: the halo ${hex(halo)}, not 16 % of ${hex(colour)}", faint(halo, colour) && Color.alpha(halo) in 38..52)
         }
     }
 
@@ -108,13 +108,19 @@ class PuckLookTest {
             val under = b.getPixel(x, (pt[1] + 12f * d).toInt())
             val over = b.getPixel(x, (pt[1] - 12f * d).toInt())
             println("puck $look: under the dot ${hex(under)}, over it ${hex(over)}")
-            assertTrue("$look: under the dot ${hex(under)}, not the glow on the halo, ${hex(colour)}", near(under, colour, 4))
-            assertTrue("$look: over the dot ${hex(over)}, not the glow's edge on the halo, ${hex(colour)}", near(over, colour, 5))
+            assertTrue("$look: under the dot ${hex(under)}, not the glow on the halo, ${hex(colour)}", faint(under, colour))
+            assertTrue("$look: over the dot ${hex(over)}, not the glow's edge on the halo, ${hex(colour)}", faint(over, colour))
             assertTrue("$look: the glow under the dot ${hex(under)} not over its edge over it ${hex(over)}", Color.alpha(under) > Color.alpha(over) + 15)
         }
     }
 
     private fun hex(c: Int) = "#%08X".format(c)
+
+    /**
+     * Whether faint pixel [c] is [want]'s colour: within two of its premultiplied levels, as the bitmap stores it (one
+     * level at alpha 41 is six of the unpremultiplied colour's). Grey and blue lie 62 levels apart in red, 132 in blue.
+     */
+    private fun faint(c: Int, want: Int) = near(c, want, 2 * 255 / maxOf(Color.alpha(c), 1) + 1)
 
     /** Whether [c]'s red, green and blue (unpremultiplied, as a bitmap's pixel reads) are within [levels] of [want]'s. */
     private fun near(c: Int, want: Int, levels: Int) =
