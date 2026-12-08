@@ -15,6 +15,8 @@
 #include "gpu/PipelineCache.hpp"
 #include "load/Window.hpp"
 #include "passes/Ground.hpp"
+#include "scene/Governor.hpp"
+#include "scene/Heaps.hpp"
 #include "scene/World.hpp"
 #include "tests/base/require.hpp"
 #include "tests/gpu/gpu_fixture.hpp"
@@ -177,8 +179,16 @@ TEST_CASE("ground: a frame of more lines than an instance word's runs draws the 
         frame::FrameBuilder::create(device, *cache, std::move(passes), {.steps = 0, .grain = false, .grounded = true});
     ATLAS_REQUIRE(builder.has_value(), builder.error().text());
     double now = 0;
+    // the app's map's budgets (frame/MapFrame.cpp), so the ten windows' lines are held as the app holds them: the
+    // device's heaps (64 to 256 MB) rather than the world's 64 MB default, the native bytes alike, the governor by them
+    const scene::HeapBudget heaps = scene::heap_budget(device);
     auto world = scene::World::create(device, (*builder)->passes(),
-                                      {.workers = 3, .sun = {.enabled = false}, .clock = [&now] { return now; }});
+                                      {.workers = 3,
+                                       .triangle_budget = scene::triangle_budget(heaps.total),
+                                       .heaps = heaps,
+                                       .native_budget = static_cast<std::size_t>(heaps.total),
+                                       .sun = {.enabled = false},
+                                       .clock = [&now] { return now; }});
     ATLAS_REQUIRE(world.has_value(), world.error().text());
     for (int i = 0; i < windows; ++i) {
         const std::string id = "window/" + load::place_of(window_of(i)).name;
