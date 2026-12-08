@@ -127,6 +127,28 @@ class BrowseTest {
         assertNull(pulse.closes)
     }
 
+    /**
+     * A tile names the nearest open place whenever one is open, whatever its kind weighs being open (Search's G2): a
+     * museum shut since noon, nearer than an open one, does not stand for the museums; with none open the nearest does.
+     */
+    @Test
+    fun aTileNamesTheNearestOpenWheneverOneIsOpen() {
+        val museums = CategoryTree.category("museums")!!
+        fun museum(id: Long, dLat: Double, hours: String) = PlaceRecord.of(
+            Place(OsmId(OsmType.NODE, id), LatLon(here.lat + dLat, here.lon), mapOf("tourism" to "museum", "name" to "Museum $id", "opening_hours" to hours)), country = null,
+        )
+        val shut = museum(930_001L, 0.001, "Mo-Su 09:00-12:00")
+        val open = museum(930_002L, 0.003, "Mo-Su 10:00-18:00")
+        val later = museum(930_003L, 0.004, "Mo-Su 18:00-20:00")
+        fun pulse(places: List<PlaceRecord>) = Browse.pulses(listOf(museums), places, here, Moment(Fixtures.saturday.withHour(15).withMinute(0), hours = Nowhere), HoursBook(places)).single()
+        val both = pulse(listOf(shut, open))
+        assertEquals(2 to 1, both.count to both.open)
+        assertEquals(open.name("en"), both.nearest?.name("en"))
+        assertEquals(Travel.minutes(open.distanceTo(here), TravelMode.WALK), both.minutes)
+        // none open: the nearest stands, as before
+        assertEquals(shut.name("en"), pulse(listOf(shut, later)).nearest?.name("en"))
+    }
+
     /** The time picker's curve: how many are open each hour of the day asked about, over what the other filters keep. */
     @Test
     fun theFiltersCountWhatIsOpenEachHour() {

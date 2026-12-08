@@ -269,9 +269,8 @@ object Browse {
         val statuses = places.associateWith { ctx.status(it) }
         val open = places.filter { statuses[it]?.first?.isOpen == true }
         val unconfirmed = open.count { statuses[it]?.second == false }
-        // the nearest open one where being open is the point (a pharmacy), else the nearest (a memorial)
-        val nearestOpen = byDistance.firstOrNull { statuses[it.first]?.first?.isOpen == true }.takeIf { Ranking.weights(node.category.id).open >= 1.5 }
-        val (nearest, metres) = nearestOpen ?: byDistance.first()
+        // the nearest open one whenever one is open, whatever the kind weighs being open (Search's G2), else the nearest
+        val (nearest, metres) = byDistance.firstOrNull { statuses[it.first]?.first?.isOpen == true } ?: byDistance.first()
         val minutes = Travel.minutes(metres, moment.mode)
         val withHours = places.count { statuses[it]?.first != null }
         val category = node.category.id
