@@ -358,6 +358,16 @@ struct Records {
 
 } // namespace
 
+PoolShape open_pool_of(const view::Camera& cam, double x, double z) noexcept {
+    const view::Vec3 g0 = cam.cam({x, 0.05, z});
+    const view::Vec2 pg = cam.pc(g0);
+    const std::optional<view::Vec2> qg = cam.proj({x, 0.05, z + 11});
+    return PoolShape{.cx = pg.x,
+                     .cy = pg.y,
+                     .rx = 11 * cam.focal() / g0.z,
+                     .ry = pymath::max(1.0, std::abs((qg ? qg->y : pg.y) - pg.y))};
+}
+
 ShopFrame shop_shapes(const frame::FrameState& state, std::uint32_t pass, const ShopKinds& kinds,
                       const tiles::ShopfrontsStyle& style, OpenHours& hours) {
     ShopFrame out;
@@ -478,15 +488,10 @@ ShopFrame shop_shapes(const frame::FrameState& state, std::uint32_t pass, const 
                     // (no ellipse where the camera asks for the night's light by the ground's maps, which lay the
                     // open places' pools cut by the buildings: passes/LightMap.hpp)
                     if (!mapped_light) {
-                        const view::Vec3 g0 = cam.cam({n.x, 0.05, n.z});
-                        const view::Vec2 pg = cam.pc(g0);
-                        const std::optional<view::Vec2> qg = cam.proj({n.x, 0.05, n.z + 11});
-                        out.pools.push_back({.node = p.node,
-                                             .cx = pg.x,
-                                             .cy = pg.y,
-                                             .rx = 11 * cam.focal() / g0.z,
-                                             .ry = pymath::max(1.0, std::abs((qg ? qg->y : pg.y) - pg.y)),
-                                             .fade = fade});
+                        PoolShape pool = open_pool_of(cam, n.x, n.z);
+                        pool.node = p.node;
+                        pool.fade = fade;
+                        out.pools.push_back(pool);
                     }
                     r = pymath::max(4.0, 8 * cam.focal() / k.z);
                 }

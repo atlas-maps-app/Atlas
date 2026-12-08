@@ -211,6 +211,10 @@ struct PoolShape {
     std::uint32_t fade = 0;
 };
 
+/// An open place's pool on the picture (PoolShape's ellipse, its node and fade the caller's): the foot at (`x`, .05,
+/// `z`) seen by `cam`, rx 11 m at its depth, ry the picture's height of 11 m along z from it, at least 1.
+[[nodiscard]] PoolShape open_pool_of(const view::Camera& cam, double x, double z) noexcept;
+
 /// The `openpool` gradient (amsterdam.py's defs, as the lamps' `pool` in passes/Pools.cpp: the renders' constants, no
 /// style key): its stops' colours and opacities at 0, open_pool_middle and 1.
 inline constexpr std::array<std::uint32_t, 3> open_pool_colours{0xFFD89AU, 0xFFC070U, 0xFFB060U};

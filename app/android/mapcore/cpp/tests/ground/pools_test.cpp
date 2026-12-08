@@ -1,7 +1,9 @@
 // A street lamp's pool on the picture as the map turns (passes/Pools.cpp's pool_of): a lamp at the camera's target
 // is seen alike from every side, so its pool is as high at every bearing; and with north up the pool is the port's
-// (amsterdam.py's ry 10 m along z) to the bit.
+// (amsterdam.py's ry 10 m along z) to the bit. An open place's pool on the ground (passes/Shopfronts.cpp's
+// open_pool_of, amsterdam.py's `openpool` of 11 m) likewise.
 #include "passes/Ground.hpp"
+#include "passes/Shopfronts.hpp"
 #include "tests/base/require.hpp"
 #include "view/Camera.hpp"
 
@@ -48,5 +50,27 @@ TEST_CASE("ground: a lamp's pool is as high at every bearing, and with north up 
         ATLAS_REQUIRE(pool.has_value());
         INFO("at bearing " << bearing << " the pool is " << pool->ry << " px high, north up " << north->ry);
         CHECK(std::abs(pool->ry - north->ry) <= 0.01);
+    }
+}
+
+TEST_CASE("ground: an open place's pool is as high at every bearing, and with north up it is the port's to the bit") {
+    const double x = 123.4;
+    const double z = -567.8;
+    const view::Vec3 target{x, 0.0, z};
+    const view::Camera up = turned(target, 0.0);
+    const passes::PoolShape north = passes::open_pool_of(up, x, z);
+    // north up: the port's pool, its height that of the point 11 m along z, both at y .05
+    const view::Vec3 g0 = up.cam({x, 0.05, z});
+    const view::Vec2 pg = up.pc(g0);
+    const std::optional<view::Vec2> qg = up.proj({x, 0.05, z + 11.0});
+    ATLAS_REQUIRE(qg.has_value());
+    CHECK(bits(north.cx) == bits(pg.x));
+    CHECK(bits(north.cy) == bits(pg.y));
+    CHECK(bits(north.rx) == bits((11.0 * up.focal()) / g0.z));
+    CHECK(bits(north.ry) == bits(std::max(1.0, std::abs(qg->y - pg.y))));
+    for (const double bearing : {90.0, 180.0, 37.0}) {
+        const passes::PoolShape pool = passes::open_pool_of(turned(target, bearing), x, z);
+        INFO("at bearing " << bearing << " the open place's pool is " << pool.ry << " px high, north up " << north.ry);
+        CHECK(std::abs(pool.ry - north.ry) <= 0.01);
     }
 }
