@@ -16,6 +16,12 @@ crate-type = ["staticlib"]
 [dependencies]
 atlas_transit = { path = "../planner", default-features = false }
 
+# For check.sh alone: a second library whose panic can be called (`atlas_transit_probe_panic`, src/lib.rs), so that what
+# the panic handler writes and gives to bionic is run. No app's build names it; check.sh holds that the library as it
+# is built for an app has no such function.
+[features]
+probe = []
+
 # The tests are the crate's own (src/tests.rs), with the standard library, the planner's scan and its fuzzing driver.
 [dev-dependencies]
 atlas_transit = { path = "../planner" }

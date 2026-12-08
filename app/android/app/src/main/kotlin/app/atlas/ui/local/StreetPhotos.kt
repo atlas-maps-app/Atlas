@@ -95,7 +95,9 @@ object StreetPhotos {
         val author = exifText("Exif.Image.Artist")
             ?: ((f["providers"] as? JsonArray)?.mapNotNull { ((it as? JsonObject)?.get("name") as? JsonPrimitive)?.contentOrNull }?.lastOrNull())
         val pano = exifText("Xmp.GPano.ProjectionType") == "equirectangular"
-        val pose = exifText("Xmp.GPano.PoseHeading")?.toDoubleOrNull() ?: (props["view:azimuth"] as? JsonPrimitive)?.doubleOrNull
+        // a heading that is not a number ("NaN", "Infinity") is none: the view cut along it was of one colour
+        val pose = exifText("Xmp.GPano.PoseHeading")?.toDoubleOrNull()?.takeIf { it.isFinite() }
+            ?: (props["view:azimuth"] as? JsonPrimitive)?.doubleOrNull?.takeIf { it.isFinite() }
         return StreetPhoto(
             (f["id"] as? JsonPrimitive)?.contentOrNull ?: image, ((props["datetimetz"] ?: props["datetime"]) as? JsonPrimitive)?.contentOrNull?.take(10),
             author, (props["license"] as? JsonPrimitive)?.contentOrNull, image, pano, pose, at,

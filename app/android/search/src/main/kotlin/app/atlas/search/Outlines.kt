@@ -57,6 +57,15 @@ object Outlines {
     /** The blobs' layout, their first byte: a store from a later Atlas may hold another, which this one leaves undrawn. */
     private const val FORMAT = 1
 
+    /**
+     * A count read from a blob, of things that take [bytesEach] bytes at least: refused where the blob cannot hold that
+     * many (a damaged row), before a list is made for them (the reviewer, 18 November, finding 9).
+     */
+    private fun counted(n: Long, src: ByteSource, bytesEach: Int): Int {
+        if (n < 0 || n > src.remaining / bytesEach) throw IllegalStateException("a count of $n runs past the end of its blob")
+        return n.toInt()
+    }
+
     /** The fewest and most metres a vertex may stray from its simplified ring. */
     private const val MIN_TOLERANCE_M = 1.0
     private const val MAX_TOLERANCE_M = 50.0
@@ -129,14 +138,15 @@ object Outlines {
     internal fun decode(blob: ByteArray, paths: List<List<LatLon>>? = null): PlaceOutline? {
         val src = ByteSource(blob)
         if (src.int() != FORMAT) return null
-        val count = src.int()
+        // every count of the blob's is checked against the bytes it holds first: a ring takes a byte at least, a point two
+        val count = counted(src.varint(), src, 1)
         val rings = ArrayList<List<LatLon>>(count)
         val inner = ArrayList<Boolean>(count)
         var lat = 0L
         var lon = 0L
         repeat(count) {
             val head = src.varint()
-            val n = (head ushr 1).toInt()
+            val n = counted(head ushr 1, src, 2)
             val ring = ArrayList<LatLon>(n + 1)
             repeat(n) {
                 lat += src.zigzag()
@@ -178,12 +188,12 @@ object Outlines {
     internal fun decodeLines(blob: ByteArray): List<List<LatLon>>? {
         val src = ByteSource(blob)
         if (src.int() != FORMAT) return null
-        val count = src.int()
+        val count = counted(src.varint(), src, 1)
         val lines = ArrayList<List<LatLon>>(count)
         var lat = 0L
         var lon = 0L
         repeat(count) {
-            val n = src.int()
+            val n = counted(src.varint(), src, 2)
             val line = ArrayList<LatLon>(n)
             repeat(n) {
                 lat += src.zigzag()

@@ -34,7 +34,8 @@ object Loosening {
         spine(q) { p ->
             when (p) {
                 is Query.OpenAt -> out += Loosened(p, null, orderInstead(p.time))
-                is Query.ChangesAt -> if (p.withinMinutes < WIDE_CHANGE_MINUTES) out += Loosened(p, p.copy(withinMinutes = WIDE_CHANGE_MINUTES))
+                // a one-sided change has no window to widen
+                is Query.ChangesAt -> if (p.side == null && p.withinMinutes < WIDE_CHANGE_MINUTES) out += Loosened(p, p.copy(withinMinutes = WIDE_CHANGE_MINUTES))
                 is Query.Within -> out += Loosened(p, p.copy(radius = p.radius * WIDER))
                 is Query.Near -> out += Loosened(p, p.copy(maxDistance = p.maxDistance * WIDER))
                 is Query.Contains -> out += Loosened(p, p.subject)

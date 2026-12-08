@@ -656,6 +656,13 @@ std::uint64_t Items::camera_parts() const noexcept { return style::camera_part::
 gpu::Result<void> Items::build(scene::TileBuild& b) const {
     const geometry::TileRegionItems g =
         geometry::build_region_items({.tile = &b.tile(), .head = &b.head(), .kind = kind_});
+    if (g.coasters_cut > 0 || g.conveyors_cut > 0) {
+        const tiles::TileHeader& h = b.tile().header;
+        log::warn("vk items: {}/{}/{} holds more coaster pieces ({}) or conveyor gaps ({}) than a tile takes: {} "
+                  "coaster tracks and {} conveyors are left out",
+                  h.level, h.x, h.y, geometry::most_tile_coaster_pieces, geometry::most_tile_conveyor_gaps,
+                  g.coasters_cut, g.conveyors_cut);
+    }
     if (g.items.empty()) return {};
     const std::vector<hlsl::uint4> words = item_words(g, b.origin().x, b.origin().y, b.origin().z);
     ATLAS_GPU_LET(
@@ -1110,12 +1117,25 @@ void Items::emit_records(const frame::FrameState& state, twin::Stream& out, std:
     const std::uint32_t me = index();
     const std::span<const scene::CoverTile> tiles = state.cover->upright();
     std::vector<std::uint32_t> extra;
+    std::uint32_t faces_n = 0;
+    std::uint32_t parts_n = 0;
+    std::uint32_t sides_n = 0;
     for (const Drawn& d : items) {
         const scene::CoverTile& t = tiles[d.cover];
         const scene::PassTile& mine = t.drawn->passes[me];
         const ItemTile& list = *mine.cpu_as<ItemTile>();
         extra.clear();
         const geometry::RegionItem& it = list.items[d.item];
+        // the frame's bound (update): an item whose records would take a list past max_records is left out, before
+        // its extra words are made
+        const auto kind = static_cast<std::uint32_t>(it.kind);
+        const std::uint32_t nf = shaders::item_job_faces(kind, it.gaps);
+        const std::uint32_t np = shaders::item_part_count(kind);
+        const std::uint32_t ns = shaders::item_side_count(kind);
+        if (faces_n + nf > max_records || parts_n + np > max_records || sides_n + ns > max_records) continue;
+        faces_n += nf;
+        parts_n += np;
+        sides_n += ns;
         if (it.kind == geometry::RegionItemKind::coaster) {
             const bool braces = (d.choice.flags & shaders::ITEM_JOB_BRACES) != 0;
             extra.push_back(braces ? (mine.ranges[0].offset / 16) + (d.prev_post * shaders::ITEM_VECTORS)

@@ -6,6 +6,7 @@ import app.atlas.route.SegmentStore
 import app.atlas.search.PlaceStore
 import app.atlas.search.RegionImport
 import app.atlas.services.RegionLayer
+import app.atlas.tiles.FileMoves
 import app.atlas.tiles.Pack
 import app.atlas.tiles.PackDownloader
 import app.atlas.tiles.PackFile
@@ -46,13 +47,13 @@ class RegionDeps(
      * takes ([MapKind.TILES]); null where no core runs here, and a country's tiles are not taken.
      */
     val tilesVersion: () -> String? = { null },
-    /**
-     * Adds the national parks of the box's country to the place store at the file (app.atlas.search.NationalParks), so
-     * the country's largest greens are there offline; none where the phone does not ask online.
-     */
-    val keepParks: (suspend (BBox, File) -> Unit)? = null,
     /** The world a country kept by its tiles keeps with them ([WorldKeep]); null where this phone keeps none. */
     val world: WorldKeep? = null,
+    /**
+     * Runs the move that puts a region's new places file at the path given, letting go of the store open on the old
+     * one first ([app.atlas.Services.replacingPlaceStore]).
+     */
+    val replacePlaces: (File, () -> Unit) -> Unit = { _, move -> move() },
 )
 
 /**
@@ -87,7 +88,9 @@ data class RegionEstimate(
 class RegionException(message: String, cause: Throwable? = null) : IOException(message, cause)
 
 /** The region was deleted while it was being taken offline: the work stops without a failure to show. */
-class RegionGone(id: String) : CancellationException("region $id was deleted")
+class RegionGone(id: String, cause: Throwable? = null) : CancellationException("region $id was deleted") {
+    init { cause?.let { initCause(it) } }
+}
 
 /** What taking several boxes would download together: routing tiles two boxes share are counted once. */
 data class AreaEstimate(
@@ -363,8 +366,14 @@ class RegionEngine(
             refresh()
             throw e
         } catch (e: Throwable) {
-            errors[id] = e.message ?: e.toString()
             progress.remove(id)
+            // a region deleted while it is taken stops quietly whatever its work was at: a move that found its part
+            // deleted with the region, a download whose partial file went with it (round 1e's C3)
+            if (files.get(id) == null) {
+                refresh()
+                throw RegionGone(id, e)
+            }
+            errors[id] = e.message ?: e.toString()
             refresh()
             throw e
         }
@@ -406,7 +415,7 @@ class RegionEngine(
                         val target = files.atlas(meta.id)
                         val part = File(target.path + ".part")
                         deps.mapBuilder.invoke(meta.id, meta.name, meta.bbox, part, report)
-                        if (!part.renameTo(target)) { target.delete(); part.renameTo(target) }
+                        FileMoves.moveIn(part, target)
                         LayerRecord(MapKind.ATLAS.id, target.length(), now)
                     }
                     else -> throw RegionException("There is no map pack for this area yet. Pick a country or city from the list.")
@@ -427,23 +436,20 @@ class RegionEngine(
                     return
                 }
                 val record = if (way == PlacesWay.PACK && pack != null && packed != null) {
-                    deps.packDownloader.download(packed, target) { report(it.fraction.toFloat()) }
+                    deps.packDownloader.download(packed, target, { move -> deps.replacePlaces(target, move) }) { report(it.fraction.toFloat()) }
                     LayerRecord("pack", target.length(), now, packed.sha256, pack.osmTimestamp)
                 } else {
                     val part = File(target.path + ".part")
                     part.delete()
                     deps.importPlaces(meta.bbox, meta.name, part, report)
-                    if (!part.renameTo(target)) { target.delete(); part.renameTo(target) }
+                    // a move that fails leaves the old store where it was, and the update fails with its error (the
+                    // reviewer, 18 November, finding 6; the app maintainer, 23 November, round 1d's point 3)
+                    deps.replacePlaces(target) { FileMoves.moveIn(part, target) }
                     LayerRecord("overpass", target.length(), now)
                 }
-                // the country's national parks with the region's places: a few kilobytes, and without them the region is
-                // still whole (the store takes them once the phone is next online)
-                try {
-                    deps.keepParks?.invoke(meta.bbox, target)
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (_: Exception) {
-                }
+                // the region is whole without its country's national parks: the store attached at the hand takes them
+                // through its own look-after once the phone is online (Services' StoreCare), the one connection on the
+                // file; the engine opens no store at the region's path
                 record(meta.id, layer, record.copy(bytes = target.length()))
             }
             RegionLayer.ROUTING -> {

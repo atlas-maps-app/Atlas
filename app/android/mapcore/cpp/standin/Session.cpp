@@ -706,7 +706,7 @@ void Session::log_configuration() const {
 bool Session::drawing() const noexcept {
     const bool content = mode_ == 2 ? map_ != nullptr && map_->ready() : standin_ != nullptr;
     const bool renderer = renderer_ != nullptr || (renderer_due_ && mode_ == 2);
-    return !closed_ && renderer && content && output_ != nullptr && lost_ < 3;
+    return !closed_ && renderer && content && output_ != nullptr && session_off_.empty();
 }
 
 Drawn Session::draw(const style::CameraState& camera, const FrameTimes& times) {
@@ -732,7 +732,7 @@ void Session::note_not_drawing() {
 std::string Session::not_drawing_why() const {
     if (closed_) return "the core is closed";
     if (leaving_.load(std::memory_order_relaxed)) return "the window is going";
-    if (lost_ >= 3) return session_off_.empty() ? std::string("the map is off") : "the map is off: " + session_off_;
+    if (!session_off_.empty()) return "the map is off: " + session_off_;
     if (output_ == nullptr) return "no surface";
     if (mode_ == 2) return map_ == nullptr ? "no map" : "the map is not ready";
     return standin_ == nullptr ? "nothing to draw" : "no renderer";
@@ -776,7 +776,8 @@ Drawn Session::draw_frame(const style::CameraState& camera, const FrameTimes& ti
     }
     auto report = renderer_->draw(static_cast<std::uint64_t>(times.present_ns > 0 ? times.present_ns : 0));
     if (!report || report->status == gpu::Acquired::lost) {
-        if (!report && report.error().code != vk::Result::eErrorDeviceLost) {
+        const bool failed = !report && report.error().code != vk::Result::eErrorDeviceLost;
+        if (failed) {
             log::error("a frame failed: {}", report.error().text());
             {
                 const std::scoped_lock lock(records_mutex_);
@@ -790,7 +791,7 @@ Drawn Session::draw_frame(const style::CameraState& camera, const FrameTimes& ti
             log::error("vk frame {} was recorded and not submitted: made again as after a lost device",
                        renderer_->frame_count());
         }
-        device_lost();
+        device_lost(failed); // a failed frame comes this far only recorded and not submitted
         d.rebuilt = true;
         return d;
     }
@@ -923,8 +924,9 @@ std::string Session::health() const {
     const std::int64_t since = frame_since_ns_.load(std::memory_order_relaxed);
     const std::string drawing = since == 0 ? std::string("no") : std::format("{} ms", (now_ns() - since) / 1'000'000);
     const std::scoped_lock lock(records_mutex_);
-    std::string line =
-        std::format("vk drawing {} failed {} lost {} undrawn {}", drawing, failed_frames_, lost_devices_, not_drawn_);
+    std::string line = std::format("vk drawing {} failed {} lost {}", drawing, failed_frames_, lost_devices_);
+    if (unsubmitted_losses_ > 0) line += std::format(" ({} unsubmitted)", unsubmitted_losses_);
+    line += std::format(" undrawn {}", not_drawn_);
     if (not_drawn_ > 0) line += std::format(" ({})", not_drawn_why_);
     if (!failed_why_.empty()) line += "\nvk failed: " + failed_why_;
     return line;
@@ -934,29 +936,46 @@ std::string Session::health() const {
 
 void Session::turn_off_session(std::string why) {
     log::error("vk {}", why);
-    lost_ = 3;
     session_off_ = std::move(why);
 }
 
-void Session::device_lost() {
-    if (!started_.device || closed_) return;
-    ++lost_;
+void Session::device_lost(bool unsubmitted) {
+    // Only a frame finds a loss today, and the teardown and rebuild run to their end on its thread, so none is found
+    // while they are under way; should one be (a test's: during_loss), it is the loss under way, and counts once.
+    if (losing_ || !started_.device || closed_ || !session_off_.empty()) return;
+    losing_ = true;
+    lose(unsubmitted);
+    losing_ = false;
+}
+
+void Session::lose(bool unsubmitted) {
+#if defined(ATLAS_TESTS)
+    const std::int64_t span = loss_span_ns_;
+#else
+    const std::int64_t span = loss_span_ns;
+#endif
+    // In a row while each comes within the span of the one before; after a longer rest, the first again.
+    const std::int64_t now = now_ns();
+    lost_ = lost_ > 0 && now - last_loss_ns_ < span ? lost_ + 1 : 1;
+    last_loss_ns_ = now;
     {
         const std::scoped_lock lock(records_mutex_);
         ++lost_devices_;
+        if (unsubmitted) ++unsubmitted_losses_;
     }
     // What was made on the lost device goes, each in its stage: the frame and the output (the colour stage's while it
     // is open, which then closes, nothing of 10 bits being left).
     drop_renderer();
     drop_output();
     close_colour();
-    if (lost_ >= 3) {
-        turn_off_session("device lost ×3: the map is off for this session");
-        return;
-    }
-    log::error("device lost ({} this session): rebuilding the device", lost_);
-    // Then the stand-in, the pipeline cache and the lost device, behind the device stage; the profiles read of it are
-    // the physical device's, which stays.
+#if defined(ATLAS_TESTS)
+    if (during_loss_) during_loss_("teardown");
+#endif
+    const bool off = lost_ >= losses_off;
+    if (!off) log::error("device lost ({} within {} minutes): rebuilding the device", lost_, loss_span_minutes);
+    // Then the stand-in, the map's heaps, the pipeline cache and the lost device, behind the device stage, on the last
+    // loss too (on a device that still lives, the world's heaps would stay until the close); the profiles read of it
+    // are the physical device's, which stays.
     const std::vector<std::pair<std::string, bool>> profiles = started_.device->facts().profiles;
     const std::string profiles_status = started_.device->facts().profiles_status;
     behind(gpu::Stage::device, [&] {
@@ -977,6 +996,12 @@ void Session::device_lost() {
         started_.device.reset();
         return true;
     });
+    if (off) {
+        turn_off_session(std::format(
+            "device lost {} times, each within {} minutes of the one before: the map is off for this session",
+            losses_off, loss_span_minutes));
+        return;
+    }
     // Made again as the start opened it (K6's answer for configuration B among the options), behind the stages a start
     // passes: the device's facts (its choice's queries, without the window's surface, keyed to the system build as a
     // start's are, though the driver is known by now: gpu/Guard.hpp), the device, the cache; whether its queue presents
@@ -994,6 +1019,9 @@ void Session::device_lost() {
         return;
     }
     started_.device = std::move(*device);
+#if defined(ATLAS_TESTS)
+    if (during_loss_) during_loss_("rebuild");
+#endif
     gpu::Facts& facts = started_.device->facts();
     facts.profiles = profiles;
     facts.profiles_status = profiles_status;
