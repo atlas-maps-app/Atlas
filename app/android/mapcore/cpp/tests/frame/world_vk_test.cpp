@@ -1778,9 +1778,9 @@ TEST_CASE("the globe's look: from 54,000 km the engine draws the board's Earth, 
     fs::remove_all(guard, ec);
 }
 
-TEST_CASE("the clouds' shadows on the ground go with the ladder's caps: as they were up to 18 km, thinner to 75 km and "
-          "none beyond, where their flat field streaks and the world bends away from it; from 300 km on a frame is the "
-          "same with them and without (the user, 7 Dec: shadows and lines flying over the globe zoomed out)") {
+TEST_CASE("the clouds' shadows on the ground go with the ladder's caps: thinner from 18 km and none from 75 km, where "
+          "their flat field streaks and the world bends away from it; from 300 km on a frame is the same with them and "
+          "without (the user, 7 Dec: shadows and lines flying over the globe zoomed out)") {
     if (!test::open_session()) return;
     const std::string out = environment("ATLAS_LOOK_OUT");
     const fs::path guard = fs::temp_directory_path() / std::format("atlas-clouds-far-{}", ::getpid());
@@ -1851,10 +1851,9 @@ TEST_CASE("the clouds' shadows on the ground go with the ladder's caps: as they 
                                     complete, world, wanted, fading, fields, frames);
             return false;
         };
-        // The frame `distance` metres over the land around Amsterdam, straight down (beyond 18 km the globe tile's
-        // cell 2, land from 0 to 90 E and 42.5 to 85 N: no water and no name in view; up to 18 km the plain land under
-        // the cover), read back without its clouds' shadows, with them, and without them again; and the screen layers
-        // of the frame with them.
+        // The frame `distance` metres over the land around Amsterdam, straight down (the globe tile's cell 2 is land
+        // from 0 to 90 E and 42.5 to 85 N: no water and no name in view), read back without its clouds' shadows, with
+        // them, and without them again; and the screen layers of the frame with them.
         struct Shot {
             gpu::Pixels without;
             gpu::Pixels with;
@@ -1862,11 +1861,7 @@ TEST_CASE("the clouds' shadows on the ground go with the ladder's caps: as they 
             shaders::FrameLayers layers{};
         };
         const auto shot = [&](double distance) -> std::optional<Shot> {
-            style::CameraState clouded = camera(52.37, 4.89, 0.0, 0.0, distance);
-            // no pack but the world's, so no country's levels at the place, as the app flags it: up to 18 km the world
-            // draws under the cover too (the plain land: no fine pack holds the place), where without the flag nothing
-            // is drawn and the map is never complete; beyond 18 km the flag changes nothing
-            clouded.flags |= style::camera_flag::world_under;
+            const style::CameraState clouded = camera(52.37, 4.89, 0.0, 0.0, distance);
             style::CameraState bare = clouded;
             bare.parts |= style::camera_part::cloud_shadows;
             if (!settle(clouded)) return std::nullopt;
@@ -1911,9 +1906,11 @@ TEST_CASE("the clouds' shadows on the ground go with the ladder's caps: as they 
             const char* name;
             double distance;
         };
-        for (const Height h :
-             {Height{.name = "10", .distance = 10'000.0}, Height{.name = "30", .distance = 30'000.0},
-              Height{.name = "300", .distance = 300'000.0}, Height{.name = "2000", .distance = 2'000'000.0}}) {
+        // Up to 18 km nothing of them is taken (scene::clouds_gone is 0 there: world_look_test), and with nothing taken
+        // the composite's arithmetic is the old one (view_test); a globe alone draws nothing there (scene::world_from),
+        // so the frames here begin beyond it.
+        for (const Height h : {Height{.name = "30", .distance = 30'000.0}, Height{.name = "300", .distance = 300'000.0},
+                               Height{.name = "2000", .distance = 2'000'000.0}}) {
             const std::optional<Shot> s = shot(h.distance);
             ATLAS_REQUIRE(s.has_value(),
                           std::format("the frame at {} km was not drawn and read back: {}", h.name, unsettled));
@@ -1926,14 +1923,9 @@ TEST_CASE("the clouds' shadows on the ground go with the ladder's caps: as they 
                                 shaded, pixels, moved));
             // nothing but the clouds' shadows tells the three frames apart
             CHECK(moved == 0);
-            if (!(h.distance > ladder.from)) {
-                // up to 18 km as they were: their steps on, nothing of them gone, their shadows over the ground
-                CHECK((s->layers.steps.x & clouds) == clouds);
-                CHECK(s->layers.vignette.y == 0.0F);
-                CHECK(s->layers.vignette.z == 0.0F);
-                CHECK(shaded > pixels / 50);
-            } else if (caps < 1.0) {
-                // to 75 km thinner, by the caps' weight: so much of them gone (FrameLayers::vignette.z)
+            CHECK(h.distance > ladder.from);
+            if (caps < 1.0) {
+                // from 18 km to 75 km thinner, by the caps' weight: so much of them gone (FrameLayers::vignette.z)
                 CHECK(caps > 0.1);
                 CHECK((s->layers.steps.x & clouds) == clouds);
                 CHECK(s->layers.vignette.z == doctest::Approx(caps));
