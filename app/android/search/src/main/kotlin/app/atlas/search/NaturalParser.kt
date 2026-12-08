@@ -182,7 +182,7 @@ internal class NaturalParser(
 
     fun parse(text: String): ParsedQuery {
         val words = Words.split(text)
-        val items = outside(nightHours(scan(words)))
+        val items = outside(nightHours(scan(text, words)))
         return assemble(text, items, words.map { it.text })
     }
 
@@ -230,7 +230,7 @@ internal class NaturalParser(
 
     // ------------------------------------------------------------------------------------------------- words
 
-    private fun scan(words: List<Word>): List<Item> {
+    private fun scan(text: String, words: List<Word>): List<Item> {
         val texts = words.map { it.text }
         val out = ArrayList<Item>()
         var i = 0
@@ -241,7 +241,11 @@ internal class NaturalParser(
             if (w.text == "&" || w.text == "+") { out += Item.M(Meaning.Word(Meaning.Role.AND), one, null); i++; continue }
             time(words, i)?.let { c -> out += Item.Time(c.time, said(words, i, c.words), c.ambiguous); i += c.words; continue }
             years(words, i)?.let { (span, n) -> out += Item.Years(span.first, span.second, said(words, i, n)); i += n; continue }
-            level(words, i)?.let { (l, n) -> out += Item.Level(l, said(words, i, n)); i += n; continue }
+            level(text, words, i)?.let { (l, n) ->
+                // a floor below the ground typed as "level -1" says so on its chip, as typed: the words drop the minus (Search's G7)
+                val typed = said(words, i, n).let { if (l < 0 && n == 2 && texts[i] in FLOOR) Said(text.substring(it.start, it.end), it.start, it.end) else it }
+                out += Item.Level(l, typed); i += n; continue
+            }
             amount(words, i)?.let { (a, n) -> out += Item.Amount(a.first, a.second, said(words, i, n)); i += n; continue }
             distance(words, i)?.let { (d, n) -> out += Item.Distance(d.first, said(words, i, n), d.second); i += n; continue }
             val entries = Lexicon.lookup(texts, i, lang)
@@ -481,8 +485,8 @@ internal class NaturalParser(
         return total
     }
 
-    /** A floor and how many words it took: "2nd floor", "2e verdieping", "2. Stock", "floor 2", "ground floor", "kelder". */
-    private fun level(words: List<Word>, i: Int): Pair<Int, Int>? {
+    /** A floor and how many words it took: "2nd floor", "2e verdieping", "2. Stock", "floor 2", "level -1", "ground floor", "kelder". */
+    private fun level(text: String, words: List<Word>, i: Int): Pair<Int, Int>? {
         val texts = words.drop(i).take(3).map { it.text }
         for ((phrase, level) in NAMED_LEVELS) {
             if (texts.size >= phrase.size && texts.subList(0, phrase.size) == phrase) return level to phrase.size
@@ -496,7 +500,13 @@ internal class NaturalParser(
                 ?: return null
             return n to 2
         }
-        if (w in FLOOR && next.all { it.isDigit() } && next.length <= 2) return next.toInt() to 2
+        if (w in FLOOR && next.all { it.isDigit() } && next.length <= 2) {
+            // "level -1": a minus right before the number, and not between two words ("floor-1"), is the floor's own sign,
+            // which the words drop (Search's G7)
+            val at = words[i + 1].start
+            val below = text.getOrNull(at - 1) == '-' && text.getOrNull(at - 2)?.isLetterOrDigit() != true
+            return (if (below) -next.toInt() else next.toInt()) to 2
+        }
         return null
     }
 
