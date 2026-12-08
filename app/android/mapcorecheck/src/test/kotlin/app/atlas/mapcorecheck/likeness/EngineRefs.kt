@@ -13,15 +13,16 @@ import java.security.MessageDigest
 
 /**
  * The engine's own references (ENGINE.md, from step 1): its frames at fixed views and moments, the boards' views first,
- * stored per engine version in `likeness/engine.json` as the SHA-256 of each frame's pixels on each platform (each
- * lavapipe draws its own exact pixels). Every finished part is held to them: on a platform that has references of the
- * current version, every frame must come out the same, pixel for pixel, so a simplification that changes what the
- * boards look like fails here. The frames are the app's: its camera (no engine mode), every effect, at the phone's size.
+ * stored per engine version in `likeness/engine.json` as the SHA-256 of each frame's pixels on each platform that drew
+ * them (each lavapipe draws its own exact pixels); from version 33 a version holds CI's frames (lavapipe-x86_64) alone.
+ * Every finished part is held to them: on a platform that has references of the current version, every frame must come
+ * out the same, pixel for pixel, so a simplification that changes what the boards look like fails here. The frames are
+ * the app's: its camera (no engine mode), every effect, at the phone's size.
  *
  * A deliberate change to what the engine draws is a new version: raise `version`, say in its `note` what changed, and
- * record this machine's frames with `-Datlas.engine.record=true`. A platform without frames of the current version
- * (CI's lavapipe-x86_64 after a new version) prints its own and leaves them in the report's `engine/engine.json`, to
- * paste in. Every run leaves its frames there as PNGs, to look at.
+ * paste in CI's frames, which its run leaves in the report's `engine/engine.json`. A platform without frames of the
+ * current version says so and skips, neither held nor failed, and leaves its own there too. `-Datlas.engine.record=true`
+ * writes this run's frames into the source tree's file. Every run leaves its frames there as PNGs, to look at.
  */
 class EngineRefsTest {
     @Test
@@ -63,7 +64,11 @@ class EngineRefsTest {
             return
         }
         if (stored == null) {
-            println("engine refs: version $version has no frames of $platform yet; this run's are in ${File(out, "engine.json")}")
+            // nothing to hold the frames to here: skipped, not passed (from version 33 a version holds CI's frames alone)
+            val skip = "engine refs: version $version holds no frames of $platform: neither held nor failed; this run's are in " +
+                "${File(out, "engine.json")}"
+            println(skip)
+            assumeTrue(skip, false)
             return
         }
         val changed = drawn.filter { (name, hash) -> stored[name]?.jsonPrimitive?.content != hash }.keys

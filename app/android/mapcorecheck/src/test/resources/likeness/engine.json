@@ -1,5 +1,5 @@
 {
-  "about": "The engine's own references (ENGINE.md, from step 1): the core's frames at the boards' views and moments, as the app draws them (no engine mode, every effect, S1), stored per engine version as the SHA-256 of each frame's pixels on each platform. likeness/EngineRefs.kt holds the engine to the current version's frames; a deliberate change to what it draws is a new version, recorded with -Datlas.engine.record=true.",
+  "about": "The engine's own references (ENGINE.md, from step 1): the core's frames at the boards' views and moments, as the app draws them (no engine mode, every effect, S1), stored per engine version as the SHA-256 of each frame's pixels on each platform that drew them; from version 33 a version holds CI's frames (lavapipe-x86_64) alone. likeness/EngineRefs.kt holds the engine to the current version's frames, and on a platform with none of them says so and skips; a deliberate change to what it draws is a new version, its frames pasted in from CI's likeness report (engine/engine.json).",
   "version": "32",
   "size": "S1",
   "mode": "full",
