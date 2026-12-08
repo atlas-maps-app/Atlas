@@ -71,6 +71,12 @@ class NavSessionTest {
             .count { it.threadState == Thread.State.BLOCKED && it.lockInfo?.identityHashCode == id }
     }
 
+    /** Whether [t] waits to enter [monitor]'s lock (BLOCKED on it). */
+    private fun waitsFor(t: Thread, monitor: Any): Boolean {
+        val info = ManagementFactory.getThreadMXBean().getThreadInfo(t.id) ?: return false
+        return info.threadState == Thread.State.BLOCKED && info.lockInfo?.identityHashCode == System.identityHashCode(monitor)
+    }
+
     /**
      * Whether a thread is blocked on the lock [holder] holds, in the coroutine of [NavSession]'s [what] (its frames are
      * `NavSession$<what>$1`'s: [NavSession.speak] is inline).
@@ -223,7 +229,8 @@ class NavSessionTest {
         val held = FeatureLookup { _, _ ->
             if (asked.count > 0L) {
                 asked.countDown()
-                letGo.await(5, TimeUnit.SECONDS)
+                // held till the test lets go, which its finally does whatever happens (batch 8c, reader A's 8)
+                letGo.await()
                 answered.set(true)
             }
             emptyList()
@@ -238,11 +245,19 @@ class NavSessionTest {
                 if (answered.get()) break
             }
         }
-        assertTrue("a fix looked for a landmark", asked.await(10, TimeUnit.SECONDS))
-        s.repeat()
-        s.summary()
-        val waited = answered.get()
-        letGo.countDown()
+        val waited = try {
+            assertTrue("a fix looked for a landmark", asked.await(10, TimeUnit.SECONDS))
+            // asked from a thread of their own: a repeat or a summary that waited for the fix would wait there for the
+            // test's let-go, and the test for it
+            val asking = thread {
+                s.repeat()
+                s.summary()
+            }
+            until("the repeat and the summary are asked, or wait for the session") { !asking.isAlive || waitsFor(asking, s) }
+            asking.isAlive
+        } finally {
+            letGo.countDown()
+        }
         feed.join(10_000)
         assertFalse("the repeat and the summary waited for the fix's lookup", waited)
         val end = System.currentTimeMillis() + 10_000
@@ -271,7 +286,8 @@ class NavSessionTest {
         val held = FeatureLookup { _, _ ->
             if (asked.count > 0L) {
                 asked.countDown()
-                letGo.await(5, TimeUnit.SECONDS)
+                // held till the test lets go, which its finally does whatever happens (batch 8c, reader A's 8)
+                letGo.await()
                 answered.set(true)
             }
             emptyList()
@@ -286,12 +302,21 @@ class NavSessionTest {
                 if (answered.get()) break
             }
         }
-        assertTrue("a fix looked for a landmark", asked.await(10, TimeUnit.SECONDS))
-        s.repeat()
-        s.summary()
-        until("the repeat and the summary wait to enter the session") { blockedOn(s) >= 2 }
-        s.stop()
-        letGo.countDown()
+        try {
+            assertTrue("a fix looked for a landmark", asked.await(10, TimeUnit.SECONDS))
+            // asked, and stopped, from threads of their own: what waited for the fix would wait there for the test's
+            // let-go, and the test for it
+            thread {
+                s.repeat()
+                s.summary()
+            }
+            until("the repeat and the summary wait to enter the session") { blockedOn(s) >= 2 }
+            val stopping = thread { s.stop() }
+            until("Stop returns, or waits for the session") { !stopping.isAlive || waitsFor(stopping, s) }
+            assertFalse("Stop waited for the fix's lookup", stopping.isAlive)
+        } finally {
+            letGo.countDown()
+        }
         feed.join(10_000)
         // the repeat and the summary have had their turn once the scope's children ended
         runBlocking { withTimeout(10_000) { job.children.forEach { it.join() } } }
@@ -304,7 +329,10 @@ class NavSessionTest {
      * that held the session, looking its next step's landmark up for the cue's words, played the cue once it had it,
      * after Stop had returned, asking nothing. The fix's lookup is held till Stop has returned, and Stop returns before
      * the lookup is let go (1 December 2026, batch 8 M7, reader Q's F4: speaking on the session's own lock, Stop waited
-     * for the lookup, the stall of batch 6 B10, and this passed 5 s later).
+     * for the lookup, the stall of batch 6 B10, and this passed 5 s later). The lookup waits for the test, not for a
+     * time, and Stop comes from a thread of its own: a Stop that waits for the lookup fails at once, and a slow one is
+     * not read as one that waited (7 December 2026, batch 8c, reader A's 8: let go after 5 s, a Stop slowed that long
+     * by a loaded runner failed a right tree).
      */
     @Test
     fun aCueTheFixMadeAsStopCameIsNotPlayed() {
@@ -314,7 +342,8 @@ class NavSessionTest {
         val held = FeatureLookup { _, _ ->
             if (asked.count > 0L) {
                 asked.countDown()
-                letGo.await(5, TimeUnit.SECONDS)
+                // held till the test lets go, which its finally does whatever happens (batch 8c, reader A's 8)
+                letGo.await()
                 answered.set(true)
             }
             emptyList()
@@ -328,11 +357,15 @@ class NavSessionTest {
                 if (answered.get()) break
             }
         }
-        assertTrue("a fix looked for a landmark", asked.await(10, TimeUnit.SECONDS))
-        s.stop()
-        assertFalse("Stop waited for no lookup", answered.get())
-        val atStop = synchronized(voice.cues) { voice.cues.size }
-        letGo.countDown()
+        val atStop = try {
+            assertTrue("a fix looked for a landmark", asked.await(10, TimeUnit.SECONDS))
+            val stopping = thread { s.stop() }
+            until("Stop returns, or waits for the session") { !stopping.isAlive || waitsFor(stopping, s) }
+            assertFalse("Stop waited for the lookup", stopping.isAlive)
+            synchronized(voice.cues) { voice.cues.size }
+        } finally {
+            letGo.countDown()
+        }
         feed.join(10_000)
         assertFalse("the feed ended", feed.isAlive)
         assertEquals("nothing played after Stop: ${synchronized(voice.cues) { voice.cues.drop(atStop) }}", atStop, voice.cues.size)
@@ -360,7 +393,8 @@ class NavSessionTest {
         val held = FeatureLookup { _, _ ->
             if (Thread.currentThread() != feed && asked.count > 0L) {
                 asked.countDown()
-                letGo.await(10, TimeUnit.SECONDS)
+                // held till the test lets go, which its finally does whatever happens (batch 8c, reader A's 8)
+                letGo.await()
             }
             emptyList()
         }
@@ -371,7 +405,11 @@ class NavSessionTest {
         s.repeat()
         try {
             assertTrue("the repeat looked its landmark up", asked.await(10, TimeUnit.SECONDS))
-            s.stop()
+            // Stop from a thread of its own: one that waited for the repeat's lookup would wait there for the test's
+            // let-go, and the test for it
+            val stopping = thread { s.stop() }
+            until("Stop returns, or waits for the session") { !stopping.isAlive || waitsFor(stopping, s) }
+            assertFalse("Stop waited for the repeat's lookup", stopping.isAlive)
         } finally {
             letGo.countDown()
         }
@@ -390,11 +428,15 @@ class NavSessionTest {
         val handing = CountDownLatch(1)
         val letGo = CountDownLatch(1)
         val inner = RecordingVoice()
+        // held only off the test's own thread: a repeat played on the caller's (batch 6 B10's wrong version) would hold
+        // the test itself
+        val caller = Thread.currentThread()
         val voice = object : Voice by inner {
             override fun play(cue: Cue) {
-                if (cue is Cue.Speak && cue.id.startsWith("repeat") && handing.count > 0L) {
+                if (cue is Cue.Speak && cue.id.startsWith("repeat") && handing.count > 0L && Thread.currentThread() != caller) {
                     handing.countDown()
-                    letGo.await(10, TimeUnit.SECONDS)
+                    // held till the test lets go, which its finally does whatever happens (batch 8c, reader A's 8)
+                    letGo.await()
                 }
                 inner.play(cue)
             }
@@ -434,12 +476,17 @@ class NavSessionTest {
         val repeating = AtomicReference<Thread>()
         val inside = AtomicReference<() -> Unit>()
         val inner = RecordingVoice()
+        // held only off the test's own thread: a repeat played on the caller's (batch 6 B10's wrong version) would hold
+        // the test itself
+        val caller = Thread.currentThread()
         val voice = object : Voice by inner {
             override fun play(cue: Cue) {
-                if (cue is Cue.Speak && cue.id.startsWith("repeat") && handing.count > 0L) {
+                if (cue is Cue.Speak && cue.id.startsWith("repeat") && handing.count > 0L && Thread.currentThread() != caller) {
                     repeating.set(Thread.currentThread())
                     handing.countDown()
-                    letGo.await(10, TimeUnit.SECONDS)
+                    // held till the test lets go, after it said what Stop does inside; its finally lets go whatever
+                    // happens (batch 8c, reader A's 8: let go by itself after 10 s, the play went on without Stop)
+                    letGo.await()
                     inside.get()?.invoke()
                 }
                 inner.play(cue)
