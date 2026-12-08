@@ -664,10 +664,11 @@ void canal_ring_window_by_window(const std::string& regions, const std::string& 
 
 } // namespace
 
-// The app's canal ring (cut in the New looks by its bundled set, :app:generateBundledTiles with the core's tool) and
-// the windows the phone builds around it are one cut in one look (ENGINE.md step 3, one Netherlands): each of its L14
-// tiles is the New looks' window of its place, but for the frame (a window's is its frame cell's, so the test builds
-// them in the region's) and the region's home view.
+// The app's canal ring as the APK's bundled set held it until the map left the APK (0c58e8ce): cut in the New looks by
+// `packer render-tiles --bundled <dir> --core <atlas_stagep> --new-looks`, which still makes it, though no job does
+// (no CI run sets ATLAS_APP_TILES_DIR). It and the windows the phone builds around it are one cut in one look
+// (ENGINE.md step 3, one Netherlands): each of its L14 tiles is the New looks' window of its place, but for the frame
+// (a window's is its frame cell's, so the test builds them in the region's) and the region's home view.
 TEST_CASE(
     "load: the app's canal ring is the New looks' windows, tile for tile (ATLAS_REGIONS_DIR, ATLAS_APP_TILES_DIR)") {
     const std::string regions = atlas::test::environment("ATLAS_REGIONS_DIR");
