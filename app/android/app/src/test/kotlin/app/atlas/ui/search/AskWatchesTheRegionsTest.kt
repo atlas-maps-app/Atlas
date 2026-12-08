@@ -213,6 +213,32 @@ class AskWatchesTheRegionsTest {
     }
 
     /**
+     * The watch ends with the model (the app maintainer, 7 December 2026, batch 8c, reader A's 3): a watch kept in the
+     * app's scope outlives it, and plans on the cleared model at every later change. Here the model is alone and
+     * cleared after its first plan: a change told then changes nothing. No wait on time: the change is told at once
+     * (the stores are given), and the main thread's queue is run out after it.
+     */
+    @Test
+    fun theWatchEndsWithTheModel() {
+        val s = testServices()
+        val models = ViewModelStore()
+        val m = alone(models, s)
+        try {
+            until("the first plan") { m.state.value.atRest() }
+            val planned = m.state.value
+            models.clear()
+            val told = s.regionsChanged.value
+            s.reloadRegions()
+            assertEquals("the change told", told + 1, s.regionsChanged.value)
+            shadowOf(Looper.getMainLooper()).idle()
+            assertSame("nothing planned on the cleared model", planned, m.state.value)
+        } finally {
+            models.clear()
+            s.close()
+        }
+    }
+
+    /**
      * A first plan that failed is made again at a change told (the app maintainer, 1 December 2026, batch 8 M2, reader
      * P's C2): with no plan made the watch counted nothing to compare, so the error stayed till the sentence changed.
      * The region's store throws as it is searched till the test lets it be (thrown once, the throw would be the

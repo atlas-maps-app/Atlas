@@ -116,15 +116,16 @@ class AskViewModel(private val services: Services, initial: String, private val 
 
     init {
         // The plan, made anew at each change of the regions on the phone told (a region downloaded, by way of Ask's own
-        // chip or not, updated or deleted, its country's parks kept), Ask at the front or behind another screen: the
-        // view model's scope lives while Ask is open. The flow hands its value over as the watch begins: that is the
-        // first plan, so there is one as Ask opens; each later value plans again, and [run] cancels the plan in flight,
-        // so the plan shown at rest is made with the stores as they are after the last change told, whichever thread
-        // told it (a change is told once the stores are synced). A plan the sentence began just after a change whose
-        // telling is still on its way is begun again; nobody sees it. (The app maintainer, 1 December 2026, batch 8 M2,
-        // Search's design: the watch counted the regions and planned again only where the count was another, so it
-        // missed what a change is told for, as an update with as many places or a first plan that failed, and a store
-        // closed as it counted ended the app; batch 7 point 6 counted only as Ask came back to the front.)
+        // chip or not, updated or deleted, filed anew, its country's parks kept), Ask at the front or behind another
+        // screen: the view model's scope lives while Ask is open. The flow hands its value over as the watch begins:
+        // that is the first plan, so there is one as Ask opens; each later value plans again, and [run] cancels the
+        // plan in flight, so the plan shown at rest is made with the stores as they are after the last change told,
+        // whichever thread told it (a change is told once the stores are synced). A plan the sentence began just after
+        // a change whose telling is still on its way is begun again; nobody sees it. (The app maintainer, 1 December
+        // 2026, batch 8 M2, Search's design: the watch counted the regions and planned again only where the count was
+        // another, so it missed what a change is told for, as an update with as many places or a first plan that
+        // failed, and a store closed as it counted ended the app; batch 7 point 6 counted only as Ask came back to the
+        // front.)
         viewModelScope.launch { services.regionsChanged.collect { run() } }
     }
 
