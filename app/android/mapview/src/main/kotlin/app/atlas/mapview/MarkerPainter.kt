@@ -129,7 +129,7 @@ class MarkerPainter(val density: Float) {
         when (m.style) {
             MarkerStyle.PIN -> pin(canvas, m, x, y, colour, ink)
             MarkerStyle.DOT -> dot(canvas, m, x, y, colour, ink)
-            MarkerStyle.BRAND -> brand(canvas, m, x, y, colour)
+            MarkerStyle.BRAND -> brand(canvas, m, x, y, colour, ink)
             MarkerStyle.CLUSTER -> cluster(canvas, m, x, y, m.count ?: 1, colour, ink)
             MarkerStyle.CHIP -> chip(canvas, m, x, y, own, colour)
         }
@@ -214,13 +214,20 @@ class MarkerPainter(val density: Float) {
         m.badge?.let { badge(canvas, it, x + r * 0.75f, y - r * 0.75f) }
     }
 
-    private fun brand(canvas: Canvas, m: Marker, x: Float, y: Float, colour: Int) {
+    private fun brand(canvas: Canvas, m: Marker, x: Float, y: Float, colour: Int, ink: Int) {
         val s = metrics.brandSide(m.selected)
         val mark = m.logo?.let { Icons.loadedBrand(it) }
         val own = mark?.colour?.let { it or (0xFF shl 24) }
-        val square = own?.let { bodyOf(m, it, night) } ?: inkOf(m, Color.WHITE, night)
+        // The brand's own colours once its mark loaded; before, the marker's own, its initial in that colour's ink, as
+        // the pin and the dot draw theirs (Engine's brandpin, 7 December); a mark loaded without a colour, white.
+        val square = when {
+            own != null -> bodyOf(m, own, night)
+            mark == null -> colour
+            else -> inkOf(m, Color.WHITE, night)
+        }
         val glyphColour = when {
             own != null -> inkOf(m, mark.textColour?.let { it or (0xFF shl 24) } ?: onColour(own), night)
+            mark == null -> ink
             else -> colour
         }
         // the 34 px tile, radius 10, its 2 px white ring inside it (border-box), centred on the shop
