@@ -64,7 +64,8 @@ constexpr double target_lon = 4.8850;
 std::string at(double east, double north) {
     const double lat = target_lat + (north / 110540.0);
     const double lon = target_lon + (east / (111320.0 * pymath::cos(pymath::radians(target_lat))));
-    return std::format(R"({{"lat": {:.8f}, "lon": {:.8f}}})", lat, lon);
+    // in degrees to seven places, the frame's grid (load/Cut.cpp's lat and lon): more places leave the window uncut
+    return std::format(R"({{"lat": {:.7f}, "lon": {:.7f}}})", lat, lon);
 }
 
 /// `metres` along the bearing `degrees` (clockwise from north): east, north.
