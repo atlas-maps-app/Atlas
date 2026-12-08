@@ -7,7 +7,7 @@
 // runs it. A frame cell's compositions as its windows join: one waiting is not built once a newer is asked for, and
 // each is built with what its passes kept of the last one built (scene::PackBuild::before), through the world too; and
 // every frame drawn meanwhile is handed the earlier composition's stage T, a cell composed again as the one drawn or as
-// a neighbour the target then pans into.
+// a neighbour the target then pans into; a pack added again whole under its id in another style none.
 #include "base/pymath/PyMath.hpp"
 #include "frame/FrameBuilder.hpp"
 #include "gpu/PipelineCache.hpp"
@@ -22,6 +22,7 @@
 
 #include <doctest/doctest.h>
 
+#include <algorithm>
 #include <atomic>
 #include <condition_variable>
 #include <filesystem>
@@ -862,6 +863,98 @@ TEST_CASE("a frame cell composed again stays the pack drawn where another pack h
     CHECK(handed.back()->tiles == 2);
     std::error_code ignored;
     std::filesystem::remove(path, ignored);
+    for (const std::string& m : session->take_messages()) CHECK_MESSAGE(false, m);
+}
+
+TEST_CASE("a pack added again whole under its id in another style is drawn with no stage T until its own is in: what "
+          "each pass kept of the earlier one was made in the earlier style (a region's pack updated, a remote pack "
+          "fetched afresh; the lead, 8 Dec)") {
+    auto session = test::open_session();
+    if (!session) return;
+    auto cache = gpu::PipelineCache::open(session->device->handle(), session->device->facts(), {}, 0, false);
+    ATLAS_REQUIRE(cache.has_value(), cache.error().text());
+    std::vector<std::unique_ptr<frame::Pass>> passes;
+    auto owned = std::make_unique<GateProbe>();
+    GateProbe& probe = *owned;
+    passes.push_back(std::move(owned));
+    auto builder = frame::FrameBuilder::create(*session->device, *cache, std::move(passes));
+    ATLAS_REQUIRE(builder.has_value(), builder.error().text());
+    frame::FrameBuilder& fb = **builder;
+    std::atomic<double> now{0};
+    auto world =
+        scene::World::create(*session->device, fb.passes(),
+                             {.workers = 2, .sun = {.enabled = false}, .clock = [&now] { return now.load(); }});
+    ATLAS_REQUIRE(world.has_value(), world.error().text());
+    scene::World& w = **world;
+    // a build held when a check ends the case early is let go of before the world joins its threads
+    const std::unique_ptr<GateProbe, void (*)(GateProbe*)> opened(&probe, [](GateProbe* p) { p->open(); });
+    // the synthetic tile in its pack's own style, and in another (the kit's tradition among its tables)
+    const std::string first =
+        test::building::write_pack(test::building::tile(), test::building::tile_features, "packs-style-first");
+    const std::string other = test::building::write_pack(test::building::tile(), test::building::tile_features,
+                                                         "packs-style-other", test::building::kit_pack());
+    const std::string id = "styled";
+    ATLAS_REQUIRE(w.store().add({.id = id, .kind = tiles::PackKind::bundled, .path = first}).has_value());
+    fb.set_inputs({.camera = over_the_tile(), .scene = &w});
+    // a frame as the loop draws it: derived, the world updated, every pass's stage F (FrameBuilder::emit)
+    twin::Stream stream;
+    std::uint64_t n = 0;
+    const auto frame = [&] {
+        const std::size_t before = probe.handed().size();
+        ++n;
+        now = static_cast<double>(n) * 0.016;
+        fb.emit(stream, n);
+        ATLAS_REQUIRE(probe.handed().size() == before + 1, "the frame was derived and its stage F ran");
+        w.residency().wait_idle();
+    };
+    // the pack drawn, its stage T in and its tiles faded in
+    for (int k = 0; k < 200 && (k < 5 || w.animating()); ++k) {
+        frame();
+        w.pack_stage().wait_idle();
+    }
+    ATLAS_REQUIRE(w.active() != nullptr && w.active()->id == id);
+    ATLAS_REQUIRE(w.active_pack() != nullptr, "the pack's stage T was published and taken");
+    const std::shared_ptr<const tiles::StorePack> was = pack_of(w.store(), id);
+    const std::weak_ptr<const void> earlier = w.active_pack()->passes[0].cpu;
+    // Added again whole under its id, in the other style (its own read from its own bytes), its build held through the
+    // frames that follow.
+    probe.hold(id);
+    ATLAS_REQUIRE(w.store().add({.id = id, .kind = tiles::PackKind::bundled, .path = other}).has_value());
+    const std::shared_ptr<const tiles::StorePack> again = pack_of(w.store(), id);
+    ATLAS_REQUIRE(was != nullptr && again != nullptr && again != was);
+    ATLAS_REQUIRE(was->pack.style_tables() != nullptr && again->pack.style_tables() != nullptr);
+    CHECK_FALSE(std::ranges::equal(again->pack.style_tables()->bytes(), was->pack.style_tables()->bytes()));
+    CHECK(again->pack.shared_style() != was->pack.shared_style());
+    const std::size_t added = probe.handed().size();
+    for (int k = 0; k < 6; ++k) frame();
+    // its build asked for, and waiting; the pack drawn the new one from the first frame
+    probe.wait_entered();
+    CHECK(w.active() == again.get());
+    // No frame since was handed the earlier pack's stage T: the new one drawn with none until its own is in.
+    const std::vector<std::optional<GateProbe::Handed>> held = probe.handed();
+    std::size_t stood_in = 0;
+    for (std::size_t i = added; i < held.size(); ++i) stood_in += held[i].has_value() ? 1U : 0U;
+    MESSAGE(std::format("{} of the {} frames drawn while the other style's build was held were handed the earlier "
+                        "pack's stage T",
+                        stood_in, held.size() - added));
+    CHECK(stood_in == 0);
+    CHECK(w.active_pack() == nullptr);
+    probe.open();
+    w.pack_stage().wait_idle();
+    for (int k = 0; k < 3; ++k) {
+        frame();
+        w.pack_stage().wait_idle();
+    }
+    // then its own, and the earlier pack's gone with it
+    const scene::ResidentPack* own = w.active_pack();
+    ATLAS_REQUIRE(own != nullptr);
+    CHECK(own->source.get() == w.active());
+    ATLAS_REQUIRE(probe.handed().back().has_value());
+    CHECK(probe.handed().back()->tiles == 1);
+    CHECK(earlier.expired());
+    std::error_code ignored;
+    std::filesystem::remove(first, ignored);
+    std::filesystem::remove(other, ignored);
     for (const std::string& m : session->take_messages()) CHECK_MESSAGE(false, m);
 }
 
