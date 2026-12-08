@@ -2,6 +2,7 @@
 #include "passes/Chosen.hpp"
 
 #include "base/log.hpp"
+#include "base/pymath/PyMath.hpp"
 #include "frame/FrameBuilder.hpp"
 #include "frame/FrameLayout.hpp"
 #include "gen/spirv/overlay/chosen.hpp"
@@ -18,7 +19,6 @@
 #include <cmath>
 #include <cstring>
 #include <limits>
-#include <numbers>
 #include <optional>
 
 namespace atlas::passes {
@@ -92,7 +92,7 @@ void Chosen::make_fills(const frame::Chosen& chosen) {
         if (g.line || g.rings.empty() || g.rings.front().size() < 3 || ((g.fill >> 24U) & 0xFFU) == 0) continue;
         // its rings on a plane about its first point (east and north, degrees of latitude): earcut's triangles there
         // are the street's, the corners kept as places
-        const double k = std::cos(g.rings.front().front()[0] * std::numbers::pi / 180.0);
+        const double k = pymath::cos(pymath::radians(g.rings.front().front()[0]));
         std::vector<std::vector<std::array<double, 2>>> plane;
         std::vector<std::array<double, 2>> places;
         for (const std::vector<std::array<double, 2>>& ring : g.rings) {

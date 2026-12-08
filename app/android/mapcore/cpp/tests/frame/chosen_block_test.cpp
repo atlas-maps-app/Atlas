@@ -4,6 +4,7 @@
 // shape of no points, of a million, of points that are not places, a polygon's ring of two points, a width that is
 // none, a building of no id, buildings and points past the bounds); and the pin's rule (pin_gives_way): a shape under
 // the bound or not drawn shows its pin, over it none, never neither.
+#include "base/pymath/PyMath.hpp"
 #include "frame/Chosen.hpp"
 #include "tests/base/require.hpp"
 
@@ -212,7 +213,8 @@ TEST_CASE("chosen block: a million points, and points and buildings past the bou
     // a shape of a million points: left out whole, quickly, its neighbours kept
     Ring million;
     million.reserve(1'000'000);
-    for (int i = 0; i < 1'000'000; ++i) million.push_back({52.0 + (i * 1e-7), 4.0 + std::sin(i * 1e-3) * 1e-3});
+    for (int i = 0; i < 1'000'000; ++i)
+        million.push_back({52.0 + (i * 1e-7), 4.0 + atlas::pymath::sin(i * 1e-3) * 1e-3});
     Writer w;
     w.head(1, 3);
     w.building({.key = 1, .id = 266616341, .rgb = 0x2E5BFF});

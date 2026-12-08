@@ -162,7 +162,7 @@ private:
     std::atomic<bool> done_{false};
     gpu::Result<std::unique_ptr<Made>> making_result_{nullptr};
     frame::PipelineStats making_stats_;
-    std::chrono::steady_clock::time_point making_started_{};
+    std::chrono::steady_clock::time_point making_started_;
     bool making_ = false;
     bool just_made_ = false;
     bool failed_ = false;

@@ -2738,7 +2738,7 @@ namespace {
     }
     auto pixels = s.output->read(s.output->latest());
     ATLAS_REQUIRE_OR_RETURN(std::optional<gpu::Pixels>{}, pixels.has_value(), pixels.error().text());
-    return std::optional<gpu::Pixels>(std::move(*pixels));
+    return {std::move(*pixels)};
 }
 
 /// The pass of `s`'s last frame named `name`, or null.
@@ -3088,6 +3088,8 @@ TEST_CASE("buildings: a chosen building behind another still reads: its walls' t
         const frame::FrameState& state = s.builder->state();
         ATLAS_REQUIRE(state.view.has_value());
         ATLAS_REQUIRE(state.ground_frame.has_value());
+        const view::View& view = *state.view;
+        const view::GroundFrame& ground = *state.ground_frame;
         std::vector<scene::PickPack> packs_drawn;
         for (const auto& tile : s.world->residency().resident()) {
             if (tile != nullptr) packs_drawn.push_back({.id = tile->pack, .z = tile->key.z});
@@ -3100,10 +3102,12 @@ TEST_CASE("buildings: a chosen building behind another still reads: its walls' t
         for (std::size_t k = 0; k < changed.size(); k += step) {
             ++looked;
             const std::size_t p = changed[k] / 4;
-            const double x = static_cast<double>(p % rim->width) + 0.5;
-            const double y = static_cast<double>(p / rim->width) + 0.5;
-            const auto picked = scene::pick_building(s.world->store(), packs_drawn, *state.ground_frame,
-                                                     state.view->camera().eye(), scene::ray_of(*state.view, x, y));
+            const std::size_t column = p % rim->width;
+            const std::size_t row = p / rim->width;
+            const double x = static_cast<double>(column) + 0.5;
+            const double y = static_cast<double>(row) + 0.5;
+            const auto picked = scene::pick_building(s.world->store(), packs_drawn, ground, view.camera().eye(),
+                                                     scene::ray_of(view, x, y));
             if (picked && picked->id != outline->id) through.push_back(changed[k]);
         }
         const std::size_t counted_through = through.size() * step;
