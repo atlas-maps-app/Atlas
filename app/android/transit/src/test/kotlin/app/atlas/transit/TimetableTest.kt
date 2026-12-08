@@ -687,8 +687,10 @@ class TimetableTest {
 
     /**
      * [Timetable.stop] ends the plan under way from another thread: its answer says so, by that alone, and the
-     * plan after it is whole. A stop with no plan under way stops nothing. Each plan is in the library when its
-     * first word is said, so what ends the forty is the library's own stop, and the fewest steps are a begun plan's.
+     * plan after it is whole. A stop with no plan under way stops nothing. Each plan's call counts as in the
+     * library when its first word is said, and no sooner: the hook runs a moment before the library has the call,
+     * and a word said in that moment is lost there and said again. So what ends the forty is the library's own
+     * stop, and the fewest steps are a begun plan's.
      */
     @Test
     fun aPlanIsStoppedFromAnotherThread() {
@@ -857,19 +859,23 @@ class TimetableTest {
     }
 
     /**
-     * A plan on its way into the library is told until its call has returned, however long that way is, and the
-     * stop returns no sooner. The plan is held where its call counts as in the library and is not there yet (a
+     * A plan on its way into the library is told for as long as it is on that way, however long, and the stop
+     * does not return meanwhile. The plan is held where its call counts as in the library and is not there yet (a
      * thread kept from running there for longer than a word takes to be said again). A stop is said from another
      * thread: five words later it says them still and has not returned; in the last round a second's words later,
      * by the stop's own pace, and one more (1,001, read from [Timetable.SAID_AGAIN_AFTER_NS]: with a hundred,
      * typed here, a stop that gave up after 150 words passed). Then the plan is let go: a word reaches it in the
-     * library, it ends, its call returns, and only then the stop. (The other tests let the plan go at the first
-     * word, a millisecond before the second: a stop that gave up after two words passed them all, and would
-     * leave such a plan to run whole behind it. What this holds is "for a second and longer": a stop that gave
-     * up after more words than that passes, and no test holds "for ever".)
+     * library and it ends, the stop returns, and the plan's thread is over within the ten seconds it is given.
+     * (The other tests let the plan go at the first word, a millisecond before the second: a stop that gave up
+     * after two words passed them all, and would leave such a plan to run whole behind it. What this holds is
+     * "for a second and longer": a stop that gave up after more words than that passes, and no test holds "for
+     * ever".) That the stop returns no sooner than the plan's call is not held here: this sees the plan's thread
+     * end, some time after the stop, and not its call return. A stop that took the plan for back while it was on
+     * its way in fails [aStopIsForEveryPlanWhoseCallWasMadeAndIsNeverLost], where every one of twenty long plans
+     * must be stopped.
      */
     @Test
-    fun aStopSaysItsWordUntilThePlansCallHasReturned() {
+    fun aStopSaysItsWordForAsLongAsAPlanIsOnItsWayIn() {
         Host.open(Host.data("utrecht-20261117")).use { t ->
             val q = Host.aLongQuestion(t)
             val whole = t.plan(q).answered!!
@@ -895,7 +901,7 @@ class TimetableTest {
                 val waits = stopper.isAlive && a.isAlive
                 go.countDown()
                 stopper.join()
-                // the stop has returned: the plan's call has, and its thread ends with it
+                // the stop has returned, and the plan's thread ends soon (not "only then": see above)
                 val ended = came(10) { !a.isAlive }
                 a.join()
                 assertTrue(
