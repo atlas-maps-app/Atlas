@@ -309,11 +309,21 @@ fn a_country_takes_what_the_readme_says() {
 
 /// What a planner's index takes is known before it is made, to the byte: of every file here the most held at once
 /// while it is made is what `Planner::index_bytes` said, and what stays is no more. The six files written by
-/// hand take what the packer says of them when it writes them: ../pack/test_ttpack.py holds the same six numbers.
+/// hand take what the packer says of them when it writes them, and so does a planner at the least (its index, a
+/// search's lists and the fewest labels, which the packer holds to the planner's bound before it writes a file):
+/// ../pack/test_ttpack.py holds the same twelve numbers.
 #[test]
 fn an_index_takes_what_was_said_before_it_was_made() {
     let _one = alone();
-    for (name, packer) in [("tiny.tt", Some(352)), ("edges.tt", Some(1704)), ("autumn.tt", Some(152)), ("waits.tt", Some(160)), ("keten.tt", Some(2660)), ("weeks.tt", Some(292)), ("utrecht-20261117.tt", None)] {
+    for (name, packer) in [
+        ("tiny.tt", Some((352, 36084))),
+        ("edges.tt", Some((1704, 51168))),
+        ("autumn.tt", Some((152, 34720))),
+        ("waits.tt", Some((160, 34112))),
+        ("keten.tt", Some((2660, 54106))),
+        ("weeks.tt", Some((292, 36600))),
+        ("utrecht-20261117.tt", None),
+    ] {
         let bytes = read(name);
         let tt = Timetable::open(&bytes).unwrap();
         let says = Planner::index_bytes(&tt);
@@ -323,7 +333,7 @@ fn an_index_takes_what_was_said_before_it_was_made() {
         assert_eq!(most as u64, says, "{name}: the most held at once is not what was said");
         assert!(kept <= most, "{name}");
         if let Some(packer) = packer {
-            assert_eq!(says, packer, "{name}: the packer's test has another number");
+            assert_eq!((says, Planner::least_bytes(&tt)), packer, "{name}: the packer's test has other numbers");
         }
     }
     // and with rules that name the same line at the same stop many times over, which the index keeps once

@@ -38,7 +38,11 @@ MAGIC = b"ATLASTT\0"
 VERSION = 1
 NONE = 0xFFFFFFFF
 MAX_DAYS = 400                  # a file's most (the planner's file.rs, MAX_DAYS)
-INDEX_MOST = 256 << 20          # bytes a planner may take (the planner's query.rs, Limits::default().memory); the index alone is held to it here
+MEMORY_MOST = 256 << 20         # bytes a planner may take (the planner's query.rs, Limits::default().memory): what it takes at the least is held to it here
+RIDES_MOST = 16                 # the most rides a query may ask (query.rs, MAX_RIDES): a search has a cell a stop for each, and one more
+CELL_BYTES = 16                 # (plan.rs, CELL_BYTES)
+LABELS_LEAST = 1024             # the fewest labels a plan may be held to (query.rs, MIN_LABELS)
+LABEL_BYTES = 32                # (plan.rs, LABEL_BYTES)
 
 # walks between stops (FORMAT.md, "Walks"): a change at the same stop, between stops of one station, to any stop near
 WALK_SAME_STOP_S = 60
@@ -218,6 +222,17 @@ def index_bytes(stops, walks, pattern_stops, profiles, rules, odd):
     return n + (4 * stops if own else 0) + (2 * bits if waits else 0)
 
 
+def work_bytes(stops, routes, patterns):
+    """The bytes of the lists a plan's search sizes by the file, which the first plan asks for at once: a cell a
+    stop for every ride a query may ask and one more, six small lists by stop (a byte, two numbers, a byte, two
+    numbers), two numbers a route and one a pattern. The planner's own sum (planner/src/plan.rs,
+    `Planner::work_bytes`). With the index and the fewest labels a plan may be held to (LABELS_LEAST of LABEL_BYTES
+    each) it is the least memory a planner needs for a file (`Planner::least_bytes`), which a planner holds to its
+    bound before it asks for any, making none for a file over it; the two sums are held together by the files
+    written by hand, whose numbers test_ttpack.py and planner/tests/memory.rs both have."""
+    return CELL_BYTES * stops * (RIDES_MOST + 1) + stops * (1 + 4 + 4 + 1 + 4 + 4) + routes * 2 * 4 + patterns * 4
+
+
 def secs(h):
     """A GTFS time (H:MM:SS, hours past 24 allowed) in seconds, or None when empty."""
     h = h.strip()
@@ -369,8 +384,9 @@ def main():
     ap.add_argument("--agency")
     ap.add_argument("--sizes", action="store_true")
     ap.add_argument("--strict", action="store_true")
-    ap.add_argument("--index-most", type=int, default=INDEX_MOST, metavar="BYTES",
-                    help="write no file whose planner's index would take more memory (default: the planner's own bound, %(default)s)")
+    ap.add_argument("--memory-most", type=int, default=MEMORY_MOST, metavar="BYTES",
+                    help="write no file whose planner would take more memory at the least: its index, a search's lists and the fewest labels "
+                         "(default: the planner's own bound, %(default)s)")
     a = ap.parse_args()
     feed = Feed(a.feed)
     S = Strings()
@@ -969,11 +985,15 @@ def main():
     out += body
     if len(out) >= 1 << 32:
         sys.exit("the file would pass 4 GiB")
-    # what a planner asks for to work with the file: it refuses a file over its bound, so none is written
+    # what a planner asks for to work with the file, at the least: over its bound it makes no planner for the file,
+    # so none is written
     index = index_bytes(len(stop_list), len(xf) // 2, len(pst), len(prof_by_new), rules, len(odd or ()))
-    if index > a.index_most:
-        sys.exit("refused: a planner's index for this file would take %d bytes of memory, and %d are allowed (over its own bound, %d, "
-                 "a planner does not open the file). Nothing was written." % (index, a.index_most, INDEX_MOST))
+    work = work_bytes(len(stop_list), len(rout_rec), len(pat_items))
+    least = index + work + LABELS_LEAST * LABEL_BYTES
+    if least > a.memory_most:
+        sys.exit("refused: a planner for this file would take %d bytes of memory at the least (its index %d, a search's lists %d, the fewest "
+                 "labels %d), and %d are allowed (over its own bound, %d, no planner is made for the file). Nothing was written."
+                 % (least, index, work, least - index - work, a.memory_most, MEMORY_MOST))
     tmp = a.out + ".part"
     with open(tmp, "wb") as f:
         f.write(out)
@@ -992,6 +1012,7 @@ def main():
               % (stop_list[st], stops[stop_list[st]].get("stop_name", ""), n, (nearest + 999) // 1000, (furthest + 999) // 1000))
     print("file: %d bytes" % len(out))
     print("a planner's index: %d bytes" % index)
+    print("a planner at the least: %d bytes (its index, a search's lists and the fewest labels)" % least)
     peak = peak_memory()
     print("packed in %d s%s" % (time.time() - T0, "" if peak is None else ", with %d MB of memory at the most" % round(peak / 1e6)))
     if a.sizes:

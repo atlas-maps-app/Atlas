@@ -104,12 +104,22 @@ class Packer(unittest.TestCase):
             self.assertIn("10 trips, 0 walks, 1 transfer rules", self.said)
 
     def test_the_summary_says_what_a_planners_index_takes(self):
-        # (the planner says the same six numbers of the same six files, and holds what it asks for to them:
-        # planner/tests/memory.rs, an_index_takes_what_was_said_before_it_was_made)
+        # and what a planner takes at the least: its index, the lists a search sizes by the file and the fewest
+        # labels a plan may be held to. (The planner says the same twelve numbers of the same six files, and holds
+        # what it asks for to them: planner/tests/memory.rs, an_index_takes_what_was_said_before_it_was_made)
         with tempfile.TemporaryDirectory() as tmp:
-            for feed, takes in (("tiny", 352), ("edges", 1704), ("autumn", 152), ("waits", 160), ("keten", 2660), ("weeks", 292)):
+            for feed, takes, least in (("tiny", 352, 36084), ("edges", 1704, 51168), ("autumn", 152, 34720), ("waits", 160, 34112),
+                                       ("keten", 2660, 54106), ("weeks", 292, 36600)):
                 self.pack(os.path.join(tmp, feed + ".tt"), feed)
                 self.assertIn("a planner's index: %d bytes\n" % takes, self.said, feed)
+                self.assertIn("a planner at the least: %d bytes (its index, a search's lists and the fewest labels)\n" % least, self.said, feed)
+        # by hand, of a file with 100 stops, 9 routes and 4 patterns: a cell of 16 bytes a stop for each of the 16
+        # rides a query may ask and one more, 18 bytes a stop in six small lists, two numbers a route, one a
+        # pattern; and the fewest labels are 1,024 of 32 bytes
+        self.assertEqual(ttpack.work_bytes(100, 9, 4), 16 * 100 * 17 + 18 * 100 + 8 * 9 + 4 * 4)
+        self.assertEqual(ttpack.work_bytes(100, 9, 4), 29088)
+        self.assertEqual((ttpack.work_bytes(1, 0, 0), ttpack.work_bytes(0, 1, 0), ttpack.work_bytes(0, 0, 1)), (290, 8, 4))
+        self.assertEqual((ttpack.LABELS_LEAST, ttpack.LABEL_BYTES), (1024, 32))
         # by hand, of a file with 100 stops, 7 walks, 30 stops along patterns, 5 profiles and a day the clock changes:
         # the stops by latitude and where each one's walks back begin, the walks back, a bit a stop for the rules
         # from and to, a number a stop along a pattern, a number a profile, and the day
@@ -135,23 +145,28 @@ class Packer(unittest.TestCase):
         # no more than 64 days the clock changes are kept
         self.assertEqual(ttpack.index_bytes(100, 7, 30, 5, (), 400) - bare, 8 * 63)
 
-    def test_a_file_whose_index_would_pass_the_planners_bound_is_not_written(self):
-        self.assertEqual(ttpack.INDEX_MOST, 256 << 20)
+    def test_a_file_whose_planner_would_pass_the_planners_bound_is_not_written(self):
+        # The planner holds its bound to what it takes at the least (its index, a search's lists, the fewest
+        # labels) and makes no planner for a file over it: so the packer holds the same sum, and not the index
+        # alone as it did (room for the tiny file's index, 352 bytes, or for index and lists, 3,316, is not enough).
+        self.assertEqual(ttpack.MEMORY_MOST, 256 << 20)
         with tempfile.TemporaryDirectory() as tmp:
             out = os.path.join(tmp, "out.tt")
             run = lambda *more: subprocess.run([sys.executable, "-I", os.path.join(HERE, "ttpack.py"), os.path.join(DATA, "tiny"), out, *more], capture_output=True, text=True)
-            r = run("--index-most", "351")
-            self.assertNotEqual(r.returncode, 0)
-            self.assertIn("a planner's index for this file would take 352 bytes of memory, and 351 are allowed", r.stderr)
-            self.assertIn("Nothing was written.", r.stderr)
-            self.assertEqual(os.listdir(tmp), [])
-            r = run("--index-most", "352")
+            for most in ("36083", "3316", "352", "0"):
+                r = run("--memory-most", most)
+                self.assertNotEqual(r.returncode, 0, most)
+                self.assertIn("a planner for this file would take 36084 bytes of memory at the least (its index 352, a search's lists 2964, "
+                              "the fewest labels 32768), and %s are allowed" % most, r.stderr)
+                self.assertIn("Nothing was written.", r.stderr)
+                self.assertEqual(os.listdir(tmp), [])
+            r = run("--memory-most", "36084")
             self.assertEqual(r.returncode, 0, r.stderr)
             with open(out, "rb") as f, open(os.path.join(DATA, "tiny.tt"), "rb") as kept:
                 self.assertEqual(f.read(), kept.read())
             # and without a word it is the planner's own bound, which the usage says
             usage = subprocess.run([sys.executable, "-I", os.path.join(HERE, "ttpack.py"), "--help"], capture_output=True, text=True).stdout
-            self.assertIn(str(ttpack.INDEX_MOST), usage)
+            self.assertIn(str(ttpack.MEMORY_MOST), usage)
 
     def test_a_least_time_under_what_holds_without_it_is_counted(self):
         # A rule that names a trip or a line and gives a least time is held to the longer of that and what holds
