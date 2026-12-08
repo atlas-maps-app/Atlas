@@ -59,6 +59,8 @@ ALLOWED_AND_BAR = "transfer rules that recommend a change or give it a least tim
 RECOMMENDED_NOT_OFFERED = "transfer rules that name a trip or a line and recommend a change where nobody changes or no walk leads, a change not offered"
 WAIT_FOR_ALL = "transfer rules of type 1 that name the stops alone, by which no vehicle waits"
 NOT_SEATED = "transfer rules of type 5 (staying seated is not possible), which are not read"
+WAIT_OVER_PLAIN = "transfer rules by which a vehicle waits, over a more specific rule that recommends the same two rides' change or gives it a least time, where the vehicle waits"
+WAIT_AND_PLAIN = "transfer rules by which a vehicle waits, beside a rule as specific that recommends the same two rides' change or gives it a least time, where the vehicle waits"
 
 
 def fitting(rules, line_of, these, those, none=NONE):
@@ -125,6 +127,19 @@ def allowed_and_bars(rules, line_of, none=NONE):
     under the first and says nothing of the second."""
     found = list(fitting(rules, line_of, (0, 2), (3,), none))
     return sum(any(r > own for r in fits) for own, fits in found), sum(any(r == own for r in fits) for own, fits in found)
+
+
+def waits_and_plain(rules, line_of, none=NONE):
+    """Of the rules by which a vehicle waits (types 1 and 4, naming a trip or a line): how many a rule that only
+    recommends the change or gives it a least time (types 0 and 2) fits the same two rides of where that rule is the
+    more specific, and how many where it is as specific.
+
+    The planner makes the vehicle wait wherever a rule says so. In GTFS the more specific rule counts, so under
+    the first nothing would wait, and of the second it says nothing: the first count is where the planner departs
+    from it (to be mended before a feed has one: the Netherlands' rules all name both trips), the second where
+    the feed says two things of one pair of rides."""
+    found = list(fitting(rules, line_of, (1, 4), (0, 2), none))
+    return sum(any(r < own for r in fits) for own, fits in found), sum(any(r == own for r in fits) for own, fits in found)
 
 
 class Feed:
@@ -787,6 +802,10 @@ def main():
                 counted(RECOMMENDED_NOT_OFFERED)
     counted(WAIT_FOR_ALL, sum(kind == 1 and names == [NONE] * 4 for _, _, *names, kind, _ in rules))
     counted(NOT_SEATED, sum(kind == 5 for *_, kind, _ in rules))
+    # and the waiting rules over a more specific rule that only allows the change (waits_and_plain)
+    over, beside = waits_and_plain(rules, line_of)
+    counted(WAIT_OVER_PLAIN, over)
+    counted(WAIT_AND_PLAIN, beside)
     log("walks", sum(len(w) for w in walks), "transfer rules", len(rules))
 
     # ---- META

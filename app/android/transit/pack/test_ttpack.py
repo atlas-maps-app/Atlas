@@ -11,7 +11,8 @@
 - the rules that name a trip or a line and give a least time under what holds without them are counted in the summary;
 - so are the rules by which a vehicle waits where a rule of the same two rides bars the change, and where else the
   rules are not read as GTFS has them: a bar over a change that a rule allows, a change recommended where no walk
-  leads, type 1 with the stops alone, type 5;
+  leads, type 1 with the stops alone, type 5, and a vehicle that waits over a more specific rule that only allows
+  the change;
 - ttlist.py writes the list of published files, and says when only a changed feed is wanted.
 
 Python 3's standard library only.
@@ -299,6 +300,64 @@ class Packer(unittest.TestCase):
             ([allowed(0, "L", "M", none, none), ("A", "C") + ("L", none, none, none, 3, none)], (0, 0)),
         ]:
             self.assertEqual(ttpack.allowed_and_bars(rules, line_of), said, rules)
+
+    def test_a_vehicle_that_waits_over_a_more_specific_rule_is_counted(self):
+        # A rule by which a vehicle waits makes it wait though a rule that names more of the same two rides only
+        # recommends the change or gives it a least time (types 0 and 2): GTFS has the more specific rule count, and
+        # there nothing would wait. The summary counts those waiting rules, and apart the ones beside such a rule
+        # as specific, where the feed says two things of one pair; 0 too. The keten feed has neither; here it gets
+        # fourteen rules more, by which two wait over a more specific rule and one beside one.
+        import shutil
+
+        more = [
+            "TO,TO,T1,T2,,,1,",  # line T2 waits for line T1,
+            "TO,TO,,,T1a,T2a,0,",  # where the change of two of their trips is only recommended: over
+            "TM,TM,T2,,,,4,",  # one stays seated off line T2,
+            "TM,TM,T2,T3,,,2,120",  # where into line T3 a least time is given: over
+            "TP,TP,,,T2a,T3a,1,",  # T3a waits for T2a
+            "TP,TP,,,T2a,T3a,0,",  # and the same two trips' change is recommended: beside
+            "TZ,TZ,,,T2b,T3a,1,",  # T3a waits for T2b, and their lines' change is recommended:
+            "TZ,TZ,T2,T3,,,0,",  # the waiting rule is the more specific, GTFS's way
+            "TQ,TQ,T4,,,,1,",  # whatever leaves waits for line T4,
+            "TQ,TQ,,,T5a,T2a,0,",  # and a change from T5a, of another line, is recommended: another ride
+            "WN,WN,T1,T2,,,1,",  # line T2 waits for line T1
+            "WN,WN,,,,,0,",  # where a change is recommended for everyone: that names no ride
+            "LN,LN,L1,L2,,,1,",  # line L2 waits for line L1
+            "LN,LN,,,L1a,L2a,3,",  # where two of their trips are barred: a bar, GTFS's way, and counted with the bars
+        ]
+        counts = (ttpack.WAIT_OVER_PLAIN, ttpack.WAIT_AND_PLAIN)
+        with tempfile.TemporaryDirectory() as tmp:
+            feed = os.path.join(tmp, "keten")
+            shutil.copytree(os.path.join(DATA, "keten"), feed)
+            with open(os.path.join(feed, "transfers.txt"), "a") as f:
+                f.write("\n".join(more) + "\n")
+            r = subprocess.run([sys.executable, "-I", os.path.join(HERE, "ttpack.py"), feed, os.path.join(tmp, "out.tt")], check=True, capture_output=True, text=True)
+            self.assertIn("35 transfer rules", r.stdout)
+            self.assertIn(ttpack.WAIT_OVER_PLAIN + ": 2\n", r.stdout)
+            self.assertIn(ttpack.WAIT_AND_PLAIN + ": 1\n", r.stdout)
+            for name in (ttpack.BAR_OVER_WAIT, ttpack.BAR_AND_WAIT, ttpack.ALLOWED_UNDER_BAR, ttpack.ALLOWED_AND_BAR):
+                self.assertIn(name + ": 0\n", r.stdout)
+        # every feed written by hand says 0 of each
+        for feed in ("tiny", "edges", "autumn", "waits", "keten", "weeks"):
+            with tempfile.TemporaryDirectory() as tmp:
+                self.pack(os.path.join(tmp, "a.tt"), feed)
+                for name in counts:
+                    self.assertIn(name + ": 0\n", self.said, feed)
+        # and the ranks by themselves: a waiting rule counts once, however many fit it
+        none = ttpack.NONE
+        line_of = {"a": "L", "b": "L", "x": "M"}
+        rule = lambda kind, *names: ("A", "B") + names + (kind, none)  # noqa: E731
+        for rules, said in [
+            ([rule(1, "L", "M", none, none), rule(0, none, none, "a", "x"), rule(2, none, "M", "b", none)], (1, 0)),
+            ([rule(4, "L", none, none, none), rule(2, "L", "M", none, none)], (1, 0)),
+            ([rule(1, none, "M", "a", none), rule(0, "L", none, none, "x")], (0, 1)),
+            ([rule(1, none, none, "a", "x"), rule(0, "L", "M", none, none)], (0, 0)),
+            ([rule(1, "L", "M", none, none), rule(0, none, none, none, none)], (0, 0)),
+            ([rule(1, none, none, none, none), rule(0, none, none, "a", "x")], (0, 0)),
+            ([rule(1, "L", "M", none, none), rule(3, none, none, "a", "x"), rule(5, none, none, "a", "x"), rule(4, none, none, "a", "x")], (0, 0)),
+            ([rule(1, "L", "M", none, none), ("A", "C", none, none, "a", "x", 0, none)], (0, 0)),
+        ]:
+            self.assertEqual(ttpack.waits_and_plain(rules, line_of), said, rules)
 
     def test_the_days_the_clock_changes(self):
         day = datetime.date
