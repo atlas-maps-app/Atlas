@@ -12,7 +12,9 @@
 
 use super::*;
 use atlas_transit::fuzz::{self, Rng};
-use atlas_transit::Journey;
+use atlas_transit::plan::{FOUND_BYTES, MAX_COULD, MAX_FOUND, REMEMBERED, RIDING_BYTES};
+use atlas_transit::{Journey, Leg};
+use std::mem::size_of;
 use std::ptr::{null, null_mut};
 
 fn bytes(name: &str) -> Vec<u8> {
@@ -27,10 +29,10 @@ impl Open {
         Open::within(b, 0)
     }
     /// Opened within so many bytes for its index, a plan's lists and a plan's labels (0: the library's own bound).
-    fn within(b: &[u8], index_most: i32) -> Open {
+    fn within(b: &[u8], memory_most: i32) -> Open {
         let mut why = -7;
         // SAFETY: the bytes outlive every Open made of them here, which the tests see to
-        let t = unsafe { atlas_transit_open(b.as_ptr(), b.len(), index_most, &mut why) };
+        let t = unsafe { atlas_transit_open(b.as_ptr(), b.len(), memory_most, &mut why) };
         assert!(!t.is_null() && why == OPENED, "why {why}");
         Open(t)
     }
@@ -309,7 +311,33 @@ fn the_header_names_the_same_numbers() {
         "measured once (November 2026, on the Netherlands' timetable of 16 November, 28 days) and no test holds them".to_string(),
         // (the room an answer may take: with the query's options and rides left out, and at the most of both)
         format!("{} numbers with both left out, {} at ATLAS_TRANSIT_MAX_OPTIONS and ATLAS_TRANSIT_MAX_RIDES", thousands(most(&[])), thousands(most(&at_most))),
-        format!("({:.1} MB at the most, atlas_transit_answer_most)", (most(&at_most) * 4) as f64 / 1e6),
+        format!("atlas_transit_answer_most says, asked for once ({:.1} MB at the most)", (most(&at_most) * 4) as f64 / 1e6),
+        // (what a plan holds beside its search, for the counts the header names: the wishes' lists were every one
+        // made, 4 bytes a trip, a route, a line and twice a stop, and a bit a trip, a line and twice a stop, each
+        // bit list in words of 64; a point's stops; 4,096 journeys of four legs; a wish as it is read)
+        format!(
+            "{:.1} MB for the Netherlands were all of them made, {:.1} MB of it for its 591,858 trips",
+            (4 * (591_858 + 17_099 + 2_507 + 2 * 65_221) + 8 * (591_858usize.div_ceil(64) + 2_507usize.div_ceil(64) + 2 * 65_221usize.div_ceil(64))) as f64 / 1e6,
+            (4 * 591_858) as f64 / 1e6
+        ),
+        format!("({:.1} MB a place had it every stop of the Netherlands in reach", (65_221 * 8) as f64 / 1e6),
+        format!(
+            "{} bytes a journey and {} a leg. A search holds {} found at the most ({:.1} MB were they of four legs each)",
+            size_of::<Journey>(),
+            size_of::<Leg>(),
+            thousands(MAX_FOUND),
+            (MAX_FOUND * (size_of::<Journey>() + 4 * size_of::<Leg>())) as f64 / 1e6
+        ),
+        // (what a search found and keeps from plan to plan, the trips it rides along a route and what an arrival's
+        // rules have named: each by the planner's own size and cap)
+        format!("is {FOUND_BYTES} bytes a journey's end: {} at the most ({} KB; a search that finds more is cut short, ATLAS_TRANSIT_CUT_OPTIONS)", thousands(MAX_FOUND), (MAX_FOUND * FOUND_BYTES + 500) / 1000),
+        format!("are {RIDING_BYTES} bytes each, one more than _Q_BAG at the most, with {MAX_COULD} beside them that ride no further"),
+        format!("is {} bytes each, {} at the most. All of these keep their room", size_of::<((u32, u32, u32), u8)>(), thousands(REMEMBERED)),
+        format!("the {} stops a place may stand for list some 460,000 for a day, {:.1} MB", thousands(MAX_ENDS), 460_000.0 * 8.0 / 1e6),
+        "_Q_STEPS_K bounds the list and nothing else does: 8 bytes a step".to_string(),
+        format!("and {} bytes a wish beside", size_of::<Wish>()),
+        // (and the stops still open in the count from a journey's end, 8 bytes each)
+        format!("({:.1} MB for the Netherlands' 274,474 stops along routes and 263,264 walks", ((274_474 + 263_264) * 8) as f64 / 1e6),
         "a place stood for more than ATLAS_TRANSIT_MAX_ENDS stops".to_string(),
         "the planner's own 100,000,000 is seconds".to_string(),
     ] {
@@ -699,14 +727,14 @@ fn the_labels_and_the_steps_cross_over_their_whole_range() {
     let fixed = Planner::index_bytes(&tt) + Planner::work_bytes(&tt);
     let own_room = ((256u64 << 20) - fixed) / LABEL_BYTES as u64;
     assert!(own_room > 2_000_000 && own_room < MAX_LABELS as u64, "{own_room}");
-    for (index_most, room) in [(0, own_room), ((fixed + 3000 * LABEL_BYTES as u64) as i32, 3000), ((fixed + 3001 * LABEL_BYTES as u64 - 1) as i32, 3000)] {
-        let t = Open::within(&b, index_most);
+    for (memory_most, room) in [(0, own_room), ((fixed + 3000 * LABEL_BYTES as u64) as i32, 3000), ((fixed + 3001 * LABEL_BYTES as u64 - 1) as i32, 3000)] {
+        let t = Open::within(&b, memory_most);
         for v in [-1, 0, 1, 2999, 3000, 3001, 2_000_000, MAX_LABELS as i32, i32::MAX] {
             let mut sent = send(&q);
             sent.query[Q_LABELS] = v;
             t.plan(&sent);
             let asked = if v < 0 { 2_000_000 } else { (v as u64).clamp(MIN_LABELS as u64, MAX_LABELS as u64) };
-            assert_eq!(t.given().0 as u64, asked.min(room), "held to {index_most} bytes, {v} labels sent");
+            assert_eq!(t.given().0 as u64, asked.min(room), "held to {memory_most} bytes, {v} labels sent");
         }
     }
 }
@@ -1147,7 +1175,7 @@ fn a_file_that_would_pass_the_bound_is_not_opened() {
             let t = unsafe { atlas_transit_open(b.as_ptr(), b.len(), most, &mut why) };
             // SAFETY: what open gave, closed once (null closes nothing)
             unsafe { atlas_transit_close(t) };
-            assert_eq!((!t.is_null(), why), (opens, if opens { OPENED } else { INDEX_TOO_LARGE }), "{name}: {takes} bytes, held to {most}");
+            assert_eq!((!t.is_null(), why), (opens, if opens { OPENED } else { TOO_LARGE }), "{name}: {takes} bytes, held to {most}");
         }
     }
 }
@@ -1447,6 +1475,176 @@ fn a_plan_is_stopped_from_another_thread() {
     assert!(stopped >= 100 && fewest * 4 < whole[A_STEPS_K], "{stopped} stopped, the soonest after {fewest},000 of {},000 steps", whole[A_STEPS_K]);
 }
 
+std::thread_local! {
+    /// What the thread's next call to plan does where it begins to read its arrays (`reading`): nothing, but in the
+    /// one test that holds a call there.
+    static AT_READING: std::cell::RefCell<Option<Box<dyn Fn()>>> = const { std::cell::RefCell::new(None) };
+}
+
+std::thread_local! {
+    /// How many readings this thread's calls have made: each of a caller's arrays (`numbers`) and each query made
+    /// of them (`read`). For the one test that holds a call's take to come before them.
+    static READINGS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
+/// Called by `numbers` and by `read`, in a test's build alone.
+pub(crate) fn read_one() {
+    READINGS.with(|n| n.set(n.get() + 1));
+}
+
+/// Called by `atlas_transit_plan` where it begins to read its arrays, in a test's build alone.
+pub(crate) fn reading() {
+    AT_READING.with(|then| {
+        if let Some(then) = then.borrow().as_ref() {
+            then()
+        }
+    });
+}
+
+/// A stop said once a call to plan has begun is that call's, while its arrays are still being read too (an outline
+/// of a million corners is read for a while): the timetable is the call's from its first line. The call is held
+/// here where it begins to read (`reading`), the stop is said, and the call let go: its plan ends at its first
+/// look, which is as it begins (not a step taken), stopped, with nothing found, where it once ran whole because
+/// nobody had the planner yet when the word came. Meanwhile the timetable is busy for another plan and for its
+/// memory, and a call refused for its own arguments is refused for them first, as ever, and leaves the timetable
+/// to whoever has it. After it the next plan is whole; and a call that had the timetable and is refused for its
+/// own arguments gives it back.
+///
+/// And the take is before the reading, all of it: held where the timetable has just become the call's, the call
+/// has read none of its arrays yet, and it reads its four and makes the query of them after. (Nothing held that:
+/// with the take, and the pause beside it, moved to after the query is made, every check here passed, and a stop
+/// said while an outline of a million corners is collected was lost again.)
+#[test]
+fn a_stop_said_while_a_call_reads_its_arrays_is_that_calls() {
+    use std::sync::mpsc::channel;
+    struct Shared(*mut AtlasTransit);
+    // SAFETY: the interface's own word: a stop from any thread, and a plan that meets a plan under way is refused
+    unsafe impl Sync for Shared {}
+    let b = bytes("utrecht-20261117.tt");
+    let tt = Timetable::open(&b).unwrap();
+    let t = Open::of(&b);
+    let shared = Shared(t.0);
+    let sent = send(&a_long_question(&tt));
+    let whole = t.plan(&sent);
+    assert!(whole.len() > A_HEAD + J_HEAD && whole[A_CUT_SHORT] == 0 && whole[A_STEPS_K] > 100, "{:?}", &whole[..A_HEAD.min(whole.len())]);
+    for round in 0..20 {
+        let got = std::thread::scope(|scope| {
+            // (the two ends this thread holds are the scope's own: where a check below fails, they go with it, and
+            // the call held is let go, which a panic through the interface could not be)
+            let ((there, is_there), (go, may_go)) = (channel::<u32>(), channel::<()>());
+            let (shared, sent) = (&shared, &sent);
+            let planning = scope.spawn(move || {
+                AT_READING.with(|then| {
+                    *then.borrow_mut() = Some(Box::new(move || {
+                        let _ = there.send(READINGS.with(|n| n.get()));
+                        let _ = may_go.recv();
+                    }))
+                });
+                let got = plan_on(shared.0, sent);
+                AT_READING.with(|then| *then.borrow_mut() = None);
+                (got, READINGS.with(|n| n.get()))
+            });
+            let read_before = is_there.recv().unwrap();
+            // the call is under way and reads: the timetable is its own
+            // SAFETY (here and below): an open timetable; the flag is read by any thread, as an atomic is
+            assert_eq!(unsafe { &(*shared.0).doing }.load(Ordering::Acquire), PLANNING, "round {round}");
+            assert_eq!(plan_on(shared.0, sent), Err(BUSY));
+            assert_eq!(unsafe { atlas_transit_trim(shared.0) }, BUSY);
+            let mut out = [0i32; 4];
+            assert_eq!(unsafe { atlas_transit_plan(shared.0, sent.query.as_ptr(), Q_NEEDED - 1, null(), 0, null(), 0, null(), 0, out.as_mut_ptr(), 4) }, UNREADABLE);
+            assert_eq!(unsafe { atlas_transit_plan(shared.0, sent.query.as_ptr(), sent.query.len(), sent.from.as_ptr(), sent.from.len(), sent.to.as_ptr(), sent.to.len(), sent.wishes.as_ptr(), sent.wishes.len(), out.as_mut_ptr(), 4) }, NO_ROOM);
+            assert_eq!(unsafe { &(*shared.0).doing }.load(Ordering::Acquire), PLANNING, "round {round}");
+            unsafe { atlas_transit_stop(shared.0) };
+            go.send(()).unwrap();
+            let (got, read) = planning.join().unwrap();
+            // the timetable was the call's before it read anything: its four arrays and the query made of them
+            // come after
+            assert_eq!(read - read_before, 5, "round {round}: of the call's five readings, {} came after its take", read - read_before);
+            got.unwrap()
+        });
+        assert_eq!((got[A_CUT_SHORT], got[A_JOURNEYS], got.len()), (CUT_STOPPED, 0, A_HEAD), "round {round}: {:?}", &got[..A_HEAD]);
+        // (its first look is as it begins, before a wish is read: the word was there before the plan began)
+        assert_eq!((got[A_STEPS_K], got[A_SEARCHES]), (0, 0), "round {round}: stopped after {},000 of {},000 steps", got[A_STEPS_K], whole[A_STEPS_K]);
+        // the timetable is nobody's again, and the plan after it is whole
+        assert_eq!(unsafe { &(*shared.0).doing }.load(Ordering::Acquire), IDLE);
+        assert_eq!(t.plan(&sent), whole);
+    }
+    // a call that had the timetable and is refused for its own arguments gives it back
+    let mut out = [0i32; 4];
+    // SAFETY: an open timetable; arrays with their lengths; room for four numbers
+    unsafe {
+        assert_eq!(atlas_transit_plan(t.0, sent.query.as_ptr(), Q_NEEDED - 1, null(), 0, null(), 0, null(), 0, out.as_mut_ptr(), 4), UNREADABLE);
+        assert_eq!((*t.0).doing.load(Ordering::Acquire), IDLE);
+        assert_eq!(atlas_transit_plan(t.0, sent.query.as_ptr(), sent.query.len(), sent.from.as_ptr(), sent.from.len(), sent.to.as_ptr(), sent.to.len(), sent.wishes.as_ptr(), sent.wishes.len(), out.as_mut_ptr(), 4), NO_ROOM);
+        assert_eq!((*t.0).doing.load(Ordering::Acquire), IDLE);
+    }
+    assert_eq!(t.plan(&sent), whole);
+}
+
+/// One plan held where its call begins to read its arrays (`reading`), a stop said then, and the call let go: the
+/// plan's answer.
+fn told_to_stop_while_it_reads(t: *mut AtlasTransit, sent: &Sent) -> Vec<i32> {
+    use std::sync::mpsc::channel;
+    struct Shared(*mut AtlasTransit);
+    // SAFETY: the interface's own word: a stop from any thread
+    unsafe impl Sync for Shared {}
+    let shared = Shared(t);
+    std::thread::scope(|scope| {
+        let ((there, is_there), (go, may_go)) = (channel::<()>(), channel::<()>());
+        let shared = &shared;
+        let planning = scope.spawn(move || {
+            AT_READING.with(|then| {
+                *then.borrow_mut() = Some(Box::new(move || {
+                    let _ = there.send(());
+                    let _ = may_go.recv();
+                }))
+            });
+            let got = plan_on(shared.0, sent);
+            AT_READING.with(|then| *then.borrow_mut() = None);
+            got
+        });
+        is_there.recv().unwrap();
+        // SAFETY: an open timetable
+        unsafe { atlas_transit_stop(shared.0) };
+        go.send(()).unwrap();
+        planning.join().unwrap().unwrap()
+    })
+}
+
+/// A stop said while a call reads its arrays ends that call's plan as it begins, however short the plan is: a plan
+/// looks once before it reads a wish, and not first after the 1,024 steps that lie between two looks. So the
+/// answer is `CUT_STOPPED` with no journey and not a step taken, whatever was asked. Two questions that showed
+/// otherwise while the first look came after 1,024 steps: on the small feed, from one stop to another, the whole
+/// plan is a few hundred steps, and it never looked (it came back whole, cut short by nothing, as if no word had
+/// been said); between two points 400 m apart in Utrecht the walk all the way is an option, and the plan, stopped
+/// at a look in its search, gave it. After each the timetable is nobody's, and the same question is answered
+/// whole.
+#[test]
+fn a_stop_said_while_a_call_reads_ends_the_shortest_plan_as_it_begins() {
+    let (small, utrecht) = (bytes("tiny.tt"), bytes("utrecht-20261117.tt"));
+    let tiny = Timetable::open(&small).unwrap();
+    let stop = |id: &str| (0..tiny.stops()).find(|s| tiny.stop_text(*s, StopText::Id) == id).unwrap();
+    let short = Query::new(Place::Stop(stop("A")), Place::Stop(stop("E")), 0, hm(6, 0));
+    let steps = atlas_transit::Planner::new(tiny).unwrap().plan(&short).steps;
+    assert!((100..atlas_transit::plan::LOOK_EVERY).contains(&steps), "the short question takes {steps} steps");
+    let tt = Timetable::open(&utrecht).unwrap();
+    let by = (0..tt.stops()).map(|s| tt.stop(s)).find(|s| s.kind == 0).unwrap();
+    let near = Query::new(Place::Point { lat: by.lat + 18_000, lon: by.lon }, Place::Point { lat: by.lat - 18_000, lon: by.lon }, 0, hm(8, 0));
+    for (what, b, q) in [("a plan of fewer steps than lie between two looks", &small, short), ("a walk all the way", &utrecht, near)] {
+        let t = Open::of(b);
+        let sent = send(&q);
+        let whole = t.plan(&sent);
+        assert!(whole[A_JOURNEYS] >= 1 && whole[A_CUT_SHORT] == 0, "{what}: {:?}", &whole[..A_HEAD]);
+        for round in 0..5 {
+            let got = told_to_stop_while_it_reads(t.0, &sent);
+            assert_eq!((got[A_CUT_SHORT], got[A_JOURNEYS], got[A_STEPS_K], got.len()), (CUT_STOPPED, 0, 0, A_HEAD), "{what}, round {round}: {:?}", &got[..A_HEAD]);
+            // SAFETY: an open timetable; the flag is read by any thread, as an atomic is
+            assert_eq!(unsafe { &(*t.0).doing }.load(Ordering::Acquire), IDLE, "{what}, round {round}");
+            assert_eq!(t.plan(&sent), whole, "{what}, round {round}");
+        }
+    }
+}
+
 /// A number outside what the header says it is held to is taken as the nearest inside: the answer is the bound's
 /// own, number for number, and for each bound on a question where the number matters: a number inside gives
 /// another answer, where one can be had cheaply. That number is the one beside the bound where that is cheap (the
@@ -1609,6 +1807,9 @@ mod counted {
     /// Where a count begins, so that bytes given back that were taken before it began pull nothing below zero.
     const START: usize = 1 << 48;
     static LIVE: AtomicUsize = AtomicUsize::new(START);
+    /// A size in bytes, and how many pieces of just that size were asked for while counting (`pieces_of`).
+    static WATCHED: AtomicUsize = AtomicUsize::new(0);
+    static PIECES: AtomicUsize = AtomicUsize::new(0);
 
     thread_local! {
         static ON: Cell<bool> = const { Cell::new(false) };
@@ -1625,6 +1826,9 @@ mod counted {
         unsafe fn alloc(&self, l: Layout) -> *mut u8 {
             if on() {
                 LIVE.fetch_add(l.size(), Relaxed);
+                if l.size() == WATCHED.load(Relaxed) {
+                    PIECES.fetch_add(1, Relaxed);
+                }
             }
             unsafe { System.alloc(l) }
         }
@@ -1638,6 +1842,9 @@ mod counted {
             if on() {
                 LIVE.fetch_add(new, Relaxed);
                 LIVE.fetch_sub(l.size(), Relaxed);
+                if new == WATCHED.load(Relaxed) {
+                    PIECES.fetch_add(1, Relaxed);
+                }
             }
             unsafe { System.realloc(p, l, new) }
         }
@@ -1655,6 +1862,17 @@ mod counted {
         f();
         ON.with(|c| c.set(false));
         LIVE.load(Relaxed) as isize - START as isize
+    }
+
+    /// How many pieces of just `bytes` this thread asks for in `f`, new or grown to that, and how many bytes
+    /// more it holds after `f` than before.
+    pub fn pieces_of(bytes: usize, f: impl FnOnce()) -> (usize, isize) {
+        // (set before the count is on, and by this test alone: `held_by` takes the tests one at a time)
+        WATCHED.store(bytes, Relaxed);
+        PIECES.store(0, Relaxed);
+        let held = held_by(f);
+        WATCHED.store(0, Relaxed);
+        (PIECES.load(Relaxed), held)
     }
 }
 
@@ -1689,6 +1907,89 @@ fn a_timetable_gives_its_working_memory_back() {
     out.fill(0);
     assert_eq!(counted::held_by(|| assert_eq!(plan(&mut out), n)), back);
     assert_eq!(out[..n as usize], whole);
+}
+
+/// The bits of an answer's `A_CUT_SHORT` are of three kinds, and `CUT_CAPS` is the caps' and no other: every cap
+/// the planner names, without the word that a plan was stopped; nothing of `CUT_STOPPED` or `CUT_OUTSIDE`; and the
+/// three together are every bit an answer can have. So whoever reads an answer writes no mask by hand. Held on
+/// answers of each kind: one that met a cap, one that was stopped, one whose days pass the file's and met none.
+#[test]
+fn the_caps_bits_are_one_number_and_the_other_two_are_none_of_them() {
+    let caps = Answer::CAPS.iter().map(|c| c.0 as i32).filter(|bit| *bit != CUT_STOPPED).fold(0, |all, bit| all | bit);
+    assert_eq!(CUT_CAPS, caps);
+    assert_eq!(caps.count_ones() as usize, Answer::CAPS.len() - 1);
+    assert_eq!((CUT_CAPS & CUT_STOPPED, CUT_CAPS & CUT_OUTSIDE, CUT_STOPPED & CUT_OUTSIDE), (0, 0, 0));
+    assert_eq!(CUT_CAPS | CUT_STOPPED | CUT_OUTSIDE, (Answer::CAPS.iter().fold(0, |all, c| all | c.0) | Answer::OUTSIDE) as i32);
+    let b = bytes("tiny.tt");
+    let tt = Timetable::open(&b).unwrap();
+    let t = Open::of(&b);
+    let ask = |q: &Query| {
+        let sent = send(q);
+        // SAFETY: an open timetable; four arrays with their lengths; room for the answer
+        let room = unsafe { atlas_transit_answer_most(sent.query.as_ptr(), sent.query.len()) };
+        let mut out = vec![0i32; room];
+        let n = unsafe { atlas_transit_plan(t.0, sent.query.as_ptr(), sent.query.len(), sent.from.as_ptr(), sent.from.len(), sent.to.as_ptr(), sent.to.len(), sent.wishes.as_ptr(), sent.wishes.len(), out.as_mut_ptr(), out.len()) };
+        assert!(n >= A_HEAD as i32, "{n}");
+        (out[A_CUT_SHORT], out[A_JOURNEYS])
+    };
+    let served: Vec<u32> = (0..tt.stops()).filter(|s| tt.stop(*s).kind == 0 && tt.routes_at(*s).0 != tt.routes_at(*s).1).collect();
+    let (a, z) = (served[0], served[served.len() - 1]);
+    // a day in the middle of the file, whole: no bit
+    let mut q = Query::new(Place::Stop(a), Place::Stop(z), 3, 8 * 3600);
+    q.limits.horizon = 3600;
+    assert_eq!(ask(&q).0, 0);
+    // the day after the file's last: the days' bit alone, and no cap
+    q.day = tt.days() as i32;
+    let (cut, journeys) = ask(&q);
+    assert_eq!((cut, cut & CUT_CAPS, journeys), (CUT_OUTSIDE, 0, 0));
+    // one option allowed over a window of a day: a cap, and its bit is one of the caps'
+    q.day = 3;
+    (q.window, q.limits.options, q.limits.horizon) = (86_400, 1, 86_400);
+    let (cut, _) = ask(&q);
+    assert!(cut & CUT_CAPS != 0 && cut & CUT_STOPPED == 0, "{cut}");
+}
+
+/// A plan asks for the room of its answer once, at what `atlas_transit_answer_most` says of the query, 4 bytes a
+/// number, and gives it back before it returns: so what the answer takes beside the caller's own array is that
+/// and no more, as the header says. (A list left to grow as the answer is written would be asked for again and
+/// again, each time at twice the size, the old held beside the new while it is copied: up to more than twice what
+/// the header says.) Held on a question whose room is no power of two, with a long answer and with none, and each
+/// in an array of the caller's that is as long as the room and in one that is longer: a plan that asked by the
+/// caller's room would take 16 MB beside an array of 16 MB, for an answer the header gives 1.4 MB at the most.
+#[test]
+fn a_plan_asks_for_its_answers_room_once() {
+    let b = bytes("utrecht-20261117.tt");
+    let tt = Timetable::open(&b).unwrap();
+    let t = Open::of(&b);
+    let mut long = a_long_question(&tt);
+    for (options, rides) in [(37, 5), (1000, 16), (1, 1)] {
+        (long.limits.options, long.max_rides) = (options, rides);
+        let sent = send(&long);
+        // SAFETY (here and below): an open timetable; four arrays with their lengths; room for the answer
+        let room = unsafe { atlas_transit_answer_most(sent.query.as_ptr(), sent.query.len()) };
+        assert_eq!(room, A_HEAD + options as usize * (J_HEAD + (2 * rides as usize + 1) * L_LEN));
+        assert!(!(room * 4).is_power_of_two());
+        let mut out = vec![0i32; room];
+        let plan = |out: &mut Vec<i32>| unsafe { atlas_transit_plan(t.0, sent.query.as_ptr(), sent.query.len(), sent.from.as_ptr(), sent.from.len(), sent.to.as_ptr(), sent.to.len(), sent.wishes.as_ptr(), sent.wishes.len(), out.as_mut_ptr(), out.len()) };
+        // (once before anything is counted: the working memory is the timetable's from then on)
+        let n = plan(&mut out);
+        assert!(n as usize >= A_HEAD && n as usize <= room, "{n}");
+        let (pieces, held) = counted::pieces_of(room * 4, || assert_eq!(plan(&mut out), n));
+        assert_eq!((pieces, held), (1, 0), "options {options}, rides {rides}: an answer of {n} numbers in room for {room}");
+        // A caller's array longer than the query's answer can be (one array kept for every question, say): the
+        // piece is still by what the answer can take, and none is asked for by what the caller has room for.
+        let mut wide = vec![0i32; room + 1000];
+        assert_eq!((plan(&mut wide), &wide[..n as usize]), (n, &out[..n as usize]));
+        let (pieces, held) = counted::pieces_of(room * 4, || assert_eq!(plan(&mut wide), n));
+        assert_eq!((pieces, held), (1, 0), "options {options}, rides {rides}: in room for {} numbers", wide.len());
+        assert_eq!(counted::pieces_of(wide.len() * 4, || assert_eq!(plan(&mut wide), n)), (0, 0), "a piece as long as the caller's array");
+    }
+    // a query the plan refuses asks for no room
+    let sent = send(&long);
+    let room = unsafe { atlas_transit_answer_most(sent.query.as_ptr(), sent.query.len()) };
+    let mut out = vec![0i32; room];
+    let refused = |out: &mut Vec<i32>| unsafe { atlas_transit_plan(t.0, sent.query.as_ptr(), sent.query.len(), sent.from.as_ptr(), sent.from.len(), sent.to.as_ptr(), sent.to.len(), sent.wishes.as_ptr(), sent.wishes.len(), out.as_mut_ptr(), out.len() - 1) };
+    assert_eq!(counted::pieces_of(room * 4, || assert_eq!(refused(&mut out), NO_ROOM)), (0, 0));
 }
 
 /// What a panic says is one line with a 0 after it, as C ends a string: `atlas_transit: panic at <file>:<line>`.
