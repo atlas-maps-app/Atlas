@@ -269,7 +269,7 @@ fun WhatsHereScreen(args: Dest.WhatsHere, nav: Navigator) {
                                 val hours = remember(local, p) { local.hours(p) }
                                 facts.nearby.forEachIndexed { i, n ->
                                     val line = remember(n, now, hours) { PlaceLine.of(n, p, lang, now, OpeningHours.parseOrNull(n.tags["opening_hours"])?.status(now, hours), hours.country) }
-                                    PlaceResultRow(line, now, lang, onClick = { services.remember(n); nav.go(Dest.Place.page(n)) })
+                                    PlaceResultRow(line, now, lang, hours.country, onClick = { services.remember(n); nav.go(Dest.Place.page(n)) })
                                     if (i < facts.nearby.lastIndex) Hairline()
                                 }
                             }

@@ -150,9 +150,12 @@ public:
         indices_ = mapbox::earcut<std::uint32_t>(polygon_);
         const std::uint32_t look = std::uint32_t{palette} | (cell << 8U);
         const auto at = [&ring](std::uint32_t v) { return Point{.lat = ring.lat[v], .lon = ring.lon[v]}; };
-        for (std::size_t t = 0; t + 2 < indices_.size(); t += 3) {
-            triangle(at(indices_[t]), at(indices_[t + 1]), at(indices_[t + 2]), look, split_depth);
-        }
+        const auto make = [&] {
+            for (std::size_t t = 0; t + 2 < indices_.size(); t += 3) {
+                triangle(at(indices_[t]), at(indices_[t + 1]), at(indices_[t + 2]), look, split_depth);
+            }
+        };
+        if (fits(triangles_.size(), most_tile_world_triangles, fills_cut_, make)) make();
     }
 
     /// A line of the tile, `width` metres wide, in `palette`, in cell `cell`.
@@ -161,10 +164,13 @@ public:
         if (n < 2) return;
         const auto dm = static_cast<std::uint32_t>(std::clamp(std::lround(width * 10.0), 1L, 65'535L));
         const std::uint32_t look = std::uint32_t{palette} | (cell << 8U) | (dm << 16U);
-        for (std::size_t i = 0; i + 1 < n; ++i) {
-            segment({.lat = line.lat[i], .lon = line.lon[i]}, {.lat = line.lat[i + 1], .lon = line.lon[i + 1]}, look,
-                    split_depth);
-        }
+        const auto make = [&] {
+            for (std::size_t i = 0; i + 1 < n; ++i) {
+                segment({.lat = line.lat[i], .lon = line.lon[i]}, {.lat = line.lat[i + 1], .lon = line.lon[i + 1]},
+                        look, split_depth);
+            }
+        };
+        if (fits(lines(), most_tile_world_segments, lines_cut_, make)) make();
     }
 
     /// The colour of a land fill of `kind`: its LAND kind's, a lawn's, or the land's where the style has none; the
@@ -204,19 +210,25 @@ public:
         };
         const std::uint32_t look = std::uint32_t{world_palette::coast} | (cell << 8U);
         constexpr std::int32_t worlds_edge = 850'000'000; // 85°, the grid's 1e-7°
-        for (std::size_t i = 0; i < n; ++i) {
-            const std::size_t j = i + 1 < n ? i + 1 : 0;
-            const Point a{.lat = ring.lat[i], .lon = ring.lon[i]};
-            const Point b{.lat = ring.lat[j], .lon = ring.lon[j]};
-            if ((a.lat == b.lat && a.lon == b.lon) || along(a.lat, b.lat, lats) || along(a.lon, b.lon, lons)) continue;
-            if ((a.lat <= -worlds_edge && b.lat <= -worlds_edge) || (a.lat >= worlds_edge && b.lat >= worlds_edge)) {
-                continue;
+        const auto make = [&] {
+            for (std::size_t i = 0; i < n; ++i) {
+                const std::size_t j = i + 1 < n ? i + 1 : 0;
+                const Point a{.lat = ring.lat[i], .lon = ring.lon[i]};
+                const Point b{.lat = ring.lat[j], .lon = ring.lon[j]};
+                if ((a.lat == b.lat && a.lon == b.lon) || along(a.lat, b.lat, lats) || along(a.lon, b.lon, lons)) {
+                    continue;
+                }
+                if ((a.lat <= -worlds_edge && b.lat <= -worlds_edge) ||
+                    (a.lat >= worlds_edge && b.lat >= worlds_edge)) {
+                    continue;
+                }
+                // into the coast's own words, which follow the tile's other lines
+                std::swap(segments_, coasts_);
+                segment(a, b, look, split_depth);
+                std::swap(segments_, coasts_);
             }
-            // into the coast's own words, which follow the tile's other lines
-            std::swap(segments_, coasts_);
-            segment(a, b, look, split_depth);
-            std::swap(segments_, coasts_);
-        }
+        };
+        if (fits(lines(), most_tile_world_segments, lines_cut_, make)) make();
     }
 
     /// A city's light at a point of the tile, of `size` (0 the largest), in cell `cell`.
@@ -231,6 +243,7 @@ public:
         g.coast = static_cast<std::uint32_t>(coasts_.size() / 3);
         g.segments = static_cast<std::uint32_t>(segments_.size() / 3) + g.coast;
         g.lights = static_cast<std::uint32_t>(lights_.size() / 2);
+        g.cut = fills_cut_ + lines_cut_;
         g.words.reserve(vertices_.size() + triangles_.size() + segments_.size() + coasts_.size() + lights_.size());
         g.words.insert(g.words.end(), vertices_.begin(), vertices_.end());
         g.words.insert(g.words.end(), triangles_.begin(), triangles_.end());
@@ -259,6 +272,33 @@ private:
 
     [[nodiscard]] bool too_long(Point a, Point b) const noexcept { return length_squared(a, b) > limit_squared_; }
 
+    /// The pieces a feature would make, counted instead of made, to past `most` at most.
+    struct Count {
+        std::uint64_t n = 0;
+        std::uint64_t most = 0;
+    };
+
+    /// Whether the pieces `make` makes fit the tile, `made` of its `most` made already: counted first (count_), to
+    /// past the room left at most. Else the feature is left out, as is every one after the first (`cut` counts them).
+    template <class F>
+    [[nodiscard]] bool fits(std::uint64_t made, std::uint64_t most, std::uint32_t& cut, const F& make) {
+        if (cut == 0 && made <= most) {
+            Count c{.n = 0, .most = most - made};
+            count_ = &c;
+            make();
+            count_ = nullptr;
+            if (c.n <= c.most) return true;
+        }
+        ++cut;
+        return false;
+    }
+
+    /// The segments made, the coast's with the lines'.
+    [[nodiscard]] std::uint64_t lines() const noexcept { return (segments_.size() + coasts_.size()) / 3; }
+
+    /// Whether a count has passed its room: its feature is left out, and nothing more need be counted.
+    [[nodiscard]] bool counted_past() const noexcept { return count_ != nullptr && count_->n > count_->most; }
+
     /// An edge's middle on the grid (rounded down, whichever end comes first).
     [[nodiscard]] static Point middle(Point a, Point b) noexcept {
         return {.lat = static_cast<std::int32_t>((std::int64_t{a.lat} + b.lat) >> 1),
@@ -268,6 +308,7 @@ private:
     /// A triangle, cut while an edge is longer than the level keeps: at the middles of its long edges, into four, three
     /// or two triangles of its winding (a quad left by two cuts by its shorter diagonal).
     void triangle(Point a, Point b, Point c, std::uint32_t look, int depth) {
+        if (counted_past()) return;
         const bool ab = depth > 0 && too_long(a, b);
         const bool bc = depth > 0 && too_long(b, c);
         const bool ca = depth > 0 && too_long(c, a);
@@ -298,6 +339,8 @@ private:
             const Point m = middle(c, a);
             triangle(c, m, b, look, d);
             triangle(m, a, b, look, d);
+        } else if (count_ != nullptr) {
+            ++count_->n;
         } else {
             vertices_.push_back(quantised(a.lat, a.lon));
             vertices_.push_back(quantised(b.lat, b.lon));
@@ -323,10 +366,15 @@ private:
 
     /// A line's segment, halved while it is longer than the level keeps.
     void segment(Point a, Point b, std::uint32_t look, int depth) {
+        if (counted_past()) return;
         if (depth > 0 && too_long(a, b)) {
             const Point m = middle(a, b);
             segment(a, m, look, depth - 1);
             segment(m, b, look, depth - 1);
+            return;
+        }
+        if (count_ != nullptr) {
+            ++count_->n;
             return;
         }
         segments_.push_back(quantised(a.lat, a.lon));
@@ -359,6 +407,9 @@ private:
     std::vector<std::uint32_t> segments_;
     std::vector<std::uint32_t> coasts_;
     std::vector<std::uint32_t> lights_;
+    Count* count_ = nullptr;      ///< a feature's pieces being counted (fits), none made
+    std::uint32_t fills_cut_ = 0; ///< the fills left out past most_tile_world_triangles
+    std::uint32_t lines_cut_ = 0; ///< the lines and coast rings left out past most_tile_world_segments
 };
 
 /// The eye's height over the sphere its target's ground bends to; over the flat ground where nothing bends.
@@ -984,6 +1035,11 @@ std::unique_ptr<WorldTile> WorldTiles::build(const tl::TileKey& key, Scratch& sc
         style_pack = style_pack_;
     }
     const WorldGeometry g = build_world_geometry(*tile, style_pack ? style_pack->pack.style() : nullptr);
+    if (g.cut > 0) {
+        log::warn("vk world: tile {}/{}/{} makes more triangles or segments than a tile takes: {} features are left "
+                  "out",
+                  key.z, key.x, key.y, g.cut);
+    }
     auto out = std::make_unique<WorldTile>();
     out->key = key;
     out->pack = hit->pack;

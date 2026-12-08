@@ -73,6 +73,15 @@ public:
         return {number_of(v->child(0), table, key), number_of(v->child(1), table, key)};
     }
 
+    /// The value `key` of table `t` as a dash pattern: a pair, metres painted and metres of gap, neither under 0 and
+    /// their period over 0 (geometry's dashes walk a line a period a turn: no period over 0 would end the walk).
+    [[nodiscard]] std::array<double, 2> dash(const std::optional<Value>& t, std::string_view table,
+                                             std::string_view key) {
+        const std::array<double, 2> d = pair(t, table, key);
+        if (t && (d[0] < 0 || d[1] < 0 || d[0] + d[1] <= 0)) fail(Fault::bad_value, table, key);
+        return d;
+    }
+
     /// The value `key` of table `t` as three colours and as three numbers (a list of three).
     [[nodiscard]] std::array<StyleRgb, 3> colours3(const std::optional<Value>& t, std::string_view table,
                                                    std::string_view key) {
@@ -196,12 +205,12 @@ Result<Style> Style::of(const StyleTables& tables) {
     s.asphalt = r.day_night(big, "big_roads", "asphalt_day", "asphalt_night");
     s.road_lines = r.day_night(big, "big_roads", "lines_day", "lines_night");
     s.road_lines_width = r.number(big, "big_roads", "lines_width");
-    s.lane_dash = r.pair(big, "big_roads", "lane_dash");
+    s.lane_dash = r.dash(big, "big_roads", "lane_dash");
     const auto runways = r.table("runways");
     s.runway_pavement = r.day_night(runways, "runways", "pavement_day", "pavement_night");
     s.runway_marks = r.day_night(runways, "runways", "marks_day", "marks_night");
     s.runway_centre_width = r.number(runways, "runways", "centre_width");
-    s.runway_centre_dash = r.pair(runways, "runways", "centre_dash");
+    s.runway_centre_dash = r.dash(runways, "runways", "centre_dash");
     const auto taxiways = r.table("taxiways");
     s.taxiway_pavement = r.day_night(taxiways, "taxiways", "pavement_day", "pavement_night");
     s.taxiway_lines = r.day_night(taxiways, "taxiways", "lines_day", "lines_night");
@@ -445,7 +454,8 @@ Result<Style> Style::of(const StyleTables& tables) {
             if (const auto eaves = trad->find("eaves"); eaves && !eaves->is_null()) {
                 kit.eaves = r.number_of(eaves, "tradition", "eaves");
             }
-            // a detail's table, where the tradition has one (P.get(...) truthy: a map)
+            // a detail's table, where the tradition has one (P.get(...) truthy: a map, not empty; an empty one is none,
+            // as read_tradition's truthy reads it and the renderer draws it)
             const auto detail = [&](std::string_view key) -> std::optional<Value> {
                 std::optional<Value> v = trad->find(key);
                 if (!v || v->is_null()) return std::nullopt;
@@ -453,6 +463,7 @@ Result<Style> Style::of(const StyleTables& tables) {
                     r.fail(Fault::bad_value, "tradition", key);
                     return std::nullopt;
                 }
+                if (v->size() == 0) return std::nullopt;
                 return v;
             };
             if (const std::optional<Value> band = detail("base_band")) {
@@ -462,6 +473,8 @@ Result<Style> Style::of(const StyleTables& tables) {
             if (const std::optional<Value> boards = detail("boards")) {
                 kit.boards = KitBoards{.spacing = r.number(boards, "tradition.boards", "spacing"),
                                        .corner = r.colour(boards, "tradition.boards", "corner")};
+                // a wall's boards are its length over the spacing: none over 0 is refused, as a dash's period is
+                if (!(kit.boards->spacing > 0.0)) r.fail(Fault::bad_value, "tradition.boards", "spacing");
             }
             s.kit = kit;
         }

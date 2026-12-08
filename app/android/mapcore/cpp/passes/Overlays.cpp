@@ -139,6 +139,11 @@ void Overlays::update(const frame::FrameState& state) {
     const auto dot = place_point(state, view, ground, l.latitude, l.longitude);
     if (!dot) return;
     ol::LocationPush& p = placed.push;
+    // An old position (a last known one) is grey wherever a live one is blue, its circle alone too.
+    const std::uint32_t old = l.look == style::camera_look::old ? 2U : 0U; // LOCATION_OLD
+    p.flags = {old, 0U, 0U, 0U};
+    // The density sizes the circle's 1 dp edge (location.slang) whether the puck is drawn or not.
+    p.dot[2] = static_cast<float>(density);
     const view::Vec3& eye = camera.eye();
     // A region's frame keeps the metre (the canvas's scaleAt is 1 there): the accuracy is the circle's radius.
     const auto r = static_cast<double>(l.accuracy);
@@ -175,7 +180,7 @@ void Overlays::update(const frame::FrameState& state) {
     }
     p.dot = {static_cast<float>(dot->x), static_cast<float>(dot->y), static_cast<float>(density),
              static_cast<float>(turn)};
-    p.flags = {flags, 0U, 0U, 0U};
+    p.flags = {flags | old, 0U, 0U, 0U};
 }
 
 void Overlays::record(const frame::Recording& recording, std::uint32_t phase) {

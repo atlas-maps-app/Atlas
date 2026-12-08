@@ -314,6 +314,17 @@ struct KitWall {
     std::uint16_t shadow_far = 0;
 };
 
+/// The most a tile takes of its kit walls' boards (KitWall::boards, a line between each two) and of its kit roofs'
+/// courses (RoofCourses::k, k - 1 lines a slope): each line is a record the frame lays where the view resolves it (96
+/// bytes; passes/Windows.cpp), and their counts follow a wall's length over the style's spacing and a slope's over its
+/// course, which only the tile's coordinates and a building's mapped height bound. Eight times the most a tile holds in
+/// the eleven regions (their windows as the phone builds them, the L13 and L12 tiles the windows make, and each
+/// region's own cut; 1 Dec 2026), rounded up to a power of two: 167,487 boards and 267,794 courses, both in bergen's
+/// window 14/8434/4721. A tile's walls and slopes keep theirs in the walk's order while they fit; from the first whose
+/// would take the tile past its bound, every one after it has none (TileBuildings' cuts; the pass warns once a tile).
+inline constexpr std::uint32_t most_tile_boards = 1U << 21U;
+inline constexpr std::uint32_t most_tile_courses = 1U << 22U;
+
 /// The most rows a facade wall's record holds (windows.slangh's BUILDING_WINDOW_LEVELS).
 inline constexpr std::uint16_t max_window_levels = 0x0FFF;
 
@@ -388,6 +399,10 @@ struct TileBuildings {
     std::vector<RoofRidge> ridges;
     /// A kit's walls' boards' lines and eaves' shadows, a record a wall, in the items' order.
     std::vector<KitWall> kit_walls;
+    /// The kit walls left without their boards' lines, and the kit roofs' slopes without their courses, which would
+    /// have taken the tile past most_tile_boards and most_tile_courses: none in a real tile.
+    std::uint32_t boards_cut = 0;
+    std::uint32_t courses_cut = 0;
     /// The tile's sun samples the buildings take (K8's count before the tile's trees, quays and windows).
     std::uint32_t samples = 0;
     /// The opening hours of the places of the buildings whose walls have shop glazing (amsterdam.py's open_here: at
