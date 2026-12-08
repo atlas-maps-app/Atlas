@@ -133,6 +133,10 @@ struct ElementDepth {
     shaders::BuildingShape shape{};
     bool edged = false;
     std::vector<shaders::BuildingShape> pieces;
+    /// Of an n-gon whose ring has seams: the ring's edges that are none of its outline (its seams, and the edges of
+    /// a piece not drawn at the level), two points an edge, projected and snapped as the outline's corners are. The
+    /// pieces are cut from the whole ring, so they have these edges too.
+    std::vector<Point> seams;
     std::uint32_t tile = 0;
     std::vector<WindowsDepth> windows;        ///< one: the element is a wall's windows' path
     std::vector<PartsDepth> parts;            ///< one: the element is a wall's reveals', sash bars' or sills' path

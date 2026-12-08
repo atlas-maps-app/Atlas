@@ -150,7 +150,8 @@ void BuildingTwin::tile(const passes::BuildingTile& b, std::span<const std::uint
     const std::uint32_t mode = block_.info.x;
     items_.assign(b.items, none);
     ring_done_.assign(b.rings.size(), 0);
-    std::vector<Loop> loops; // a seamed n-gon's outline
+    std::vector<Loop> loops;  // a seamed n-gon's outline
+    std::vector<Point> seams; // its ring's other edges, for the depths a test records
     // the frame's strokes (its pack's style): the roofs' edge colour (draw_building's `edge`), by day and at night
     const shaders::FrameStrokes& strokes = block_.strokes;
     const std::uint32_t edge =
@@ -255,6 +256,7 @@ void BuildingTwin::tile(const passes::BuildingTile& b, std::span<const std::uint
                 out_.at(s.slot, group_, item_of(b, p.item));
                 points_.clear();
                 subpaths_.clear();
+                seams.clear();
                 if (ring < b.rings.size()) {
                     const passes::BuildingRing& r = b.rings[ring];
                     const std::span<const float> xyz =
@@ -264,6 +266,15 @@ void BuildingTwin::tile(const passes::BuildingTile& b, std::span<const std::uint
                         // a ring with seams: the n-gon's own edges, as the frame's pieces flag them, each loop of them
                         // a subpath; no line along a seam. What they fill is what the ring fills
                         outline_of(xyz, off, loops);
+                        if (depths_ != nullptr) {
+                            for (std::size_t from = 0; from < off.size(); ++from) {
+                                if (off[from] == 0) continue;
+                                const std::size_t to = (from + 1) % off.size();
+                                const std::array<float, 6> edge{xyz[3 * from], xyz[(3 * from) + 1], xyz[(3 * from) + 2],
+                                                                xyz[3 * to],   xyz[(3 * to) + 1],   xyz[(3 * to) + 2]};
+                                project_ring(cam, place, edge, seams, false);
+                            }
+                        }
                         std::vector<std::size_t> ends;
                         for (const Loop& loop : loops) {
                             project_ring(cam, place, loop.xyz, points_, loop.closed);
@@ -291,7 +302,10 @@ void BuildingTwin::tile(const passes::BuildingTile& b, std::span<const std::uint
                 }
                 if (depths_ != nullptr) {
                     depths_->push_back({.shape = s, .edged = edged, .pieces = {}, .tile = tile_});
-                    if (ring < b.rings.size()) depths_->back().pieces = pieces_;
+                    if (ring < b.rings.size()) {
+                        depths_->back().pieces = pieces_;
+                        depths_->back().seams = seams;
+                    }
                 }
                 ++elements_;
             }

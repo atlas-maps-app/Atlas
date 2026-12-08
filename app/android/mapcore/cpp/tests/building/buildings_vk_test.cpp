@@ -179,8 +179,8 @@ struct Pt {
 };
 
 /// A loop's part in a signed distance: the least distance from p to its edges into `d`, and its winding number about
-/// p added to `winding`. An open one (`closed` false: a subpath the twin leaves open, twin::Element::closed) is closed
-/// for its winding, as a fill closes it, and not for the distance: no line is stroked from its end to its start.
+/// p added to `winding`. With `closed` false the points are a line's (a seam's edge), with no edge from its last
+/// point to its first to be near.
 void loop_at(Pt p, std::span<const Pt> poly, double& d, int& winding, bool closed = true) {
     for (std::size_t i = 0; i < poly.size(); ++i) {
         const Pt a = poly[i];
@@ -234,11 +234,11 @@ struct Shape {
     std::vector<Pt> hole;
     /// Where `poly` is a path of several subpaths, each one's end among its points (twin::Element::subpath_ends): an
     /// n-gon whose ring has seams, its outer loop and its courtyards' (twin/building/BuildingTwin.cpp's outline_of).
-    /// Empty: one closed loop.
+    /// Empty: one closed loop. A subpath the twin leaves open is a loop here as well: a fill closes it.
     std::vector<std::size_t> ends;
-    /// Beside `ends`, each subpath's: whether the twin leaves it open (outline_of's: the edges a wall stands on do not
-    /// come round to where they began, where a piece between them is not drawn at the level).
-    std::vector<std::uint8_t> open;
+    /// Of such an n-gon, its ring's edges that are none of its outline, two points each (twin::ElementDepth::seams):
+    /// the pieces the GPU fills are cut along them too, so at rest they can stray along a seam as along the outline.
+    std::vector<Pt> seams;
     /// A window's glass: its paint and its path's box (CSS px), whose colour each pixel takes at its centre
     /// (window_glass_fs); `colour` is then its top's.
     bool glass = false;
@@ -257,10 +257,20 @@ struct Shape {
     std::size_t from = 0;
     for (std::size_t k = 0; k < sh.ends.size(); ++k) {
         const std::size_t end = sh.ends[k];
-        loop_at(p, std::span<const Pt>(sh.poly).subspan(from, end - from), d, winding, sh.open[k] == 0);
+        loop_at(p, std::span<const Pt>(sh.poly).subspan(from, end - from), d, winding);
         from = end;
     }
     return winding != 0 ? -d : d;
+}
+
+/// How far p is from the nearest of a shape's ring's seams (Shape::seams), device px; none: far.
+[[nodiscard]] double seam_distance(Pt p, const Shape& sh) {
+    double d = 1e300;
+    int winding = 0;
+    for (std::size_t k = 0; k + 1 < sh.seams.size(); k += 2) {
+        loop_at(p, std::span<const Pt>(sh.seams).subspan(k, 2), d, winding, false);
+    }
+    return d;
 }
 
 /// Whether a polygon's distinct corners turn both ways (concave, or crossed).
@@ -573,18 +583,15 @@ void add_arches(std::vector<Shape>& out, const twin::ArchesDepth& ad, double den
             e->style.stroke.kind == twin::Paint::Kind::colour && std::abs(e->style.stroke_width - wall) < 1e-6F;
         sh.stroke = stroked ? static_cast<double>(e->style.stroke_width) * density / 2 : 0.0;
         sh.colour = e->style.fill.argb & 0xFF'FFFFU;
-        // a path of several subpaths is its loops, not one polygon of all its points, and an open one has no line
-        // from its end to its start
-        if (e->subpath_ends.size() > 1 || std::ranges::any_of(e->closed, [](std::uint8_t c) { return c == 0; })) {
-            sh.ends.assign(e->subpath_ends.begin(), e->subpath_ends.end());
-            for (std::size_t k = 0; k < sh.ends.size(); ++k) {
-                sh.open.push_back(k < e->closed.size() && e->closed[k] == 0 ? std::uint8_t{1} : std::uint8_t{0});
-            }
-        }
+        // a path of several subpaths is its loops, not one polygon of all its points
+        if (e->subpath_ends.size() > 1) sh.ends.assign(e->subpath_ends.begin(), e->subpath_ends.end());
         sh.sliver = sh.ends.empty() && (stroked || sh.poly.size() == 4) && turns_both_ways(sh.poly);
         sh.ngon = !stroked && sh.poly.size() >= 5;
         if (e->sequence < depths.size()) {
             sh.depth = depths[e->sequence];
+            for (const twin::Point& p : sh.depth.seams) {
+                sh.seams.push_back({static_cast<double>(p.x) * density, static_cast<double>(p.y) * density});
+            }
             sh.triangles = triangles_of(cam, sh.depth, 0.5F * wall);
             sh.slack = slack_of(cam, sh.depth, sh.triangles);
         }
@@ -642,7 +649,7 @@ struct Raster {
 /// added): the shape each sample ends with, the nearest by its depth at `cam` (the frame's camera; samples are device
 /// px, CSS px times `density`), or under the painter switch (the camera's CAMERA_PAINTER) the latest in painter order;
 /// with `ties`, whether the sample's nearest shape and the nearest of another colour are tied. With `slivers`, instead
-/// every sample within a pixel of a sliver's shape, or within 0.25 px of an n-gon's boundary.
+/// every sample within a pixel of a sliver's shape, or within 0.25 px of an n-gon's boundary or of its ring's seams.
 [[nodiscard]] Raster raster(std::span<const Shape> shapes, std::uint32_t w, std::uint32_t h,
                             std::span<const Pt> samples, double grow, const shaders::FrameCamera& cam, double density,
                             bool ties = false, bool slivers = false) {
@@ -670,6 +677,12 @@ struct Raster {
             x1 = std::max(x1, q.x);
             y1 = std::max(y1, q.y);
         }
+        for (std::size_t q = 0; slivers && q < sh.seams.size(); ++q) {
+            x0 = std::min(x0, sh.seams[q].x);
+            y0 = std::min(y0, sh.seams[q].y);
+            x1 = std::max(x1, sh.seams[q].x);
+            y1 = std::max(y1, sh.seams[q].y);
+        }
         const double reach = sh.stroke + grow + (slivers ? 1.0 : 0.0);
         const auto lo_x = static_cast<std::int64_t>(std::floor(x0 - reach - 1));
         const auto hi_x = static_cast<std::int64_t>(std::ceil(x1 + reach + 1));
@@ -680,7 +693,8 @@ struct Raster {
                 for (std::size_t s = 0; s < samples.size(); ++s) {
                     const Pt p{.x = static_cast<double>(x) + samples[s].x, .y = static_cast<double>(y) + samples[s].y};
                     const double d = signed_distance(p, sh);
-                    const bool in = slivers && !sh.sliver ? std::abs(d) <= 0.25 : d <= reach;
+                    const bool in =
+                        slivers && !sh.sliver ? std::abs(d) <= 0.25 || seam_distance(p, sh) <= 0.25 : d <= reach;
                     if (!in) continue;
                     // a window's frame leaves its glass out (shrunk as the frame grows)
                     if (!slivers && sh.hole.size() >= 3 && signed_distance(p, sh.hole) < -grow) continue;
@@ -1618,30 +1632,41 @@ struct Compared {
             c.first = std::format("pixel ({}, {}): {:02x}{:02x}{:02x} where the exact raster has {:02x}{:02x}{:02x}",
                                   i % w, i / w, have[0], have[1], have[2], want[0], want[1], want[2]);
         }
-        if (c.wrong < 6 && std::getenv("ATLAS_BUILDINGS_DEBUG") != nullptr) { // NOLINT: a test's diagnosis
+        // what covers a wrong pixel: a picture's first two always (CI's log is all there is of a frame drawn there),
+        // its first six when asked
+        const bool asked = std::getenv("ATLAS_BUILDINGS_DEBUG") != nullptr; // NOLINT: a test's diagnosis
+        if (c.wrong < 2 || (c.wrong < 6 && asked)) {
             std::string covering;
             const std::size_t column = i % w;
             const std::size_t row = i / w;
             for (std::size_t k = 0; k < shapes.size(); ++k) {
                 double d = 1e300;
+                double seam = 1e300;
                 for (std::size_t q = 0; q < n; ++q) {
                     const Pt p{.x = static_cast<double>(column) + samples[q].x,
                                .y = static_cast<double>(row) + samples[q].y};
                     d = std::min(d, signed_distance(p, shapes[k]));
+                    seam = std::min(seam, seam_distance(p, shapes[k]));
                 }
                 if (d > 0.5 + shapes[k].stroke) continue;
                 double inside = 0;
                 const double z = depth_at(cam, shapes[k], (static_cast<double>(column) + samples[0].x) / density,
                                           (static_cast<double>(row) + samples[0].y) / density, &inside);
-                covering +=
-                    std::format("\n  shape {} colour {:06x} d {:.4f} stroke {:.4f} sliver {} depth {:.9g} "
-                                "(inside its triangle by {:.4f}) slack {:.3g} points",
-                                k, shapes[k].colour, d, shapes[k].stroke, shapes[k].sliver, z, inside, shapes[k].slack);
+                covering += std::format("\n  shape {} colour {:06x} d {:.4f} stroke {:.4f} sliver {} n-gon {} loops {} "
+                                        "seams {} (the nearest {:.4f}) triangles {} depth {:.9g} "
+                                        "(inside its triangle by {:.4f}) slack {:.3g} points",
+                                        k, shapes[k].colour, d, shapes[k].stroke, shapes[k].sliver, shapes[k].ngon,
+                                        shapes[k].ends.size(), shapes[k].seams.size() / 2, std::min(seam, 9999.0),
+                                        shapes[k].triangles.size(), z, inside, shapes[k].slack);
                 for (const Pt& q : shapes[k].poly) covering += std::format(" ({:.3f}, {:.3f})", q.x, q.y);
             }
             for (std::size_t q = 0; q < n; ++q) {
-                covering += std::format("\n  sample {}: exact {} grown {} shrunk {}", q, exact[(i * n) + q],
-                                        grown[(i * n) + q], shrunk[(i * n) + q]);
+                const std::size_t at = (i * n) + q;
+                covering +=
+                    std::format("\n  sample {}: exact {} grown {} shrunk {}, with the strokes {:02x}{:02x}{:02x} "
+                                "after {} blends",
+                                q, exact[at], grown[at], shrunk[at], exact_stroked.colour[at][0],
+                                exact_stroked.colour[at][1], exact_stroked.colour[at][2], exact_stroked.blends[at]);
             }
             MESSAGE(std::format("pixel ({}, {}): gpu {:02x}{:02x}{:02x} exact {:02x}{:02x}{:02x}{}", i % w, i / w,
                                 have[0], have[1], have[2], want[0], want[1], want[2], covering));
