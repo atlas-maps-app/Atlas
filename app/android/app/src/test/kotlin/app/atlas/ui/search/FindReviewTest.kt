@@ -358,8 +358,14 @@ class FindReviewTest {
             val place = Place(OsmId(OsmType.NODE, n++), at, mapOf("name" to "X", "addr:country" to "RU"))
             return HereContext.localeOf(far, place, amsterdam, ZoneId.of("Europe/Amsterdam")).zone
         }
-        fun reads(right: String, seen: ZoneId, at: java.time.Instant, what: String) =
-            assertEquals("$what at $at: ${seen.id}", ZoneId.of(right).rules.getOffset(at), seen.rules.getOffset(at))
+        // the offset at [at] and half a year on: a zone on the right offset at the instant alone may keep another's
+        // changes (batch 8c, reader A's 4: the phone's own zone, Monterrey's for Laredo in January, is an hour off
+        // across March and November)
+        fun reads(right: String, seen: ZoneId, at: java.time.Instant, what: String) {
+            for (t in listOf(at, at.plus(java.time.Duration.ofDays(182)))) {
+                assertEquals("$what at $at, read at $t: ${seen.id}", ZoneId.of(right).rules.getOffset(t), seen.rules.getOffset(t))
+            }
+        }
         val lithuaniaPoland = listOf(
             "Klaipėda" to Triple(LatLon(55.7033, 21.1443), "Europe/Vilnius", "LT"),
             "Tauragė" to Triple(LatLon(55.2522, 22.2897), "Europe/Vilnius", "LT"),
@@ -398,7 +404,13 @@ class FindReviewTest {
                     reads("Europe/Moscow", fromFar(at), i, "$name from Amsterdam")
                 }
                 val estevan = Triple(LatLon(49.1394, -102.9856), "America/Regina", "CA")
-                if (i == jul) reads("America/Denver", zoneOf(LatLon(48.7750, -104.5630), estevan, i, "US"), i, "Plentywood from Estevan")
+                if (i == jul) {
+                    val plentywood = zoneOf(LatLon(48.7750, -104.5630), estevan, i, "US")
+                    reads("America/Denver", plentywood, i, "Plentywood from Estevan")
+                    // of the zones on the phone's offset as near the sun's hour, the table's ([HereContext]'s
+                    // nearestSun; batch 8c, reader A's 4: the first of them is Boise's)
+                    assertEquals("Plentywood from Estevan in July, the table's of the ties", "America/Denver", plentywood.id)
+                }
                 if (i == jan) {
                     val monterrey = Triple(LatLon(25.6866, -100.3161), "America/Monterrey", "MX")
                     reads("America/Chicago", zoneOf(LatLon(27.5306, -99.4803), monterrey, i, "US"), i, "Laredo from Monterrey")
