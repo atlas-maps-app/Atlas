@@ -130,6 +130,8 @@ TEST_CASE("scene: a world tile's fills take at most most_tile_world_triangles tr
 
 TEST_CASE("scene: fills that make most_tile_world_triangles triangles to the last are kept, and one more is left "
           "out") {
+    // the bound is what one tile's triangle words may take: four words a triangle, 64 MiB (2^23 would be 128 MiB)
+    CHECK(atlas::scene::most_tile_world_triangles * 4U * sizeof(std::uint32_t) <= std::uint64_t{64} << 20U);
     // a fill a degree a side over Amsterdam, cut into some hundreds of triangles at L11
     const Ring degree{.lat = {520'000'000, 520'000'000, 530'000'000, 530'000'000},
                       .lon = {45'000'000, 55'000'000, 55'000'000, 45'000'000},
