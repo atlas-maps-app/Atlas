@@ -751,8 +751,9 @@ impl Answer {
     /// it. Not where they ran out before any trip was boarded, nor where the reading ended by itself in that very
     /// step: at a trip of the least cost, at the search's limit, or where a vehicle no longer waits. (The least
     /// is that of the trips a wish leaves open: nobody reads on for a trip that may not be ridden.) A reading
-    /// goes on over a service day's end where a trip of the next day can still be boarded, and not where none
-    /// of that day's can lie within the limit, or within the wait. What the word does not tell apart: searching
+    /// goes on over a service day's end where a trip of the next day lies within the limit at that stop, or
+    /// within the wait, and not where none of that day's does. That is asked of the day's times, not of wishes:
+    /// a day whose trips within the limit are all closed is read. What the word does not tell apart: searching
     /// forward a vehicle waits at one moment, so the trip left unread after it could be cheaper only if it left
     /// in that very second, and the word is said there all the same.
     pub const CHEAPER: u32 = 128;

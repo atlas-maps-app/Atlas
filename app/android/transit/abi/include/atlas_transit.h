@@ -304,7 +304,9 @@ size_t atlas_transit_answer_most(const int32_t *query, size_t query_len);
  *                               (a place stood for more than ATLAS_TRANSIT_MAX_ENDS stops), _CUT_DAYS (more service
  *                               days could matter than a search reads), _CUT_CHEAPER (with _CUT_STEPS: they ran out
  *                               while a boarding read on for a cheaper trip, of its service day or of the next
- *                               where one of that day's can still be boarded; said too where the one vehicle
+ *                               where one of that day's is at that stop within the search's limit, the last
+ *                               moment it follows anything to: open to the rider or not, since a day is read
+ *                               for its times and a wish is asked trip by trip; said too where the one vehicle
  *                               that waits for an arrival was boarded at a cost and the trip after it was not
  *                               read, which could be cheaper only if it left in that very second). An app says
  *                               "cut short" for any of them, `cut & ATLAS_TRANSIT_CUT_CAPS`, and for no other
