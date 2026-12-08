@@ -172,6 +172,15 @@ public:
     /// The tests' switch: every scene built whole, no tile's part taken from the scene before (the base its kept parts
     /// are held to).
     void keep_parts(bool keep) noexcept { keep_parts_.store(keep, std::memory_order_relaxed); }
+    /// A lane as the tests see it (where a frame drifted: tests/frame/palette_vk_test.cpp): its pack, its runs so far
+    /// and its scene's tiles (packed key and level, sorted).
+    struct LaneSeen {
+        std::string pack;
+        std::uint64_t runs = 0;
+        std::vector<std::pair<std::uint64_t, std::uint8_t>> tiles;
+    };
+    /// Each lane that holds a pack, as it stands between frames.
+    [[nodiscard]] std::vector<LaneSeen> lanes_seen() const;
 #endif
     /// A lane's role this frame: the active pack's, the coarser pack's, a neighbour's.
     enum class LaneOf : std::uint8_t { active = 0, coarser = 1, neighbour = 2 };

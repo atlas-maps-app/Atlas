@@ -655,6 +655,10 @@ void World::release_idle(double seconds, std::uint64_t frame) {
     const bool full =
         static_cast<double>(stats.total_used()) > options_.keep_fraction * static_cast<double>(options_.heaps.total) ||
         static_cast<double>(native) > options_.keep_fraction * static_cast<double>(options_.native_budget);
+    double forget = options_.forget_seconds;
+#if defined(ATLAS_TESTS)
+    if (forget_undrawn_.exchange(false, std::memory_order_relaxed)) forget = 0.0; // forget_undrawn
+#endif
     std::vector<std::pair<tiles::TileKey, std::string>> going;
     for (const std::shared_ptr<const ResidentTile>& t : residency_->resident()) {
         const auto it = std::ranges::find_if(last_drawn_, [&](const auto& p) { return p.first == t->handle; });
@@ -663,8 +667,7 @@ void World::release_idle(double seconds, std::uint64_t frame) {
             continue;
         }
         const double idle = seconds - it->second;
-        if ((full && idle > options_.idle_seconds) || idle > options_.forget_seconds)
-            going.emplace_back(t->key, t->pack);
+        if ((full && idle > options_.idle_seconds) || idle > forget) going.emplace_back(t->key, t->pack);
     }
     for (const auto& [key, pack] : going) {
         if (const ResidentTile* t = residency_->find(key, pack)) {

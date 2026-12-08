@@ -1009,4 +1009,19 @@ SunStats SunGlobals::stats() const {
     return s;
 }
 
+#if defined(ATLAS_TESTS)
+std::vector<SunGlobals::LaneSeen> SunGlobals::lanes_seen() const {
+    // the render thread's own, as stats reads them: each lane's pack, its worker's runs, what its scene was asked with
+    std::vector<LaneSeen> out;
+    for (const Lane& l : lanes_) {
+        if (l.pack_id.empty()) continue;
+        LaneSeen seen{.pack = l.pack_id, .runs = l.worker->runs(), .tiles = {}};
+        seen.tiles.reserve(l.asked.size());
+        for (const Asked& a : l.asked) seen.tiles.emplace_back(a.key, a.level);
+        out.push_back(std::move(seen));
+    }
+    return out;
+}
+#endif
+
 } // namespace atlas::scene
