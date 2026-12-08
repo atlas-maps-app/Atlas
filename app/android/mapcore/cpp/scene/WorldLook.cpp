@@ -42,8 +42,11 @@ LadderWeights ladder_weights(const tiles::WorldLadder& ladder, double distance) 
 }
 
 double clouds_gone(const tiles::WorldLadder& ladder, double distance, bool grounded) noexcept {
-    if (!grounded || distance <= ladder.from) return 0.0;
-    return ladder_weights(ladder, distance).caps;
+    // the red (never lands): the rule before cloudfar, the shadows never taken by the caps
+    static_cast<void>(ladder);
+    static_cast<void>(distance);
+    static_cast<void>(grounded);
+    return 0.0;
 }
 
 GeoPoint sub_solar(double azimuth, double elevation, double lat, double lon) noexcept {
