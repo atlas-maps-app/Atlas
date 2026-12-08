@@ -6,12 +6,18 @@
 #include "geometry/Ground.hpp"
 #include "geometry/Ribbons.hpp"
 #include "geometry/Water.hpp"
+#include "load/Window.hpp"
+#include "osm/Overpass.hpp"
 #include "sun/Hulls.hpp"
 #include "sun/Samples.hpp"
 #include "tests/base/require.hpp"
+#include "tests/ground/mitre_shader.hpp"
+#include "tests/load/query.hpp"
 #include "tests/load/westerkerk.hpp"
 #include "tests/tiles/support.hpp"
 #include "tiles/Container.hpp"
+#include "tiles/Grid.hpp"
+#include "tiles/Source.hpp"
 
 #include <doctest/doctest.h>
 
@@ -20,11 +26,19 @@
 #include <bit>
 #include <chrono>
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
 #include <filesystem>
+#include <format>
+#include <fstream>
+#include <iterator>
+#include <memory>
 #include <numbers>
+#include <optional>
 #include <span>
 #include <string>
+#include <string_view>
+#include <tuple>
 #include <vector>
 
 namespace geo = atlas::geometry;
@@ -165,7 +179,7 @@ namespace {
 
 /// The unit left normal of the segment a → b, the ribbon's (x east, z south: (-dz, dx) over its length).
 geo::P2 normal_of(const geo::P2& a, const geo::P2& b) {
-    const double l = std::hypot(b.x - a.x, b.z - a.z);
+    const double l = atlas::pymath::hypot(b.x - a.x, b.z - a.z);
     return {.x = -(b.z - a.z) / l, .z = (b.x - a.x) / l};
 }
 
@@ -175,7 +189,7 @@ double side_of(const geo::P2& p, const geo::P2& a, const geo::P2& b) {
     return ((p.x - a.x) * n.x) + ((p.z - a.z) * n.z);
 }
 
-double length_of(const geo::P2& a, const geo::P2& b) { return std::hypot(b.x - a.x, b.z - a.z); }
+double length_of(const geo::P2& a, const geo::P2& b) { return atlas::pymath::hypot(b.x - a.x, b.z - a.z); }
 
 } // namespace
 
@@ -211,7 +225,7 @@ TEST_CASE("ground: a mitred ribbon lays a bend's points on the bisector of its s
         const double dx = q.x - pts[1].x;
         const double dz = q.z - pts[1].z;
         CHECK(std::abs(dx + dz) < 1e-12);
-        CHECK(std::hypot(dx, dz) == doctest::Approx(std::sqrt(0.5)).epsilon(1e-12));
+        CHECK(atlas::pymath::hypot(dx, dz) == doctest::Approx(std::sqrt(0.5)).epsilon(1e-12));
     }
     // the left side inside the bend, the right outside
     CHECK(r[1].x < pts[1].x);
@@ -225,7 +239,7 @@ TEST_CASE("ground: a tram's mitred rails 0.72 m either side of a curve keep 1.44
     double a = 0;
     for (const double step : {12, 18, 14, 16, 12, 18, 14, 16, 12, 18, 15}) {
         a += step * std::numbers::pi / 180;
-        pts.push_back({.x = 12 * std::sin(a), .z = 12 - (12 * std::cos(a))});
+        pts.push_back({.x = 12 * atlas::pymath::sin(a), .z = 12 - (12 * atlas::pymath::cos(a))});
     }
     ATLAS_REQUIRE(pts.size() == 12);
     std::vector<geo::P2> left;
@@ -249,7 +263,8 @@ TEST_CASE("ground: a mitred ribbon at a hairpin is held at the limit and never f
         CAPTURE(second);
         // 4 m wide, a turn of 170° (its mitre 11.5 half widths): the outside held at the limit, 4 m from the bend; the
         // inside no farther along a segment than its far end, so past 1 m it stops at 1 / sin(85°)
-        const std::vector<geo::P2> pts{{0, 0}, {10, 0}, {10 + (second * std::cos(turn)), second * std::sin(turn)}};
+        const std::vector<geo::P2> pts{
+            {0, 0}, {10, 0}, {10 + (second * atlas::pymath::cos(turn)), second * atlas::pymath::sin(turn)}};
         std::vector<geo::P2> r;
         geo::ribbon(pts, 4, r, geo::Bend::mitre);
         ATLAS_REQUIRE(r.size() == 6);
@@ -288,6 +303,515 @@ TEST_CASE("ground: a mitred line of two points is the renders' to the bit, and a
         mitre.clear();
         geo::offset_line(pts, 0.72, mitre, geo::Bend::mitre);
         for (const geo::P2& q : mitre) CHECK((std::isfinite(q.x) && std::isfinite(q.z)));
+    }
+}
+
+namespace {
+
+namespace sh = atlas::shaders;
+
+static_assert(sh::VERTEX_FIRST == geo::vertex_first && sh::VERTEX_FILL == geo::vertex_fill);
+
+/// A ribbon as the app's map draws it: geometry::ribbon(pts, w / 2)'s points (the stored chord ribbon) each moved out
+/// as ground.slang's wide_point moves it, `grow` times as far again (least_point's widening where the least width
+/// draws a street wider than it is), then mitred as fill_of mitres it (mitre.slangh's places_beside and mitre_of, at
+/// the width drawn), or left at the chord place (`mitred` false: today's).
+std::vector<geo::P2> drawn_ribbon(std::span<const geo::P2> pts, double w, double grow, bool mitred) {
+    std::vector<geo::P2> stored;
+    geo::ribbon(pts, w / 2, stored);
+    const auto n = static_cast<std::uint32_t>(pts.size());
+    const std::uint32_t s = (2 * n) - 1;
+    const auto at = [&](std::uint32_t v) {
+        const sh::float2 p = {static_cast<float>(stored[v].x), static_cast<float>(stored[v].z)};
+        return p;
+    };
+    const auto centre = [&](std::uint32_t v) { return 0.5F * (at(v) + at(s - v)); };
+    std::vector<geo::P2> out;
+    for (std::uint32_t v = 0; v < 2 * n; ++v) {
+        const sh::float2 q = at(v);
+        const sh::float2 m = at(s - v);
+        const sh::float2 c = 0.5F * (q + m);
+        sh::float2 d = c + (((2.0F * q) - (0.5F * (q + m)) - c) * static_cast<float>(grow));
+        if (mitred) {
+            const std::uint32_t vl = sh::place_of_vertex(v, s);
+            const sh::uint2 beside = sh::places_beside(vl, s, vl == 0);
+            const float reach = sh::length(d - c);
+            const sh::Mitre mitre =
+                sh::mitre_of(centre(beside.x), c, centre(beside.y), 2 * v < s ? 1.0F : -1.0F, reach);
+            if (mitre.scale > 0.0F) d = c + (mitre.along * reach);
+        }
+        out.push_back({.x = static_cast<double>(d.x), .z = static_cast<double>(d.y)});
+    }
+    return out;
+}
+
+/// How many segments of a ribbon's sides (drawn_ribbon's) run back against their centreline's: its folds.
+std::size_t folds_of(std::span<const geo::P2> pts, std::span<const geo::P2> drawn) {
+    const std::size_t n = pts.size();
+    const std::size_t s = (2 * n) - 1;
+    std::size_t folds = 0;
+    for (std::size_t i = 0; i + 1 < n; ++i) {
+        const double dx = pts[i + 1].x - pts[i].x;
+        const double dz = pts[i + 1].z - pts[i].z;
+        const auto back = [&](const geo::P2& a, const geo::P2& b) {
+            return ((b.x - a.x) * dx) + ((b.z - a.z) * dz) < 0;
+        };
+        folds += (back(drawn[i], drawn[i + 1]) ? 1U : 0U) + (back(drawn[s - i], drawn[s - i - 1]) ? 1U : 0U);
+    }
+    return folds;
+}
+
+/// The lines the mitre's cases are drawn along: a right angle, 10 m then 1 m at a right angle, a footpath's zigzag, a
+/// line of two points, a hairpin of 170° after 10 m and after 1 m, and a tram's curve of twelve points.
+std::vector<std::vector<geo::P2>> mitre_lines() {
+    std::vector<std::vector<geo::P2>> out{{{0, 0}, {10, 0}, {10, 10}},
+                                          {{0, 0}, {10, 0}, {10, 1}},
+                                          {{0, 0}, {3, 2}, {6, 0}, {9, 2}, {12, 0}},
+                                          {{0, 0}, {10, 3}}};
+    const double turn = 170 * std::numbers::pi / 180;
+    for (const double second : {10.0, 1.0}) {
+        out.push_back({{0, 0}, {10, 0}, {10 + (second * atlas::pymath::cos(turn)), second * atlas::pymath::sin(turn)}});
+    }
+    std::vector<geo::P2> curve{{0, 0}};
+    double a = 0;
+    for (const double step : {12, 18, 14, 16, 12, 18, 14, 16, 12, 18, 15}) {
+        a += step * std::numbers::pi / 180;
+        curve.push_back({.x = 12 * atlas::pymath::sin(a), .z = 12 - (12 * atlas::pymath::cos(a))});
+    }
+    out.push_back(curve);
+    return out;
+}
+
+/// The window's target, on the Westerkerk's tile.
+constexpr double roadjoins_lat = 52.3700;
+constexpr double roadjoins_lon = 4.8850;
+
+/// A way of a window, as Overpass JSON: its tags (JSON members) and its points, east and north metres from the target.
+std::string window_way(int id, std::string_view tags, const std::vector<std::array<double, 2>>& pts) {
+    std::string geometry;
+    for (const auto& [east, north] : pts) {
+        const double lat = roadjoins_lat + (north / 110540.0);
+        const double lon =
+            roadjoins_lon + (east / (111320.0 * atlas::pymath::cos(roadjoins_lat * std::numbers::pi / 180)));
+        geometry += std::format(R"({}{{"lat": {:.8f}, "lon": {:.8f}}})", geometry.empty() ? "" : ", ", lat, lon);
+    }
+    return std::format(R"({{"type": "way", "id": {}, "tags": {{{}}}, "geometry": [{}]}})", id, tags, geometry);
+}
+
+/// The window of `ways` (Overpass JSON elements) on the Westerkerk's tile, its pack written to the tests' scratch
+/// folder `name`, and its tile's ground built as stage T builds it.
+std::optional<geo::GroundTile> window_ground(std::string_view name, const std::vector<std::string>& ways) {
+    const tl::TileKey k = tl::tile_of(14, 523'746'000, 48'840'000);
+    std::string data = R"({"version": 0.6, "osm3s": {"timestamp_osm_base": "2026-12-07T22:00:00Z"}, "elements": [)";
+    for (std::size_t i = 0; i < ways.size(); ++i) data += (i == 0 ? "" : ", ") + ways[i];
+    data += "]}";
+    const auto built =
+        atlas::load::build_window(std::as_bytes(std::span(data.data(), data.size())), k, atlas::load::place_of(k));
+    ATLAS_REQUIRE_OR_RETURN(std::nullopt, built.has_value(), built.error().what);
+    const std::filesystem::path folder = std::filesystem::path(ATLAS_TEST_SCRATCH) / name;
+    std::filesystem::create_directories(folder);
+    const std::filesystem::path file = folder / "window.atlas";
+    {
+        std::ofstream out(file, std::ios::binary | std::ios::trunc);
+        out.write(reinterpret_cast<const char*>(built->pack.data()), // NOLINT: the pack's bytes as chars
+                  static_cast<std::streamsize>(built->pack.size()));
+    }
+    auto pack = atlas::test::open_pack(file.string());
+    ATLAS_REQUIRE_OR_RETURN(std::nullopt, pack.has_value(), tl::describe(pack.error()));
+    const tl::RenderHead& head = *pack->head();
+    ATLAS_REQUIRE_OR_RETURN(std::nullopt, pack->style() != nullptr);
+    tl::Zstd zstd;
+    tl::TileDecoder decoder;
+    std::vector<std::byte> raw;
+    std::vector<std::byte> scratch;
+    atlas::Arena arena(4U << 20U, atlas::Growth::grows, "roadjoins test");
+    const auto chunks = pack->chunks().level(head.levels.front());
+    ATLAS_REQUIRE_OR_RETURN(std::nullopt, !chunks.empty());
+    auto tile = pack->decode(chunks.front(), zstd, decoder, arena, raw, scratch);
+    ATLAS_REQUIRE_OR_RETURN(std::nullopt, tile.has_value(), tl::describe(tile.error()));
+    const geo::P2 origin{.x = head.frame.x(tile->header.west), .z = head.frame.z(tile->header.south)};
+    return geo::build_ground(*tile, head, *pack->style(), 0, origin);
+}
+
+/// A ribbon fill's centreline: the middles of its points and their mirrors.
+std::vector<geo::P2> centreline_of(const geo::GroundTile& g, const geo::Fill& f) {
+    std::vector<geo::P2> out;
+    for (std::uint32_t k = 0; k < f.count / 2; ++k) {
+        const geo::P2& p = g.points[f.first + k];
+        const geo::P2& m = g.points[f.first + f.count - 1 - k];
+        out.push_back({.x = (p.x + m.x) / 2, .z = (p.z + m.z) / 2});
+    }
+    return out;
+}
+
+/// roadjoins' cost in a tile: the triangles of the fills and the points of the strokes each map draws (the renders',
+/// today's, and the app's map's), and the words of what the app's map alone draws, in the ground heap (a fill's
+/// vertices, its triangles' indices and its record) and the lines heap (a stroke's polylines' words): its caps, and its
+/// narrow lines' mitred copies ((C)), these also by kind.
+struct TileCost {
+    std::array<std::size_t, 2> triangles{}; // the renders', the app's map's
+    std::array<std::size_t, 2> points{};
+    std::size_t cap_words = 0;
+    std::size_t copy_words = 0;
+    std::array<std::size_t, 6> copies{}; // ballast, marine works, rails, a big road's edges, its lanes, trams' rails
+};
+
+constexpr std::array<std::string_view, 6> copy_kinds = {"ballast", "marine works", "rails", "edges", "lanes", "trams"};
+
+TileCost cost_of(const geo::GroundTile& g, const geo::GroundGpu& gpu) {
+    std::vector<std::size_t> triangles(g.fills.size(), 0);
+    for (const geo::Words draw : {gpu.above, gpu.below, gpu.canopy}) {
+        for (std::uint32_t t = 0; t < draw.count; t += 3) {
+            const std::uint32_t a = gpu.ground[draw.first + t];
+            ++triangles[gpu.ground[gpu.vertices.first + (3 * a) + 2] & geo::vertex_fill];
+        }
+    }
+    TileCost c;
+    for (std::size_t f = 0; f < g.fills.size(); ++f) {
+        const geo::Fill& fill = g.fills[f];
+        if (fill.shown != geo::Shown::app) c.triangles[0] += triangles[f];
+        if (fill.shown != geo::Shown::renders) c.triangles[1] += triangles[f];
+        if (fill.shown != geo::Shown::app) continue;
+        const std::size_t words = (3 * std::size_t{fill.count}) + (3 * triangles[f]) + 5;
+        if (fill.with) {
+            c.cap_words += words;
+            continue;
+        }
+        c.copy_words += words;
+        if (fill.kind == geo::FillKind::rail) c.copies[0] += words;
+        if (fill.kind == geo::FillKind::marine) c.copies[1] += words;
+    }
+    for (const geo::Stroke& stroke : g.strokes) {
+        for (std::uint32_t k = stroke.first; k < stroke.first + stroke.count; ++k) {
+            const geo::Polyline& line = g.polylines[k];
+            if (stroke.shown != geo::Shown::app) c.points[0] += line.count;
+            if (stroke.shown != geo::Shown::renders) c.points[1] += line.count;
+            if (stroke.shown != geo::Shown::app) continue;
+            const std::size_t words = geo::polyline_words_of(line);
+            c.copy_words += words;
+            if (stroke.kind == geo::StrokeKind::rail) c.copies[2] += words;
+            if (stroke.kind == geo::StrokeKind::edges) c.copies[3] += words;
+            if (stroke.kind == geo::StrokeKind::lanes) c.copies[4] += words;
+            if (stroke.kind == geo::StrokeKind::tram) c.copies[5] += words;
+        }
+    }
+    return c;
+}
+
+/// Words as KiB.
+double kib(std::size_t words) { return static_cast<double>(words) * 4 / 1024; }
+
+} // namespace
+
+TEST_CASE("ground: the app's map's shader mitres a ribbon as wide as its way where Bend::mitre lays it at that width") {
+    // mitre.slangh as C++ (what fill_of runs): the stored chord ribbon(pts, w / 2) moved out by wide_point and mitred
+    // lies within 0.1 mm (floats) of geometry::ribbon(pts, w, Bend::mitre), the app's narrow lines' arithmetic; its
+    // ends, where the shader reads a neighbour of no length, are the chord ones to the float
+    for (const std::vector<geo::P2>& pts : mitre_lines()) {
+        for (const double w : {1.44, 4.0, 30.0}) {
+            CAPTURE(pts.size());
+            CAPTURE(w);
+            std::vector<geo::P2> want;
+            geo::ribbon(pts, w, want, geo::Bend::mitre);
+            const std::vector<geo::P2> got = drawn_ribbon(pts, w, 1.0, true);
+            const std::vector<geo::P2> chord = drawn_ribbon(pts, w, 1.0, false);
+            ATLAS_REQUIRE(got.size() == want.size());
+            double worst = 0;
+            for (std::size_t k = 0; k < got.size(); ++k) worst = std::max(worst, length_of(got[k], want[k]));
+            CHECK(worst < 1e-4);
+            const std::size_t n = pts.size();
+            for (const std::size_t k : {std::size_t{0}, n - 1, n, (2 * n) - 1}) CHECK(got[k] == chord[k]);
+        }
+    }
+}
+
+TEST_CASE("ground: the shader's mitre keeps the chord place where a guard fails, and is finite and within its limit") {
+    const sh::float2 o = {0.0F, 0.0F};
+    const sh::float2 e = {1.0F, 0.0F};
+    const sh::float2 ne = {1.0F, 1.0F};
+    // an end (its neighbour itself), a turn straight back, no width: the chord place (scale 0, wide_point's)
+    CHECK(sh::mitre_of(o, o, e, 1.0F, 3.0F).scale == 0.0F);
+    CHECK(sh::mitre_of(o, e, e, -1.0F, 3.0F).scale == 0.0F);
+    CHECK(sh::mitre_of(o, e, o, 1.0F, 3.0F).scale == 0.0F);
+    CHECK(sh::mitre_of(o, e, ne, 1.0F, 0.0F).scale == 0.0F);
+    CHECK(sh::MITRE_LIMIT == static_cast<float>(geo::mitre_limit));
+    // any finite points (a point doubled within a millimetre, a hairpin among them), 1 mm to 1 km about the origin, and
+    // widths from 0.01 mm to 100 km: a finite offset of at most MITRE_LIMIT half widths, as long as its scale
+    std::uint64_t x = 0x9E37'79B9'7F4A'7C15ULL;
+    const auto next = [&x] {
+        x ^= x << 13U;
+        x ^= x >> 7U;
+        x ^= x << 17U;
+        return (static_cast<double>(x % 2'000'001U) / 1e6) - 1.0;
+    };
+    std::size_t bad = 0;
+    float longest = 0.0F;
+    for (int i = 0; i < 200'000; ++i) {
+        const double scale = atlas::pymath::pow(10.0, 3 * next());
+        const auto point = [&] {
+            const sh::float2 p = {static_cast<float>(next() * scale), static_cast<float>(next() * scale)};
+            return p;
+        };
+        const sh::float2 a = point();
+        const sh::float2 b = point();
+        sh::float2 c = point();
+        if (i % 7 == 0) {
+            const sh::float2 near = {static_cast<float>(next() * 1e-3), static_cast<float>(next() * 1e-3)};
+            c = a + near;
+        }
+        const auto drawn = static_cast<float>(atlas::pymath::pow(10.0, 5 * next()));
+        const sh::Mitre m = sh::mitre_of(a, b, c, next() > 0 ? 1.0F : -1.0F, drawn);
+        const float l = sh::length(m.along);
+        if (!std::isfinite(m.along.x) || !std::isfinite(m.along.y) || !std::isfinite(m.scale) || m.scale < 0.0F ||
+            m.scale > sh::MITRE_LIMIT * 1.0001F || std::abs(l - m.scale) > 1e-4F * std::max(1.0F, m.scale)) {
+            ++bad;
+        }
+        longest = std::max(longest, l);
+    }
+    MESSAGE(std::format("200000 random bends: {} off, the longest offset {:.6f} half widths", bad, longest));
+    CHECK(bad == 0);
+    CHECK(longest <= sh::MITRE_LIMIT * 1.0001F);
+}
+
+TEST_CASE("ground: the shader's mitre reads no vertex but its ribbon's own, first fill or last, two points or closed") {
+    // a tile's vertices as geometry::pack lays them: ribbons of 2, 3 and 5 points a side one after another, the first
+    // from vertex 0, the last to the tile's last vertex, vertex_first on each fill's first vertex. For every vertex,
+    // what fill_of reads (its own, its mirror, its place's left vertex for the flag, the places beside it and their
+    // mirrors) lies within its ribbon; the places beside an end are the end itself (a closed way's two ends too: its
+    // closing point is the ribbon's first place and its last), where mitre_of keeps the chord place
+    const std::array<std::uint32_t, 3> sides{2, 3, 5};
+    std::vector<std::uint32_t> words; // each vertex's third word
+    std::vector<std::array<std::uint32_t, 2>> ranges;
+    for (std::uint32_t f = 0; f < sides.size(); ++f) {
+        const auto first = static_cast<std::uint32_t>(words.size());
+        for (std::uint32_t k = 0; k < 2 * sides.at(f); ++k) words.push_back(f | (k == 0 ? geo::vertex_first : 0U));
+        ranges.push_back({first, static_cast<std::uint32_t>(words.size())});
+    }
+    std::size_t reads = 0;
+    std::size_t outside = 0;
+    std::size_t ends = 0;
+    for (std::uint32_t f = 0; f < sides.size(); ++f) {
+        const auto [first, end] = ranges.at(f);
+        const std::uint32_t s = first + end - 1; // 2F + 2n - 1
+        for (std::uint32_t v = first; v < end; ++v) {
+            const std::uint32_t vl = sh::place_of_vertex(v, s);
+            const bool inside = vl >= first && vl < end;
+            CHECK(inside);
+            if (!inside) continue;
+            const sh::uint2 beside = sh::places_beside(vl, s, (words[vl] & sh::VERTEX_FIRST) != 0);
+            for (const std::uint32_t r : {v, s - v, vl, beside.x, s - beside.x, beside.y, s - beside.y}) {
+                ++reads;
+                if (r < first || r >= end) ++outside;
+            }
+            const bool at_end = vl == first || vl == first + sides.at(f) - 1;
+            CHECK(at_end == (beside.x == vl || beside.y == vl));
+            ends += at_end ? 1U : 0U;
+        }
+    }
+    MESSAGE(std::format("{} reads, {} outside their ribbon; {} vertices at an end", reads, outside, ends));
+    CHECK(outside == 0);
+    CHECK(ends == 4U * sides.size());
+    // a closed way's ribbon: its ends (the closing point twice) keep the chord places, every vertex finite
+    const std::vector<geo::P2> square{{0, 0}, {20, 0}, {20, 20}, {0, 20}, {0, 0}};
+    const std::vector<geo::P2> got = drawn_ribbon(square, 6, 1.0, true);
+    const std::vector<geo::P2> chord = drawn_ribbon(square, 6, 1.0, false);
+    for (const std::size_t k : {std::size_t{0}, std::size_t{4}, std::size_t{5}, std::size_t{9}})
+        CHECK(got[k] == chord[k]);
+    for (const geo::P2& q : got) CHECK((std::isfinite(q.x) && std::isfinite(q.z)));
+}
+
+TEST_CASE("ground: a street mitred at the width drawn folds no more than today's where the least width widens it") {
+    // the inside's limit taken at the width drawn (fill_of: least_point's widening, soft_point's): a bend of 1 m
+    // segments turning 15° each, half a roundabout of 2.6 m segments, a corner beside a segment of 1 m and a
+    // footpath's zigzag, as wide as their ways and 2 to 16 times as wide (a street the least width draws wider than it
+    // is from afar): each side's segments that run back against the centreline's, today's chord places against the
+    // mitre's
+    std::vector<std::pair<std::vector<geo::P2>, double>> shapes;
+    std::vector<geo::P2> bend{{0, 0}};
+    double a = 0;
+    geo::P2 p{0, 0};
+    for (int i = 0; i < 10; ++i) {
+        p = {.x = p.x + atlas::pymath::cos(a), .z = p.z + atlas::pymath::sin(a)};
+        bend.push_back(p);
+        if (i < 6) a += 15 * std::numbers::pi / 180;
+    }
+    shapes.emplace_back(bend, 4.0);
+    std::vector<geo::P2> half;
+    for (int i = 0; i <= 12; ++i) {
+        const double t = i * std::numbers::pi / 12;
+        half.push_back({.x = 10 * atlas::pymath::sin(t), .z = 10 - (10 * atlas::pymath::cos(t))});
+    }
+    shapes.emplace_back(half, 6.0);
+    shapes.emplace_back(std::vector<geo::P2>{{-10, 0}, {0, 0}, {0, 1}, {10, 1}}, 4.0);
+    shapes.emplace_back(std::vector<geo::P2>{{0, 0}, {3, 2}, {6, 0}, {9, 2}, {12, 0}}, 2.0);
+    std::size_t today = 0;
+    std::size_t mitred = 0;
+    for (const auto& [pts, w] : shapes) {
+        for (const double grow : {1.0, 2.0, 4.0, 8.0, 16.0}) {
+            CAPTURE(pts.size());
+            CAPTURE(grow);
+            const std::size_t t = folds_of(pts, drawn_ribbon(pts, w, grow, false));
+            const std::size_t m = folds_of(pts, drawn_ribbon(pts, w, grow, true));
+            CHECK(m <= t);
+            today += t;
+            mitred += m;
+        }
+    }
+    MESSAGE(std::format("folds over the four lines at five widths: {} today, {} mitred", today, mitred));
+    CHECK(mitred < today);
+}
+
+TEST_CASE("ground: where streets meet, each way's end there has a cap the app's map alone draws, as wide as its way") {
+    // two streets 6 m wide leaving one node 60° apart; one mapped as two ways turning 60° where they meet; a roundabout
+    // (a closed way); a bridge on from a street's free end: a cap at each of the four ends where two ways meet and at
+    // the roundabout's closing point; none at a free end, nor where the bridge (another level) meets the street
+    const std::string street = R"("highway": "residential", "width": "6")";
+    const double s60 = 12 * atlas::pymath::sin(std::numbers::pi / 3);
+    const double c60 = 12 * atlas::pymath::cos(std::numbers::pi / 3);
+    std::vector<std::array<double, 2>> ring;
+    for (int k = 0; k < 12; ++k) {
+        const double t = 2 * std::numbers::pi * k / 12;
+        ring.push_back({40 + (10 * atlas::pymath::sin(t)), 10 * atlas::pymath::cos(t)});
+    }
+    ring.push_back(ring.front());
+    const std::optional<geo::GroundTile> g = window_ground(
+        "roadjoins-caps",
+        {window_way(101, street, {{0, 13}, {0, 25}}), window_way(102, street, {{0, 13}, {s60, 13 + c60}}),
+         window_way(103, street, {{0, -25}, {0, -13}}), window_way(104, street, {{0, -13}, {s60, -13 + c60}}),
+         window_way(105, street + R"(, "junction": "roundabout")", ring),
+         window_way(106, street + R"(, "bridge": "yes", "layer": "1")", {{0, 25}, {0, 45}})});
+    ATLAS_REQUIRE(g.has_value());
+    std::size_t ways = 0;
+    std::vector<std::uint32_t> caps;
+    for (std::uint32_t i = 0; i < g->fills.size(); ++i) {
+        const geo::Fill& f = g->fills[i];
+        if (f.kind != geo::FillKind::road) continue;
+        if (f.shown == geo::Shown::both) ++ways;
+        if (f.shown == geo::Shown::app) caps.push_back(i);
+        CHECK(f.shown != geo::Shown::renders);
+    }
+    CHECK(ways == 6);
+    CHECK(caps.size() == 5);
+    for (const std::uint32_t i : caps) {
+        const geo::Fill& cap = g->fills[i];
+        CAPTURE(i);
+        ATLAS_REQUIRE((cap.with.has_value() && *cap.with < i));
+        const geo::Fill& way = g->fills[*cap.with];
+        // with its way: its batch, colour, painter slot and height
+        CHECK(way.kind == geo::FillKind::road);
+        CHECK(way.shown == geo::Shown::both);
+        CHECK((cap.group == way.group && cap.sub == way.sub && cap.order == way.order && cap.y == way.y));
+        CHECK((cap.paint.day == way.paint.day && cap.paint.night == way.paint.night));
+        CHECK(cap.count == 2 * (static_cast<std::size_t>(geo::cap_steps) + 1));
+        // a regular polygon about a disc 3 m across from an end of its way once widened as ground.slang's wide_point
+        // widens a street, every place along it of a width
+        const std::span<const geo::P2> pts(g->points.data() + cap.first, cap.count);
+        geo::P2 at{};
+        for (const geo::P2& q : pts)
+            at = {.x = at.x + (q.x / static_cast<double>(cap.count)),
+                  .z = at.z + (q.z / static_cast<double>(cap.count))};
+        const std::vector<geo::P2> line = centreline_of(*g, way);
+        CHECK(std::min(length_of(at, line.front()), length_of(at, line.back())) < 1e-9);
+        double off = 0;
+        double narrowest = 3.0;
+        for (std::size_t k = 0; k < pts.size(); ++k) {
+            const geo::P2& q = pts[k];
+            const geo::P2& m = pts[pts.size() - 1 - k];
+            const geo::P2 wide{.x = (2 * q.x) - ((q.x + m.x) / 2), .z = (2 * q.z) - ((q.z + m.z) / 2)};
+            off = std::max(off, std::abs(length_of(wide, at) - 3.0));
+            narrowest = std::min(narrowest, length_of(q, m));
+        }
+        CHECK(off < 1e-9);
+        CHECK(narrowest > 0.25);
+    }
+}
+
+TEST_CASE(
+    "ground: a railway's and a tram's bends have a mitred copy for the app's map, the renders' the twin's alone") {
+    // a railway bending 30° and a straight one, a tram line bending 40°: the bent ones' ballast and rails twice, the
+    // renders' chord copy for the twin alone (Shown::renders) and a mitred one for the app's map alone (Shown::app);
+    // the straight one's once for both (Shown::both)
+    const std::optional<geo::GroundTile> g = window_ground(
+        "roadjoins-copies", {window_way(201, R"("railway": "rail")",
+                                        {{-30, -30},
+                                         {-30, -18},
+                                         {-30 + (12 * atlas::pymath::sin(std::numbers::pi / 6)),
+                                          -18 + (12 * atlas::pymath::cos(std::numbers::pi / 6))}}),
+                             window_way(202, R"("railway": "rail")", {{30, -30}, {30, -10}}),
+                             window_way(203, R"("railway": "tram")",
+                                        {{-30, 20},
+                                         {-30, 32},
+                                         {-30 + (12 * atlas::pymath::sin(40 * std::numbers::pi / 180)),
+                                          32 + (12 * atlas::pymath::cos(40 * std::numbers::pi / 180))}})});
+    ATLAS_REQUIRE(g.has_value());
+    std::array<std::size_t, 3> ballast{};
+    std::array<std::size_t, 3> rails{};
+    std::array<std::size_t, 3> trams{};
+    for (const geo::Fill& f : g->fills) {
+        if (f.kind == geo::FillKind::rail) ++ballast.at(static_cast<std::size_t>(f.shown));
+    }
+    for (const geo::Stroke& s : g->strokes) {
+        if (s.kind == geo::StrokeKind::rail) ++rails.at(static_cast<std::size_t>(s.shown));
+        if (s.kind == geo::StrokeKind::tram) ++trams.at(static_cast<std::size_t>(s.shown));
+    }
+    // by Shown: both, renders, app
+    CHECK(ballast == std::array<std::size_t, 3>{1, 1, 1});
+    CHECK(rails == std::array<std::size_t, 3>{1, 1, 1});
+    CHECK(trams == std::array<std::size_t, 3>{0, 2, 2});
+}
+
+TEST_CASE("ground: what the app's map alone draws costs a few KiB on the canal ring's tile and a suburban one "
+          "(ATLAS_REGIONS_DIR)") {
+    const std::string regions = atlas::test::environment("ATLAS_REGIONS_DIR");
+    if (regions.empty()) {
+        MESSAGE("ATLAS_REGIONS_DIR is not set: no region's window is built here");
+        return;
+    }
+    // the canal ring's tile (the Westerkerk's, from the canal ring's extract) and a suburban one (Overveen's houses
+    // and the railway to Zandvoort, from Zuid-Kennemerland's, whose extract ends at 4.615 E, inside the tile)
+    const std::array<std::tuple<std::string_view, std::string_view, tl::TileKey>, 2> windows{{
+        {"the canal ring", "grachten", tl::tile_of(14, 523'746'000, 48'840'000)},
+        {"a suburb", "dunes", tl::tile_of(14, 523'850'000, 46'050'000)},
+    }};
+    for (const auto& [what, name, key] : windows) {
+        std::ifstream in(std::filesystem::path(regions) / name / "raw.json", std::ios::binary);
+        const std::string text{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+        ATLAS_REQUIRE(!text.empty());
+        const auto doc = atlas::osm::read_overpass(std::as_bytes(std::span(text.data(), text.size())));
+        ATLAS_REQUIRE(doc.has_value());
+        const auto built = atlas::load::build_window(atlas::test::query(*doc, atlas::load::window_box(key)),
+                                                     tl::Sha256Digest{}, key, atlas::load::place_of(key));
+        ATLAS_REQUIRE(built.has_value(), built.error().what);
+        auto pack = tl::Pack::open(std::make_unique<tl::MemorySource>(built->pack));
+        ATLAS_REQUIRE(pack.has_value(), tl::describe(pack.error()));
+        ATLAS_REQUIRE(pack->style() != nullptr);
+        const tl::RenderHead& head = *pack->head();
+        tl::Zstd zstd;
+        tl::TileDecoder decoder;
+        std::vector<std::byte> raw;
+        std::vector<std::byte> scratch;
+        atlas::Arena arena(16U << 20U, atlas::Growth::grows, "roadjoins test, a region's window");
+        const auto chunks = pack->chunks().level(head.levels.front());
+        ATLAS_REQUIRE(!chunks.empty());
+        auto tile = pack->decode(chunks.front(), zstd, decoder, arena, raw, scratch);
+        ATLAS_REQUIRE(tile.has_value(), tl::describe(tile.error()));
+        const geo::P2 origin{.x = head.frame.x(tile->header.west), .z = head.frame.z(tile->header.south)};
+        const auto t0 = std::chrono::steady_clock::now();
+        const geo::GroundTile g = geo::build_ground(*tile, head, *pack->style(), 0, origin);
+        const geo::GroundGpu gpu = geo::pack(g);
+        const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+        const TileCost c = cost_of(g, gpu);
+        std::string kinds;
+        for (std::size_t k = 0; k < copy_kinds.size(); ++k) {
+            kinds += std::format("{} {:.1f}{}", copy_kinds.at(k), kib(c.copies.at(k)),
+                                 k + 1 < copy_kinds.size() ? ", " : "");
+        }
+        MESSAGE(std::format("roadjoins on {} ({}, west {} south {}): stage T {:.1f} ms; triangles {} in the renders' "
+                            "map, {} in the app's; strokes' points {} and {}; the app's map's own: caps {:.1f} KiB, "
+                            "narrow lines' mitred copies {:.1f} KiB ({})",
+                            what, name, tile->header.west, tile->header.south, ms, c.triangles[0], c.triangles[1],
+                            c.points[0], c.points[1], kib(c.cap_words), kib(c.copy_words), kinds));
+        CHECK(c.triangles[1] >= c.triangles[0]);
     }
 }
 
@@ -431,7 +955,19 @@ TEST_CASE("ground: every tile of the bundled packs builds and packs, its triangl
         std::size_t strokes = 0;
         std::size_t uncovered = 0;
         std::size_t water_off = 0;
+        std::size_t misnamed = 0;
         double worst_ms = 0;
+        // roadjoins' cost over the pack's tiles (cost_of's a tile)
+        struct Cost {
+            std::size_t tiles = 0;
+            std::array<std::size_t, 2> triangles{}; // the renders', the app's map's
+            std::array<std::size_t, 2> points{};
+            std::size_t cap_words = 0;
+            std::size_t copy_words = 0;
+            std::size_t most_copy_words = 0;
+            std::array<std::int32_t, 2> most_at{}; // that tile's west and south
+            double ms = 0;                         // stage T's, every tile built and packed
+        } cost;
         for (const tl::ChunkRef& c : pack->chunks().level(head.levels.front())) {
             arena.reset();
             auto tile = pack->decode(c, zstd, decoder, arena, raw, scratch);
@@ -440,26 +976,47 @@ TEST_CASE("ground: every tile of the bundled packs builds and packs, its triangl
             const auto t0 = std::chrono::steady_clock::now();
             const geo::GroundTile g = geo::build_ground(*tile, head, style, 7, origin);
             const geo::GroundGpu gpu = geo::pack(g);
-            worst_ms = std::max(
-                worst_ms, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
+            const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+            worst_ms = std::max(worst_ms, ms);
+            cost.ms += ms;
             fills += g.fills.size();
             strokes += g.strokes.size();
             REQUIRE(gpu.fills.count == g.fills.size());
             const std::vector<geo::P2> v = vertices_of(gpu, g);
+            // each vertex's third word names its fill, geo::vertex_first on each fill's first vertex alone
+            std::uint32_t at = 0;
+            for (std::uint32_t f = 0; f < g.fills.size(); ++f) {
+                for (std::uint32_t k = 0; k < g.fills[f].count; ++k, ++at) {
+                    const std::uint32_t word = gpu.ground[gpu.vertices.first + (3 * at) + 2];
+                    if ((word & geo::vertex_fill) != f || ((word & geo::vertex_first) != 0) != (k == 0)) ++misnamed;
+                }
+            }
             // every vertex names its fill; the triangles of each fill cover its ring's area
             std::vector<double> covered(g.fills.size(), 0.0);
             for (const geo::Words draw : {gpu.above, gpu.below, gpu.canopy}) {
                 for (std::uint32_t t = 0; t < draw.count; t += 3) {
                     const std::uint32_t a = gpu.ground[draw.first + t];
-                    const std::uint32_t f = gpu.ground[gpu.vertices.first + (3 * a) + 2];
+                    const std::uint32_t f = gpu.ground[gpu.vertices.first + (3 * a) + 2] & geo::vertex_fill;
                     covered[f] +=
                         std::abs(area2(v[a], v[gpu.ground[draw.first + t + 1]], v[gpu.ground[draw.first + t + 2]])) / 2;
                 }
             }
+            const TileCost tc = cost_of(g, gpu);
+            ++cost.tiles;
+            for (std::size_t m = 0; m < 2; ++m) {
+                cost.triangles.at(m) += tc.triangles.at(m);
+                cost.points.at(m) += tc.points.at(m);
+            }
+            cost.cap_words += tc.cap_words;
+            cost.copy_words += tc.copy_words;
+            if (tc.copy_words > cost.most_copy_words) {
+                cost.most_copy_words = tc.copy_words;
+                cost.most_at = {tile->header.west, tile->header.south};
+            }
             std::vector<double> wound(g.fills.size(), 0.0);
             for (std::uint32_t t = 0; t < gpu.fans.count; t += 3) {
                 const std::uint32_t a = gpu.ground[gpu.fans.first + t];
-                const std::uint32_t f = gpu.ground[gpu.vertices.first + (3 * a) + 2];
+                const std::uint32_t f = gpu.ground[gpu.vertices.first + (3 * a) + 2] & geo::vertex_fill;
                 wound[f] +=
                     area2(v[a], v[gpu.ground[gpu.fans.first + t + 1]], v[gpu.ground[gpu.fans.first + t + 2]]) / 2;
             }
@@ -483,7 +1040,19 @@ TEST_CASE("ground: every tile of the bundled packs builds and packs, its triangl
                               << " fills whose triangles' area is not their ring's (folded ribbons, crossing rings), "
                               << water_off << " water pieces off; the slowest tile built and packed in " << worst_ms
                               << " ms");
+        const auto tiles = static_cast<double>(std::max<std::size_t>(cost.tiles, 1));
+        MESSAGE(std::format(
+            "{} (roadjoins): {} tiles, stage T {:.2f} ms a tile; a tile's triangles {:.0f} in the renders' "
+            "map, {:.0f} in the app's map; its strokes' points {:.0f} and {:.0f}; the app's map's own words a "
+            "tile, its caps {:.0f} ({:.1f} KiB), its narrow lines' mitred copies {:.0f} ({:.1f} KiB), the "
+            "most {} ({:.1f} KiB) at west {} south {}",
+            name, cost.tiles, cost.ms / tiles, static_cast<double>(cost.triangles[0]) / tiles,
+            static_cast<double>(cost.triangles[1]) / tiles, static_cast<double>(cost.points[0]) / tiles,
+            static_cast<double>(cost.points[1]) / tiles, static_cast<double>(cost.cap_words) / tiles,
+            kib(cost.cap_words) / tiles, static_cast<double>(cost.copy_words) / tiles, kib(cost.copy_words) / tiles,
+            cost.most_copy_words, kib(cost.most_copy_words), cost.most_at[0], cost.most_at[1]));
         CHECK(water_off == 0);
+        CHECK(misnamed == 0);
         CHECK(static_cast<double>(uncovered) < 0.02 * static_cast<double>(fills));
     }
 }

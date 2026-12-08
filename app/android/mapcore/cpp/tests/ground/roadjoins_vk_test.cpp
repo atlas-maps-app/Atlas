@@ -7,6 +7,7 @@
 // outer bisector, is, and so is one a metre past each way's free end (nothing reaches past a dead end).
 #if !defined(__ANDROID__)
 
+#include "base/arena.hpp"
 #include "base/pymath/PyMath.hpp"
 #include "frame/FrameBuilder.hpp"
 #include "frame/PassRegistry.hpp"
@@ -24,7 +25,9 @@
 #include "tests/gpu/gpu_fixture.hpp"
 #include "tests/ground/ground_draw.hpp"
 #include "tests/ground/ground_support.hpp"
+#include "tests/tiles/support.hpp"
 #include "tiles/Grid.hpp"
+#include "tiles/Store.hpp"
 
 #include <doctest/doctest.h>
 
@@ -36,6 +39,7 @@
 #include <filesystem>
 #include <format>
 #include <fstream>
+#include <memory>
 #include <numbers>
 #include <optional>
 #include <span>
@@ -66,7 +70,7 @@ std::string at(double east, double north) {
 /// `metres` along the bearing `degrees` (clockwise from north): east, north.
 std::array<double, 2> along(double degrees, double metres) {
     const double r = degrees * std::numbers::pi / 180.0;
-    return {metres * std::sin(r), metres * std::cos(r)};
+    return {metres * pymath::sin(r), metres * pymath::cos(r)};
 }
 
 /// The window: at (0, 13) two residential streets 6 m wide leave one node 12 m north and 12 m at a bearing of 60°;
@@ -183,7 +187,8 @@ std::optional<gpu::Pixels> draw(const test::Session& session, const std::string&
         std::vector<std::vector<geo::P2>> lines;
         double y = 0;
         for (const geo::Fill& f : tile.fills) {
-            if (f.kind != geo::FillKind::road) continue;
+            // the ways (a cap, which the app's map draws with its way where two meet, is no way of its own)
+            if (f.kind != geo::FillKind::road || f.shown != geo::Shown::both) continue;
             lines.push_back(centre_of(tile, f));
             y = f.y;
         }
@@ -192,7 +197,7 @@ std::optional<gpu::Pixels> draw(const test::Session& session, const std::string&
             return {c.x * density, c.y * density};
         };
         const auto unit = [](geo::P2 from, geo::P2 to) {
-            const double l = std::hypot(to.x - from.x, to.z - from.z);
+            const double l = pymath::hypot(to.x - from.x, to.z - from.z);
             return geo::P2{.x = (to.x - from.x) / l, .z = (to.z - from.z) / l};
         };
         const auto plus = [](geo::P2 p, geo::P2 u, double s) {
@@ -215,7 +220,7 @@ std::optional<gpu::Pixels> draw(const test::Session& session, const std::string&
         for (std::size_t i = 0; i < ends.size(); ++i) {
             for (std::size_t j = i + 1; j < ends.size(); ++j) {
                 if (ends[i].line == ends[j].line ||
-                    std::hypot(ends[i].p.x - ends[j].p.x, ends[i].p.z - ends[j].p.z) > 0.05) {
+                    pymath::hypot(ends[i].p.x - ends[j].p.x, ends[i].p.z - ends[j].p.z) > 0.05) {
                     continue;
                 }
                 met[i] = true;
@@ -229,8 +234,8 @@ std::optional<gpu::Pixels> draw(const test::Session& session, const std::string&
                     const geo::P2 s{.x = -r.z, .z = r.x};
                     return (s.x * o.x) + (s.z * o.z) > 0 ? s : geo::P2{.x = r.z, .z = -r.x};
                 };
-                const double fa = std::atan2(side(a).z, side(a).x);
-                double turn = std::atan2(side(b).z, side(b).x) - fa;
+                const double fa = pymath::atan2(side(a).z, side(a).x);
+                double turn = pymath::atan2(side(b).z, side(b).x) - fa;
                 turn = std::remainder(turn, 2 * std::numbers::pi);
                 for (const double f : {0.25, 0.5, 0.75}) {
                     const double phi = fa + (f * turn);
@@ -238,7 +243,7 @@ std::optional<gpu::Pixels> draw(const test::Session& session, const std::string&
                         samples.push_back(
                             {.meeting = meetings,
                              .want = Want::corner,
-                             .px = project({.x = j0.x + (r * std::cos(phi)), .z = j0.z + (r * std::sin(phi))})});
+                             .px = project({.x = j0.x + (r * pymath::cos(phi)), .z = j0.z + (r * pymath::sin(phi))})});
                     }
                 }
                 samples.push_back({.meeting = meetings, .want = Want::past, .px = project(plus(j0, o, 4.0))});
@@ -256,6 +261,49 @@ std::optional<gpu::Pixels> draw(const test::Session& session, const std::string&
     for (const std::string& m : session.take_messages()) CHECK_MESSAGE(false, m);
     renderer->reset();
     return gpu::to_rgba8(*packed);
+}
+
+/// The Westerkerk home (first_picture_vk_test's, amsterdam.py's main camera): 10 m west and 30 m north of the
+/// Westerkerk, yaw 52°, 38° down, 430 m, on S1 (1080 × 2400 px, 412 × 916 dp).
+[[nodiscard]] style::CameraState home() {
+    style::CameraState c{};
+    c.version = style::camera_state_version;
+    const double kx = 111320 * pymath::cos(pymath::radians(52.3746));
+    c.latitude = 52.3746 - (-30.0) / 110540.0;
+    c.longitude = 4.8840 + (-10.0) / kx;
+    c.bearing = 52.0;
+    c.pitch = 52.0;
+    c.distance = 430.0;
+    c.principal_x = 206.0;
+    c.principal_y = 440.0;
+    c.density = 1080.0 / 412.0;
+    c.width_px = 1080;
+    c.height_px = 2400;
+    c.width_dp = 412;
+    c.height_dp = 916;
+    c.flags = style::camera_flag::rest;
+    return c;
+}
+
+/// A tile's runs the app's map draws as wide as their ways (passes/Ground.cpp's record_streets): the streets' and the
+/// big roads' asphalt's triangles, and of them their caps' (geometry/Ground.cpp's Builder::cap).
+struct WideRuns {
+    std::uint64_t streets = 0;
+    std::uint64_t bigs = 0;
+    std::uint64_t street_caps = 0;
+    std::uint64_t big_caps = 0;
+};
+
+[[nodiscard]] WideRuns wide_runs(const geo::GroundTile& g, const geo::GroundGpu& gpu) {
+    WideRuns r{.streets = gpu.streets.count / 3, .bigs = gpu.bigs.count / 3};
+    for (std::uint32_t t = 0; t < gpu.above.count; t += 3) {
+        const std::uint32_t a = gpu.ground[gpu.above.first + t];
+        const geo::Fill& f = g.fills[gpu.ground[gpu.vertices.first + (3 * a) + 2] & geo::vertex_fill];
+        if (!f.with) continue;
+        if (f.kind == geo::FillKind::road) ++r.street_caps;
+        if (f.kind == geo::FillKind::big) ++r.big_caps;
+    }
+    return r;
 }
 
 } // namespace
@@ -324,6 +372,84 @@ TEST_CASE("roadjoins: where two streets meet, the outside of their corner is the
     CHECK(past_street == 0);
     CHECK(free_ends == 4);
     CHECK(free_street == 0);
+}
+
+TEST_CASE("roadjoins: the street vertices a frame at the Westerkerk home draws in the app's map, and the words their "
+          "vertex stage reads, before the caps and after (ATLAS_TILES_DIR)") {
+    const std::string dir = test::environment("ATLAS_TILES_DIR");
+    if (dir.empty()) {
+        MESSAGE("ATLAS_TILES_DIR has no bundled packs: the home's street vertices are not counted here");
+        return;
+    }
+    auto session = test::open_session();
+    if (!session) return;
+    const gpu::Device& device = *session->device;
+    auto cache = gpu::PipelineCache::open(device.handle(), device.facts(), {}, 0, false);
+    ATLAS_REQUIRE(cache.has_value(), cache.error().text());
+    constexpr std::array<std::string_view, 3> ground_only{"composite", "frosted", "ground"};
+    auto builder = frame::FrameBuilder::create(device, *cache, frame::make_passes(ground_only));
+    ATLAS_REQUIRE(builder.has_value(), builder.error().text());
+    auto world = scene::World::create(device, (*builder)->passes(), {.workers = 1, .sun = {.enabled = false}});
+    ATLAS_REQUIRE(world.has_value(), world.error().text());
+    scene::World& w = **world;
+    // the bundled packs the app lists, in its order: the Westerkerk, then the canal ring around it
+    for (const char* id : {"amsterdam", "grachten"}) {
+        const std::filesystem::path path = std::filesystem::path(dir) / (std::string(id) + ".atlas");
+        auto added = w.store().add({.id = id, .kind = tiles::PackKind::bundled, .path = path.string()});
+        ATLAS_REQUIRE(added.has_value(), tiles::describe(added.error()));
+    }
+    w.set_coarser_enclosing(true);
+    (*builder)->set_inputs({.camera = home(), .scene = &w});
+    ATLAS_REQUIRE((*builder)->derive(1, 0, nullptr));
+    w.update((*builder)->state());
+    // the tiles the home wants in view, each at its level, built as stage T builds them
+    std::vector<scene::Request> visible;
+    for (const scene::Request& r : w.cover()->requests()) {
+        if (r.lane == scene::Lane::visible) visible.push_back(r);
+    }
+    std::vector<std::string> ids; // the requests' views of the packs' ids, kept past the residency's next wants
+    ids.reserve(visible.size());
+    for (const scene::Request& r : visible) ids.emplace_back(r.pack);
+    w.residency().want({});
+    WideRuns sum;
+    tiles::Zstd zstd;
+    tiles::TileDecoder decoder;
+    for (std::size_t i = 0; i < visible.size(); ++i) {
+        std::shared_ptr<const tiles::StorePack> pack;
+        for (const std::shared_ptr<const tiles::StorePack>& p : w.store().packs()) {
+            if (p->id == ids[i]) pack = p;
+        }
+        ATLAS_REQUIRE(pack != nullptr && pack->pack.head() != nullptr && pack->pack.style() != nullptr);
+        const tiles::ChunkRef* chunk = pack->pack.chunks().find(visible[i].key);
+        ATLAS_REQUIRE(chunk != nullptr);
+        Arena arena(std::size_t{4} << 20U, Growth::grows, "roadjoins test, a tile of the home's");
+        std::vector<std::byte> raw;
+        auto tile = w.store().decode({.pack = pack, .chunk = chunk}, zstd, decoder, arena, raw);
+        ATLAS_REQUIRE(tile.has_value(), tiles::describe(tile.error()));
+        const tiles::RenderHead& head = *pack->pack.head();
+        const geo::P2 origin{.x = head.frame.x(tile->header.west), .z = head.frame.z(tile->header.south)};
+        const geo::GroundTile g = geo::build_ground(*tile, head, *pack->pack.style(), visible[i].level, origin);
+        const WideRuns r = wide_runs(g, geo::pack(g));
+        sum.streets += r.streets;
+        sum.bigs += r.bigs;
+        sum.street_caps += r.street_caps;
+        sum.big_caps += r.big_caps;
+    }
+    // record_streets draws each tile's streets four times (off a bridge and on one, each its colour and its depth) and
+    // its big roads' asphalt twice, every vertex through fill_of's wide branch; a wide vertex reads 13 words of the
+    // ground heap (its index; its x, z and fill; its fill's height, groups, order and colour; its triangle's three, for
+    // its mirror; its mirror's x and z), and the mitre 9 more (its place's first word, and the x and z of the two
+    // vertices and their mirrors at the places before and after it)
+    const std::uint64_t after = 3 * ((4 * sum.streets) + (2 * sum.bigs));
+    const std::uint64_t before = 3 * ((4 * (sum.streets - sum.street_caps)) + (2 * (sum.bigs - sum.big_caps)));
+    MESSAGE(std::format("roadjoins at the Westerkerk home: {} tiles in view, their streets' triangles {} (caps {}) and "
+                        "big roads' {} (caps {}); street vertices a frame {} before the caps, {} after (+{:.1f} %); "
+                        "the vertex stage's words of the ground heap {} before, {} after (13 and 22 a vertex)",
+                        visible.size(), sum.streets, sum.street_caps, sum.bigs, sum.big_caps, before, after,
+                        before == 0 ? 0.0 : 100.0 * static_cast<double>(after - before) / static_cast<double>(before),
+                        13 * before, 22 * after));
+    CHECK(!visible.empty());
+    CHECK(sum.streets > sum.street_caps);
 }
 
 #endif // !defined(__ANDROID__)

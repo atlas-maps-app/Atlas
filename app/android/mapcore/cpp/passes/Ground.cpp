@@ -881,7 +881,8 @@ bool Ground::decide(const frame::FrameState& state) {
                                       .cell = e.cell,
                                       .points = e.count > 0,
                                       .line = e.line_count > 0,
-                                      .core = e.core});
+                                      .core = e.core,
+                                      .shown = e.shown});
             }
             hot->strokes.reserve(t.ground->strokes.size());
             for (const geo::Stroke& e : t.ground->strokes) hot->strokes.push_back({.order = e.order, .group = e.group});
@@ -1141,6 +1142,8 @@ void Ground::decide_tile(const view::Camera& cam, const DrawnTile& t, TileDecisi
     const std::span<const HotFill> hot(t.hot->fills);
     for (std::uint32_t i = 0; i < hot.size(); ++i) {
         const HotFill& h = hot[i];
+        // a fill one map alone draws (Fill::shown): a line's renders' copy or its mitred one, a way's cap
+        if (h.shown != geo::Shown::both && (h.shown == geo::Shown::app) != f.grounded) continue;
         if (h.kind == geo::FillKind::water) {
             if (f.out(style::camera_part::water)) continue; // the map leaves the water out
             // every piece of a ring counts for its ring, in a visible cell or not (the port decides the ring whole)

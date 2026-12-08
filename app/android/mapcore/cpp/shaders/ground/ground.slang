@@ -72,6 +72,7 @@
 #define ATLAS_FX_FUNCTIONS
 #include "fx/mat.slang"
 #include "ground/lines.slangh"
+#include "ground/mitre.slangh"
 #endif
 
 [[vk::binding(0, 0)]] ConstantBuffer<FrameBlock> frame;
@@ -265,18 +266,22 @@ bool in_mat(uint group) {
     return group == 4u || (group >= 8u && group < 32u) || group >= 64u;
 }
 
-/// The point mirroring a ribbon's vertex v across its centreline. The ribbon's vertices are its left side, then its
-/// right side reversed, so a point and its mirror sum to the same s throughout; its quads are the triangles (l, l + 1,
-/// s - l - 1) and (l, s - l - 1, s - l) (geometry::pack), so the vertex's own triangle (its word `index`) tells s, the
-/// first kind where its second corner follows its first. The tile's triangle lists follow its vertices' words, 3 a
-/// vertex, and hold whole triangles, so a word's corner is its place past the tile's first word, mod 3.
-float2 mirror_point(uint tile, uint index, uint v) {
-    uint base = tile_word(tile, 8u);
-    uint t0 = index - (index - base) % 3u;
+/// The sum s of a ribbon's vertex and the vertex mirroring it across its centreline, from the vertex's triangle at
+/// word `index`. The ribbon's vertices are its left side, then its right side reversed, so a point and its mirror sum
+/// to the same s throughout; its quads are the triangles (l, l + 1, s - l - 1) and (l, s - l - 1, s - l)
+/// (geometry::pack), so the vertex's own triangle tells s, the first kind where its second corner follows its first.
+/// The tile's triangle lists follow its vertices' words, 3 a vertex, and hold whole triangles, so a word's corner is
+/// its place past the tile's first word, mod 3.
+uint mirror_sum(uint tile, uint index) {
+    uint t0 = index - (index - tile_word(tile, 8u)) % 3u;
     uint a = ground_word(t0);
     uint b = ground_word(t0 + 1u);
-    uint s = ground_word(t0 + 2u) + (b == a + 1u ? b : a);
-    uint at = base + tile_word(tile, 9u) + 3u * (s - v);
+    return ground_word(t0 + 2u) + (b == a + 1u ? b : a);
+}
+
+/// The point mirroring vertex v of a ribbon whose vertices and their mirrors sum to s (mirror_sum).
+float2 mirror_point(uint tile, uint s, uint v) {
+    uint at = tile_word(tile, 8u) + tile_word(tile, 9u) + 3u * (s - v);
     return float2(asfloat(ground_word(at)), asfloat(ground_word(at + 1u)));
 }
 
@@ -348,9 +353,10 @@ float3 street_px(uint tile, float y, float2 w, float2 wm) {
 /// lies askew of that direction wherever the view foreshortens the street or its ribbon is cut on the skew: scaled
 /// out along it, a side would run on past the street's ends. The vertex w and its mirror wm measure the same width,
 /// so the two sides move out alike; `side` is -1 for the ribbon's left side and 1 for its right, and `soft` takes
-/// what the fragments read (StreetOut.soft).
+/// what the fragments read (StreetOut.soft). `grow` takes how many times as far out from the centreline each side is
+/// drawn as w lies (the inside's limit of fill_of's mitre is taken at the width drawn).
 void soft_point(uint tile, float y, float2 w, float2 wm, float side, inout float cover, inout float3 soft,
-                inout float2 nudge) {
+                inout float2 nudge, inout float grow) {
     float3 at = street_px(tile, y, w, wm);
     float px = at.z;
     if (px < 0.0f) {
@@ -365,6 +371,9 @@ void soft_point(uint tile, float y, float2 w, float2 wm, float side, inout float
         cover = px / least;
     }
     nudge = at.xy * ((half + out - 0.5f * px) / frame.camera.frame.z);
+    if (px > 1.0e-3f) {
+        grow = (half + out) / (0.5f * px);
+    }
 }
 
 /// A street's vertex w as wide as its way (wide_point) and its mirror's wm, at height y: where the street is narrower
@@ -406,17 +415,31 @@ float2 least_point(uint tile, float y, float2 w, float2 wm, inout float cover) {
     return c + (w - c) * (least / max(px, 1.0e-4f));
 }
 
+/// The middle of a ribbon's vertex v and its mirror s - v (mirror_point), in tile `tile`: its centreline's point.
+float2 centre_point(uint tile, uint v, uint s) {
+    uint first = tile_word(tile, 8u) + tile_word(tile, 9u);
+    uint a = first + 3u * v;
+    uint b = first + 3u * (s - v);
+    return 0.5f * (float2(asfloat(ground_word(a)), asfloat(ground_word(a + 1u))) +
+                   float2(asfloat(ground_word(b)), asfloat(ground_word(b + 1u))));
+}
+
 /// A fill's vertex: its index from the ground heap at word `index` (the draw's firstVertex counts the words), its tile
 /// the instance (the draw's firstInstance); where `least` and the draw's GROUND_LEAST say, a street at least the
 /// draw's least width wide and `cover` its share of it (least_point); where `least` and the draw's GROUND_SOFT say, a
-/// street's or a big road's edges by their coverage, `soft` what its fragments read (soft_point).
+/// street's or a big road's edges by their coverage, `soft` what its fragments read (soft_point). A ribbon laid as
+/// wide as its way (GROUND_WIDE) has its bends mitred at the width it is drawn (mitre_of: the stored ribbon keeps the
+/// renders' chord bends, which the twin draws), from its centreline's points before and after the vertex's place,
+/// each read only where it is the ribbon's own: none before its first place (the vertex VERTEX_FIRST marks) or past
+/// its last (whose left vertex is followed by its mirror); at an end, or where the mitre has no direction, the vertex
+/// is the chord one wide_point gives.
 FillOut fill_of(uint index, uint tile, bool least, inout float cover, inout float3 soft) {
     uint base = tile_word(tile, 8u);
     uint v = ground_word(index);
     uint at = base + tile_word(tile, 9u) + 3u * v;
     float x = asfloat(ground_word(at));
     float z = asfloat(ground_word(at + 1u));
-    uint f = ground_word(at + 2u);
+    uint f = ground_word(at + 2u) & VERTEX_FILL;
     uint r = base + tile_word(tile, 10u) + 5u * f;
     FillOut o;
     set_mat(o, false);
@@ -440,18 +463,29 @@ FillOut fill_of(uint index, uint tile, bool least, inout float cover, inout floa
             o.colour = float4(0.0f, 0.0f, 0.0f, 0.0f);
             return o;
         }
+        // (a ribbon's left side's vertices come before their mirrors, the two summing to s: mirror_sum)
+        uint s = mirror_sum(tile, index);
         float2 q = float2(x, z);
-        float2 m = mirror_point(tile, index, v);
+        float2 m = mirror_point(tile, s, v);
         float2 w = wide_point(q, m);
+        bool left = 2u * v < s;
+        float grow = 1.0f;
         if (least && (push.mode.x & GROUND_SOFT) != 0u && (street_group(gs & 0xFFFFu) || (gs & 0xFFFFu) == GROUP_BIG)) {
-            // (a ribbon's left side's vertices come before their mirrors, the two summing to s: mirror_point)
-            uint t0 = index - (index - base) % 3u;
-            uint a0 = ground_word(t0);
-            uint b0 = ground_word(t0 + 1u);
-            uint s = ground_word(t0 + 2u) + (b0 == a0 + 1u ? b0 : a0);
-            soft_point(tile, y, w, wide_point(m, q), 2u * v < s ? -1.0f : 1.0f, cover, soft, nudge);
+            soft_point(tile, y, w, wide_point(m, q), left ? -1.0f : 1.0f, cover, soft, nudge, grow);
         } else if (least && (push.mode.x & GROUND_LEAST) != 0u && street_group(gs & 0xFFFFu)) {
             w = least_point(tile, y, w, wide_point(m, q), cover);
+        }
+        // its bend mitred: its place's left vertex vl, and the places before and after it where they are the ribbon's
+        // (each index held to the ribbon before its words are read)
+        float2 mid = 0.5f * (q + m);
+        float reach = length(w - mid);
+        uint vl = place_of_vertex(v, s);
+        uint2 beside = places_beside(vl, s, (ground_word(base + tile_word(tile, 9u) + 3u * vl + 2u) & VERTEX_FIRST) != 0u);
+        Mitre mitre = mitre_of(centre_point(tile, beside.x, s), mid, centre_point(tile, beside.y, s), left ? 1.0f : -1.0f,
+                               reach * grow);
+        if (mitre.scale > 0.0f) {
+            w = mid + mitre.along * reach;
+            nudge = nudge * mitre.scale;
         }
         x = w.x;
         z = w.y;
@@ -605,7 +639,7 @@ FillOut water_vs(uint index : SV_VulkanVertexID, uint tile : SV_VulkanInstanceID
     uint at = base + tile_word(tile, 9u) + 3u * v;
     float x = asfloat(ground_word(at));
     float z = asfloat(ground_word(at + 1u));
-    uint f = ground_word(at + 2u);
+    uint f = ground_word(at + 2u) & VERTEX_FILL;
     uint r = base + tile_word(tile, 10u) + 5u * f;
     bool level = (push.mode.x & GROUND_WATER_LEVEL) != 0u;
     FillOut o;
@@ -1289,19 +1323,37 @@ float3 shadow_local(uint first, uint k, float y, bool moved) {
     return float3(x - sun.x / sun.y * h, y, z - sun.z / sun.y * h);
 }
 
-/// A wide run's point k in its tile's metres at height y: twice as far from the middle of it and its mirror, the run
-/// `mirror` words on (LINE_DASH_SHIFT), as wide_point lays a ribbon's vertex.
-float3 wide_local(uint first, uint k, float y, int mirror) {
+/// The middle of a wide run's point k and its mirror's, the run `mirror` words on: its street's centreline's point.
+float2 wide_middle(uint first, uint k, int mirror) {
+    return 0.5f * (run_local(first, k, 0.0f).xz + run_local(uint(int(first) + mirror), k, 0.0f).xz);
+}
+
+/// A wide run's point k of its `count` in its tile's metres at height y: twice as far from the middle of it and its
+/// mirror, the run `mirror` words on (LINE_DASH_SHIFT), as wide_point lays a ribbon's vertex, its bend mitred as
+/// fill_of mitres its street's (mitre_of), from the middles at the run's points before and after it where the run has
+/// them (each index held to the run before its words are read): at an end, the chord point.
+float3 wide_local(uint first, uint k, uint count, float y, int mirror) {
     float3 p = run_local(first, k, y);
     float3 m = run_local(uint(int(first) + mirror), k, y);
+    float2 c = 0.5f * (p.xz + m.xz);
     float2 w = 2.0f * p.xz - 0.5f * (p.xz + m.xz);
+    float2 cp = wide_middle(first, k > 0u ? k - 1u : k, mirror);
+    float2 cn = wide_middle(first, k + 1u < count ? k + 1u : k, mirror);
+    // its side of the street: the left where it lies along the left normal of the street's direction there
+    float2 d = cn - cp;
+    float2 off = p.xz - m.xz;
+    Mitre mitre = mitre_of(cp, c, cn, -d.y * off.x + d.x * off.y > 0.0f ? 1.0f : -1.0f, length(off));
+    if (mitre.scale > 0.0f) {
+        w = c + mitre.along * length(off);
+    }
     return float3(w.x, y, w.y);
 }
 
-/// A run's point k, projected: a shadow run's moved, a wide run's (its mirror's words on, 0 for none) moved out.
-float3 stroke_point(uint tile, uint first, uint k, float y, bool shadow, int mirror) {
+/// A run's point k of its `count`, projected: a shadow run's moved, a wide run's (its mirror's words on, 0 for none)
+/// moved out.
+float3 stroke_point(uint tile, uint first, uint k, uint count, float y, bool shadow, int mirror) {
     if (shadow) return local_camera(tile, shadow_local(first, k, y, true));
-    if (mirror != 0) return local_camera(tile, wide_local(first, k, y, mirror));
+    if (mirror != 0) return local_camera(tile, wide_local(first, k, count, y, mirror));
     return run_point(tile, first, k, y);
 }
 
@@ -1370,9 +1422,10 @@ StrokeOut stroke_vs(uint vertex : SV_VulkanVertexID, uint instance : SV_VulkanIn
     bool shadow = (flags & LINE_SHADOW) != 0u;
     bool post = (flags & LINE_POST) != 0u;
     uint ia = pairs ? 2u * seg : seg;
-    float3 ka = post ? local_camera(tile, shadow_local(first, 0u, y, false)) : stroke_point(tile, first, ia, y, shadow, mirror);
+    float3 ka = post ? local_camera(tile, shadow_local(first, 0u, y, false))
+                     : stroke_point(tile, first, ia, count, y, shadow, mirror);
     float3 kb = post ? local_camera(tile, shadow_local(first, 0u, y, true))
-                     : stroke_point(tile, first, ia + 1u, y, shadow, mirror);
+                     : stroke_point(tile, first, ia + 1u, count, y, shadow, mirror);
     if ((push.mode.x & GROUND_COURSES) != 0u) {
         // a quay wall's courses: each line's two ends where the wall has them, in the words
         ka = course_point(tile, first, ia);
@@ -1453,7 +1506,7 @@ StrokeOut stroke_vs(uint vertex : SV_VulkanVertexID, uint instance : SV_VulkanIn
     float2 p = a;
     float2 n = b;
     if (!pairs && !post && seg > 0u && !free_a) {
-        float3 kp = stroke_point(tile, first, seg - 1u, y, shadow, mirror);
+        float3 kp = stroke_point(tile, first, seg - 1u, count, y, shadow, mirror);
         if (clipped) kp = ahead_toward(ka, kp, near);
         if (clipped || kp.z >= near) {
             p = device_of(kp);
@@ -1461,7 +1514,7 @@ StrokeOut stroke_vs(uint vertex : SV_VulkanVertexID, uint instance : SV_VulkanIn
         }
     }
     if (!pairs && !post && seg + 2u < count && !free_b) {
-        float3 kn = stroke_point(tile, first, seg + 2u, y, shadow, mirror);
+        float3 kn = stroke_point(tile, first, seg + 2u, count, y, shadow, mirror);
         if (clipped) kn = ahead_toward(kb, kn, near);
         if (clipped || kn.z >= near) {
             n = device_of(kn);

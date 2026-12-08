@@ -157,8 +157,9 @@ TileThings build_things(const ThingInput& in) {
     }
     // the bridges' railings: for s_ in (-1, 1), off = ribbon(r['pts'], r['w'] / 2 + 0.15), off[:n] or off[n:][::-1];
     // then the app's map's, at the edges of its street as wide as its way there (ground.slang's GROUND_WIDE), each side
-    // twice as far from the centreline: ribbon(r['pts'], r['w'] + 0.3). Each bridge's four railings are counted from
-    // their lines before any piece is made, and kept while the tile's pieces stay within most_tile_railing_pieces.
+    // twice as far from the centreline and mitred at its bends as the street's edges are there (Bend::mitre):
+    // ribbon(r['pts'], r['w'] + 0.3). Each bridge's four railings are counted from their lines before any piece is
+    // made, and kept while the tile's pieces stay within most_tile_railing_pieces.
     if (const tl::Layer* roads = in.tile->layer(tl::LayerId::road)) {
         std::vector<P2> pts;
         std::array<std::vector<P2>, 2> off; // the renders' ribbon and the app's
@@ -184,7 +185,7 @@ TileThings build_things(const ThingInput& in) {
             for (const bool app : {false, true}) {
                 std::vector<P2>& o = off.at(app ? 1 : 0);
                 o.clear();
-                ribbon(pts, app ? w + 0.3 : (w / 2) + 0.15, o);
+                ribbon(pts, app ? w + 0.3 : (w / 2) + 0.15, o, app ? Bend::mitre : Bend::chord);
                 bridge += railing_piece_count(std::span<const P2>(o).first(n)) +
                           railing_piece_count(std::span<const P2>(o).subspan(n));
             }

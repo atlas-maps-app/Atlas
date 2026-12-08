@@ -1,0 +1,81 @@
+// The app's map's mitred bends (roadjoins), shared by the GPU (shaders/ground/ground.slang's fill_of, a street's, a big
+// road's and an airfield's pavement's ribbon as wide as its way, and wide_local, a bridge's lines at its street's edges)
+// and the tests (tests/ground/geometry_test.cpp compiles it as C++ after twin/ground/LineShader.hpp): geometry::ribbon's
+// Bend::mitre (geometry/Ribbons.cpp's mitred) at the width the map draws, where the stored ribbon keeps the renders'
+// chord bends for the twin. Not a module: ground.slang includes it.
+#pragma once
+
+/// A vertex's third word in the ground heap (its tile's vertices: x, z as f32 from the tile's origin, then this): its
+/// fill's index (VERTEX_FILL), with VERTEX_FIRST on each fill's first vertex, a ribbon's left side's first point, where
+/// fill_of's mitre stops looking back along a ribbon (geometry::pack's vertex_first and vertex_fill).
+static const uint VERTEX_FIRST = 0x80000000u;
+static const uint VERTEX_FILL = 0x7FFFFFFFu;
+
+/// A mitred point's offset at most, in its line's half widths: the mitre of a turn of 120° (geometry::mitre_limit).
+static const float MITRE_LIMIT = 2.0f;
+/// The shortest segment beside a point that is mitred (metres): an end's neighbour is itself, no length.
+static const float MITRE_LEAST_SEGMENT = 1.0e-3f;
+/// The least length of the sum of a point's segments' unit left normals (2 cos(turn / 2)) that is mitred: a turn of
+/// about 179.4°, all but straight back.
+static const float MITRE_LEAST_NORMALS = 1.0e-2f;
+/// The least half width that is mitred (metres).
+static const float MITRE_LEAST_HALF = 1.0e-4f;
+
+/// A ribbon's vertex v's place along it, the place's left vertex: v, or its mirror s - v where v is on the right side.
+/// A ribbon's 2n vertices from F are its left side, then its right side reversed (geometry::pack), so a vertex and its
+/// mirror sum to s = 2F + 2n - 1 (ground.slang's mirror_sum) and the left side is where 2v < s.
+inline uint place_of_vertex(uint v, uint s) {
+    return 2u * v < s ? v : s - v;
+}
+
+/// The left vertices of the places before (x) and after (y) the place whose left vertex is vl, each held to the
+/// ribbon before any of its words are read: before its first place, which the vertex word's VERTEX_FIRST marks
+/// (`starts`: vl's is marked), and past its last, whose left vertex is followed by its mirror (vl + 1 = s - vl), the
+/// place itself, a segment of no length, where mitre_of keeps the chord place.
+inline uint2 places_beside(uint vl, uint s, bool starts) {
+    uint2 r = {starts ? vl : vl - 1u, vl + 1u == s - vl ? vl : vl + 1u};
+    return r;
+}
+
+/// A mitred point's offset from its centreline point in its half widths: `along`, a vector `scale` long (in (0,
+/// MITRE_LIMIT]), or `scale` 0 where the point keeps its chord offset, the renders'.
+struct Mitre {
+    float2 along;
+    float scale;
+};
+
+/// The offset at centreline point c, between cp before it and cn after it along its line, on its `side` (1: its left,
+/// -1: its right), `drawn` metres out as the map draws it: on the bisector of its segments' left normals, drawn /
+/// cos(turn / 2) out, at most MITRE_LIMIT · drawn, and on the inside of the bend no farther along either segment than
+/// that segment's length, the inside's limit taken at the width drawn (geometry::ribbon's Bend::mitre). None (scale 0)
+/// where a segment beside it is shorter than MITRE_LEAST_SEGMENT, the line turns all but straight back, or drawn is
+/// under MITRE_LEAST_HALF: each a comparison of a length or a dot with a bound, which finite points pass or fail as
+/// they are (no test for a NaN, which a driver's fast arithmetic may drop), every division by a length past its bound,
+/// so finite points give a finite offset.
+inline Mitre mitre_of(float2 cp, float2 c, float2 cn, float side, float drawn) {
+    Mitre r;
+    r.along = float2(0.0f);
+    r.scale = 0.0f;
+    float2 e1 = c - cp;
+    float2 e2 = cn - c;
+    float l1 = length(e1);
+    float l2 = length(e2);
+    if (!(l1 > MITRE_LEAST_SEGMENT && l2 > MITRE_LEAST_SEGMENT && drawn > MITRE_LEAST_HALF)) return r;
+    float2 d1 = e1 / l1;
+    float2 d2 = e2 / l2;
+    // the sum of the left normals (-dz, dx), 2 cos(turn / 2) long
+    float2 m = {-(d1.y + d2.y), d1.x + d2.x};
+    float ml = length(m);
+    if (!(ml > MITRE_LEAST_NORMALS)) return r;
+    float reach = min(drawn / (0.5f * ml), MITRE_LIMIT * drawn);
+    // the inside: the side the second segment turns toward (d1 × d2 > 0: the left normal's)
+    float turn = d1.x * d2.y - d1.y * d2.x;
+    if (turn != 0.0f && (turn > 0.0f) == (side > 0.0f)) {
+        float sin_half = sqrt(max(0.0f, (1.0f - dot(d1, d2)) * 0.5f));
+        float shorter = min(l1, l2);
+        if (reach * sin_half > shorter) reach = shorter / sin_half;
+    }
+    r.scale = reach / drawn;
+    r.along = m * (side * r.scale / ml);
+    return r;
+}

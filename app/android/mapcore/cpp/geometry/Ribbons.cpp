@@ -23,8 +23,8 @@ std::optional<P2> mitred(std::span<const P2> pts, std::size_t i, double off) {
     const P2& a = pts[i - 1];
     const P2& p = pts[i];
     const P2& b = pts[i + 1];
-    const double l1 = std::hypot(p.x - a.x, p.z - a.z);
-    const double l2 = std::hypot(b.x - p.x, b.z - p.z);
+    const double l1 = pm::hypot(p.x - a.x, p.z - a.z);
+    const double l2 = pm::hypot(b.x - p.x, b.z - p.z);
     if (!(l1 > 0.0) || !(l2 > 0.0)) return std::nullopt;
     const double d1x = (p.x - a.x) / l1;
     const double d1z = (p.z - a.z) / l1;
@@ -33,7 +33,7 @@ std::optional<P2> mitred(std::span<const P2> pts, std::size_t i, double off) {
     // the sum of the left normals (-dz, dx), 2 cos(turn / 2) long
     const double mx = -(d1z + d2z);
     const double mz = d1x + d2x;
-    const double ml = std::hypot(mx, mz);
+    const double ml = pm::hypot(mx, mz);
     if (!(ml > 1e-9)) return std::nullopt;
     double out = std::min(std::abs(off) / (ml / 2), mitre_limit * std::abs(off));
     // the inside: the side the second segment turns toward (d1 × d2 > 0: the left normal's)

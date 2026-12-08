@@ -177,6 +177,15 @@ enum class FillKind : std::uint8_t {
              ///< pavement; an end's drawn bars are one path
 };
 
+/// Which of the two maps draws a fill or a stroke: both, the renders' likeness alone (engine mode and the twin: the
+/// renders' copy of a line the app's map draws mitred), or the app's map alone (FrameState::grounded: a line's mitred
+/// copy, a way's cap where it meets another of its family and level).
+enum class Shown : std::uint8_t {
+    both,
+    renders,
+    app,
+};
+
 /// An element's place in the renders' ground order across scenes (ENGINE.md step 3: the ground's order across windows):
 /// in its group, its list's own sort where the renders sort the list (the land's draw order, then its area, largest
 /// first; a big road's layer; a road's marks by its class), then its OpenStreetMap element (type << 62 | id << 18 |
@@ -218,8 +227,10 @@ struct Fill {
     Paint paint;
     bool drawn = true;
     /// Drawn only where the fill it belongs to is (a runway's threshold bars: their pavement's index in the tile's
-    /// fills).
+    /// fills; a way's cap: its way's).
     std::optional<std::uint32_t> with;
+    /// The maps that draw it.
+    Shown shown = Shown::both;
     /// The water: its ring's place in S['water'] (or S['water_holes']), whether an island, its level (WATER_Y when the
     /// tile names none).
     std::uint32_t ring = 0;
@@ -308,6 +319,8 @@ struct Stroke {
     /// about the street's centreline (the line stage's run neither dashed nor in metres holds its words on from
     /// LINE_DASH_SHIFT); 0 for every other stroke.
     std::int32_t mirror = 0;
+    /// The maps that draw it.
+    Shown shown = Shown::both;
 };
 
 /// A street lamp the night's streaks on the water start from (S['nodes']'s highway=street_lamp): its place in
@@ -553,8 +566,20 @@ struct Words {
     std::uint32_t count = 0;
 };
 
+/// A way's cap (geometry/Ground.cpp's Builder::cap, the app's map's where two ways meet) has cap_steps + 1 corners a
+/// side: a regular polygon of 18 about its disc, its sides 1.5 % of the disc's radius inside it at most.
+inline constexpr int cap_steps = 8;
+
+/// A vertex's third word in the ground heap: its fill's index (vertex_fill), with vertex_first on each fill's first
+/// vertex (a ribbon's left side's first point), so that the app's map's shader, which mitres a widened ribbon's bends
+/// from a vertex's neighbours along it, reads none before the fill's own (ground.slang's VERTEX_FIRST and VERTEX_FILL,
+/// fill_of; its last left vertex it knows by its mirror, the vertex after it).
+inline constexpr std::uint32_t vertex_first = 0x8000'0000U;
+inline constexpr std::uint32_t vertex_fill = 0x7FFF'FFFFU;
+
 /// A tile's ground as the GPU reads it: the ground heap's words (vertices: x, z as f32 from the tile's origin and the
-/// fill's index; triangles by draw, top first; the fills' records) and the lines heap's (points, polylines).
+/// fill's index, vertex_first on each fill's first; triangles by draw, top first; the fills' records) and the lines
+/// heap's (points, polylines).
 struct GroundGpu {
     std::vector<std::uint32_t> ground;
     std::vector<std::uint32_t> lines;

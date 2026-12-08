@@ -27,7 +27,9 @@
 #include <array>
 #include <bit>
 #include <cmath>
+#include <cstdint>
 #include <limits>
+#include <numbers>
 #include <span>
 #include <string>
 #include <string_view>
@@ -126,6 +128,58 @@ private:
     return (bits >> 63U) != 0 ? ~bits : bits | (std::uint64_t{1} << 63U);
 }
 
+/// The points of one family's drawn lines in a tile by level, and which of them more than one line passes through:
+/// where a way ends on a point another line of its family and level passes through, its cap closes the wedge between
+/// them (the points equal, since node ids do not reach a tile; Builder::caps_at).
+class Meets {
+public:
+    void clear() noexcept { seen_.clear(); }
+
+    /// Line `line`'s points at `level`.
+    void add(std::int64_t level, std::uint32_t line, std::span<const P2> pts) {
+        for (const P2& p : pts) {
+            const auto [it, fresh] = seen_.try_emplace(key(level, p), line);
+            if (!fresh && it->second != line) it->second = shared;
+        }
+    }
+
+    /// Whether another line than the one whose end it is passes through p at `level`.
+    [[nodiscard]] bool shared_at(std::int64_t level, const P2& p) const {
+        const auto it = seen_.find(key(level, p));
+        return it != seen_.end() && it->second == shared;
+    }
+
+    /// A line's level among its family's: on a bridge or not, and its layer (hundredths).
+    [[nodiscard]] static std::int64_t level_of(bool bridge, double layer) noexcept {
+        const double hundredths = std::isfinite(layer) ? std::round(layer * 100.0) : 0.0;
+        const auto l = static_cast<std::int64_t>(std::clamp(hundredths, -1.0e9, 1.0e9));
+        return (l * 2) + (bridge ? 1 : 0);
+    }
+
+private:
+    static constexpr std::uint32_t shared = 0xFFFF'FFFFU;
+    struct Key {
+        std::int64_t level = 0;
+        std::uint64_t x = 0;
+        std::uint64_t z = 0;
+        friend constexpr bool operator==(const Key&, const Key&) = default;
+    };
+    struct Hash {
+        [[nodiscard]] std::size_t operator()(const Key& k) const noexcept {
+            std::uint64_t h = (k.x * 0x9E37'79B9'7F4A'7C15ULL) ^ (k.z + 0x632B'E59B'D9B4'E019ULL + (h_shift(k.x)));
+            h ^= static_cast<std::uint64_t>(k.level) * 0xC2B2'AE3D'27D4'EB4FULL;
+            return static_cast<std::size_t>(h ^ (h >> 29U));
+        }
+        [[nodiscard]] static std::uint64_t h_shift(std::uint64_t v) noexcept { return (v << 6U) + (v >> 2U); }
+    };
+    [[nodiscard]] static Key key(std::int64_t level, const P2& p) noexcept {
+        // (+ 0.0 takes -0 as +0)
+        return {
+            .level = level, .x = std::bit_cast<std::uint64_t>(p.x + 0.0), .z = std::bit_cast<std::uint64_t>(p.z + 0.0)};
+    }
+    std::unordered_map<Key, std::uint32_t, Hash> seen_;
+};
+
 /// Builds one tile's ground.
 class Builder {
 public:
@@ -205,6 +259,79 @@ private:
         return first;
     }
 
+    /// Whether a line's mitred copy (Bend::mitre, the app's map's) lies where the renders' does, within a millimetre
+    /// at every point: then one copy serves both maps (a line of two points, a straight one).
+    [[nodiscard]] static bool alike(std::span<const P2> renders, std::span<const P2> app) noexcept {
+        if (renders.size() != app.size()) return false;
+        for (std::size_t k = 0; k < renders.size(); ++k) {
+            if (!(std::fabs(renders[k].x - app[k].x) <= 1e-3 && std::fabs(renders[k].z - app[k].z) <= 1e-3)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /// The points of a layer's line in metres, as ring(r, false) lays them, into meet_points_.
+    void meet_points(const tl::RingView& r) {
+        const tl::Frame& f = head_.frame;
+        meet_points_.clear();
+        for (std::size_t k = 0; k < r.size(); ++k) meet_points_.push_back({f.x(r.lon[k]), f.z(r.lat[k])});
+    }
+
+    /// A way's cap at p, an end of its fill `way` (the app's map's alone, drawn only with its way: Fill::shown,
+    /// Fill::with; the user, 2 Dec 2026: "streets the roads and paths have gaps and are not bounded together"): a
+    /// regular polygon about the disc `r` across from p, built as a ribbon along the way's direction there (`along`,
+    /// a unit vector) whose sides are the polygon's corners, cap_steps + 1 a side at equal angles half a step off its
+    /// axis (so every place along it has a width, as a street's has), each vertex's mirror across a straight
+    /// centreline: the app's map lays it as it lays its way, in its batch, colour and painter slot, its edges by their
+    /// coverage, and mitres none of its places (its centreline turns nowhere). Where the app's map lays the way as
+    /// wide as it is mapped (`widened`: ground.slang's wide_point doubles each side's offset from the centreline), the
+    /// sides lie half as far out, so the polygon is regular once drawn. Its quads cover its ring once.
+    void cap(std::uint32_t way, const P2& p, const P2& along, double r, bool widened) {
+        const Fill w = out_.fills[way];
+        const double across = widened ? 0.5 : 1.0;
+        cap_.clear();
+        // the left side from the back to the front, then the right side from the front back, as ribbon orders a
+        // ribbon's points (its left side each point plus its unit normal (-along.z, along.x))
+        for (int side = 0; side < 2; ++side) {
+            for (int k = 0; k <= cap_steps; ++k) {
+                const int j = side == 0 ? k : cap_steps - k;
+                const double a =
+                    std::numbers::pi * (static_cast<double>(j) + 0.5) / (static_cast<double>(cap_steps) + 1.0);
+                const double t = -r * pm::cos(a);
+                const double h = r * pm::sin(a) * across * (side == 0 ? 1.0 : -1.0);
+                cap_.push_back({.x = p.x + (along.x * t) - (along.z * h), .z = p.z + (along.z * t) + (along.x * h)});
+            }
+        }
+        const std::uint32_t first = put(cap_);
+        Fill& f = fill(w.kind, w.group, w.order, w.cell, first, static_cast<std::uint32_t>(cap_.size()), w.y, w.margin,
+                       w.min_area, w.paint);
+        f.sub = w.sub;
+        f.drawn = w.drawn;
+        f.with = way;
+        f.shown = Shown::app;
+        f.key = w.key;
+    }
+
+    /// The caps of a way whose fill is `way` and whose centreline is `c` (not in the tile's points: a cap appends to
+    /// them), each `r` across from its middle: at each end on a point another drawn line of its family passes through
+    /// at its level (meets_, `level`), and where it closes on itself (a roundabout). A free end stays square, as
+    /// mapped.
+    void caps_at(std::uint32_t way, std::span<const P2> c, std::int64_t level, double r, bool widened) {
+        if (c.size() < 2 || !(r > 0.0) || !std::isfinite(r)) return;
+        const bool closed = c.size() >= 3 && c.front() == c.back();
+        const auto unit = [](const P2& from, const P2& to) {
+            const double dx = to.x - from.x;
+            const double dz = to.z - from.z;
+            const double l = std::sqrt((dx * dx) + (dz * dz));
+            return l > 0.0 ? P2{.x = dx / l, .z = dz / l} : P2{.x = 1.0, .z = 0.0};
+        };
+        if (closed || meets_.shared_at(level, c.front())) cap(way, c.front(), unit(c[0], c[1]), r, widened);
+        if (!closed && meets_.shared_at(level, c.back())) {
+            cap(way, c.back(), unit(c[c.size() - 2], c.back()), r, widened);
+        }
+    }
+
     // ---- render's areas and regions.py's land cover (the ground layer)
     void ground() {
         const tl::Layer* l = tile_.layer(tl::LayerId::ground);
@@ -263,6 +390,19 @@ private:
         CellOf cell_of(*l);
         const std::uint8_t surface = l->schema->slot("tag:surface");
         const std::uint8_t surface_colour = l->schema->slot("tag:surface:colour");
+        // the points every drawn street passes through, by level, for the caps where streets meet
+        const auto level_of = [&](std::uint32_t i) {
+            return Meets::level_of(l->boolean(tl::road::bridge, i).value_or(false),
+                                   l->decimal(tl::road::layer, i).value_or(0.0));
+        };
+        meets_.clear();
+        for (std::uint32_t i = 0; i < l->count; ++i) {
+            const tl::RingView r = l->ring(tl::road::line, i);
+            const auto drawn = group_of_key(static_cast<std::uint64_t>(l->integer(tl::road::ground_key, i)));
+            if (r.size() < 2 || !drawn) continue;
+            meet_points(r);
+            meets_.add(level_of(i), i, meet_points_);
+        }
         for (std::uint32_t i = 0; i < l->count; ++i) {
             const std::uint8_t cell = cell_of(i);
             const tl::RingView r = l->ring(tl::road::line, i);
@@ -297,6 +437,8 @@ private:
             const Paint paint{.day = c, .night = c.a == 0 ? c : darken(c, 0.2)};
             fill(FillKind::road, *g, static_cast<std::uint32_t>(tl::ground_key::order(key)), cell, first,
                  static_cast<std::uint32_t>(ribbon_.size()), y, 900, 0.2, paint);
+            // its caps where it meets another street at its level, as wide as its way (the app's map's alone)
+            caps_at(static_cast<std::uint32_t>(out_.fills.size() - 1), centre_, level_of(i), w / 2, true);
             // the road loop's marks, the roads class by class, data order within a class: a bridge's lines (by day
             // without weather: the sides of ribbon(pts, w / 2 + 0.3) at 1.1, each a path), then a sett road's courses
             const bool sett = sf && *sf == "sett";
@@ -420,6 +562,32 @@ private:
         const std::uint8_t lanes_tag = l->schema->slot("tag:lanes");
         const std::uint8_t width_tag = l->schema->slot("tag:width");
         const std::uint8_t ref_tag = l->schema->slot("tag:ref");
+        // the points every drawn rail (its ballast), big road and taxiway passes through, by family and level, for the
+        // caps where two of a family meet
+        const auto family_of = [&](std::uint32_t i) -> std::int64_t {
+            switch (l->integer(tl::line::source, i)) {
+            case 1: return l->boolean(crane, i).value_or(false) ? 0 : 1;
+            case 2: return 2;
+            case 3: {
+                const std::string_view kind = l->string(tl::line::kind, i).value_or("");
+                return kind == "taxiway" || kind == "taxilane" || kind == "stopway" ? 3 : 0;
+            }
+            default: return 0;
+            }
+        };
+        const auto level_of = [&](std::uint32_t i, std::int64_t family) {
+            return (Meets::level_of(false, l->decimal(tl::line::layer, i).value_or(0.0)) * 4) + family;
+        };
+        meets_.clear();
+        for (std::uint32_t i = 0; i < l->count; ++i) {
+            const std::int64_t family = family_of(i);
+            if (family == 0) continue;
+            const tl::RingView r = l->ring(tl::line::line, i);
+            const auto drawn = group_of_key(static_cast<std::uint64_t>(l->integer(tl::line::ground_key, i)));
+            if (r.size() < 2 || !drawn) continue;
+            meet_points(r);
+            meets_.add(level_of(i, family), i, meet_points_);
+        }
         for (std::uint32_t i = 0; i < l->count; ++i) {
             const std::uint8_t cell = cell_of(i);
             const tl::RingView r = l->ring(tl::line::line, i);
@@ -435,14 +603,15 @@ private:
             switch (l->integer(tl::line::source, i)) {
             case 0: tram(cell, order, c0, n); break;
             case 1:
-                if (g) rail(cell, *g, order, c0, n, l->boolean(crane, i).value_or(false));
+                if (g) rail(cell, *g, order, c0, n, l->boolean(crane, i).value_or(false), level_of(i, 1));
                 break;
             case 2:
                 if (g) {
                     // draw_over's big roads: sorted by their layer, data order within one
                     key_.sort = orderable(l->decimal(tl::line::layer, i).value_or(0.0));
                     big(cell, *g, order, c0, n, l->string(tl::line::hw, i).value_or(""),
-                        l->decimal(tl::line::layer, i).value_or(0.0), l->string(lanes_tag, i), l->string(width_tag, i));
+                        l->decimal(tl::line::layer, i).value_or(0.0), l->string(lanes_tag, i), l->string(width_tag, i),
+                        level_of(i, 2));
                 }
                 break;
             case 3:
@@ -452,7 +621,7 @@ private:
                     const std::optional<int> rank = aero_order(kind);
                     if (!rank) break;
                     key_.sort = orderable(static_cast<double>(*rank));
-                    aero(cell, *g, order, c0, n, kind, l->string(width_tag, i), l->string(ref_tag, i));
+                    aero(cell, *g, order, c0, n, kind, l->string(width_tag, i), l->string(ref_tag, i), level_of(i, 3));
                 }
                 break;
             case 5:
@@ -469,12 +638,23 @@ private:
         }
     }
 
-    /// groundMarks' tram tracks: for off in (-0.72, 0.72), the side of ribbon(rl, 0.72) at 0.08, each its own path.
+    /// groundMarks' tram tracks: for off in (-0.72, 0.72), the side of ribbon(rl, 0.72) at 0.08, each its own path;
+    /// the app's map's mitred (Bend::mitre: 1.44 m apart through a curve) where they lie apart from the renders'.
     void tram(std::uint8_t cell, std::uint32_t order, std::uint32_t c0, std::uint32_t n) {
         side_.clear();
         ribbon(points(c0, n), 0.72, side_);
-        const std::uint32_t left = put(std::span<const P2>(side_).first(n));
-        std::vector<P2> right(side_.begin() + n, side_.end());
+        app_side_.clear();
+        ribbon(points(c0, n), 0.72, app_side_, Bend::mitre);
+        const bool apart = !alike(side_, app_side_);
+        // the renders' rails: where the app's map draws its mitred ones, the twin's alone (for the parity cut)
+        tram_rails(cell, order, n, side_, apart ? Shown::renders : Shown::both);
+        if (apart) tram_rails(cell, order, n, app_side_, Shown::app);
+    }
+
+    /// A tram track's two rails, the sides of `side` (ribbon's n points a side), each its own path.
+    void tram_rails(std::uint8_t cell, std::uint32_t order, std::uint32_t n, std::span<const P2> side, Shown shown) {
+        const std::uint32_t left = put(side.first(n));
+        std::vector<P2> right(side.begin() + n, side.end());
         std::ranges::reverse(right);
         const std::uint32_t right_first = put(right);
         for (const std::uint32_t first : {left, right_first}) {
@@ -488,28 +668,61 @@ private:
                                     .count = 1,
                                     .width = {.css = style_.trams_width},
                                     .paint = {.day = rgba(style_.trams.day), .night = rgba(style_.trams.night)},
-                                    .key = key_});
+                                    .key = key_,
+                                    .shown = shown});
         }
     }
 
-    /// draw_over's rail: the ballast (its ribbon; a crane rail's 0.5, tested and not drawn) and the two rails.
-    void rail(std::uint8_t cell, std::uint16_t g, std::uint32_t order, std::uint32_t c0, std::uint32_t n,
-              bool is_crane) {
+    /// draw_over's rail: the ballast (its ribbon; a crane rail's 0.5, tested and not drawn) and the two rails; the
+    /// app's map's mitred (Bend::mitre) where they lie apart from the renders', and the ballast's caps where it meets
+    /// another rail's at its level (`level`).
+    void rail(std::uint8_t cell, std::uint16_t g, std::uint32_t order, std::uint32_t c0, std::uint32_t n, bool is_crane,
+              std::int64_t level) {
         if (!is_crane) {
             ribbon_.clear();
             ribbon(points(c0, n), style_.ballast_half_width, ribbon_);
-            const std::uint32_t first = put(ribbon_);
-            const Rgba ballast = rgba(style_.ballast);
-            Fill& f = fill(FillKind::rail, g, order, cell, first, static_cast<std::uint32_t>(ribbon_.size()), 0.04, 600,
-                           0.3, {.day = ballast, .night = darken(ballast, 0.2)});
-            f.line = c0;
-            f.line_count = n;
+            app_ribbon_.clear();
+            ribbon(points(c0, n), style_.ballast_half_width, app_ribbon_, Bend::mitre);
+            const bool apart = !alike(ribbon_, app_ribbon_);
+            // the renders' ballast: where the app's map draws its mitred one, the twin's alone (for the parity cut)
+            ballast(cell, g, order, c0, n, ribbon_, apart ? Shown::renders : Shown::both);
+            if (apart) ballast(cell, g, order, c0, n, app_ribbon_, Shown::app);
+            caps_at(static_cast<std::uint32_t>(out_.fills.size() - 1), centre_, level, style_.ballast_half_width / 2,
+                    false);
         }
-        // lineD(offset_line(+0.72)) + lineD(offset_line(-0.72)): one path, two polylines
-        const auto p0 = static_cast<std::uint32_t>(out_.polylines.size());
+        bool apart = false;
         for (const double off : {0.72, -0.72}) {
             side_.clear();
             offset_line(points(c0, n), off, side_);
+            app_side_.clear();
+            offset_line(points(c0, n), off, app_side_, Bend::mitre);
+            apart = apart || !alike(side_, app_side_);
+        }
+        // the renders' rails: where the app's map draws its mitred ones, the twin's alone (for the parity cut)
+        rail_lines(cell, g, order, c0, n, Bend::chord, apart ? Shown::renders : Shown::both);
+        if (apart) rail_lines(cell, g, order, c0, n, Bend::mitre, Shown::app);
+    }
+
+    /// A rail's ballast over `pts` (appended to the tile's points), drawn by the maps `shown`.
+    void ballast(std::uint8_t cell, std::uint16_t g, std::uint32_t order, std::uint32_t c0, std::uint32_t n,
+                 std::span<const P2> pts, Shown shown) {
+        const std::uint32_t first = put(pts);
+        const Rgba ballast = rgba(style_.ballast);
+        Fill& f = fill(FillKind::rail, g, order, cell, first, static_cast<std::uint32_t>(pts.size()), 0.04, 600, 0.3,
+                       {.day = ballast, .night = darken(ballast, 0.2)});
+        f.line = c0;
+        f.line_count = n;
+        f.shown = shown;
+    }
+
+    /// A rail's two rails: lineD(offset_line(+0.72)) + lineD(offset_line(-0.72)), one path, two polylines, drawn by
+    /// the maps `shown`.
+    void rail_lines(std::uint8_t cell, std::uint16_t g, std::uint32_t order, std::uint32_t c0, std::uint32_t n,
+                    Bend bend, Shown shown) {
+        const auto p0 = static_cast<std::uint32_t>(out_.polylines.size());
+        for (const double off : {0.72, -0.72}) {
+            side_.clear();
+            offset_line(points(c0, n), off, side_, bend);
             polyline(put(side_), n, 0.08);
         }
         out_.strokes.push_back({.kind = StrokeKind::rail,
@@ -523,13 +736,16 @@ private:
                                 .paint = {.day = rgba(style_.rails.day), .night = rgba(style_.rails.night)},
                                 .line = c0,
                                 .line_count = n,
-                                .key = key_});
+                                .key = key_,
+                                .shown = shown});
     }
 
-    /// draw_over's big road: its asphalt, its edge lines and its lane lines.
+    /// draw_over's big road: its asphalt, its edge lines and its lane lines; the lines' app's map's copies mitred
+    /// (Bend::mitre) where they lie apart from the renders', and the asphalt's caps where it meets another big road
+    /// at its level (`level`).
     void big(std::uint8_t cell, std::uint16_t g, std::uint32_t order, std::uint32_t c0, std::uint32_t n,
              std::string_view hw, double layer, std::optional<std::string_view> lanes_tag,
-             std::optional<std::string_view> width_tag) {
+             std::optional<std::string_view> width_tag, std::int64_t level) {
         const bool motorway = hw == "motorway";
         // its lanes and width as drawn, as stage P pads its box by (a number that cannot be read, or that no road has,
         // is not mapped: the default, loadfail's rule)
@@ -543,72 +759,107 @@ private:
                        {.day = rgba(style_.asphalt.day), .night = rgba(style_.asphalt.night)});
         f.line = c0;
         f.line_count = n;
+        caps_at(asphalt, centre_, level, w / 2, true);
         const Width sw{.css = 0, .metres = style_.road_lines_width, .at = out_.points[c0 + (n / 2)]};
         const Paint line_paint{.day = rgba(style_.road_lines.day), .night = rgba(style_.road_lines.night)};
         // the edge lines: lineD(offset(w / 2 - 0.5)) + lineD(offset(-(w / 2 - 0.5))), at y + 0.01
-        const auto e0 = static_cast<std::uint32_t>(out_.polylines.size());
-        for (const double off : {(w / 2) - 0.5, -((w / 2) - 0.5)}) {
+        const std::array<double, 2> edges{(w / 2) - 0.5, -((w / 2) - 0.5)};
+        bool apart = false;
+        for (const double off : edges) {
             side_.clear();
             offset_line(points(c0, n), off, side_);
-            polyline(put(side_), n, y + 0.01);
+            app_side_.clear();
+            offset_line(points(c0, n), off, app_side_, Bend::mitre);
+            apart = apart || !alike(side_, app_side_);
         }
-        out_.strokes.push_back({.kind = StrokeKind::edges,
-                                .group = g,
-                                .sub = 1,
-                                .cell = cell,
-                                .order = order,
-                                .first = e0,
-                                .count = 2,
-                                .width = sw,
-                                .paint = line_paint,
-                                .fill = asphalt,
-                                .line = c0,
-                                .line_count = n,
-                                .key = key_});
+        for (const Bend bend : {Bend::chord, Bend::mitre}) {
+            if (bend == Bend::mitre && !apart) break;
+            const auto e0 = static_cast<std::uint32_t>(out_.polylines.size());
+            for (const double off : edges) {
+                side_.clear();
+                offset_line(points(c0, n), off, side_, bend);
+                polyline(put(side_), n, y + 0.01);
+            }
+            // the renders' edge lines: where the app's map draws its mitred ones, the twin's alone (for the parity cut)
+            const Shown shown = !apart ? Shown::both : bend == Bend::chord ? Shown::renders : Shown::app;
+            out_.strokes.push_back({.kind = StrokeKind::edges,
+                                    .group = g,
+                                    .sub = 1,
+                                    .cell = cell,
+                                    .order = order,
+                                    .first = e0,
+                                    .count = 2,
+                                    .width = sw,
+                                    .paint = line_paint,
+                                    .fill = asphalt,
+                                    .line = c0,
+                                    .line_count = n,
+                                    .key = key_,
+                                    .shown = shown});
+        }
         if (lanes <= 1) return;
         // the lane lines: dashes (the style's, 3 on and 9 off) along offset(x0 + lw · i) for i in 1 to lanes - 1
         const double lw = (w - (motorway ? 3.0 : 1.0)) / static_cast<double>(lanes);
         const double x0 = -(w / 2) + (motorway ? 2.0 : 0.5);
-        const auto d0 = static_cast<std::uint32_t>(out_.polylines.size());
-        // their dashes counted first: past the tile's bound the road has no lane lines (dashes_take)
+        bool lanes_apart = false;
+        for (std::int64_t k = 1; k < lanes && !lanes_apart; ++k) {
+            side_.clear();
+            offset_line(points(c0, n), x0 + (lw * static_cast<double>(k)), side_);
+            app_side_.clear();
+            offset_line(points(c0, n), x0 + (lw * static_cast<double>(k)), app_side_, Bend::mitre);
+            lanes_apart = !alike(side_, app_side_);
+        }
+        // their dashes counted first, the app's map's copy's with the renders': past the tile's bound the road has no
+        // lane lines (dashes_take)
         const std::uint64_t room = dashes_room();
         std::uint64_t turns = 0;
-        for (std::int64_t k = 1; k < lanes && turns <= room; ++k) {
-            side_.clear();
-            offset_line(points(c0, n), x0 + (lw * static_cast<double>(k)), side_);
-            turns += dash_turns(side_, style_.lane_dash[0], style_.lane_dash[1], room - turns);
-        }
-        if (!dashes_take(turns)) return;
-        for (std::int64_t k = 1; k < lanes; ++k) {
-            side_.clear();
-            offset_line(points(c0, n), x0 + (lw * static_cast<double>(k)), side_);
-            dashes_.clear();
-            dashes(side_, style_.lane_dash[0], style_.lane_dash[1], dashes_);
-            for (const Dash& d : dashes_) {
-                const std::array<P2, 2> ab{d.a, d.b};
-                polyline(put(ab), 2, y + 0.01);
+        for (const Bend bend : {Bend::chord, Bend::mitre}) {
+            if (bend == Bend::mitre && !lanes_apart) break;
+            for (std::int64_t k = 1; k < lanes && turns <= room; ++k) {
+                side_.clear();
+                offset_line(points(c0, n), x0 + (lw * static_cast<double>(k)), side_, bend);
+                turns += dash_turns(side_, style_.lane_dash[0], style_.lane_dash[1], room - turns);
             }
         }
-        out_.strokes.push_back({.kind = StrokeKind::lanes,
-                                .group = g,
-                                .sub = 2,
-                                .cell = cell,
-                                .order = order,
-                                .first = d0,
-                                .count = static_cast<std::uint32_t>(out_.polylines.size()) - d0,
-                                .width = sw,
-                                .paint = line_paint,
-                                .fill = asphalt,
-                                .line = c0,
-                                .line_count = n,
-                                .key = key_});
+        if (!dashes_take(turns)) return;
+        for (const Bend bend : {Bend::chord, Bend::mitre}) {
+            if (bend == Bend::mitre && !lanes_apart) break;
+            const auto d0 = static_cast<std::uint32_t>(out_.polylines.size());
+            for (std::int64_t k = 1; k < lanes; ++k) {
+                side_.clear();
+                offset_line(points(c0, n), x0 + (lw * static_cast<double>(k)), side_, bend);
+                dashes_.clear();
+                dashes(side_, style_.lane_dash[0], style_.lane_dash[1], dashes_);
+                for (const Dash& d : dashes_) {
+                    const std::array<P2, 2> ab{d.a, d.b};
+                    polyline(put(ab), 2, y + 0.01);
+                }
+            }
+            // the renders' lane lines: where the app's map draws its mitred ones, the twin's alone (for the parity cut)
+            const Shown shown = !lanes_apart ? Shown::both : bend == Bend::chord ? Shown::renders : Shown::app;
+            out_.strokes.push_back({.kind = StrokeKind::lanes,
+                                    .group = g,
+                                    .sub = 2,
+                                    .cell = cell,
+                                    .order = order,
+                                    .first = d0,
+                                    .count = static_cast<std::uint32_t>(out_.polylines.size()) - d0,
+                                    .width = sw,
+                                    .paint = line_paint,
+                                    .fill = asphalt,
+                                    .line = c0,
+                                    .line_count = n,
+                                    .key = key_,
+                                    .shown = shown});
+        }
     }
 
     /// draw_over's runways and taxiways: a runway's pavement, centre line and threshold bars (its designators are the
     /// frame's: passes/Ground.cpp), a taxiway's (a taxilane's, a stopway's) pavement and its line, a stand's lead-in
     /// line. The line's points are centre_.
     void aero(std::uint8_t cell, std::uint16_t g, std::uint32_t order, std::uint32_t c0, std::uint32_t n,
-              std::string_view kind, std::optional<std::string_view> width_tag, std::optional<std::string_view> ref) {
+              std::string_view kind, std::optional<std::string_view> width_tag, std::optional<std::string_view> ref,
+              std::int64_t level) {
         if (kind == "runway") {
             runway(cell, g, order, c0, n, tag_number(width_tag, 45.0), ref);
             return;
@@ -622,6 +873,8 @@ private:
                            600, 0.3, paint_of(style_.taxiway_pavement));
             f.line = c0;
             f.line_count = n;
+            // its caps where it meets another taxiway at its level, as wide as its way (the app's map's alone)
+            caps_at(static_cast<std::uint32_t>(out_.fills.size() - 1), centre_, level, w / 2, true);
             // its line, whether or not its pavement is drawn
             aero_line(StrokeKind::taxi, cell, g, order, aero_sub::centre, c0, n, style_.taxiway_lines_width,
                       centre_[n / 2]);
@@ -740,24 +993,36 @@ private:
                                 .key = key_});
     }
 
-    /// draw_over's marine works: a closed way as it is, else its ribbon, at 0.3.
+    /// draw_over's marine works: a closed way as it is, else its ribbon, at 0.3; an open way's app's map's ribbon
+    /// mitred (Bend::mitre) where it lies apart from the renders'.
     void marine_of(std::uint8_t cell, std::uint16_t g, std::uint32_t order, std::uint32_t c0, std::uint32_t n,
                    std::string_view kind, bool is_closed) {
         const tl::MarineStyle* m = style_.marine_of(kind);
         if (m == nullptr) return;
         std::uint32_t first = c0;
         std::uint32_t count = n;
+        bool apart = false;
         if (!is_closed) {
             ribbon_.clear();
             ribbon(points(c0, n), m->width / 2, ribbon_);
+            app_ribbon_.clear();
+            ribbon(points(c0, n), m->width / 2, app_ribbon_, Bend::mitre);
+            apart = !alike(ribbon_, app_ribbon_);
             first = put(ribbon_);
             count = static_cast<std::uint32_t>(ribbon_.size());
         }
         const Rgba c = rgba(m->colour);
-        Fill& f =
-            fill(FillKind::marine, g, order, cell, first, count, 0.3, 600, 0.3, {.day = c, .night = darken(c, 0.2)});
+        const Paint paint{.day = c, .night = darken(c, 0.2)};
+        Fill& f = fill(FillKind::marine, g, order, cell, first, count, 0.3, 600, 0.3, paint);
         f.line = c0;
         f.line_count = n;
+        if (!apart) return;
+        // the renders' ribbon: where the app's map draws its mitred one, the twin's alone (for the parity cut)
+        f.shown = Shown::renders;
+        Fill& a = fill(FillKind::marine, g, order, cell, put(app_ribbon_), count, 0.3, 600, 0.3, paint);
+        a.line = c0;
+        a.line_count = n;
+        a.shown = Shown::app;
     }
 
     // ---- the water's pieces
@@ -897,6 +1162,12 @@ private:
     std::vector<P2> ribbon_;
     std::vector<P2> side_;
     std::vector<Dash> dashes_;
+    // the app's map's: a line's mitred copy (Shown::app), a way's cap, the points its family's lines meet at
+    std::vector<P2> app_ribbon_;
+    std::vector<P2> app_side_;
+    std::vector<P2> cap_;
+    std::vector<P2> meet_points_;
+    Meets meets_;
     // the things made a step at a time so far, and whether a feature's passed the tile's bound (then later ones make
     // none): most_tile_sett_lines, most_tile_dashes, most_tile_lit_points
     std::uint64_t sett_lines_ = 0;
@@ -1053,11 +1324,13 @@ GroundGpu pack(const GroundTile& g) {
     w.reserve(std::size_t{n} * 3);
     for (std::size_t f = 0; f < g.fills.size(); ++f) {
         const Fill& fill = g.fills[f];
+        ATLAS_ASSERT(f <= vertex_fill);
         for (std::uint32_t k = 0; k < fill.count; ++k) {
             const P2& p = g.points[fill.first + k];
             w.push_back(bits(static_cast<float>(p.x - g.origin.x)));
             w.push_back(bits(static_cast<float>(p.z - g.origin.z)));
-            w.push_back(static_cast<std::uint32_t>(f));
+            // its first vertex marked, the end the app's map's shader keeps a vertex's neighbours from (vertex_first)
+            w.push_back(static_cast<std::uint32_t>(f) | (k == 0 ? vertex_first : 0U));
         }
     }
     // the triangles, by draw

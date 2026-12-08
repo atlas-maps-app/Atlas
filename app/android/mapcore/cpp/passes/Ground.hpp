@@ -180,6 +180,7 @@ struct HotFill {
     bool points = false;
     bool line = false;
     bool core = false;
+    geometry::Shown shown = geometry::Shown::both;
 };
 inline constexpr std::uint32_t no_fill = 0xFFFF'FFFFU;
 
