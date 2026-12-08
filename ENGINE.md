@@ -89,6 +89,22 @@ Atlas draws its map with its own engine. This is the one document about it: what
     - outside pieces are updated in commits of their own, with the checks' numbers before and after;
     - a desktop render tool draws any view and moment to a PNG on the Mac, to judge the look without a phone and to make the boards;
     - the twin, the engine's own references and the checks make every refactor safe.
+13. **A place the app has chosen is shown by its own shape, not by a pin.** The user asked for it six times (2 and 6 December).
+    - The app says what is chosen in `MapOverlays.shapes`:
+      - buildings by their OpenStreetMap ids, each in a colour, one chosen (the place open) and the rest listed (the results);
+      - shapes on the ground in latitude and longitude, a polygon with holes or a line, with a fill, a stroke and a width.
+
+      A marker may name the shape that stands for it.
+    - **Bounds.** The app hands over at most 16 buildings (the one not listed first) and 4096 points of ground shapes (`ShapeBounds`), proposed from a measured frame at the Westerkerk home (`tests/ground/chosen_ground_vk_test.cpp`). The rest keep their pins, and the map says how many (`MapController.shapesLeftToPins`). The core's own bounds (64 buildings, 16384 points, `frame/Chosen.hpp`) only guard it against what it cannot trust.
+    - **Nothing is trusted.** The core reads the block (`read_chosen_block`):
+      - a block that does not read is refused whole, and the bridge says why;
+      - a building or shape it cannot draw (no points, points that are not places, past the bounds, a width that is none) is left out with a line in the log, and its pin stays;
+      - an id that no drawn tile holds is said once in the log, and its pin stays until a tile holds it.
+    - **Drawing.** A chosen building keeps all its detail and is drawn as chosen along its outline, from its tile's own footprint. The tops of its walls still show through a building that stands in front. A ground shape lies over the land, the water and the roads, and under the buildings, trees, labels and markers. The chosen pass comes after the house's in the registry.
+    - **The pin and the shape.** A marker's pin gives way to its shape only while the shape is drawn and spans 30 dp or more on the screen (`pin_gives_way`). Zoomed out, before the shape is drawn, or past the bounds, the pin is drawn. Never neither.
+    - **Taps.** A tap on a chosen building the core picked, or on the street inside a chosen ground shape where no building stands, is a tap on the marker that names it.
+    - **Nothing chosen is today's frame, bit for bit:** the same passes, pipelines and draws. The chosen pass makes no pipeline until the first frame something is chosen, then makes them on a thread of its own while the pins stay.
+    - `AreaOverlay`'s circle stays beside the ground shapes: an exact circle by its radius, drawn by the overlays pass, which a polygon of points would only approximate.
 
 **What the rethink of 20 October changed** from the old plan:
 - **The renderer is a yardstick, not the eternal reference.** It is frozen, the look is refined in the engine, and the engine fixes the renderer's issues and replaces it.
