@@ -338,7 +338,7 @@ tasks.test {
     }
     if (providers.systemProperty("atlas.render.out").isPresent) outputs.upToDateWhen { false }
     // The phone look tool (likeness/PhoneLook.kt): what to draw and where; it runs every time it is asked.
-    for (p in listOf("out", "views", "moment", "size", "parts", "path", "canal", "list", "work", "world", "under", "elements", "part")) {
+    for (p in listOf("out", "views", "moment", "size", "parts", "screen", "path", "canal", "list", "work", "world", "under", "elements", "part")) {
         providers.systemProperty("atlas.phonelook.$p").orNull?.let {
             systemProperty("atlas.phonelook.$p", it)
             outputs.upToDateWhen { false }

@@ -209,10 +209,15 @@ class PhoneLook {
          * of them), none where it names none or `none`, as the app draws where the Look settings are unset (off since 2
          * December: screenEffectsOn).
          */
-        fun screen(said: String?): Triple<Boolean, Boolean, Boolean> = Triple(true, true, true)
+        fun screen(said: String?): Triple<Boolean, Boolean, Boolean> {
+            val names = said?.split(',')?.map { it.trim() }?.filter { it.isNotEmpty() && it != "none" }.orEmpty()
+            for (n in names) require(n in EFFECTS) { "the screen's effects are haze, vignette and grain, or none, not '$n'" }
+            return Triple("haze" in names, "vignette" in names, "grain" in names)
+        }
 
         /** [screen]'s effects in words, for a view's notes: those on, or `none`. */
-        fun screenWords(on: Triple<Boolean, Boolean, Boolean>): String = "haze, vignette and grain"
+        fun screenWords(on: Triple<Boolean, Boolean, Boolean>): String =
+            EFFECTS.filterIndexed { k, _ -> on.toList()[k] }.joinToString(", ").ifEmpty { "none" }
 
         class View(val lat: Double, val lon: Double, val distance: Double, val bearing: Double, val pitch: Double) {
             fun view(widthDp: Int, heightDp: Int) = LiveView(lat, lon, LiveCamera.zoom(lat, distance, heightDp.toDouble()), bearing, pitch, widthDp, heightDp, heightDp * 0.48)

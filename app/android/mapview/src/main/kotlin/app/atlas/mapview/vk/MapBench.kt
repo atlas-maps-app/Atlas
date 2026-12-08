@@ -456,7 +456,11 @@ object MapBench {
      * two alphas' tables can be told apart where the app's defaults changed between them (the lit streets' glow, 6
      * December; the screen's effects off when unset, 2 December).
      */
-    fun lookWords(haze: Boolean, vignette: Boolean, grain: Boolean, off: Long): String = ""
+    fun lookWords(haze: Boolean, vignette: Boolean, grain: Boolean, off: Long): String {
+        fun on(b: Boolean) = if (b) "on" else "off"
+        val parts = MapPart.entries.filter { it.bit and MapParts.cameraBits(off) != 0L }.joinToString(", ") { it.name.lowercase() }
+        return "haze ${on(haze)}, vignette ${on(vignette)}, grain ${on(grain)}; left out: ${parts.ifEmpty { "none" }}"
+    }
 
     /** A setup's line of a lap's numbers, as CI keeps it: `vkbench real <key> lap: <VkBench.line's numbers> …`. */
     fun lapLabel(setup: Setup): String = "real ${setup.key} lap"
