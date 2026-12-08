@@ -16,8 +16,15 @@
 //
 // Drawn in the scene subpass (shaders/overlay/chosen.slang): the ground shapes among the ground's translucent layers
 // (after its marks, before the canal names), the rims after the roofs' thin edges. Not under the painter switch, nor
-// in the owner mode. With nothing chosen the pass takes no painter slot and records nothing. The pass's own set (2)
-// holds each frame slot's segments and fill corners, written each frame something is chosen.
+// in the owner mode. The pass's own set (2) holds each frame slot's segments and fill corners, written each frame
+// something is chosen.
+//
+// With nothing chosen the frame is today's: the pass takes no painter slot, records nothing, and has made nothing.
+// Prepare keeps what its pipelines are made with; the first frame something is chosen starts their making on a thread
+// of its own (as a prepare makes a pass's pipelines: the device, its allocator, the pipeline cache and the frame's
+// layout take several threads at once), and the frames go on as they were, the pins standing, until it is done
+// (fading: frames are due meanwhile). The frame after it draws the shapes. A making that fails is said in the log and
+// not tried again until the next prepare; the pins stay. What was made stays until the next prepare or release.
 #pragma once
 
 #include "frame/Chosen.hpp"
@@ -26,9 +33,15 @@
 #include "gpu/Memory.hpp"
 
 #include <array>
+#include <atomic>
+#include <chrono>
 #include <cstdint>
+#include <memory>
+#include <optional>
 #include <span>
+#include <string>
 #include <string_view>
+#include <thread>
 #include <vector>
 
 namespace atlas::passes {
@@ -63,9 +76,15 @@ public:
     [[nodiscard]] std::span<const frame::Phase> phases() const noexcept override { return phase_list; }
     [[nodiscard]] gpu::Result<void> prepare(const frame::PassContext& context) override;
     void release() noexcept override;
+    void release_targets() noexcept override;
+    [[nodiscard]] gpu::Result<void> prepare_targets(const frame::PassContext& context) override;
     [[nodiscard]] std::uint32_t ground_slots(const frame::FrameState& state) const override;
     void update(const frame::FrameState& state) override;
+    [[nodiscard]] bool fading() const noexcept override { return making_ || just_made_; }
     void record(const frame::Recording& recording, std::uint32_t phase) override;
+
+    /// Whether its pipelines are made (the first frame something was chosen started their making, and it is done).
+    [[nodiscard]] bool made() const noexcept { return made_ != nullptr; }
 
 private:
     static constexpr std::uint32_t ground_phase = 0;
@@ -83,7 +102,6 @@ private:
     };
     /// A frame slot's own: its set, this frame's segments and corners, and which of them each draw takes.
     struct Slot {
-        vk::raii::DescriptorSet set{nullptr};
         std::vector<layouts::overlay_chosen::ChosenSegment> segments;
         std::vector<layouts::overlay_chosen::ChosenPoint> corners;
         Range fills;
@@ -104,18 +122,50 @@ private:
     std::vector<Fill> fills_;
     void make_fills(const frame::Chosen& chosen);
 
-    // ---- What prepare makes.
-    gpu::Buffer segments_; // two frame slots' segments
-    gpu::Buffer corners_;  // two frame slots' fill corners
-    vk::raii::DescriptorSetLayout set_layout_{nullptr};
-    vk::raii::DescriptorPool pool_{nullptr};
-    vk::raii::PipelineLayout layout_{nullptr};
-    vk::raii::ShaderModule module_{nullptr};
-    vk::raii::Pipeline fill_{nullptr};
-    vk::raii::Pipeline stroke_{nullptr};
-    vk::raii::Pipeline glow_{nullptr};
-    vk::raii::Pipeline through_{nullptr};
-    vk::raii::Pipeline rim_{nullptr};
+    // ---- What prepare keeps for the making: the frame builder's, which outlive every prepare, and the main pass
+    // and the output of this one (prepare_targets gives the output again).
+    struct Later {
+        const gpu::Device* device = nullptr;
+        const gpu::PipelineCache* cache = nullptr;
+        gpu::PipelineWatch* watch = nullptr;
+        const gpu::MainPass* pass = nullptr;
+        const gpu::Output* output = nullptr;
+        const frame::FrameLayout* layout = nullptr;
+        std::string configuration;
+        bool overdraw = false;
+        vk::ShaderModule overdraw_module;
+        vk::ShaderModule owner_module;
+    };
+    std::optional<Later> later_;
+
+    // ---- What the making makes, on its own thread, moved in once it is done.
+    struct Made {
+        gpu::Buffer segments; // two frame slots' segments
+        gpu::Buffer corners;  // two frame slots' fill corners
+        vk::raii::DescriptorSetLayout set_layout{nullptr};
+        vk::raii::DescriptorPool pool{nullptr};
+        std::array<vk::raii::DescriptorSet, 2> sets{nullptr, nullptr};
+        vk::raii::PipelineLayout layout{nullptr};
+        vk::raii::ShaderModule module{nullptr};
+        vk::raii::Pipeline fill{nullptr};
+        vk::raii::Pipeline stroke{nullptr};
+        vk::raii::Pipeline glow{nullptr};
+        vk::raii::Pipeline through{nullptr};
+        vk::raii::Pipeline rim{nullptr};
+    };
+    /// Makes everything the frames draw with, as `later` says.
+    [[nodiscard]] static gpu::Result<std::unique_ptr<Made>> make(const Later& later, frame::PipelineStats& stats);
+    std::unique_ptr<Made> made_;
+    std::jthread maker_;
+    std::atomic<bool> done_{false};
+    gpu::Result<std::unique_ptr<Made>> making_result_{nullptr};
+    frame::PipelineStats making_stats_;
+    std::chrono::steady_clock::time_point making_started_{};
+    bool making_ = false;
+    bool just_made_ = false;
+    bool failed_ = false;
+    /// Waits for a making under way and lets go of what it made.
+    void stop_making() noexcept;
 };
 
 } // namespace atlas::passes

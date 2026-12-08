@@ -681,7 +681,7 @@ void FrameBuilder::stage_f() {
                 for (const scene::CoverTile& t : state_.cover->tiles()) {
                     if (t.drawn == nullptr || t.under || t.drawn->key != o->key || t.drawn->pack != o->pack) continue;
                     state_.chosen_outlines.push_back(
-                        {.outline = o.get(), .place = t.place, .rgb = b->rgb, .listed = b->listed});
+                        {.outline = o.get(), .place = t.place, .key = b->key, .rgb = b->rgb, .listed = b->listed});
                     break;
                 }
             }
@@ -721,6 +721,8 @@ void FrameBuilder::stage_f() {
     if (!marker_boxes_) marker_boxes_ = std::make_unique<MarkerBoxes>();
     marker_boxes_->boxes.clear();
     state_.marker_boxes = marker_boxes_.get();
+    chosen_shown_.shapes.clear();
+    state_.chosen_shown = &chosen_shown_;
     ground_reach_ = GroundReach{};
     state_.ground_reach = &ground_reach_;
     for (std::size_t p = 0; p < passes_.size(); ++p) {

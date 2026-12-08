@@ -180,6 +180,7 @@ struct FrameState {
     struct ChosenOutline {
         const scene::Outline* outline = nullptr;
         shaders::TilePlace place{};
+        std::uint32_t key = 0; ///< the app's key of its shape (ChosenBuilding::key)
         std::uint32_t rgb = 0;
         bool listed = false;
     };
@@ -192,6 +193,9 @@ struct FrameState {
     /// The boxes the markers take this frame, for the labels, which update after the markers: emptied before the
     /// passes update (frame/MarkerBoxes.hpp).
     MarkerBoxes* marker_boxes = nullptr;
+    /// The shapes the chosen pass draws this frame and how far each spans, for the markers pass, which updates after it
+    /// and leaves out the pins they stand for (frame/Chosen.hpp's pin_gives_way): emptied before the passes update.
+    ChosenShown* chosen_shown = nullptr;
     /// Where the ground lies this frame, for the passes that light it, which update after the ground's: set back to
     /// everywhere before the passes update (GroundReach).
     GroundReach* ground_reach = nullptr;
@@ -474,6 +478,7 @@ private:
     FrameState state_;
     std::unique_ptr<GroundRuns> ground_runs_;
     std::unique_ptr<MarkerBoxes> marker_boxes_;
+    ChosenShown chosen_shown_;
     GroundReach ground_reach_;
     std::uint32_t quarter_turns_ = 0;
     std::uint32_t levels_ = 255;
