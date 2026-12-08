@@ -135,8 +135,12 @@ TEST_CASE("chosen ground: a shape on the ground lies over the roads it crosses a
     constexpr double outer = 120.0;    // the polygon's half-side, about the target
     constexpr double hole_east = 60.0; // its hole's middle, east of the target
     constexpr double hole = 35.0;      // the hole's half-side
-    constexpr double line_north = 200.0;
-    constexpr double line_half = 170.0;
+    // the line: down the middle of the Keizersgracht's water ahead of the view, out of the polygon and on the frame
+    // (its ends 156 and 52 dp from the top), on no building (data/ams/raw.json: water way 74080772, its banks 11 m
+    // and more from the line, no building within 3 m of it); 114 m. Metres east and north of the target.
+    // (200 m north of the target, east to west, it lay under houses or off the frame: 1 sample of it seen on CI.)
+    constexpr std::array<double, 2> line_from{166.0, 96.0};
+    constexpr std::array<double, 2> line_to{222.0, 196.0};
     frame::Chosen chosen;
     chosen.shapes.push_back({.key = 1,
                              .rings = {square(0.0, 0.0, outer), square(hole_east, 0.0, hole)},
@@ -145,7 +149,7 @@ TEST_CASE("chosen ground: a shape on the ground lies over the roads it crosses a
                              .stroke = 0,
                              .width_dp = 2.0F});
     chosen.shapes.push_back({.key = 2,
-                             .rings = {{place(-line_half, line_north), place(line_half, line_north)}},
+                             .rings = {{place(line_from[0], line_from[1]), place(line_to[0], line_to[1])}},
                              .line = true,
                              .fill = 0,
                              .stroke = 0xFFE0'402BU,
@@ -220,9 +224,20 @@ TEST_CASE("chosen ground: a shape on the ground lies over the roads it crosses a
     Tally roads;     // of those, the roads (the ground's pick: a road's or a big road's fill)
     Tally in_hole;   // the street inside the hole, 3 m and more from its edges
     Tally buildings; // a building first, where it is met inside the polygon, 3 m and more from its edges
-    Tally along;     // the street within 3 m of the line's middle
+    Tally along; // the canal (or a bridge over it) within 1.5 m of the line's middle (2.8 dp of its 6 dp half-width on
+                 // the frame), 3 m and more from its ends
     const auto inside = [](double east, double north, double half, double margin) {
         return std::abs(east) <= half - margin && std::abs(north) <= half - margin;
+    };
+    const double line_east = line_to[0] - line_from[0];
+    const double line_north = line_to[1] - line_from[1];
+    const double line_length = std::sqrt((line_east * line_east) + (line_north * line_north));
+    const auto on_the_line = [&](double east, double north) {
+        const double e = east - line_from[0];
+        const double n = north - line_from[1];
+        const double along = ((e * line_east) + (n * line_north)) / line_length;
+        const double across = std::abs((e * line_north) - (n * line_east)) / line_length;
+        return across <= 1.5 && along >= 3.0 && along <= line_length - 3.0;
     };
     for (std::uint32_t y = 3; y < today->height; y += 6) {
         for (std::uint32_t x = 3; x < today->width; x += 6) {
@@ -236,7 +251,7 @@ TEST_CASE("chosen ground: a shape on the ground lies over the roads it crosses a
             const double east = (lon - camera.longitude) * kx;
             const double north = (lat - camera.latitude) * kz;
             const bool in_polygon = inside(east, north, outer, 0.0);
-            const bool on_line = std::abs(north - line_north) <= 3.0 && std::abs(east) <= line_half - 3.0;
+            const bool on_line = on_the_line(east, north);
             if (!in_polygon && !on_line) continue;
             const bool changed = differs(*shown, *today, x, y);
             const auto building = scene::pick_building((*world)->store(), packs, f, eye, ray);

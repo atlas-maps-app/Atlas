@@ -3047,7 +3047,7 @@ TEST_CASE("buildings: a chosen building's rim in the frame by day and at night, 
 TEST_CASE("buildings: a chosen building behind another still reads: its walls' tops dashed through what stands in "
           "front") {
     // passes/Chosen.cpp's through draw: the synthetic tile's row of buildings seen along it from low down, so that
-    // they stand in front of one another; each building met under the view chosen in turn (the rim look): the pixels
+    // they stand in front of one another; each of the row's buildings chosen in turn (the rim look): the pixels
     // its rim changes where the first building the finger's ray meets is another, standing in front of it. At least
     // one of them shows its rim there, bluer than what stands in front
     auto session = test::open_session();
@@ -3072,7 +3072,18 @@ TEST_CASE("buildings: a chosen building behind another still reads: its walls' t
     ATLAS_REQUIRE(s.chosen != nullptr);
     ATLAS_REQUIRE(draw(s, cam, sunny()).has_value());
     ATLAS_REQUIRE(s.settled);
-    const auto outlines = outlines_under(s, cam);
+    // the row's six buildings (fixture.hpp's ids 100 to 105), each from the tile that draws it: the grid of picks
+    // (outlines_under) met fewer than two on CI, the flat house's raised part standing in front of the rest
+    std::vector<std::shared_ptr<const scene::Outline>> outlines;
+    const auto resident = s.world->residency().resident();
+    for (std::int64_t id = 100; id <= 105; ++id) {
+        const scene::ResidentTile* from = scene::house_tile(resident, id);
+        if (from == nullptr) continue;
+        if (auto outline = scene::outline_of(s.world->store(), *from, id, false))
+            outlines.push_back(std::move(outline));
+    }
+    MESSAGE(std::format("the row's buildings drawn by a tile: {} of 6; the grid of picks meets {}", outlines.size(),
+                        outlines_under(s, cam).size()));
     ATLAS_REQUIRE(outlines.size() >= 2);
     const double at = s.now + 1.0;
     ATLAS_REQUIRE(lit_as(s, cam, sunny(), at, false));
