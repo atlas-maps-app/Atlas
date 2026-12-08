@@ -4,9 +4,11 @@
 // picture is complete with no country's pack: the app's path beyond 18 km, where the map said "Zoom in to see the map".
 // With ATLAS_LOOK_OUT, each view is written as <out>/world_<distance>.ppm. The world by ranges (ENGINE.md step 6) is
 // held without ATLAS_WORLD_DIR, by a block and a globe written here: the blocks and tiles a view wants are asked of the
-// app, and drawn once their heads and chunks are kept in the world's cache.
+// app, and drawn once their heads and chunks are kept in the world's cache. Over a globe written here too, the clouds'
+// shadows on the ground go with the ladder's caps: as they were up to 18 km, thinner to 75 km, none beyond.
 #include "base/pymath/PyMath.hpp"
 #include "frame/Counters.hpp"
+#include "frame/FrameBlock.hpp"
 #include "frame/FrameBuilder.hpp"
 #include "frame/MapFrame.hpp"
 #include "fx/FieldCache.hpp"
@@ -1771,6 +1773,156 @@ TEST_CASE("the globe's look: from 54,000 km the engine draws the board's Earth, 
             sky += r8 > g8 + 50 && b8 > g8 + 50 ? 1U : 0U;
         }
         CHECK(sky == 0);
+    }
+    std::error_code ec;
+    fs::remove_all(guard, ec);
+}
+
+TEST_CASE("the clouds' shadows on the ground go with the ladder's caps: as they were up to 18 km, thinner to 75 km and "
+          "none beyond, where their flat field streaks and the world bends away from it; from 300 km on a frame is the "
+          "same with them and without (the user, 7 Dec: shadows and lines flying over the globe zoomed out)") {
+    if (!test::open_session()) return;
+    const std::string out = environment("ATLAS_LOOK_OUT");
+    const fs::path guard = fs::temp_directory_path() / std::format("atlas-clouds-far-{}", ::getpid());
+    auto started = start_world(guard);
+    if (!started) {
+        // a Vulkan without a window system (CI's arm64 lavapipe) skips, as the map's other sessions do
+        if (auto instance = test::open_instance({}); instance) test::cannot_present(*instance, started.error().reason);
+        return;
+    }
+    constexpr std::array<std::uint8_t, 6> coarse = {5, 4, 3, 2, 1, 0};
+    const std::vector<std::byte> globe = test::world_pack({test::world_tile(0, 0, 0)}, coarse);
+    {
+        std::ofstream file(guard / tiles::world_globe_file, std::ios::binary);
+        file.write(reinterpret_cast<const char*>(globe.data()), static_cast<std::streamsize>(globe.size())); // NOLINT
+    }
+    {
+        frame::MapFrame map(2, [] {}, {.cache_dir = guard, .clear = green_clear});
+        standin::Session session(*started, {.cache_file = guard / "pipelines.bin", .spirv = 42});
+        frame::MapPack base;
+        base.number = 102;
+        base.ref.id = std::string(tiles::world_globe_id);
+        base.ref.kind = tiles::PackKind::world_base;
+        base.ref.path = (guard / tiles::world_globe_file).string();
+        std::vector<frame::MapPack> packs;
+        packs.push_back(std::move(base));
+        CHECK(map.set_packs(std::move(packs)).find("world-globe listed") != std::string::npos);
+        CHECK(session.map(&map).empty());
+        auto window = std::make_unique<KeptWindow>();
+        KeptWindow* kept = window.get();
+        std::string why;
+        ATLAS_REQUIRE(session.attach(std::move(window), size, why), why);
+        // the sunny moment's clouds alone over the frame: no haze, vignette or grain after them
+        map.set_theme(sunny());
+        map.set_screen(false, false, false);
+        const tiles::Style* world_style = load::world_style();
+        ATLAS_REQUIRE(world_style != nullptr);
+        ATLAS_REQUIRE(world_style->ladder.has_value());
+        const tiles::WorldLadder& ladder = *world_style->ladder;
+        // Draws `cam` until the map is complete, the world wants nothing more and nothing of it fades, and the fields
+        // the clouds' shadows are read from are bound; at most a minute.
+        const auto settle = [&](const style::CameraState& cam) {
+            const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(60);
+            int frames = 0;
+            while (std::chrono::steady_clock::now() < until) {
+                const standin::Drawn drawn = session.draw(cam, {});
+                if (drawn.stale) session.remake();
+                frames += drawn.drawn ? 1 : 0;
+                scene::WorldTiles* tiles = map.world() != nullptr ? map.world()->world_tiles() : nullptr;
+                const scene::WorldFrame* f = tiles != nullptr ? tiles->frame() : nullptr;
+                const frame::FrameBuilder* b = map.builder();
+                const bool fields = b != nullptr && (b->state().block.info.x & shaders::FRAME_FIELDS) != 0U;
+                if (map.complete() && (f == nullptr || (f->wanted == 0 && !f->fading)) && fields && frames > 2) {
+                    return true;
+                }
+                if (tiles != nullptr) tiles->wait_idle();
+            }
+            return false;
+        };
+        // The frame `distance` metres over the land around Amsterdam, straight down (the globe tile's cell 2 is land
+        // from 0 to 90 E and 42.5 to 85 N: no water and no name in view), read back without its clouds' shadows, with
+        // them, and without them again; and the screen layers of the frame with them.
+        struct Shot {
+            gpu::Pixels without;
+            gpu::Pixels with;
+            gpu::Pixels again;
+            shaders::FrameLayers layers{};
+        };
+        const auto shot = [&](double distance) -> std::optional<Shot> {
+            const style::CameraState clouded = camera(52.37, 4.89, 0.0, 0.0, distance);
+            style::CameraState bare = clouded;
+            bare.parts |= style::camera_part::cloud_shadows;
+            if (!settle(clouded)) return std::nullopt;
+            Shot s;
+            for (gpu::Pixels* into : {&s.without, &s.with, &s.again}) {
+                const style::CameraState& cam = into == &s.with ? clouded : bare;
+                // drawn twice, the second read, as the painter's order's case reads
+                bool drawn = false;
+                for (int k = 0; k < 2; ++k) {
+                    const standin::Drawn d = session.draw(cam, {});
+                    if (d.stale) session.remake();
+                    drawn = drawn || d.drawn;
+                }
+                if (!drawn || kept->kept == nullptr) return std::nullopt;
+                auto pixels = kept->kept->read(kept->kept->latest());
+                if (!pixels) return std::nullopt;
+                *into = std::move(*pixels);
+                if (into == &s.with) s.layers = map.builder()->state().block.layers;
+            }
+            return s;
+        };
+        // how many pixels of two frames of one size differ in any channel
+        const auto apart = [](const gpu::Pixels& a, const gpu::Pixels& b) {
+            if (a.rgba.size() != b.rgba.size()) return a.rgba.size() / 4;
+            std::size_t n = 0;
+            for (std::size_t i = 0; i + 4 <= a.rgba.size(); i += 4) {
+                bool same = true;
+                for (std::size_t k = 0; k < 4; ++k) same = same && a.rgba[i + k] == b.rgba[i + k];
+                n += same ? 0U : 1U;
+            }
+            return n;
+        };
+        const std::size_t pixels = std::size_t{size.width} * size.height;
+        const std::uint32_t clouds = shaders::COMPOSITE_CLOUD_SHADOWS | shaders::COMPOSITE_CLOUD_GROUND;
+        struct Height {
+            const char* name;
+            double distance;
+        };
+        for (const Height h :
+             {Height{.name = "10", .distance = 10'000.0}, Height{.name = "30", .distance = 30'000.0},
+              Height{.name = "300", .distance = 300'000.0}, Height{.name = "2000", .distance = 2'000'000.0}}) {
+            const std::optional<Shot> s = shot(h.distance);
+            ATLAS_REQUIRE(s.has_value(), std::format("the frame at {} km was not drawn and read back", h.name));
+            const double caps = scene::ladder_weights(ladder, h.distance).caps;
+            const std::size_t shaded = apart(s->with, s->without);
+            const std::size_t moved = apart(s->without, s->again);
+            MESSAGE(std::format("{} km: the caps' weight {:.3f}; the clouds' steps {:#x}, the weather's share gone {}, "
+                                "the clouds' {}; {} of {} px shaded, {} px apart without them twice",
+                                h.name, caps, s->layers.steps.x & clouds, s->layers.vignette.y, s->layers.vignette.z,
+                                shaded, pixels, moved));
+            // nothing but the clouds' shadows tells the three frames apart
+            CHECK(moved == 0);
+            if (!(h.distance > ladder.from)) {
+                // up to 18 km as they were: their steps on, nothing of them gone, their shadows over the ground
+                CHECK((s->layers.steps.x & clouds) == clouds);
+                CHECK(s->layers.vignette.y == 0.0F);
+                CHECK(s->layers.vignette.z == 0.0F);
+                CHECK(shaded > pixels / 50);
+            } else if (caps < 1.0) {
+                // to 75 km thinner, by the caps' weight: so much of them gone (FrameLayers::vignette.z)
+                CHECK(caps > 0.1);
+                CHECK((s->layers.steps.x & clouds) == clouds);
+                CHECK(s->layers.vignette.z == doctest::Approx(caps));
+                CHECK(shaded > pixels / 50);
+            } else {
+                // from 75 km none: their steps off, the frame the same with them and without
+                CHECK((s->layers.steps.x & clouds) == 0U);
+                CHECK(shaded == 0);
+            }
+            if (!out.empty()) {
+                CHECK(gpu::write_ppm(s->with, (fs::path(out) / std::format("clouds_far_{}.ppm", h.name)).string()));
+            }
+        }
     }
     std::error_code ec;
     fs::remove_all(guard, ec);
