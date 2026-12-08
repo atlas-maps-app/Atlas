@@ -128,6 +128,8 @@ void outline_of(std::span<const float> xyz, std::span<const std::uint8_t> off, s
             }
             if (next == first) break;
             if (next == n || done[next] != 0) {
+                // back at the corner it began at, which another loop shares and went on from first: a loop
+                if (same(end, first)) break;
                 put(end);
                 loop.closed = false;
                 break;
