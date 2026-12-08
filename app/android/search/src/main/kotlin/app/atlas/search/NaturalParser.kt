@@ -106,6 +106,8 @@ internal class NaturalParser(
         var weekend = false
         var ambiguous = false
         var closed = false
+        /** A late shop's or a night pharmacy's name is among the words ([nightName]): a clock after it is the night's (Search's G8). */
+        var night = false
         val raw = ArrayList<Said>()
         val isEmpty get() = word == null && day == null && dayOffset == null && clock == null && !weekend
 
@@ -116,10 +118,11 @@ internal class NaturalParser(
             clock?.let { o.clock = it; o.ambiguous = ambiguous }
             if (weekend) o.weekend = true
             if (closed) o.closed = true
+            if (night) o.night = true
             o.raw += raw
         }
 
-        fun clear() { word = null; day = null; dayOffset = null; clock = null; weekend = false; ambiguous = false; closed = false; raw.clear() }
+        fun clear() { word = null; day = null; dayOffset = null; clock = null; weekend = false; ambiguous = false; closed = false; night = false; raw.clear() }
     }
 
     private class Target {
@@ -197,7 +200,9 @@ internal class NaturalParser(
      * A word of the night right after an hour belongs to the hour (Search's H2): 6 to 11 are the evening's, 12 is
      * midnight, 1 to 5 stay the night's. "voor 11 uur 's nachts" is 23:00, "vor 12 Uhr nachts" 00:00, "before 2 at
      * night" 02:00, and the night's word is no second ask. An hour that says its half of the day keeps it ("23 uur").
-     * And "away" after a distance is "within" it.
+     * A late shop's or a night pharmacy's name makes the hour right before it the night's the same way, whatever its
+     * words, and stays a word of its own, so the kind it names stays: "at 11 night shop" is the late shops at 23:00,
+     * "om 11 uur nachtapotheek" the pharmacies at 23:00 (Search's G8). And "away" after a distance is "within" it.
      */
     private fun nightHours(items: List<Item>): List<Item> {
         val out = ArrayList<Item>(items.size)
@@ -212,13 +217,14 @@ internal class NaturalParser(
                 k += 2
                 continue
             }
+            if (it is Item.Time && next != null && nightName(next) && (it.ambiguous || it.time.hour == 12)) {
+                out += Item.Time(nightHour(it.time), it.said, ambiguous = false)
+                out += next
+                k += 2
+                continue
+            }
             if (it is Item.Time && next != null && night(next) && (it.ambiguous || it.time.hour == 12)) {
-                val t = when {
-                    it.time.hour == 12 -> it.time.withHour(0)
-                    it.time.hour in 6..11 -> it.time.plusHours(12)
-                    else -> it.time
-                }
-                out += Item.Time(t, Said.of(listOf(it.said, next.said)), ambiguous = false)
+                out += Item.Time(nightHour(it.time), Said.of(listOf(it.said, next.said)), ambiguous = false)
                 k += 2
                 continue
             }
@@ -1397,7 +1403,10 @@ internal class NaturalParser(
                                         o.raw += item.said
                                         if (closedNext) { o.closed = true; closedNext = false }
                                     }
-                                    else -> openPart(i, { if (t != OpenTime.Now || it.word == null) it.word = t }, item.said)
+                                    else -> openPart(i, { o ->
+                                        if (t != OpenTime.Now || o.word == null) o.word = t
+                                        if (nightName(item)) o.night = true
+                                    }, item.said)
                                 }
                             }
                             lastWasRowNoun = false
@@ -2082,7 +2091,8 @@ internal class NaturalParser(
     /**
      * The opening times a target's parts spell: a day and a time, a day, a time, or an open word; the weekend's
      * Saturday and Sunday. A clock that may be either half of the day is the evening's at a restaurant or a bar ("om
-     * half acht"), and tonight at a club is late.
+     * half acht"), and the night's after a late shop's or a night pharmacy's name, by H2's hours ("night pharmacy at
+     * 11", as "at 11 night pharmacy": Search's G8); and tonight at a club is late.
      */
     private fun openTimes(t: Target): List<OpenTime> {
         val o = t.open
@@ -2090,6 +2100,7 @@ internal class NaturalParser(
         val kind = t.noun?.query
         var clock = o.clock
         if (clock != null && o.ambiguous && clock.hour in 1..11 && kind != null && evening(kind)) clock = clock.plusHours(12)
+        else if (clock != null && o.night && (o.ambiguous || clock.hour == 12)) clock = nightHour(clock)
         if (o.weekend && o.day == null && o.dayOffset == null) return listOf(DayOfWeek.SATURDAY, DayOfWeek.SUNDAY).map { OpenTime.OnDay(it, clock) }
         // "today" and "tomorrow" need a clock: the one given, else the phone's
         val day = o.day ?: o.dayOffset?.let { off -> (now ?: ZonedDateTime.now()).dayOfWeek.plus(off.toLong()) }
@@ -2201,12 +2212,28 @@ internal class NaturalParser(
      * A word of the night: "at night", "'s nachts", "in der Nacht" (the lexicon's 01:00), German "nachts" (late); but a
      * phrase of "late" is the night's only with a word of the night or the evening in it, a word of its own: "late at
      * night", "spät abends", "tard le soir" are; "tot laat", "bis spät", "late", "tard" (Search's M3), "lange offen"
-     * (F1) and the names of the late shops and night pharmacies ("Spätkauf", "nachtapotheek") say no hour of the night.
+     * (F1) and the names of the late shops and night pharmacies ("Spätkauf", "nachtapotheek") say no hour of the night
+     * here: such a name makes its own hour the night's ([nightName], Search's G8).
      */
     private fun night(item: Item): Boolean {
         val t = ((item as? Item.M)?.meaning as? Meaning.Open)?.time ?: return false
         if (t == OpenTime.Late) return Words.fold(item.raw).split(' ').any { it in NIGHT_WORDS }
         return t == OpenTime.Today(LocalTime.of(1, 0))
+    }
+
+    /**
+     * A late shop's or a night pharmacy's name, whatever its words: an open word of the night with a kind of its own
+     * (the lexicon's late shops and night pharmacies: "night shop", "avondwinkel", "Spätkauf", "Notapotheke",
+     * "pharmacie de nuit"). An hour beside it that may be either half of the day is the night's (Search's G8).
+     */
+    private fun nightName(item: Item): Boolean =
+        ((item as? Item.M)?.meaning as? Meaning.Open)?.let { it.time == OpenTime.Late && it.noun != null } == true
+
+    /** An hour of the night by H2's hours: 6 to 11 are the evening's, 12 is midnight, 1 to 5 stay. */
+    private fun nightHour(t: LocalTime): LocalTime = when {
+        t.hour == 12 -> t.withHour(0)
+        t.hour in 6..11 -> t.plusHours(12)
+        else -> t
     }
 
     /**

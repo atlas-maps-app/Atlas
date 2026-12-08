@@ -492,8 +492,8 @@ class OfflineEvaluatorTest {
     /**
      * A phrase of "late" with no word of the night or the evening in it moves no hour either (Search's F1): German
      * "lange offen" is open long, so "ab 12 Uhr" stays noon and "ab 8 Uhr" the morning, and alone it is open late still.
-     * Nor do the names of the late shops and night pharmacies, which hold no word of the night as a word of its own
-     * ("Spätkauf", "nachtapotheek"): the hour before one is not joined to it, and the kind it names stays.
+     * (The names of the late shops and night pharmacies, "Spätkauf" and "nachtapotheek", were here too: since Search's
+     * G8 such a name makes the hour beside it the night's and keeps its kind, below.)
      */
     @Test
     fun aLatePhraseWithNoWordOfTheNightMovesNoHour() {
@@ -502,13 +502,41 @@ class OfflineEvaluatorTest {
             Triple("Café ab 8 Uhr lange offen", "de", "open at 08:00"),
             Triple("Bars die lange offen haben", "de", "open Late"),
         )) assertEquals("$lang: $line", setOf(want), hours(line, lang))
-        for ((line, lang, kind) in listOf(
-            Triple("om 11 uur nachtapotheek", "nl", "value=pharmacy"),
-            Triple("um 11 Uhr Spätkauf", "de", "convenience"),
+    }
+
+    /**
+     * A late shop's or a night pharmacy's name keeps its kind beside an hour, and the hour is the night's (Search's G8):
+     * an hour that may be either half of the day, or 12, right before such a name or right after it is the night's by
+     * H2's hours (6 to 11 the evening's, 12 midnight, 1 to 5 stay), whatever the name's words; "at 11 night shop" lost
+     * the shops and "om 11 uur nachtapotheek" was the morning's. An hour that says its half of the day keeps it.
+     */
+    @Test
+    fun aNightShopsNameKeepsItsKindAndTheHourIsTheNights() {
+        val shop = "convenience"
+        val pharmacy = "value=pharmacy"
+        for ((line, lang, kind, want) in listOf(
+            listOf("at 11 night shop", "en", shop, "open at 23:00"),
+            listOf("at 11 night pharmacy", "en", pharmacy, "open at 23:00"),
+            listOf("at 2 night shop", "en", shop, "open at 02:00"),
+            listOf("at 12 night shop", "en", shop, "open at 00:00"),
+            listOf("om 11 uur nachtapotheek", "nl", pharmacy, "open at 23:00"),
+            listOf("om 10 uur avondwinkel", "nl", shop, "open at 22:00"),
+            listOf("um 11 Uhr Spätkauf", "de", shop, "open at 23:00"),
+            listOf("um 11 Uhr Notapotheke", "de", pharmacy, "open at 23:00"),
+            listOf("à 11 h pharmacie de nuit", "fr", pharmacy, "open at 23:00"),
+            // the other order reads alike
+            listOf("night pharmacy at 11", "en", pharmacy, "open at 23:00"),
+            listOf("nachtapotheek om 11 uur", "nl", pharmacy, "open at 23:00"),
+            listOf("Spätkauf um 11 Uhr", "de", shop, "open at 23:00"),
+            listOf("pharmacie de nuit à 11 h", "fr", pharmacy, "open at 23:00"),
+            // as before: an hour that says its half of the day, and a name with no hour
+            listOf("om 23 uur nachtapotheek", "nl", pharmacy, "open at 23:00"),
+            listOf("at 11 am night pharmacy", "en", pharmacy, "open at 11:00"),
+            listOf("night pharmacy", "en", pharmacy, "open Late"),
         )) {
             val q = QueryParser.parse(line, lang, now = Fixtures.saturday.withHour(10)).query
             assertTrue("$lang: $line: $q", kind in "$q")
-            assertFalse("$lang: $line: ${hours(line, lang)}", "open at 23:00" in hours(line, lang))
+            assertEquals("$lang: $line", setOf(want), hours(line, lang))
         }
     }
 
