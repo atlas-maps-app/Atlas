@@ -106,15 +106,27 @@ tasks.matching { it.name.startsWith(nativeBuilds) }.configureEach {
 // and nothing would be red. So the names are asked for too, once every project is evaluated and whatever the build
 // was asked to do: a debug build's and a release build's (bench is built as release is) for each ABI. Where one is
 // missing the build fails here and says which.
+//
+// A build asked for a device's ABIs alone is asked for less. Android Studio's Run on a phone or an emulator passes
+// them (-Pandroid.injected.build.abi, the device's own first), and AGP then makes no native build for an ABI the
+// device has not, and a debug build for the first of them alone (asked for x86_64 and arm64-v8a, AGP 9.4
+// makes the debug build for x86_64 and the release build for both). Such a build is asked for the two names of the
+// first of those ABIs, where that is one of this module's, and for none where it is another: which builds AGP
+// makes then is its to say, and a build it configured as it was asked to must not fail here. So under such a
+// build the native builds of an ABI after the first go unseen where they are named otherwise. They are seen by
+// every build asked for no ABI, as CI's and the fleet's all are.
 gradle.projectsEvaluated {
     val names = tasks.names
-    val missing = listOf("Debug[arm64-v8a]", "Debug[x86_64]", "RelWithDebInfo[arm64-v8a]", "RelWithDebInfo[x86_64]")
-        .map { nativeBuilds + it }.filter { expected -> names.none { it.startsWith(expected) } }
+    val asked = providers.gradleProperty("android.injected.build.abi").orNull?.split(',')?.map { it.trim() }
+    val abis = listOf("arm64-v8a", "x86_64").filter { asked == null || it == asked.first() }
+    val missing = listOf("Debug", "RelWithDebInfo").flatMap { type -> abis.map { "$nativeBuilds$type[$it]" } }
+        .filter { expected -> names.none { it.startsWith(expected) } }
     if (missing.isNotEmpty()) {
         throw GradleException(
             "transit/build.gradle.kts asks each native build for the link's word by the build's task, found by its name, " +
                 "and no task of this project is named ${missing.joinToString()}: those builds would be linked and asked nothing. " +
-                "Its tasks with CMake in their names: ${names.filter { "CMake" in it }.ifEmpty { listOf("none") }.joinToString()}"
+                "Its tasks with CMake in their names: ${names.filter { "CMake" in it }.ifEmpty { listOf("none") }.joinToString()}" +
+                (asked?.let { " (the build was asked for the ABIs ${it.joinToString()} alone)" } ?: "")
         )
     }
 }
