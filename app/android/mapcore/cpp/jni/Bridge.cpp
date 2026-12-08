@@ -65,6 +65,7 @@
 #include <filesystem>
 #include <format>
 #include <fstream>
+#include <limits>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -116,6 +117,9 @@ std::atomic<int> live_cores{0}; // NOLINT(cppcoreguidelines-avoid-non-const-glob
 [[nodiscard]] std::uint64_t core_spirv() noexcept { return gpu::spirv_hash(spirv::hashes); }
 
 /// The options Native.create passes.
+/// Native.lastReturn's slots (Core::last_return; mapcore's HideSpans names them).
+constexpr std::size_t return_slots = 7;
+
 struct CoreOptions {
     std::string cache_dir;
     std::string guard_dir;
@@ -608,6 +612,28 @@ public:
     /// answers while a frame is stuck.
     [[nodiscard]] std::string health() const { return session_->health(); }
 
+    /// Native.lastReturn's slots (mapcore's HideSpans): the map's last return to a window (Session::last_return: how
+    /// many so far, kept or afresh, its ms and pipelines), then the first frames since the core was shown again (how
+    /// many so far, the last one's delay after `vk hidden: off` and its own time, ms); NaN where there is none. Any
+    /// thread.
+    [[nodiscard]] std::array<double, return_slots> last_return() const {
+        constexpr double none = std::numeric_limits<double>::quiet_NaN();
+        const standin::Session::Return r = session_->last_return();
+        const bool any = r.count > 0;
+        std::array<double, return_slots> out{static_cast<double>(r.count),
+                                             any ? (r.kept ? 1.0 : 0.0) : none,
+                                             any ? r.ms : none,
+                                             any ? static_cast<double>(r.pipelines) : none,
+                                             0.0,
+                                             none,
+                                             none};
+        const std::scoped_lock lock(back_mutex_);
+        out[4] = static_cast<double>(backs_);
+        out[5] = back_begun_ms_;
+        out[6] = back_frame_ms_;
+        return out;
+    }
+
     /// A debug build's switch: each frame presented at a timeline its recent work can make (gain 15's pacer, gone
     /// since alpha 16) instead of as soon as it is ready. Any thread; the next frame takes it.
     void set_pacing(bool on) noexcept { pacing_.store(on, std::memory_order_relaxed); }
@@ -795,6 +821,12 @@ private:
     std::shared_ptr<tiles::ExpandedCache> world_cache_; // world_cache, under world_cache_mutex_
     std::atomic<bool> pacing_{false};                   // set_pacing
     bool compression_switch_ = false;                   // set as the core starts, read only after
+    /// The first frames since the core was shown again (`vk hidden: back`): how many, the last one's delay after `vk
+    /// hidden: off` and its own time, ms (last_return). Written on the render thread, read on any.
+    mutable std::mutex back_mutex_;
+    std::uint32_t backs_ = 0;
+    double back_begun_ms_ = std::numeric_limits<double>::quiet_NaN();
+    double back_frame_ms_ = std::numeric_limits<double>::quiet_NaN();
 
 #if defined(__ANDROID__)
     // ---- On the render thread.
@@ -987,6 +1019,13 @@ private:
             log::info("vk hidden: back, frame {} at {:.6f},{:.6f}, begun {:.1f} ms after off, its own {:.1f} ms",
                       r.frame, camera.latitude, camera.longitude, static_cast<double>(r.start_ns - back_ns_) / 1e6,
                       static_cast<double>(r.end_ns - r.start_ns) / 1e6);
+            {
+                // the same, for MapBench's table of hides (last_return)
+                const std::scoped_lock lock(back_mutex_);
+                ++backs_;
+                back_begun_ms_ = static_cast<double>(r.start_ns - back_ns_) / 1e6;
+                back_frame_ms_ = static_cast<double>(r.end_ns - r.start_ns) / 1e6;
+            }
             back_ns_ = 0;
         }
         // ADPF hears the render thread's own work: the frame's time less its waits for the slot's previous frame (the
@@ -1184,6 +1223,17 @@ jdoubleArray native_stage_f(JNIEnv* env, jclass /*cls*/, jlong handle, jboolean 
     jdoubleArray out = env->NewDoubleArray(static_cast<jsize>(parts.size()));
     if (out != nullptr && !parts.empty())
         env->SetDoubleArrayRegion(out, 0, static_cast<jsize>(parts.size()), parts.data());
+    return out;
+}
+
+/// The map's last return to a window and its first frame back (Core::last_return), in mapcore's HideSpans' slots; NaN
+/// where there is none, and all NaN without a core.
+jdoubleArray native_last_return(JNIEnv* env, jclass /*cls*/, jlong handle) {
+    std::array<double, return_slots> slots{};
+    slots.fill(std::numeric_limits<double>::quiet_NaN());
+    if (const Core* core = core_of(handle); core != nullptr) slots = core->last_return();
+    jdoubleArray out = env->NewDoubleArray(static_cast<jsize>(slots.size()));
+    if (out != nullptr) env->SetDoubleArrayRegion(out, 0, static_cast<jsize>(slots.size()), slots.data());
     return out;
 }
 
@@ -2266,8 +2316,8 @@ jstring native_text_fonts(JNIEnv* env, jclass /*cls*/, jobject geist, jobject ge
 
 // ---- end of K13's natives ----
 
-const std::array<JNINativeMethod, 78>& methods() {
-    static const std::array<JNINativeMethod, 78> table{{
+const std::array<JNINativeMethod, 79>& methods() {
+    static const std::array<JNINativeMethod, 79> table{{
         method("abi", "()I", fn(&native_abi)),
         method("layouts", "()Ljava/lang/String;", fn(&native_layouts)),
         method("lastError", "()Ljava/lang/String;", fn(&native_last_error)),
@@ -2284,6 +2334,7 @@ const std::array<JNINativeMethod, 78>& methods() {
         method("detach", "(J)V", fn(&native_detach)),
         method("requestFrame", "(J)V", fn(&native_request_frame)),
         method("setHidden", "(JZ)V", fn(&native_set_hidden)),
+        method("lastReturn", "(J)[D", fn(&native_last_return)),
         method("bench", "(JIIIIII)Ljava/lang/String;", fn(&native_bench)),
         method("records", "(JLjava/nio/ByteBuffer;)I", fn(&native_records)),
         method("publishRecords", "(J)V", fn(&native_publish_records)),

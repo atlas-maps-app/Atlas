@@ -112,9 +112,10 @@ bool Session::attach(std::unique_ptr<SessionWindow> window, vk::Extent2D size, s
                   compression_ == gpu::Compression::off && started_.device->enabled().swapchain_compression_control
                       ? "off"
                       : "the driver's");
-        // VK bench's stand-in at once; the app's map at its first frame (renderer_due_)
+        // VK bench's stand-in at once; the app's map at its first frame (renderer_due_), its return to a window
         if (mode_ == 1) why = make_renderer();
         renderer_due_ = mode_ == 2;
+        returning_ = mode_ == 2;
     }
     if (!why.empty()) {
         // Nothing of the window is held: a refused attach has no detach after it, and the colour stage must not stay
@@ -160,6 +161,7 @@ bool Session::tell_frame_rate() {
 
 void Session::release_window(bool keep) {
     renderer_due_ = false;
+    returning_ = false;
     if (keep) {
         keep_renderer();
     } else {
@@ -429,11 +431,13 @@ std::string Session::make_renderer() {
         // a resize makes them, no module and no pipeline where the output has the formats the frame was made for
         // (otherwise it is made again whole, as for another format: gpu::Renderer::retarget). Refused, it goes, and a
         // new one is made in its place.
+        const std::int64_t retargeted = now_ns();
         auto back = behind(gpu::Stage::pipelines, [&] {
             renderer_ = std::move(kept_);
             return renderer_->retarget(*output_);
         });
         if (back) {
+            if (returning_) note_return(true, retargeted, 0);
             log_configuration();
             save_cache(); // nothing new where no pipeline was made: nothing written
             return {};
@@ -441,6 +445,7 @@ std::string Session::make_renderer() {
         log::error("vk retarget: {}", back.error().text());
         drop_renderer();
     }
+    const std::int64_t making = now_ns();
     std::string why = behind(gpu::Stage::pipelines, [&]() -> std::string {
         if (!map) {
             // In the colour stage the 10-bit frame's pipelines go through the stage's own cache.
@@ -453,6 +458,7 @@ std::string Session::make_renderer() {
         return {};
     });
     if (!why.empty()) return why;
+    if (map && returning_) note_return(false, making, map_->pipeline_count());
     if (!map && first_pipelines_ms_ < 0) {
         // This launch's first pipelines, from the cache file as the start found it (a first launch has none).
         first_pipelines_ms_ = standin_->pipelines_ms();
@@ -463,7 +469,20 @@ std::string Session::make_renderer() {
     return {};
 }
 
-Session::Return Session::last_return() const { return {}; }
+void Session::note_return(bool kept, std::int64_t since_ns, std::uint32_t pipelines) {
+    returning_ = false;
+    const double ms = static_cast<double>(now_ns() - since_ns) / 1e6;
+    const std::scoped_lock lock(records_mutex_);
+    ++return_.count;
+    return_.kept = kept;
+    return_.ms = ms;
+    return_.pipelines = pipelines;
+}
+
+Session::Return Session::last_return() const {
+    const std::scoped_lock lock(records_mutex_);
+    return return_;
+}
 
 std::string Session::bench(int mode, const gpu::Configuration& config, std::uint32_t flags) {
     if (closed_) return "the core is closed";

@@ -561,14 +561,33 @@ object MapBench {
      * the CPU over it (the process's, its core's threads'), the memory at its start (total PSS, Graphics, Native
      * Heap) and the core's return ([backWords]).
      */
-    fun hideLines(spans: List<HideSpans.Span>): List<String> = emptyList()
+    fun hideLines(spans: List<HideSpans.Span>): List<String> {
+        if (spans.isEmpty()) return listOf("Hides: none in this process yet.")
+        val shown = spans.takeLast(HIDES_SHOWN)
+        return listOf(
+            "Hides, the last ${shown.size} of ${spans.size} (oldest first; the CPU over each, the memory at its start, the core's return):",
+        ) + shown.map { s ->
+            val m = s.memory
+            "hidden ${"%.0f".format(Locale.ROOT, s.seconds)} s: CPU ${VkBench.ms(s.cpuMsPerS)} ms/s (core ${VkBench.ms(s.coreMsPerS)}) · " +
+                "PSS ${mb(m?.pssMb ?: Double.NaN)} MB, graphics ${mb(m?.graphicsMb ?: Double.NaN)}, native ${mb(m?.nativeMb ?: Double.NaN)} · " +
+                "back: " + backWords(s.back)
+        }
+    }
 
     /**
      * The core's return after a hide in words: the frame kept (its targets made again for the window come back) or made
      * afresh (its pipelines), or the same window, then its first frame's delay after the core was shown and its own
      * time; `—` where nothing came back yet.
      */
-    fun backWords(back: HideSpans.Back?): String = ""
+    fun backWords(back: HideSpans.Back?): String {
+        if (back == null) return "—"
+        val made = when (back.kept) {
+            true -> "kept, resized ${VkBench.ms(back.ms)} ms"
+            false -> "afresh, prepared ${back.pipelines} pipelines in ${VkBench.ms(back.ms)} ms"
+            null -> "the same window"
+        }
+        return "$made, first frame ${VkBench.ms(back.begunMs)} ms (its own ${VkBench.ms(back.frameMs)})"
+    }
 
     /**
      * The table's words for what the map still wanted after the lap's views were waited for ([missing]: windows, levels

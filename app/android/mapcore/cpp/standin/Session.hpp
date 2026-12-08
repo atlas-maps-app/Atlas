@@ -369,8 +369,12 @@ private:
     /// work, so never inside the colour stage: each step makes it before an output of 10 bits opens that stage.
     std::string make_standin();
     /// The renderer of the configuration on the output, behind the pipelines stage; "" or why not. The app's map takes
-    /// the frame it kept from the last window first (kept_), its targets made for this output.
+    /// the frame it kept from the last window first (kept_), its targets made for this output. The first one into a
+    /// window attached is the map's return (returning_, last_return).
     std::string make_renderer();
+    /// The map's return made, from `since_ns` (now_ns) until now: the kept frame retargeted, or made afresh with
+    /// `pipelines`; the next renderer is not one.
+    void note_return(bool kept, std::int64_t since_ns, std::uint32_t pipelines);
     /// What the map made goes, behind the pipelines stage (a loss and the close let go of it in their own stages).
     void release_map();
     /// Opens the guard's colour stage, with its own pipeline cache, and asks the device about 10 bits inside it.
@@ -428,6 +432,9 @@ private:
     /// that cannot be made there turns the map off for the session, which the frame loop tells the app
     /// (FrameSource.off).
     bool renderer_due_ = false;
+    /// The next renderer made is the map's return to the window attached (attach, in the map's mode): make_renderer
+    /// writes it in return_.
+    bool returning_ = false;
     /// The app's map's frame while no window is attached (keep_renderer): its targets gone with the window's output,
     /// the rest kept for the next window's first draw (make_renderer), which takes it as renderer_. Never both.
     std::unique_ptr<gpu::Renderer> kept_;
@@ -481,6 +488,7 @@ private:
     std::uint32_t unsubmitted_losses_ = 0;
     std::uint64_t not_drawn_ = 0;
     std::string not_drawn_why_;
+    Return return_{}; // the map's last return (under records_mutex_: last_return reads it on any thread)
     /// When the frame drawn now began (now_ns), 0 between frames: health's stuck frame.
     std::atomic<std::int64_t> frame_since_ns_{0};
     /// leave's word: a detach is on its way. Every output is given it (take_output); release_window clears it.

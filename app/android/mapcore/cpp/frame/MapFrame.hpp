@@ -253,6 +253,9 @@ public:
     [[nodiscard]] bool ready() const noexcept override { return made() && theme_.has_value(); }
     void next(const style::CameraState& camera, double seconds) override;
     [[nodiscard]] standin::MapCounts counts() const noexcept override;
+    [[nodiscard]] std::uint32_t pipeline_count() const noexcept override {
+        return builder_ != nullptr ? builder_->pipeline_count() : 0;
+    }
     void set_gpu_noise(bool on) noexcept override { gpu_noise_ = on; }
     [[nodiscard]] bool noise_due(const style::CameraState& camera) const override;
     bool make_noise(const style::CameraState& camera) override;

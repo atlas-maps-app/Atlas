@@ -20,16 +20,30 @@ object ProcStat {
      * A `stat` line's user and system time (its 14th and 15th fields), counted after the name's last closing
      * parenthesis, since a thread's name may hold spaces and parentheses; 0 where the line is not a whole one.
      */
-    fun ticks(stat: String): Long = 0
+    fun ticks(stat: String): Long {
+        val close = stat.lastIndexOf(')')
+        if (close < 0) return 0
+        val fields = stat.substring(close + 1).trim().split(' ')
+        if (fields.size < 13) return 0
+        val user = fields[11].toLongOrNull() ?: return 0
+        val system = fields[12].toLongOrNull() ?: return 0
+        return user + system
+    }
 
     /** A `stat` line's name: between its first opening and its last closing parenthesis ("" where it has none). */
-    fun name(stat: String): String = ""
+    fun name(stat: String): String {
+        val open = stat.indexOf('(')
+        val close = stat.lastIndexOf(')')
+        return if (open < 0 || close <= open) "" else stat.substring(open + 1, close)
+    }
 
     /** The ticks of the threads among [stats] (each a thread's `stat` line) whose names begin with [prefix]. */
-    fun threadTicks(stats: Sequence<String>, prefix: String = CORE_THREADS): Long = 0
+    fun threadTicks(stats: Sequence<String>, prefix: String = CORE_THREADS): Long =
+        stats.filter { name(it).startsWith(prefix) }.sumOf(::ticks)
 
     /** ms of CPU a second, [ticks] over [seconds] at [perSecond] ticks a second; NaN over no time. */
-    fun msPerSecond(ticks: Long, seconds: Double, perSecond: Long): Double = Double.NaN
+    fun msPerSecond(ticks: Long, seconds: Double, perSecond: Long): Double =
+        if (seconds <= 0 || perSecond <= 0) Double.NaN else ticks * 1000.0 / perSecond / seconds
 
     /** The clock's ticks a second (CLK_TCK: 100 on Android); 100 where it cannot be asked (the JVM's tests). */
     val perSecond: Long by lazy { runCatching { Os.sysconf(OsConstants._SC_CLK_TCK) }.getOrDefault(0L).takeIf { it > 0 } ?: 100L }

@@ -51,6 +51,8 @@ public:
     virtual void next(const style::CameraState& camera, double seconds) = 0;
     /// The last frame's counts.
     [[nodiscard]] virtual MapCounts counts() const noexcept = 0;
+    /// The pipelines its frame's last prepare made (a renderer made afresh for it); none by default.
+    [[nodiscard]] virtual std::uint32_t pipeline_count() const noexcept { return 0; }
 
     /// Whether the worlds made from now on make their noise fields on the GPU (fx/GpuFields.hpp): the session's
     /// verdict, given before each make. Off by default.

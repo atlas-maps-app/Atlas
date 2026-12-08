@@ -1,8 +1,11 @@
 package app.atlas.mapcore
 
 import android.content.res.AssetManager
+import android.os.Debug
+import android.os.SystemClock
 import android.view.Surface
 import java.nio.ByteBuffer
+import kotlin.concurrent.thread
 
 /**
  * The only way into the core (plan-vector T9, Appendix D): Atlas's C++23 map engine, drawing with Vulkan. Thread-safe
@@ -225,7 +228,31 @@ class MapCore private constructor(handle: Long, private val config: CoreConfig) 
      */
     val hiding = CoreHiding(::setHidden)
 
-    private fun setHidden(hidden: Boolean) = core.call(Unit) { Native.setHidden(it, hidden) }
+    /**
+     * The core's last hides in this process, for MapBench's table: each span's CPU, the memory at its start and the
+     * core's return after it ([HideSpans]).
+     */
+    val hides = HideSpans(SystemClock::elapsedRealtimeNanos, ProcStat::read, ProcStat.perSecond, ::readMemory) {
+        core.call<DoubleArray?>(null) { Native.lastReturn(it) }
+    }
+
+    private fun setHidden(hidden: Boolean) {
+        hides.edge(hidden)
+        core.call(Unit) { Native.setHidden(it, hidden) }
+    }
+
+    /**
+     * The process's memory as a hide begins, off the main thread (Debug.getMemoryInfo takes tens of ms), within its
+     * first seconds, before Android freezes a cached app: total PSS, Graphics, Native Heap, MB.
+     */
+    private fun readMemory(answer: (HideSpans.Memory) -> Unit) {
+        thread(name = "hide-memory", isDaemon = true) {
+            val info = Debug.MemoryInfo()
+            Debug.getMemoryInfo(info)
+            fun mb(kb: String?) = kb?.toDoubleOrNull()?.div(1024.0) ?: Double.NaN
+            answer(HideSpans.Memory(info.totalPss / 1024.0, mb(info.getMemoryStat("summary.graphics")), mb(info.getMemoryStat("summary.native-heap"))))
+        }
+    }
 
     /**
      * VK bench (bench and debug builds): the stand-in drawn in [config] by [route] as [form] into [target]; [pills]

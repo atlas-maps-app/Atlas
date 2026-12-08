@@ -55,8 +55,9 @@ namespace atlas::jni {
 /// hidden) and Native.updateScene (the map's scene updated without a frame while hidden, at each fix of the location
 /// followed). 36: Native.updateScene gone again (nothing called it: the screens' location stops at the window's
 /// ON_STOP, the event that hides; part 2b's point 6). 37: the camera state's version 4, with the location's look (live,
-/// or old: a last known position, its puck drawn grey).
-inline constexpr jint abi = 37;
+/// or old: a last known position, its puck drawn grey). 38: Native.lastReturn (the map's last return to a window, kept
+/// or afresh, and its first frame back, for MapBench's table of hides).
+inline constexpr jint abi = 38;
 
 /// The Kotlin class whose static natives the library registers.
 inline constexpr const char* native_class = "app/atlas/mapcore/Native";

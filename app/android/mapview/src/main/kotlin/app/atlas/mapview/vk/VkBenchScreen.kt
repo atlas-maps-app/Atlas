@@ -1360,7 +1360,7 @@ private class BenchRun(
                         refresh = refreshWords(),
                         glyphs = MapBench.glyphs(withContext(Dispatchers.Default) { runCatching { core.stats() }.getOrDefault("") }),
                     )
-                    val text = MapBench.table(head, results)
+                    val text = MapBench.table(head, results, core.hides.spans())
                     for (l in MapBench.tableLines(text)) emit(l)
                     table(text)
                 } finally {

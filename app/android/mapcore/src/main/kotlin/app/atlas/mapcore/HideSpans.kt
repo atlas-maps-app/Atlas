@@ -32,11 +32,64 @@ class HideSpans(
     /** One span hidden: [seconds] long, the CPU over it, the [memory] at its start (null until answered), its [back]. */
     class Span(val seconds: Double, val cpuMsPerS: Double, val coreMsPerS: Double, val memory: Memory?, val back: Back?)
 
+    private class Record(val startNs: Long, val from: ProcStat.Ticks) {
+        var memory: Memory? = null
+        var seconds = Double.NaN
+        var cpu = Double.NaN
+        var core = Double.NaN
+        var returnsAtEnd = Double.NaN
+        var backsAtEnd = Double.NaN
+        var back: Back? = null
+        val open: Boolean get() = seconds.isNaN()
+    }
+
+    private val records = ArrayDeque<Record>()
+
     /** The core hidden ([hidden]) or shown again: a span begins or ends. */
-    fun edge(hidden: Boolean) {}
+    @Synchronized
+    fun edge(hidden: Boolean) {
+        val now = nowNs()
+        if (hidden) {
+            records.lastOrNull()?.let(::settle)
+            val record = Record(now, ticks())
+            records.addLast(record)
+            while (records.size > KEPT) records.removeFirst()
+            memory { m -> synchronized(this) { record.memory = m } }
+            return
+        }
+        val record = records.lastOrNull()?.takeIf { it.open } ?: return
+        val to = ticks()
+        val seconds = (now - record.startNs) / 1e9
+        record.cpu = ProcStat.msPerSecond(to.process - record.from.process, seconds, perSecond)
+        record.core = ProcStat.msPerSecond(to.core - record.from.core, seconds, perSecond)
+        record.seconds = seconds
+        val said = lastReturn()
+        record.returnsAtEnd = said?.getOrNull(RETURNS) ?: Double.NaN
+        record.backsAtEnd = said?.getOrNull(BACKS) ?: Double.NaN
+    }
 
     /** The spans ended, the last [KEPT] at most, oldest first, each with its return where it came. */
-    fun spans(): List<Span> = emptyList()
+    @Synchronized
+    fun spans(): List<Span> {
+        records.lastOrNull()?.let(::settle)
+        return records.filter { !it.open }.map { Span(it.seconds, it.cpu, it.core, it.memory, it.back) }
+    }
+
+    /** [record]'s return, where the core's last is the next after its end. */
+    private fun settle(record: Record) {
+        if (record.open || record.back != null) return
+        val said = lastReturn()?.takeIf { it.size >= SLOTS } ?: return
+        val returned = said[RETURNS] == record.returnsAtEnd + 1
+        val backed = said[BACKS] == record.backsAtEnd + 1
+        if (!returned && !backed) return
+        record.back = Back(
+            kept = if (returned) said[RETURN_KEPT] == 1.0 else null,
+            ms = if (returned) said[RETURN_MS] else Double.NaN,
+            pipelines = if (returned) said[RETURN_PIPELINES].toInt() else 0,
+            begunMs = if (backed) said[BACK_BEGUN_MS] else Double.NaN,
+            frameMs = if (backed) said[BACK_FRAME_MS] else Double.NaN,
+        )
+    }
 
     companion object {
         /** The spans kept: the table shows the last five of them. */
