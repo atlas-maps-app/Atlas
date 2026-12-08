@@ -3,6 +3,7 @@ package app.atlas.mapview
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import app.atlas.geo.LatLon
+import app.atlas.mapcore.state.ChosenBlock
 import app.atlas.mapcore.state.MarkerBlock
 import app.atlas.places.Categories
 import app.atlas.places.Palette
@@ -24,7 +25,8 @@ import java.nio.ByteOrder
  * where nothing cuts it, but for a few pixels (fewer than one in 200, by a sub-sample or two of Skia's antialiasing) on
  * a path's edges, where Skia computes the path's points in float at the place it draws them; a named pin's with its
  * name right of the pin and left of it, at three densities; a cluster's count equals MarkerPainter's count over its bubble; markers that look alike share a look; and
- * the block carries what the core places the markers by (MarkerLayout's inputs) and every count the markers can make.
+ * the block carries what the core places the markers by (MarkerLayout's inputs), the key of the shape that stands for
+ * a marker, and every count the markers can make.
  */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -181,6 +183,17 @@ class MarkerSpritesTest {
      * ground. The core's looks and bubbles are the painter's, by day and by night. Draws markers-closed.png for judging:
      * every family's pin and dot, open then closed, by day and by night.
      */
+    @Test
+    fun aMarkerNamesItsShapeByItsKey() {
+        // the shape that stands for a marker (PlaceShape) goes to the core as its key; the look is the marker's alone
+        val named = listOf(Marker("park", at, "park", shape = "wertheimpark"), Marker("pin", at, "park"))
+        val read = read(MarkerSprites(MarkerPainter(2.625f)).block(named))
+        assertEquals(ChosenBlock.key("wertheimpark"), read.markers[0].shape)
+        assertEquals(0, read.markers[1].shape)
+        assertEquals(1, read.looks.size)
+        assertEquals(read.markers[0].look, read.markers[1].look)
+    }
+
     @Test
     fun aClosedPlaceSinksIntoTheMap() {
         val density = 2f

@@ -63,6 +63,11 @@ data class Marker(
     val faded: Boolean = false,
     /** Of a kind people come to its category for most (a supermarket among the groceries): a ring round it. */
     val outlined: Boolean = false,
+    /**
+     * The [PlaceShape] that stands for it ([MapOverlays.shapes], by its id; null: none): while the core draws that shape
+     * large enough on the screen, this pin is left out, and a tap on the shape is a tap on this marker.
+     */
+    val shape: String? = null,
 )
 
 /** What a [MapLabel] names, which sets its look: the Main board's two map labels. */
@@ -131,7 +136,51 @@ data class UserLocation(
     enum class Look { LIVE, OLD }
 }
 
-/** A shaded circle, e.g. "within 200 m of a bike dock" in the query builder. */
+/**
+ * A place shown by its own shape instead of its pin (the user's notes of 2 and 6 December 2026: a building's outline
+ * highlighted, a park's area, a street's run). A marker names it by [id] ([Marker.shape]): while the core draws it and
+ * it spans at least a pin's size on the screen, the marker's pin is left out; where it is not drawn (zoomed far out,
+ * its tile not loaded, past the bounds) or smaller, the pin is. A tap on it is a tap on its marker. Drawn by the core
+ * alone (`MapCore.chosen`); the canvas draws the pins.
+ */
+sealed interface PlaceShape {
+    val id: String
+}
+
+/**
+ * A building by its OpenStreetMap [building] id (a way or a relation), drawn with its own walls, roof and detail, a rim
+ * along its outline and its walls and roof toward [colour] (0xAARRGGBB, its alpha ignored; as a pin has its family's
+ * colour); [listed]: one of the results, drawn lighter, else the place open.
+ */
+@Immutable
+data class BuildingShape(
+    override val id: String,
+    val building: app.atlas.model.OsmId,
+    val colour: Long = 0xFF2E5BFF,
+    val listed: Boolean = false,
+) : PlaceShape
+
+/**
+ * A shape on the ground: a polygon ([rings]' first the outer, the others its holes; each closed or not) filled with
+ * [fill] and stroked with [stroke] [widthDp] wide (0xAARRGGBB; a stroke of alpha 0, none), or a [line] (each ring a run
+ * of it) in [stroke] on a white casing. Over the land and the roads, under the buildings, the trees, the labels and the
+ * markers.
+ */
+@Immutable
+data class GroundShape(
+    override val id: String,
+    val rings: List<List<LatLon>>,
+    val line: Boolean = false,
+    val fill: Long = 0x332E5BFF,
+    val stroke: Long = 0xFF2E5BFF,
+    val widthDp: Float = 2f,
+) : PlaceShape
+
+/**
+ * A shaded circle, e.g. "within 200 m of a bike dock" in the query builder. It stays beside [GroundShape]: an exact
+ * circle by its radius, which a polygon would only approach, drawn by the routes' pass with no points against the bounds
+ * on shapes.
+ */
 @Immutable
 data class AreaOverlay(val id: String, val centre: LatLon, val radiusM: Double, val fill: Long = 0x332E5BFF, val stroke: Long = 0xFF2E5BFF)
 
@@ -176,6 +225,12 @@ data class MapOverlays(
     val measure: Boolean = true,
     /** The building the app asks about, drawn as asked where the core draws the map. */
     val asked: AskedBuilding? = null,
+    /**
+     * The places shown by their own shapes, where the core draws the map: at most [ShapeBounds.BUILDINGS] buildings (the
+     * one not listed first) and [ShapeBounds.POINTS] points of ground shapes; the rest keep their pins
+     * ([MapController.shapesLeftToPins] says how many).
+     */
+    val shapes: List<PlaceShape> = emptyList(),
 ) {
     /** Whether something lies on the ground under the symbols (a route, an area), which the canvas draws over the map. */
     val onGround: Boolean get() = routes.isNotEmpty() || areas.isNotEmpty()
