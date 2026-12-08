@@ -276,7 +276,7 @@ object Tells {
             }
             TellKey.CHANGING -> if (state("changing_table") == FactState.YES) tell(null, "changing_table") else null
             TellKey.STARS -> tags["stars"]?.trim()?.takeWhile { it.isDigit() }?.toIntOrNull()?.takeIf { it in 1..7 }?.let { tell("★".repeat(it), "stars") }
-            TellKey.RATING -> extra["rating"]?.toDoubleOrNull()?.takeIf { it > 0 }?.let { r -> Tell(k, k.symbol, String.format(Locale.ROOT, "%.1f", r), emptyList()) }
+            TellKey.RATING -> PlaceRating.of(extra)?.takeIf { it > 0 }?.let { r -> Tell(k, k.symbol, String.format(Locale.ROOT, "%.1f", r), emptyList()) }
             TellKey.SWIM -> swim(tags, lang, sure)?.let { (text, tone, key) -> tell(text, *(listOfNotNull(key).toTypedArray()), tone = tone) }
             TellKey.DRINKABLE -> when (state("drinking_water")) {
                 FactState.YES -> tell(w(DRINKABLE, lang), "drinking_water", tone = TellTone.GOOD)

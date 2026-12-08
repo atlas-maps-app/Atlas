@@ -248,7 +248,7 @@ fun List<ResultHit>.inOrder(order: Order, now: LocalDateTime): List<ResultHit> {
         Order.FIT, Order.ASKED -> this
         Order.NEAREST -> sortedWith(compareBy<ResultHit> { it.minutes }.thenBy { it.metres })
         Order.OPEN_LONGEST -> by(desc = true) { h -> openFor(h.open, now) }
-        Order.RATING -> by(desc = true) { it.record.place.extra["rating"]?.toDoubleOrNull() }
+        Order.RATING -> by(desc = true) { PlaceRating.of(it.record.place) }
         Order.CHEAPEST -> by(desc = false) { h -> Tells.price(h.record.tags) }
         Order.POWER -> by(desc = true) { Power.maxKw(it.record.tags) }
         Order.STARS -> by(desc = true) { it.record.tags["stars"]?.takeWhile { c -> c.isDigit() }?.toIntOrNull() }

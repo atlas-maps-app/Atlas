@@ -729,4 +729,19 @@ class OfflineEvaluatorTest {
         assertEquals(setOf("P21", "P22", "P23", "P24"), names("bars that close before 11:59"))
         assertEquals(emptySet<String>(), names("bars that close before 12:00"))
     }
+
+    /**
+     * "Rated 4 or more" takes a rating from 0 to 5 alone (Search's G4): the context's own reads [PlaceRating], so a place
+     * rated "Infinity", "1e20" or "37" is unrated there, as one rated "NaN" or "-1"; one rated "4.5" passes as before.
+     */
+    @Test
+    fun ratedTakesOnlyARating() {
+        val places = listOf("4.5", "Infinity", "NaN", "1e20", "-1", "37").mapIndexed { i, v ->
+            app.atlas.model.Place(OsmId(OsmType.NODE, 960_001L + i), LatLon(52.37 + i * 0.0001, 4.88), mapOf("amenity" to "restaurant", "name" to "R$v"), extra = mapOf("rating" to v))
+        }
+        val hits = OfflineEvaluator(MemoryPlaces(places, country = null)).run(
+            Query.And(listOf(Query.tags("amenity=restaurant"), Query.Rated(app.atlas.places.CompareOp.GE, 4.0))), EvalContext(hours = Nowhere),
+        ).hits
+        assertEquals(listOf("R4.5"), hits.map { it.record.name() })
+    }
 }

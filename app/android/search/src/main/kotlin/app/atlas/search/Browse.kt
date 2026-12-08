@@ -709,7 +709,7 @@ object Ranking {
             else -> 1.0
         } * (if (h.hoursStale) 0.9 else 1.0)
         val near = exp(-h.minutes / w.halfMinutes)
-        val rating = h.record.place.extra["rating"]?.toDoubleOrNull()?.let { it / 5.0 } ?: 0.5
+        val rating = PlaceRating.of(h.record.place)?.let { it / PlaceRating.MAX } ?: 0.5
         // the kind of thing suits the moment: coffee in the morning, a bar at night
         val suits = h.node?.let { n -> Intents.of(n).maxOfOrNull { it.fit(m).first } }?.let { (it - 0.6) * 0.8 } ?: 0.0
         val liked = h.node?.let { n -> CategoryTree.pathOf(n.id).sumOf { (m.picks[it.id] ?: 0).coerceAtMost(5) } * 0.04 } ?: 0.0

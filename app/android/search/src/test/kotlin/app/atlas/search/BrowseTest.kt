@@ -149,6 +149,19 @@ class BrowseTest {
         assertEquals(shut.name("en"), pulse(listOf(shut, later)).nearest?.name("en"))
     }
 
+    /** A rating that is no rating weighs as none in a kind's ranking (Search's G4); one of "4.5" as before. */
+    @Test
+    fun aRatingThatIsNoRatingWeighsAsNone() {
+        val restaurants = CategoryTree.category("restaurants")!!
+        fun hit(rating: String?) = ResultHit(
+            PlaceRecord.of(Place(OsmId(OsmType.NODE, 940_001L), here, mapOf("amenity" to "restaurant"), extra = listOfNotNull(rating?.let { "rating" to it }).toMap()), country = null),
+            100.0, 2, TravelMode.WALK, null, true, false, null, 0.0,
+        )
+        val none = Ranking.score(restaurants, hit(null), saturday)
+        for (v in listOf("Infinity", "NaN", "1e20", "-1", "37")) assertEquals(v, none, Ranking.score(restaurants, hit(v), saturday), 1e-9)
+        assertEquals(none + Ranking.weights("restaurants").rating * (4.5 / 5 - 0.5), Ranking.score(restaurants, hit("4.5"), saturday), 1e-9)
+    }
+
     /** The time picker's curve: how many are open each hour of the day asked about, over what the other filters keep. */
     @Test
     fun theFiltersCountWhatIsOpenEachHour() {

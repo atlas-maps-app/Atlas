@@ -171,6 +171,26 @@ class PurposeTest {
         assertEquals(Purposes.of(toilets).order, Browse.results(toilets, pool, here, saturday).order)
     }
 
+    /** A row says a rating from 0 to 5 alone (Search's G4): none for one that is no rating, "4.5" as before. */
+    @Test
+    fun aRowSaysNoRatingThatIsNoRating() {
+        fun said(v: String) = Tells.of(listOf(TellKey.RATING), mapOf("amenity" to "restaurant"), "en", now, extra = mapOf("rating" to v)).map { it.text }
+        for (v in listOf("Infinity", "NaN", "1e20", "-1", "37")) assertEquals(v, emptyList<String?>(), said(v))
+        assertEquals(listOf("4.5"), said("4.5"))
+        assertEquals(listOf("4.5"), said(" 4.5 "))
+    }
+
+    /** "Best rated" orders the places rated from 0 to 5 (Search's G4): one rated "Infinity" or "NaN" is unrated, after them. */
+    @Test
+    fun bestRatedOrdersOnlyRatings() {
+        fun hit(id: Long, rating: String?) = ResultHit(
+            PlaceRecord.of(Place(OsmId(OsmType.NODE, id), here, mapOf("amenity" to "restaurant"), extra = listOfNotNull(rating?.let { "rating" to it }).toMap()), country = null),
+            100.0, 2, TravelMode.WALK, null, true, false, null, 0.0,
+        )
+        val hits = listOf(hit(1, "4.5"), hit(2, "Infinity"), hit(3, "NaN"), hit(4, "1e20"), hit(5, "-1"), hit(6, "37"), hit(7, "3.0"), hit(8, null))
+        assertEquals(listOf(1L, 7L, 2L, 3L, 4L, 5L, 6L, 8L), hits.inOrder(Order.RATING, now).map { it.record.id!!.id })
+    }
+
     @Test
     fun theOutlookWarnsOfTheStormThisAfternoon() {
         val start = Fixtures.saturday.withMinute(0)
