@@ -471,6 +471,12 @@ object Native {
     @JvmStatic external fun pickGround(handle: Long, x: Float, y: Float): String
 
     /**
+     * What the app has chosen, shown by its own shape instead of a pin (`state.ChosenBlock`'s block in a direct buffer;
+     * a block of none takes it away); "" or why it was refused.
+     */
+    @JvmStatic external fun chosen(handle: Long, block: ByteBuffer): String
+
+    /**
      * The building the app asks about (FillIn's question): way or [relation] [id] (0: none, the question closed), its
      * walls' flat colour [wall] (0xRRGGBB; negative: their colour is not asked about), drawn [hatched] while the
      * question is open, and the roof it is asked about in ([roof]: 0 its own, 1 flat, 2 gabled, 3 hipped), which the

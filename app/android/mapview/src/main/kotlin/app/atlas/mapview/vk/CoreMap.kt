@@ -29,6 +29,7 @@ import app.atlas.mapview.palette.Palette
 import app.atlas.mapview.palette.Slot
 import app.atlas.model.OsmType
 import app.atlas.render.live.Moment
+import java.nio.ByteBuffer
 import java.time.ZoneId
 import java.util.Locale
 import java.util.concurrent.Executors
@@ -284,6 +285,21 @@ internal class CoreMap(
      * drawn there, or no map); a building before it is [pick]'s. Off the main thread: it waits for the render thread.
      */
     fun pickGround(x: Float, y: Float): GroundPick? = GroundPick.parse(core.pickGround(x, y))
+
+    private val chosenLock = Any()
+    private var chosenRevision = 0L
+
+    /**
+     * What the core shows by its own shape from now on: [block] (the overlays' shapes within the bounds, `blockOf`),
+     * unless a later hand-over ([revision], counted by the caller) went already. Off the main thread. "" or why the core
+     * refused it.
+     */
+    fun chosen(block: ByteBuffer, revision: Long): String =
+        synchronized(chosenLock) {
+            if (revision <= chosenRevision) return ""
+            chosenRevision = revision
+            core.chosen(block)
+        }
 
     private val askLock = Any()
     private var askedRevision = 0L

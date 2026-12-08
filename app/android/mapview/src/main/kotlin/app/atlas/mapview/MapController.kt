@@ -141,6 +141,13 @@ internal class MapController(initial: MapState, private val scope: CoroutineScop
     /** The tilt readout while it shows ([TiltReadout]): from a tilt's start to the end of its fade, the canvas draws it. */
     var readout by mutableStateOf<TiltReadoutShown?>(null)
         private set
+
+    /**
+     * How many of [MapOverlays.shapes] the bounds ([ShapeBounds]) left to their pins: the core shows the rest by their
+     * own shapes. The app may say so ("3 more on the list").
+     */
+    var shapesLeftToPins by mutableIntStateOf(0)
+        private set
     var size by mutableStateOf(0 to 0)
     var insets by mutableStateOf(Insets())
 
@@ -314,6 +321,9 @@ internal class MapController(initial: MapState, private val scope: CoroutineScop
     private var sentAsked: AskedBuilding? = null
     private var askedSent = false
     private var askedRevision = 0L
+
+    /** The shapes handed to the core ([MapOverlays.shapes] within the bounds), and when they change. */
+    private val shapesHandOver = ShapesHandOver()
 
     /** The routes and areas last handed to the core: the lists, the density, whether the core draws them. */
     private class SentRoutes(val routes: List<RouteLine>, val areas: List<AreaOverlay>, val density: Float, val draws: Boolean)
@@ -611,6 +621,7 @@ internal class MapController(initial: MapState, private val scope: CoroutineScop
                 coreRoutes = false
                 sentAsked = null
                 askedSent = false
+                shapesHandOver.reset()
                 coreLocation = false
                 canvasTick.intValue++
                 closeCore(old)
@@ -638,6 +649,7 @@ internal class MapController(initial: MapState, private val scope: CoroutineScop
         coreRoutes = false
         sentAsked = null
         askedSent = false
+        shapesHandOver.reset()
         coreLocation = false
         publishedCamera = null
         noteChrome()
@@ -943,6 +955,21 @@ internal class MapController(initial: MapState, private val scope: CoroutineScop
         scope.launch(Dispatchers.Default) { runCatching { c.ask(asked, revision) } }
     }
 
+    /**
+     * The places shown by their own shapes ([MapOverlays.shapes]), handed over off the main thread when they changed:
+     * those within the bounds, the building not listed first ([fitShapes]); how many were left to their pins goes to
+     * [shapesLeftToPins]. The core leaves out the pin of a marker that names a shape it draws large enough.
+     */
+    private fun sendShapes(c: CoreMap) {
+        val block = shapesHandOver.next(overlays.shapes) ?: return
+        shapesLeftToPins = shapesHandOver.leftToPins
+        val revision = shapesHandOver.revision
+        scope.launch(Dispatchers.Default) {
+            val why = runCatching { c.chosen(block, revision) }.getOrElse { it.message ?: it.javaClass.simpleName }
+            if (why.isNotEmpty()) Log.w(MapEngine.TAG, "vk chosen: $why")
+        }
+    }
+
     /** Where the moment lights the map, and the clock it goes by there. */
     private data class LitPlace(val lat: Double, val lon: Double, val zone: java.time.ZoneId)
 
@@ -1237,6 +1264,7 @@ internal class MapController(initial: MapState, private val scope: CoroutineScop
         sendLabels(c)
         sendMarkers(c)
         sendAsked(c)
+        sendShapes(c)
     }
 
     /**
@@ -1739,12 +1767,36 @@ internal class MapController(initial: MapState, private val scope: CoroutineScop
         val building = onTapBuilding
         val ground = onTapGround
         val feature = featureOf
+        // the shapes the core was handed that a marker names: a tap on one is a tap on its marker
+        val shapes = shapesHandOver.sent
+        val markers = overlays.markers
+        val named = shapes.isNotEmpty() && markers.any { it.shape != null }
         // the building under the finger as the core drew it, where it draws the map (as a long press finds it), else
         // the ground it shows there: a building stands before the ground it hides
-        if (c != null && (building != null || ground != null || feature != null) && c.cover.started) {
+        if (c != null && (building != null || ground != null || feature != null || named) && c.cover.started) {
+            // metres a device pixel on the ground under the finger, for a line's width and the slop beside it
+            val beside = if (named && at != null) CameraOps.groundAt(state.camera, v, x + 1f, y) else null
+            val metresPerPx = if (at != null && beside != null) Geo.distance(at, beside) else 0.0
+            val perDp = density
             scope.launch {
                 val picked = withContext(Dispatchers.Default) { runCatching { c.pick(x, y) }.getOrNull() }
                 if (core !== c || closed) return@launch
+                // a chosen building, or the ground inside a chosen shape where no building stands: its marker's tap
+                if (named) {
+                    val hit = if (picked != null) {
+                        shapeHit(shapes, markers, picked.id, null, metresPerPx, perDp)
+                    } else {
+                        shapeHit(shapes, markers, null, at, metresPerPx, perDp)
+                    }
+                    if (hit != null) {
+                        onTap(MapHit.OnMarker(hit, hit.at))
+                        return@launch
+                    }
+                    if (building == null && ground == null && feature == null) {
+                        at?.let { onTap(MapHit.Empty(it)) }
+                        return@launch
+                    }
+                }
                 if (picked != null) {
                     if (building != null) {
                         building(picked, Offset(x, y))

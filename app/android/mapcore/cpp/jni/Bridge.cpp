@@ -14,6 +14,7 @@
 #include "base/build_info.hpp"
 #include "base/log.hpp"
 #include "check/NumericsCheck.hpp"
+#include "frame/Chosen.hpp"
 #include "frame/Cadence.hpp"
 #include "frame/CompositeCheck.hpp"
 #include "frame/Due.hpp"
@@ -534,6 +535,14 @@ public:
     void routes(std::shared_ptr<const routes::RouteSet> set) {
         on_session([this, &set] {
             map_->set_routes(std::move(set));
+            ask_frame();
+        });
+    }
+
+    /// What the app has chosen from now on, shown by its own shape (null: nothing).
+    void chosen(std::shared_ptr<const frame::Chosen> chosen) {
+        on_session([this, &chosen] {
+            map_->set_chosen(std::move(chosen));
             ask_frame();
         });
     }
@@ -2073,6 +2082,28 @@ jstring native_routes(JNIEnv* env, jclass /*cls*/, jlong handle, jobject block, 
     return java(env, "");
 }
 
+/// What the app has chosen, shown by its own shape instead of a pin (MK/state/ChosenBlock.kt's block in a direct buffer,
+/// frame/Chosen.hpp's read_chosen_block: buildings by their ids, shapes on the ground); a block of none takes them away.
+/// What it leaves out (past the bounds, a shape that cannot be drawn) is said in the log, and its pin stays. "" or why
+/// the block was refused.
+jstring native_chosen(JNIEnv* env, jclass /*cls*/, jlong handle, jobject block) {
+    Core* core = core_of(handle);
+    if (core == nullptr) return java(env, "no core");
+    void* address = block == nullptr ? nullptr : env->GetDirectBufferAddress(block);
+    const jlong capacity = block == nullptr ? 0 : env->GetDirectBufferCapacity(block);
+    if (address == nullptr || capacity < 0) return java(env, "the chosen shapes must be a direct buffer");
+    auto read =
+        frame::read_chosen_block(std::span(static_cast<const std::byte*>(address), static_cast<std::size_t>(capacity)));
+    if (!read) return java(env, std::format("the chosen shapes were refused: {}", read.error()));
+    for (const std::string& line : read->left_out) log::warn("vk chosen: {}", line);
+    if (read->chosen.buildings.empty() && read->chosen.shapes.empty()) {
+        core->chosen(nullptr);
+        return java(env, "");
+    }
+    core->chosen(std::make_shared<const frame::Chosen>(std::move(read->chosen)));
+    return java(env, "");
+}
+
 /// The building the app asks about (FillIn's question; frame/Asked.hpp): way or relation `id` (0: none, the question
 /// closed), its walls' flat colour `wall` (0xRRGGBB; negative: their colour is not asked about, and they keep the
 /// colour its tile gives them), whether it is drawn hatched (the question still open), and the roof it is asked about
@@ -2266,8 +2297,8 @@ jstring native_text_fonts(JNIEnv* env, jclass /*cls*/, jobject geist, jobject ge
 
 // ---- end of K13's natives ----
 
-const std::array<JNINativeMethod, 78>& methods() {
-    static const std::array<JNINativeMethod, 78> table{{
+const std::array<JNINativeMethod, 79>& methods() {
+    static const std::array<JNINativeMethod, 79> table{{
         method("abi", "()I", fn(&native_abi)),
         method("layouts", "()Ljava/lang/String;", fn(&native_layouts)),
         method("lastError", "()Ljava/lang/String;", fn(&native_last_error)),
@@ -2331,6 +2362,7 @@ const std::array<JNINativeMethod, 78>& methods() {
         method("routes", "(JLjava/nio/ByteBuffer;J)Ljava/lang/String;", fn(&native_routes)),
         method("pick", "(JFF)Ljava/lang/String;", fn(&native_pick)),
         method("pickGround", "(JFF)Ljava/lang/String;", fn(&native_pick_ground)),
+        method("chosen", "(JLjava/nio/ByteBuffer;)Ljava/lang/String;", fn(&native_chosen)),
         method("ask", "(JZJIZI)V", fn(&native_ask)),
         method("screen", "(JZZZ)V", fn(&native_screen)),
         method("shapeRecords", "(JZ)Ljava/lang/String;", fn(&native_shape_records)),

@@ -491,6 +491,15 @@ class MapCore private constructor(handle: Long, private val config: CoreConfig) 
     fun pickGround(x: Float, y: Float): String = core.call("") { Native.pickGround(it, x, y) }
 
     /**
+     * What the app has chosen from now on, as `state.ChosenBlock` writes it (buildings by their ids, each in a colour,
+     * chosen or listed; shapes on the ground; none of either, nothing): the core draws each building with a rim along
+     * its outline and its walls toward its colour, and each shape on the ground, and leaves out the pin of a marker that
+     * names a shape it draws large enough. What it leaves out of the block goes to the log. "" or why it was refused.
+     * Off the main thread.
+     */
+    fun chosen(block: ByteBuffer): String = core.call("the core is closed") { Native.chosen(it, block) }
+
+    /**
      * The building the app asks about from now on (FillIn's question): way or [relation] [id] (0: none), drawn plain in
      * its walls' flat colour [wall] (0xRRGGBB, the board's; negative: their colour is not asked about, and they keep
      * their own), hatched while the question is open ([hatched]); and, where its roof's shape is asked about, in the roof
