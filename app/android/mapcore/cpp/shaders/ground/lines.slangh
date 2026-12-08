@@ -12,7 +12,7 @@ static const uint LINE_JOIN_ROUND = 4u; // its joins (miter, limit 4, without)
 static const uint LINE_JOIN_BEVEL = 8u;
 static const uint LINE_PAIRS = 16u; // its points pairs, each pair a line of its own (a sett road's courses)
 static const uint LINE_LAYER = 32u; // its paint's alpha the path's opacity, its lines one layer (ground/setts.slangh)
-static const uint LINE_DASH = 64u;  // dashed along the screen, butt-ended (its dash table: passes/Lines.cpp)
+static const uint LINE_DASH = 64u;  // dashed on the ground, butt-ended (its dash table: passes/Lines.cpp)
 static const uint LINE_SHADOW = 128u; // a coaster track's shadow: its points (x, z, height), moved along the sun's offset
 static const uint LINE_POST = 256u;   // a post's shadow: its one point's foot to the point moved
 /// Its width (a run's word 4) in metres on the ground, each point px at its own depth (the app's map): a painted line
@@ -228,14 +228,17 @@ inline float hair_coverage(Seg g, float2 pixel, float width) {
     return max(0.0f, 1.0f - abs(v + 0.5f - m)) * span * width;
 }
 
-/// Whether point x (device px) of a dashed run's segment lies in a dash (the SVG's stroke-dasharray, as Skia dashes a
-/// path's contours): `dash` holds the segment's start's place in the pattern, the dash and the period (device px), and
-/// whether the run is dashed. The place along the run is the start's and then along the segment; a join's wedge
-/// beyond its end takes the end's (the join drawn where a dash runs through it).
-inline bool in_dash(Seg g, float4 dash, float2 x) {
+/// Whether point x (device px) of a dashed run's segment lies in a dash, the pattern on the ground (G2): `dash` holds
+/// the place in the pattern of the segment's start as drawn, the dash and the period (metres), and whether the run is
+/// dashed; `ground` the segment's metres as drawn and its ends' depths' ratio (a's over b's). The place along it is the
+/// start's, on by the metres to the ground under x: the screen's share of the segment taken to the ground's by the
+/// ends' depths (a perspective's). A join's wedge beyond its end takes the end's (the join drawn where a dash runs
+/// through it).
+inline bool in_dash(Seg g, float4 dash, float2 ground, float2 x) {
     if (dash.w == 0.0f) return true;
-    float al = clamp(dot(x - g.a, g.u), 0.0f, g.len);
-    float at = dash.x + al;
+    float s = g.len > 0.0f ? clamp(dot(x - g.a, g.u), 0.0f, g.len) / g.len : 0.0f;
+    float d = (1.0f - s) + s * ground.y;
+    float at = dash.x + (d > 0.0f ? s * ground.y / d : s) * ground.x;
     return at - dash.z * floor(at / dash.z) < dash.y;
 }
 

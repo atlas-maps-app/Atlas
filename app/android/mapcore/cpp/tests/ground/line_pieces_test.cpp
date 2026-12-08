@@ -3,11 +3,17 @@
 // its words as before; past them, pieces end to end, each later one from a point back. Every segment is drawn once,
 // by a run's segment its word holds, and each segment's joins are the whole line's: the line stage joins a run's
 // segment to the one before it where the segment is over 0, and to the next where segment + 2 is under the run's count.
+// A park's edge's dashes lie on the ground (G2, passes::ground_dash): metres at the zoom's step, near their px at the
+// camera's target at every zoom, each step's period twice the one before's.
+#include "passes/Ground.hpp"
 #include "passes/LinePieces.hpp"
 
 #include <doctest/doctest.h>
 
+#include <array>
+#include <cmath>
 #include <cstdint>
+#include <format>
 #include <vector>
 
 using atlas::passes::line_pieces;
@@ -74,4 +80,27 @@ TEST_CASE("lines: every segment of a polyline in pieces is drawn once, within it
             CHECK(next == n);
         }
     }
+}
+
+TEST_CASE("lines: a park's edge's dashes on the ground keep near their px at the target, stepped by powers of two") {
+    const std::array<double, 2> park{7.0, 5.0}; // the style's park_edges: 7 CSS px on, 5 off
+    std::array<double, 2> before{};
+    // the metres a CSS px takes at the target from 2 cm (a camera some 20 m off) to 160 m (the world's reach), 1.05
+    // times the one before
+    for (double m = 0.02; m < 160.0; m *= 1.05) {
+        const std::array<double, 2> d = atlas::passes::ground_dash(m, park);
+        INFO(std::format("{:.4f} m a px: a dash of {:.4f} m, a period of {:.4f} m", m, d[0], d[1]));
+        // the dash between 1/√2 and √2 of its 7 px there, the gap 5 of the same px
+        CHECK(d[0] / m >= 7.0 / std::sqrt(2.0) - 1e-9);
+        CHECK(d[0] / m <= 7.0 * std::sqrt(2.0) + 1e-9);
+        CHECK(d[1] == d[0] * 12.0 / 7.0);
+        // the step a power of two, from the step before or twice it
+        int e = 0;
+        CHECK(std::frexp(d[0] / 7.0, &e) == 0.5);
+        if (before[0] > 0) CHECK((d[1] == before[1] || d[1] == 2.0 * before[1]));
+        before = d;
+    }
+    // at a power of two the step is it: 7 and 12 of them
+    CHECK(atlas::passes::ground_dash(0.25, park) == std::array<double, 2>{1.75, 3.0});
+    CHECK(atlas::passes::ground_dash(4.0, park) == std::array<double, 2>{28.0, 48.0});
 }

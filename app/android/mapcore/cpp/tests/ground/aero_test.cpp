@@ -1,7 +1,8 @@
 // draw_over's runways, taxiways, stands and park edges in the ground's stage T (geometry/Ground.cpp; render/regions.py
 // draw_over): a window's runway as its pavement, its centre line's dashes and its ends' threshold bars, its taxiways'
 // pavements and lines, a stand's lead-in line and a national park's dashed edge, each in the over group's order; and
-// the line stage's dashes along the screen (shaders/ground/lines.slangh's in_dash) as Skia dashes a contour.
+// the line stage's dashes (shaders/ground/lines.slangh's in_dash), their pattern on the ground (G2): a point's place in
+// it the segment's start's and on by the ground's metres to it, their share from the screen's by the ends' depths.
 #include "base/arena.hpp"
 #include "base/pymath/PyMath.hpp"
 #include "geometry/Ground.hpp"
@@ -158,23 +159,47 @@ TEST_CASE("ground: a window's runway, taxiways, stand and park edge build as dra
 
 TEST_CASE("ground: a dashed line's samples lie in its dashes, each segment from its start's place in the pattern") {
     namespace sh = atlas::shaders;
-    // a segment 40 px long along x, two neighbours bending away; dashes of 7 in 12, at 1x
+    // a segment 40 px long along x, two neighbours bending away, 40 m on the ground with both ends as deep (a metre a
+    // px along it); dashes of 7 in 12
     const sh::Seg g = sh::seg_make({0.0F, 0.0F}, {40.0F, 0.0F}, {-10.0F, -10.0F}, {50.0F, 10.0F},
                                    sh::LINE_HAS_PREV | sh::LINE_HAS_NEXT, 1.1F, sh::LINE_DASH);
+    const sh::float2 flat{40.0F, 1.0F};
     const sh::float4 from_start{0.0F, 7.0F, 12.0F, 1.0F};
-    CHECK(sh::in_dash(g, from_start, {3.0F, 0.5F}));
-    CHECK(!sh::in_dash(g, from_start, {8.0F, -0.5F}));
-    CHECK(sh::in_dash(g, from_start, {13.0F, 0.0F}));
-    CHECK(!sh::in_dash(g, from_start, {35.5F, 0.0F}));
-    // the segment starting 6 px into the pattern: its first px in the dash, its second in the gap
+    CHECK(sh::in_dash(g, from_start, flat, {3.0F, 0.5F}));
+    CHECK(!sh::in_dash(g, from_start, flat, {8.0F, -0.5F}));
+    CHECK(sh::in_dash(g, from_start, flat, {13.0F, 0.0F}));
+    CHECK(!sh::in_dash(g, from_start, flat, {35.5F, 0.0F}));
+    // the segment starting 6 m into the pattern: its first metre in the dash, its second in the gap
     const sh::float4 into{6.0F, 7.0F, 12.0F, 1.0F};
-    CHECK(sh::in_dash(g, into, {0.5F, 0.0F}));
-    CHECK(!sh::in_dash(g, into, {1.5F, 0.0F}));
+    CHECK(sh::in_dash(g, into, flat, {0.5F, 0.0F}));
+    CHECK(!sh::in_dash(g, into, flat, {1.5F, 0.0F}));
     // the join's wedge beyond its end takes the end's place: 40 + 6 = 46, 10 into its period, in the gap
-    CHECK(!sh::in_dash(g, into, {40.5F, 0.8F}));
-    CHECK(sh::in_dash(g, from_start, {40.5F, 0.8F})); // 40 = 4 into its period
+    CHECK(!sh::in_dash(g, into, flat, {40.5F, 0.8F}));
+    CHECK(sh::in_dash(g, from_start, flat, {40.5F, 0.8F})); // 40 = 4 into its period
     // a solid run is never cut
-    CHECK(sh::in_dash(g, {0.0F, 0.0F, 0.0F, 0.0F}, {8.0F, 0.0F}));
+    CHECK(sh::in_dash(g, {0.0F, 0.0F, 0.0F, 0.0F}, {0.0F, 0.0F}, {8.0F, 0.0F}));
+}
+
+TEST_CASE("ground: a dashed line going away keeps its dashes where the ground has them, not where the screen's px do") {
+    namespace sh = atlas::shaders;
+    // a segment 40 px long along x whose start lies 10 m deep and its end 30 m (their ratio 1/3), 30 m on the ground;
+    // dashes of 7 m in 12 from its start. The ground's metres 3, 15 and 27 (each 3 into its period) lie at 10, 30 and
+    // 38.57 px, in dashes; 9 and 21 (9 into it) at 22.5 and 35 px, in gaps. Measured along the screen, 10 and 30 px
+    // would lie in gaps and 35 in a dash.
+    const sh::Seg g = sh::seg_make({0.0F, 0.0F}, {40.0F, 0.0F}, {-10.0F, -10.0F}, {50.0F, 10.0F},
+                                   sh::LINE_HAS_PREV | sh::LINE_HAS_NEXT, 1.1F, sh::LINE_DASH);
+    const sh::float4 dash{0.0F, 7.0F, 12.0F, 1.0F};
+    const sh::float2 away{30.0F, 1.0F / 3.0F};
+    CHECK(sh::in_dash(g, dash, away, {10.0F, 0.0F}));
+    CHECK(!sh::in_dash(g, dash, away, {22.5F, 0.0F}));
+    CHECK(sh::in_dash(g, dash, away, {30.0F, 0.0F}));
+    CHECK(!sh::in_dash(g, dash, away, {35.0F, 0.0F}));
+    CHECK(sh::in_dash(g, dash, away, {38.57F, 0.0F}));
+    // coming nearer, its start 30 m deep and its end 10 m: the ground's metres 3 and 9 from its start lie at 1.43 and
+    // 5 px, the first in a dash, the second in a gap (along the screen both in the dash)
+    const sh::float2 coming{30.0F, 3.0F};
+    CHECK(sh::in_dash(g, dash, coming, {1.43F, 0.0F}));
+    CHECK(!sh::in_dash(g, dash, coming, {5.0F, 0.0F}));
 }
 
 namespace {
