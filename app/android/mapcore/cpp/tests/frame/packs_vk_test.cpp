@@ -652,9 +652,10 @@ TEST_CASE("a frame cell composed again under its id is drawn with a stage T on e
                         handed.size() - joined, first ? std::format(", the first the {}th", *first) : ""));
     CHECK(bare == 0);
     for (std::size_t i = joined; i < joined + 6 && i < handed.size(); ++i) {
-        if (!handed[i]) continue;
-        CHECK(handed[i]->id == CellWindows::cell());
-        CHECK(handed[i]->tiles == 1);
+        const std::optional<GateProbe::Handed>& h = handed[i];
+        if (!h) continue;
+        CHECK(h->id == CellWindows::cell());
+        CHECK(h->tiles == 1);
     }
     ATLAS_REQUIRE(handed.back().has_value());
     CHECK(handed.back()->tiles == 2);
@@ -759,8 +760,9 @@ TEST_CASE("a frame cell composed again beside the one drawn keeps its stage T fo
                         handed.size() - panned, first ? std::format(", the first the {}th", *first) : ""));
     CHECK(bare == 0);
     for (std::size_t i = panned; i < panned + 6 && i < handed.size(); ++i) {
-        if (!handed[i] || handed[i]->id != m.cells[1]) continue;
-        CHECK(handed[i]->tiles == 1);
+        const std::optional<GateProbe::Handed>& h = handed[i];
+        if (!h || h->id != m.cells[1]) continue;
+        CHECK(h->tiles == 1);
     }
     ATLAS_REQUIRE(handed.back().has_value());
     CHECK(handed.back()->id == m.cells[1]);
@@ -851,7 +853,10 @@ TEST_CASE("a frame cell composed again stays the pack drawn where another pack h
     for (std::size_t i = joined; i < drawn.size(); ++i) other += drawn[i] != cell ? 1U : 0U;
     const std::vector<std::optional<GateProbe::Handed>> handed = probe.handed();
     std::size_t not_its = 0;
-    for (std::size_t i = handed_from; i < handed.size(); ++i) not_its += !handed[i] || handed[i]->id != cell ? 1U : 0U;
+    for (std::size_t i = handed_from; i < handed.size(); ++i) {
+        const std::optional<GateProbe::Handed>& h = handed[i];
+        not_its += !h || h->id != cell ? 1U : 0U;
+    }
     MESSAGE(
         std::format("of the {} frames after the second window joined, {} drew another pack than the cell ({} of the "
                     "first 6 in another frame) and {} had no stage T of the cell",
@@ -949,8 +954,9 @@ TEST_CASE("a pack added again whole under its id in another style is drawn with 
     const scene::ResidentPack* own = w.active_pack();
     ATLAS_REQUIRE(own != nullptr);
     CHECK(own->source.get() == w.active());
-    ATLAS_REQUIRE(probe.handed().back().has_value());
-    CHECK(probe.handed().back()->tiles == 1);
+    const std::vector<std::optional<GateProbe::Handed>> last = probe.handed();
+    ATLAS_REQUIRE(last.back().has_value());
+    CHECK(last.back()->tiles == 1);
     CHECK(earlier.expired());
     std::error_code ignored;
     std::filesystem::remove(first, ignored);
