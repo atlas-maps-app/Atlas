@@ -195,7 +195,7 @@ TEST_CASE("chosen block: a shape that cannot be drawn is left out with a line, t
         CHECK(read->chosen.shapes[0].key == 1);
         CHECK(read->chosen.shapes[1].key == 3);
         ATLAS_REQUIRE(read->left_out.size() == 1);
-        CHECK(read->left_out[0].find("shape 2") != std::string::npos);
+        CHECK(read->left_out[0].find("key 2") != std::string::npos);
     }
     // a polygon's hole of two points is left out, its outer ring kept
     Writer w;
@@ -228,7 +228,7 @@ TEST_CASE("chosen block: a million points, and points and buildings past the bou
     CHECK(read->chosen.shapes[0].key == 2);
     CHECK(read->chosen.shapes[1].key == 4);
     ATLAS_REQUIRE(read->left_out.size() == 1);
-    CHECK(read->left_out[0].find("shape 3") != std::string::npos);
+    CHECK(read->left_out[0].find("key 3") != std::string::npos);
     MESSAGE("a million points read past in " << ms << " ms");
     CHECK(ms < 2000.0);
     // shapes past the bound of points altogether: the first ones kept while they fit, each one past it left out
@@ -253,13 +253,15 @@ TEST_CASE("chosen block: a million points, and points and buildings past the bou
     }
     CHECK(total <= Chosen::max_points);
     ATLAS_REQUIRE(points->left_out.size() == 1);
-    CHECK(points->left_out[0].find("shape 3") != std::string::npos);
+    CHECK(points->left_out[0].find("key 3") != std::string::npos);
     // buildings past their bound, and one of no id: left out, one line for those past the bound
     Writer b;
     const std::uint32_t many = Chosen::max_buildings + 10;
     b.head(many + 1, 0);
     b.building({.key = 99, .id = 0, .rgb = 0});
-    for (std::uint32_t i = 0; i < many; ++i) b.building({.key = i + 1, .id = 1000 + i, .rgb = 0x2E5BFF, .listed = i > 0});
+    for (std::uint32_t i = 0; i < many; ++i) {
+        b.building({.key = i + 1, .id = 1000 + i, .rgb = 0x2E5BFF, .listed = i > 0});
+    }
     const auto buildings = read_chosen_block(b.bytes);
     ATLAS_REQUIRE(buildings.has_value());
     ATLAS_REQUIRE(buildings->chosen.buildings.size() == Chosen::max_buildings);
