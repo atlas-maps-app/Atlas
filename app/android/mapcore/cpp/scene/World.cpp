@@ -49,6 +49,12 @@ private:
     Heaps& heaps_;
 };
 
+/// Whether two packs are drawn in the one style the store shares between them (a frame cell's compositions' and
+/// windows': tiles::PackStyle, read once), not merely an equal one read again.
+[[nodiscard]] bool same_style(const tiles::StorePack& a, const tiles::StorePack& b) noexcept {
+    return a.pack.shared_style() != nullptr && a.pack.shared_style() == b.pack.shared_style();
+}
+
 } // namespace
 
 gpu::Result<std::unique_ptr<World>>
@@ -101,11 +107,13 @@ const ResidentPack* World::built(const std::shared_ptr<const tiles::StorePack>& 
     // Its own stage T; until that is in, an earlier composition's of its id (a frame cell's before its newest window or
     // level's tile joined), which take_packs keeps so long: the frames in between draw the pack's trees, things, items,
     // doors, shopfronts, strokes, palette and names as the frame before did, not none (the whole map flashed at every
-    // landing while an area downloaded, the user, 7 Dec).
+    // landing while an area downloaded, the user, 7 Dec). Only one of its style, in which each pass made what it kept:
+    // a frame cell's compositions share their first window's (tiles::PackStyle, read once); a pack added again whole
+    // under its id (a region's pack updated, a remote pack fetched afresh) reads its own and takes none, as before.
     const ResidentPack* earlier = nullptr;
     for (const std::shared_ptr<const ResidentPack>& p : packs_) {
         if (p->source == pack) return p.get();
-        if (p->id == pack->id) earlier = p.get();
+        if (p->id == pack->id && same_style(*p->source, *pack)) earlier = p.get();
     }
     return earlier;
 }
