@@ -138,14 +138,15 @@ private:
     std::uint64_t revision_ = 0;
 };
 
-/// The magic number that opens a block of markers ('MRK1', little-endian).
-inline constexpr std::uint32_t marker_block_magic = 0x314B'524DU;
+/// The magic number that opens a block of markers ('MRK2', little-endian: each marker names its shape).
+inline constexpr std::uint32_t marker_block_magic = 0x324B'524DU;
 
 /// The markers of a block as the app writes it (MK/state/MarkerBlock.kt; Native.markers), little-endian: the magic,
 /// the density (f32) and the counts of looks, markers and count images (u32 each); each look: its width and height
 /// (u32), anchor (i32 x, y) and pixels (width x height u32); each marker: its latitude and longitude (f64), priority
 /// (i32), style, chosen and value flags (u8 each) and a zero byte, its count (u32), its chip's text's and its name's
-/// widths (f32), its colour and its count's ink (u32 ARGB), its looks (u32, no_look for none); each count image: its
+/// widths (f32), its colour and its count's ink (u32 ARGB), its looks (u32, no_look for none) and the key of the shape
+/// that stands for it (u32, 0 for none); each count image: its
 /// ink and key (u32), then an image as a look's. Or why it was refused; the set's own checks are MarkerSet::make's.
 struct MarkerBlock {
     float density = 0.0F;

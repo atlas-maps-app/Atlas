@@ -3,6 +3,7 @@
 
 #include "base/log.hpp"
 #include "base/pymath/PyMath.hpp"
+#include "frame/Chosen.hpp"
 #include "frame/FrameBuilder.hpp"
 #include "frame/FrameLayout.hpp"
 #include "frame/MarkerBoxes.hpp"
@@ -99,6 +100,16 @@ void Markers::update(const frame::FrameState& state) {
         xs_[i] = x;
         ys_[i] = y;
         visible_[i] = x >= -margin && x <= width + margin && y >= -margin && y <= height + margin ? 1 : 0;
+    }
+    // A pin whose shape the chosen pass draws over the bound gives way to it (frame/Chosen.hpp): left out as one off
+    // the view is, so it neither stands nor folds into a cluster.
+    if (state.chosen_shown != nullptr && !state.chosen_shown->shapes.empty()) {
+        const double bound = frame::pin_bound_dp * static_cast<double>(metrics.density);
+        for (std::size_t i = 0; i < all.size(); ++i) {
+            if (visible_[i] != 0 && frame::pin_gives_way(state.chosen_shown->shapes, all[i].shape, bound)) {
+                visible_[i] = 0;
+            }
+        }
     }
     layout_.place(all, xs_, ys_, visible_, metrics, width, height);
     const auto placed = layout_.placed();

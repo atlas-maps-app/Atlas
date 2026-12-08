@@ -3,7 +3,8 @@
 // they move with the map in the same frame instead of being drawn by the canvas over it a frame apart. Each marker's
 // place is projected onto the view's device pixels at the street (as GroundView projects it); the markers within 60 dp
 // of the view are placed by priority, folding into the ones placed before them; and the boxes they take (with a named
-// pin's name) go to the labels, which update after the markers and keep clear of them (FrameState::marker_boxes).
+// pin's name) go to the labels, which update after the markers and keep clear of them (FrameState::marker_boxes). A
+// marker whose shape the chosen pass draws over the bound is left out, its shape standing for it (frame/Chosen.hpp).
 // Drawn in the composite subpass after the labels and before the location's puck, as the canvas draws them
 // (shaders/overlay/marker.slang): a marker as itself its look's sprite, its place on a whole pixel and copied texel for
 // texel; a cluster its bubble, drawn by the shader at the place's pixel, and its count's sprite centred on it.

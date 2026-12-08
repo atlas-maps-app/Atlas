@@ -12,13 +12,14 @@ import java.nio.ByteOrder
  * height (u32), anchor (i32 x, y: where the marker's place lies in it) and pixels (width × height, R in the low byte,
  * rows top to bottom); each marker: its latitude and longitude (f64), priority (i32), style, chosen and value flags (u8
  * each) and a zero byte, its count (u32), its chip's text's and its name's widths (f32, the name's negative for none),
- * its colour and its count's ink (u32 ARGB), and its looks (u32: as itself, and a named pin's with its name on the
- * left; [NO_LOOK] for a cluster); each count image: its ink and key (u32, [countKey]) and an image as a look's. Plain
+ * its colour and its count's ink (u32 ARGB), its looks (u32: as itself, and a named pin's with its name on the left;
+ * [NO_LOOK] for a cluster) and the key of the shape that stands for it (u32, [ChosenBlock.key]; 0 for none: the core
+ * leaves its pin out while it draws that shape large enough); each count image: its ink and key (u32, [countKey]) and an image as a look's. Plain
  * Kotlin on `java.nio`, so the JVM tests compile it too.
  */
 object MarkerBlock {
-    /** The block's first word: 'MRK1' little-endian (`marker_block_magic`). */
-    const val MAGIC = 0x314B524D
+    /** The block's first word: 'MRK2' little-endian (`marker_block_magic`). */
+    const val MAGIC = 0x324B524D
 
     /** A cluster's look: the core's own (its bubble and its count). */
     const val NO_LOOK = -1
@@ -52,6 +53,8 @@ object MarkerBlock {
         val ink: Int,
         val look: Int,
         val lookLeft: Int,
+        /** The key of the shape that stands for it ([ChosenBlock.key]; 0: none). */
+        val shape: Int = 0,
     )
 
     /** A cluster's count drawn in [ink] ([key]: [countKey] of the counts it is written for). */
@@ -71,7 +74,7 @@ object MarkerBlock {
 
     /** The bytes of a block. */
     fun size(looks: List<Image>, markers: List<Marker>, counts: List<Count>): Int =
-        20 + looks.sumOf { bytes(it) } + 52 * markers.size + counts.sumOf { 8 + bytes(it.image) }
+        20 + looks.sumOf { bytes(it) } + 56 * markers.size + counts.sumOf { 8 + bytes(it.image) }
 
     /** [markers] with their [looks] and the clusters' [counts], drawn at [density], as a block in a new direct buffer. */
     fun write(density: Float, looks: List<Image>, markers: List<Marker>, counts: List<Count>): ByteBuffer {
@@ -82,7 +85,7 @@ object MarkerBlock {
             b.putDouble(m.lat).putDouble(m.lon).putInt(m.priority)
             b.put(m.style.toByte()).put(if (m.selected) 1 else 0).put(if (m.value) 1 else 0).put(0)
             b.putInt(m.count).putFloat(m.chipText).putFloat(m.name).putInt(m.colour).putInt(m.ink)
-            b.putInt(m.look).putInt(m.lookLeft)
+            b.putInt(m.look).putInt(m.lookLeft).putInt(m.shape)
         }
         for (c in counts) {
             b.putInt(c.ink).putInt(c.key)

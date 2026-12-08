@@ -139,7 +139,7 @@ std::expected<MarkerBlock, std::string> read_marker_block(std::span<const std::b
         if (!take(&m.latitude, 8) || !take(&m.longitude, 8) || !take(&m.priority, 4) || !take(&style, 1) ||
             !take(&selected, 1) || !take(&value, 1) || !take(&zero, 1) || !take(&m.count, 4) ||
             !take(&m.chip_text, 4) || !take(&m.name, 4) || !take(&m.colour, 4) || !take(&m.ink, 4) ||
-            !take(&m.look, 4) || !take(&m.look_left, 4)) {
+            !take(&m.look, 4) || !take(&m.look_left, 4) || !take(&m.shape, 4)) {
             return std::unexpected(std::format("the block ends in marker {}", i));
         }
         if (style > static_cast<std::uint8_t>(Style::chip) || selected > 1 || value > 1 || zero != 0) {

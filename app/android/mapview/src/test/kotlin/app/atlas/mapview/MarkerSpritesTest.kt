@@ -72,7 +72,7 @@ class MarkerSpritesTest {
             val selected = b.get().toInt() == 1
             val value = b.get().toInt() == 1
             assertEquals(0, b.get().toInt())
-            MarkerBlock.Marker(lat, lon, priority, style, selected, value, b.int, b.float, b.float, b.int, b.int, b.int, b.int)
+            MarkerBlock.Marker(lat, lon, priority, style, selected, value, b.int, b.float, b.float, b.int, b.int, b.int, b.int, b.int)
         }
         val counts = List(nCounts) { MarkerBlock.Count(b.int, b.int, image()) }
         assertEquals(0, b.remaining())
