@@ -13,6 +13,7 @@
   rules are not read as GTFS has them: a bar over a change that a rule allows, a change recommended where no walk
   leads, type 1 with the stops alone, type 5, and a vehicle that waits over a more specific rule that only allows
   the change;
+- two stops of one station further apart than the most get no walk, and the summary names the station;
 - ttlist.py writes the list of published files, and says when only a changed feed is wanted.
 
 Python 3's standard library only.
@@ -358,6 +359,101 @@ class Packer(unittest.TestCase):
             ([rule(1, "L", "M", none, none), ("A", "C", none, none, "a", "x", 0, none)], (0, 0)),
         ]:
             self.assertEqual(ttpack.waits_and_plain(rules, line_of), said, rules)
+
+    def test_two_stops_of_one_station_too_far_apart_get_no_walk(self):
+        # Two stops of one station are a walk apart for being of one station, but no further apart than the most
+        # (1,300 m by the line): a feed's stations are sometimes two places under one name, and a walk of hours
+        # "inside the station" then beats the real journey for having fewer rides. The tiny feed's station gets
+        # three stops more. The distance rounds down, so a pair measures a millimetre more from one end than from
+        # the other: the stop to the north is 1,300,000 mm from the station's own place at most (no further apart
+        # than the most, so it has its walk, both ways), the one to the south 1,300,000 mm from its own end and
+        # 1,300,001 mm from the other (further apart, so it has none, either way: a pair is asked once). The third,
+        # to the north-east, is one that the packer's cells of stops near one another reach from the station's
+        # place though it is 1,460 m off (so the most is asked wherever a pair is found); and it lies 975,000 mm
+        # from the northern stop and 975,002 mm back, a second's difference in the walk, which each way keeps as
+        # its own. Each pair of the station's six stops has a walk each way where the two are no further apart
+        # than the most, and none where they are; the summary counts the walks left out and names the station
+        # with how far apart.
+        import shutil
+        import struct
+
+        self.assertEqual(ttpack.WALK_STATION_MOST_M, 1300)
+        places = {"C1": (520000000, 40999000), "C2": (520001000, 41001000), "X": (520000000, 41000000),
+                  "N": (520116911, 41000660), "S": (519883089, 41000700), "O": (520099002, 41140080)}
+        mm = lambda a, b: ttpack.metres_mm(*places[a], *places[b])  # noqa: E731
+        self.assertEqual((mm("X", "N"), mm("N", "X"), mm("X", "S"), mm("S", "X"), mm("X", "O")), (1299999, 1300000, 1300001, 1300000, 1459963))
+        cells = lambda k: (places[k][0] // 50000, places[k][1] // 50000)  # noqa: E731
+        self.assertEqual((cells("O")[0] - cells("X")[0], cells("O")[1] - cells("X")[1]), (1, 2))
+        near = {(a, b) for a in places for b in places if a != b and max(mm(a, b), mm(b, a)) <= 1300 * 1000}
+        self.assertEqual(near, {(a, b) for a, b in [("C1", "C2"), ("C1", "X"), ("C2", "X"), ("X", "N"), ("C2", "N"), ("N", "O")]
+                                for a, b in ((a, b), (b, a))})
+        with tempfile.TemporaryDirectory() as tmp:
+            feed, out = os.path.join(tmp, "tiny"), os.path.join(tmp, "out.tt")
+            shutil.copytree(os.path.join(DATA, "tiny"), feed)
+            with open(os.path.join(feed, "stops.txt"), "a") as f:
+                f.write("N,,Centrum noord,52.0116911,4.1000660,0,ST,,,,\nS,,Centrum zuid,51.9883089,4.1000700,0,ST,,,,\n"
+                        "O,,Centrum oost,52.0099002,4.1140080,0,ST,,,,\n")
+            r = subprocess.run([sys.executable, "-I", os.path.join(HERE, "ttpack.py"), feed, out], check=True, capture_output=True, text=True)
+            with open(out, "rb") as f:
+                b = f.read()
+        # the file's stops by their place (X has none of its own and stands at its station's), and its walks
+        sections = {b[o:o + 4]: struct.unpack_from("<III", b, o + 4) for o in range(16, 16 + 16 * struct.unpack_from("<I", b, 12)[0], 16)}
+        words = lambda tag: struct.unpack_from("<%dI" % (sections[tag][1] // 4), b, sections[tag][0])  # noqa: E731
+        stop, first, walk = words(b"STOP"), words(b"XFRI"), words(b"XFER")
+        at = {}
+        for i in range(len(stop) // 12):
+            lat, lon, _, flags = struct.unpack_from("<iiII", b, sections[b"STOP"][0] + 48 * i)
+            if flags & 7 == 0:
+                at[i] = [k for k, v in places.items() if v == (lat, lon)]
+        named = {i: ks[0] for i, ks in at.items() if len(ks) == 1}
+        self.assertEqual(sorted(named.values()), sorted(places))
+        walks = {(named[i], named[walk[2 * k]]): walk[2 * k + 1] for i in named for k in range(first[i], first[i + 1]) if walk[2 * k] in named}
+        self.assertEqual(set(walks), near)
+        self.assertEqual((walks[("X", "N")], walks[("N", "X")]), (ttpack.walk_s(1299999), ttpack.walk_s(1300000)))
+        self.assertEqual((mm("N", "O"), mm("O", "N")), (975000, 975002))
+        self.assertEqual((walks[("N", "O")], walks[("O", "N")]), (1074, 1075))
+        self.assertEqual(walks[("C1", "C2")], ttpack.WALK_SAME_STATION_MIN_S)
+        # the tiny feed's 8 walks, and six more (N's to C2, to X and to O); the eighteen left out, counted, and
+        # their station named with the nearest and the furthest of them
+        self.assertIn("14 walks, 2 transfer rules", r.stdout)
+        self.assertIn(ttpack.STATION_TOO_FAR + ": 18\n", r.stdout)
+        self.assertIn('  left out in the station ST "Centrum": 18 walks, between stops 1301 to 2600 m apart\n', r.stdout)
+        self.assertIn("1300 m", ttpack.STATION_TOO_FAR)
+        # META says the most beside the radius
+        self.assertIn(b"walks=line radius_m=400 station_most_m=1300 same_station_min_s=120 ", b.replace(b"\0", b"="))
+        # every feed written by hand says 0, and names no station
+        for feed in ("tiny", "edges", "autumn", "waits", "keten", "weeks"):
+            with tempfile.TemporaryDirectory() as tmp:
+                self.pack(os.path.join(tmp, "a.tt"), feed)
+                self.assertIn(ttpack.STATION_TOO_FAR + ": 0\n", self.said, feed)
+                self.assertNotIn("left out in the station", self.said, feed)
+        # A stop that is nowhere (at 0, 0, and its station too) has no place to measure from: it keeps its two
+        # minutes to the station's other stops and back, and is not counted as left out.
+        with tempfile.TemporaryDirectory() as tmp:
+            feed, out = os.path.join(tmp, "tiny"), os.path.join(tmp, "out.tt")
+            shutil.copytree(os.path.join(DATA, "tiny"), feed)
+            with open(os.path.join(feed, "stops.txt")) as f:
+                text = f.read()
+            self.assertEqual(text.count("ST,,Centrum,52.0000,4.1000,1,"), 1)
+            with open(os.path.join(feed, "stops.txt"), "w") as f:
+                f.write(text.replace("ST,,Centrum,52.0000,4.1000,1,", "ST,,Centrum,0,0,1,"))
+            r = subprocess.run([sys.executable, "-I", os.path.join(HERE, "ttpack.py"), feed, out], check=True, capture_output=True, text=True)
+            with open(out, "rb") as f:
+                b = f.read()
+        sections = {b[o:o + 4]: struct.unpack_from("<III", b, o + 4) for o in range(16, 16 + 16 * struct.unpack_from("<I", b, 12)[0], 16)}
+        first, walk = words(b"XFRI"), words(b"XFER")
+        named = {}
+        for i in range(sections[b"STOP"][1] // 48):
+            lat, lon, _, flags = struct.unpack_from("<iiII", b, sections[b"STOP"][0] + 48 * i)
+            if flags & 7 == 0 and (flags >> 5 & 3 == 2 or (lat, lon) in (places["C1"], places["C2"])):
+                named[i] = "X" if flags >> 5 & 3 == 2 else "C1" if (lat, lon) == places["C1"] else "C2"
+                self.assertEqual((lat, lon) == (0, 0), named[i] == "X")
+        self.assertEqual(sorted(named.values()), ["C1", "C2", "X"])
+        walks = {(named[i], named[walk[2 * k]]): walk[2 * k + 1] for i in named for k in range(first[i], first[i + 1]) if walk[2 * k] in named}
+        self.assertEqual(walks, {(a, c): 120 for a in ("C1", "C2", "X") for c in ("C1", "C2", "X") if a != c})
+        self.assertIn("8 walks, 2 transfer rules", r.stdout)
+        self.assertIn(ttpack.STATION_TOO_FAR + ": 0\n", r.stdout)
+        self.assertNotIn("left out in the station", r.stdout)
 
     def test_the_days_the_clock_changes(self):
         day = datetime.date

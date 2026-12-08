@@ -44,9 +44,13 @@ INDEX_MOST = 256 << 20          # bytes a planner may take (the planner's query.
 WALK_SAME_STOP_S = 60
 WALK_SAME_STATION_MIN_S = 120
 WALK_RADIUS_M = 400
+WALK_STATION_MOST_M = 1300      # two stops of one station further apart than this get no walk for being of one station
 WALK_SPEED_MM_S = 1250          # 1.25 m/s
 WALK_DETOUR_PERCENT = 130       # a street is 30 % longer than the straight line
 WALK_CHANGE_S = 60              # what a change on foot costs besides the walk
+
+# what the summary counts of a station's stops further apart than that (and it names each such station)
+STATION_TOO_FAR = "walks between two stops of one station left out, the two further apart than %d m by the line" % WALK_STATION_MOST_M
 
 # what the summary counts of the rules that give a least time shorter than what holds without them
 UNDER = "transfer rules that name a trip or a line with a least time under the stop's own or the walk's, where the longer holds"
@@ -708,14 +712,21 @@ def main():
                         continue
                     o = stops[stop_list[j]]
                     mm = metres_mm(s["lat"], s["lon"], o["lat"], o["lon"])
-                    same = station_of[i] != NONE and station_of[i] == station_of[j]
-                    if mm > WALK_RADIUS_M * 1000 and not same:
-                        continue
+                    if mm > WALK_RADIUS_M * 1000:
+                        continue             # (two stops of one station further apart than the radius: below)
                     w = walk_s(mm)
-                    if same:
+                    if station_of[i] != NONE and station_of[i] == station_of[j]:
                         w = max(w, WALK_SAME_STATION_MIN_S)
                     walks[i][j] = w
-    # stations whose parts lie further apart than the radius still connect
+    # Stations whose parts lie further apart than the radius still connect, but not two parts further apart than
+    # the most: a feed's stations are sometimes two places under one name (FORMAT.md, "Walks"), and a walk of hours
+    # "inside the station" would beat the real journey for having fewer rides. Each walk left out is counted, and
+    # the summary names its station with how far apart the stops are, so that a feed's error shows every week.
+    # (The most is asked here alone: the cells above reach further than the radius, to some of those pairs only.
+    # And of a pair once: the distance rounds down, so from the one end it can be a millimetre more than from the
+    # other, and two stops further apart than the most from either end have no walk either way.)
+    too_far = {}             # station -> its walks left out, and the nearest and the furthest of them in mm
+    counted(STATION_TOO_FAR, 0)
     parts = {}
     for i, st in enumerate(station_of):
         if st != NONE and stops[stop_list[i]].get("location_type", "0").strip() in ("", "0"):
@@ -727,8 +738,15 @@ def main():
                     s, o = stops[stop_list[i]], stops[stop_list[j]]
                     if s["place"] == 2 or o["place"] == 2:
                         walks[i][j] = WALK_SAME_STATION_MIN_S
+                        continue
+                    mm = metres_mm(s["lat"], s["lon"], o["lat"], o["lon"])
+                    apart = max(mm, metres_mm(o["lat"], o["lon"], s["lat"], s["lon"]))
+                    if apart > WALK_STATION_MOST_M * 1000:
+                        counted(STATION_TOO_FAR)
+                        far = too_far.setdefault(st, [0, apart, apart])
+                        far[:] = far[0] + 1, min(far[1], apart), max(far[2], apart)
                     else:
-                        walks[i][j] = max(walk_s(metres_mm(s["lat"], s["lon"], o["lat"], o["lon"])), WALK_SAME_STATION_MIN_S)
+                        walks[i][j] = max(walk_s(mm), WALK_SAME_STATION_MIN_S)
 
     # ---- transfer rules
     rules = []
@@ -822,8 +840,8 @@ def main():
         ("days", str(ndays)),
         ("timezone", (agencies[0].get("agency_timezone", "") if agencies else "")),
         ("change_same_stop_s", str(WALK_SAME_STOP_S)),
-        ("walks", "line radius_m=%d same_station_min_s=%d change_s=%d speed_mm_s=%d detour_percent=%d"
-         % (WALK_RADIUS_M, WALK_SAME_STATION_MIN_S, WALK_CHANGE_S, WALK_SPEED_MM_S, WALK_DETOUR_PERCENT)),
+        ("walks", "line radius_m=%d station_most_m=%d same_station_min_s=%d change_s=%d speed_mm_s=%d detour_percent=%d"
+         % (WALK_RADIUS_M, WALK_STATION_MOST_M, WALK_SAME_STATION_MIN_S, WALK_CHANGE_S, WALK_SPEED_MM_S, WALK_DETOUR_PERCENT)),
         ("source", os.path.basename(a.feed)),
         ("cut", " ".join(x for x in (a.first and "first=" + a.first, a.days and "days=%d" % a.days, a.box and "box=" + a.box, a.agency and "agency=" + a.agency) if x)),
     ]
@@ -968,6 +986,10 @@ def main():
           % (ndays, first, len(stop_list), len(used_ag), len(used_routes), len(pat_items), len(rout_rec), len(prof_by_new), len(trip_list), len(xf) // 2, len(rules)))
     for k, v in sorted(count.items()):
         print("  %s: %d" % (k, v))
+    # (the stations whose stops lie further apart than the most, the furthest first; metres rounded up)
+    for st, (n, nearest, furthest) in sorted(too_far.items(), key=lambda t: (-t[1][2], stop_list[t[0]])):
+        print('  left out in the station %s "%s": %d walks, between stops %d to %d m apart'
+              % (stop_list[st], stops[stop_list[st]].get("stop_name", ""), n, (nearest + 999) // 1000, (furthest + 999) // 1000))
     print("file: %d bytes" % len(out))
     print("a planner's index: %d bytes" % index)
     peak = peak_memory()
