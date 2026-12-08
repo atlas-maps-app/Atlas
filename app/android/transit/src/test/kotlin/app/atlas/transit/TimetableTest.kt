@@ -918,7 +918,7 @@ class TimetableTest {
 
     /**
      * A plan throws nothing where the gate has no memory for it, on its way in or out, and it is back all the
-     * same. Taking the gate can need memory (a fair lock that must queue makes a place for its thread); the hook
+     * same. Taking the gate can need memory (a lock that must queue makes a place for its thread); the hook
      * stands for a gate that has none. On the way in the plan gives no answer and says why. On the way out it
      * gives its answer, and by the façade's books its call is back: the stop after it returns, the next plan is
      * whole, the close ends. (A plan said that it was back under the gate alone: one whose way out found no
@@ -1178,9 +1178,10 @@ class TimetableTest {
      * (the last six rounds) did not show that: an interrupt missed the moment often enough, and the plan was back
      * within milliseconds.
      *
-     * Two things keep that from happening now, and either does alone: the stop gives up what it holds between two
-     * words though its wait threw, and a plan says that it is back without taking it. This test fails where
-     * neither is so, and passes with one of them.
+     * What keeps that from happening now: a plan says that it is back without taking what the stop holds, and the
+     * stop ends by its own look. This test fails where the plan says it under the gate. (For a while two more
+     * things were done for such a stop, a fair gate and the gate given up between two words though the wait threw:
+     * with the first they only shortened the others' wait by the plan's last milliseconds, and they are gone.)
      */
     @Test
     fun aStopInterruptedAllTheWhileLetsItsPlanReturn() {

@@ -174,18 +174,22 @@ class Timetable private constructor(private var handle: Long, val bounds: Bounds
      * and does not begin, or says that it is in the library from here on: and to a plan that has said so, [stop]
      * says its word until the call has returned.
      *
-     * The gate is fair: whoever has waited for it longest has it next. A stop gives it up between two words, and
-     * the plan that has come back and stands before it, to tell the stop so, is then let in before the stop has
-     * it again.
-     *
      * A plan that comes back writes [NO_PLAN] without the gate, and only then takes it to tell whoever waits:
-     * taking the gate can need memory (a fair lock that must queue makes a place for its thread), and the way
-     * out of a plan that had none is the one that may find none again. Had it to take the gate first, a plan
-     * that could not was in the library for good by these books, with every later [stop] saying its word to it
-     * for ever and a [close] waiting behind that stop. A stop that is not told looks again a millisecond after
-     * its word.
+     * taking the gate can need memory (a lock that must queue makes a place for its thread), and the way out of
+     * a plan that had none is the one that may find none again. Had it to take the gate first, a plan that could
+     * not was in the library for good by these books, with every later [stop] saying its word to it for ever and
+     * a [close] waiting behind that stop. A stop that is not told looks again a millisecond after its word.
+     *
+     * So a stop ends by its own look, whoever holds the gate, and nothing more is done for a stop that is
+     * interrupted all the while. A wait that finds its thread interrupted throws before it lets the gate go: such
+     * a stop says its word without a pause and keeps the gate until the plan is back. Whoever stands before the
+     * gate meanwhile waits for that long, the plan's last milliseconds, and nobody for good: the plan that is
+     * back and would tell the stop so (its call returns that much later), a plan whose call is being made,
+     * another stop. (The gate was fair, and such a stop gave it up between two words, from when a plan said that
+     * it was back under the gate. Since it does not, the two only let those others in a little sooner, a fair
+     * gate queues, and so asks for memory, where a free one is simply taken, and no test failed without them.)
      */
-    private val gate = ReentrantLock(true)
+    private val gate = ReentrantLock()
     private val returned = gate.newCondition()
     private var words = 0L
 
@@ -412,15 +416,11 @@ class Timetable private constructor(private var handle: Long, val bounds: Bounds
                     try {
                         returned.awaitNanos(SAID_AGAIN_AFTER_NS)
                     } catch (e: InterruptedException) {
-                        interrupted = true // the word is said to its end whoever interrupts; passed on after
-                        // A wait that finds its thread interrupted throws before it lets the gate go. The gate is
-                        // given up here all the same, between two words, as a wait gives it up: whoever stands
-                        // before it goes on (a plan whose call is being made, another stop, the plan that is back
-                        // and tells this one). Since a plan says that it is back without the gate, nobody is
-                        // kept there for good without this: a stop interrupted before each of its waits ends at
-                        // its next look, and holds those others up for the plan's last milliseconds.
-                        gate.unlock()
-                        gate.lock()
+                        // The word is said to its end whoever interrupts; passed on after. (A wait that finds its
+                        // thread interrupted throws before it lets the gate go: interrupted before each of its
+                        // waits, this says its word without a pause, the gate held, and ends at its next look
+                        // after the plan is back. See `gate`.)
+                        interrupted = true
                     }
                 }
             }
