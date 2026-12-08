@@ -583,3 +583,36 @@ fn the_two_hours_cover_days_two_hours_short_together_and_no_more() {
         assert_eq!(short == 0, covered, "{odd}: {short}");
     }
 }
+
+/// The trips ridden along a route at once are as many as the bag holds, two at the least, and the one more is
+/// let go as it comes, with the answer saying that a bag was full (`join`: the header's "one more than _Q_BAG at
+/// the most" is the list between the push and the drop). On `waits`, leaving Druk A at 08:00 for Druk C, with
+/// Druk B closed, so that nobody gets off K1 there and no stop's bag is asked: the first buses of K1 are each
+/// avoided by a minute less than the one before, down to one that costs nothing, and one boarding rides them
+/// all, each later and cheaper than the one before it. As many as the bag holds: nothing is cut. One more: a bag
+/// was full, and nothing else is said. (With `>` for `>=` at the drop a route rode one more than that and said
+/// nothing; a stop's bag would say the same word, and the tests of the caps judge that one.)
+#[test]
+fn a_route_rides_as_many_trips_at_once_as_the_bag_holds_and_says_so_of_one_more() {
+    let b = waits();
+    let tt = Timetable::open(&b).unwrap();
+    let mut p = Planner::new(tt).unwrap();
+    let k1 = |n: usize| {
+        let id = std::format!("K1_{n:02}");
+        (0..tt.trips()).find(|t| tt.trip_text(*t, TripText::Id) == id).unwrap()
+    };
+    for bag in [1usize, 2, 3, 5] {
+        // (said here and not read from `riding_most`: a bag of one holds two along a route)
+        let holds = bag.max(2);
+        for trips in [holds, holds + 1] {
+            let mut q = Query::new(Place::Stop(stop(&tt, "KA")), Place::Stop(stop(&tt, "KC")), 0, hm(8, 0));
+            (q.weigh, q.max_rides, q.limits.options, q.limits.bag) = (false, 16, 1024, bag as u32);
+            q.wishes = (0..trips - 1).map(|n| Wish { what: What::Trip(k1(n)), how: How::Avoid(60 * (trips - 1 - n) as u32) }).collect();
+            q.wishes.push(Wish { what: What::Stop { stop: stop(&tt, "KB"), through: false }, how: How::Never });
+            let got = p.plan(&q);
+            assert!(got.journeys.is_empty(), "a bag of {bag}, {trips} trips: {} journeys", got.journeys.len());
+            let said = if trips > holds { Answer::BAG } else { 0 };
+            assert_eq!((got.cut_short, got.cut_by), (said != 0, said), "a bag of {bag}, {trips} trips ridden at once");
+        }
+    }
+}
