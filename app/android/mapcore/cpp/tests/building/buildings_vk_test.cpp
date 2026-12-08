@@ -73,6 +73,7 @@
 #include <ctime>
 #include <filesystem>
 #include <format>
+#include <functional>
 #include <limits>
 #include <memory>
 #include <optional>
@@ -2748,6 +2749,111 @@ namespace {
     return nullptr;
 }
 
+/// Frames of `cam` with `chosen` and its buildings' `outlines` until the chosen pass has made its pipelines (on a
+/// thread of its own, with the first frame something is chosen), then two more (the one that takes them, the one that
+/// draws with them), and the last one's pixels.
+[[nodiscard]] std::optional<gpu::Pixels> chosen_still(Scene& s, const style::CameraState& cam,
+                                                      const style::ThemeBlock& th, double seconds,
+                                                      const frame::Chosen& chosen,
+                                                      std::span<const std::shared_ptr<const scene::Outline>> outlines) {
+    for (int n = 0; n < 300 && !s.chosen->made(); ++n) {
+        if (!still(s, cam, th, seconds, &chosen, outlines).has_value()) return std::nullopt;
+        if (!s.chosen->made()) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    ATLAS_REQUIRE_OR_RETURN(std::optional<gpu::Pixels>{}, s.chosen->made(), "the chosen pass made no pipelines");
+    return still(s, cam, th, seconds, &chosen, outlines);
+}
+
+/// The outlines of the buildings under a grid over `s`'s last view (twentieths down, twelfths across, a row at a
+/// time from the top), as a long press picks them, each once, in the order met: those their tiles give (the chosen
+/// pass draws a building by it).
+[[nodiscard]] std::vector<std::shared_ptr<const scene::Outline>> outlines_under(const Scene& s,
+                                                                               const style::CameraState& cam) {
+    std::vector<std::shared_ptr<const scene::Outline>> out;
+    const frame::FrameState& state = s.builder->state();
+    if (!state.view.has_value() || !state.ground_frame.has_value()) return out;
+    const auto resident = s.world->residency().resident();
+    std::vector<scene::PickPack> drawn;
+    for (const auto& tile : resident) {
+        if (tile != nullptr) drawn.push_back({.id = tile->pack, .z = tile->key.z});
+    }
+    std::vector<std::int64_t> met;
+    for (int row = 1; row < 20; ++row) {
+        for (int col = 1; col < 12; ++col) {
+            const double x = static_cast<double>(cam.width_px) * col / 12.0;
+            const double y = static_cast<double>(cam.height_px) * row / 20.0;
+            const auto picked = scene::pick_building(s.world->store(), drawn, *state.ground_frame,
+                                                     state.view->camera().eye(), scene::ray_of(*state.view, x, y));
+            if (!picked || std::ranges::find(met, picked->id) != met.end()) continue;
+            met.push_back(picked->id);
+            const scene::ResidentTile* from = scene::house_tile(resident, picked->id);
+            if (from == nullptr) continue;
+            auto outline = scene::outline_of(s.world->store(), *from, picked->id, picked->relation);
+            if (outline) out.push_back(std::move(outline));
+        }
+    }
+    return out;
+}
+
+/// The pixels of `px` that differ from `before`'s, as their first bytes' offsets.
+[[nodiscard]] std::vector<std::size_t> changed_pixels(const gpu::Pixels& px, const gpu::Pixels& before) {
+    std::vector<std::size_t> out;
+    for (std::size_t i = 0; i + 3 < px.rgba.size() && i + 3 < before.rgba.size(); i += 4) {
+        if (px.rgba[i] != before.rgba[i] || px.rgba[i + 1] != before.rgba[i + 1] ||
+            px.rgba[i + 2] != before.rgba[i + 2]) {
+            out.push_back(i);
+        }
+    }
+    return out;
+}
+
+/// How much bluer the pixels `at` of `px` are than `before`'s, on the mean: their blue's rise less their red's.
+[[nodiscard]] double bluer(const gpu::Pixels& px, const gpu::Pixels& before, std::span<const std::size_t> at) {
+    if (at.empty()) return 0.0;
+    double sum = 0.0;
+    for (const std::size_t i : at) {
+        sum += (static_cast<double>(px.rgba[i + 2]) - static_cast<double>(before.rgba[i + 2])) -
+               (static_cast<double>(px.rgba[i]) - static_cast<double>(before.rgba[i]));
+    }
+    return sum / static_cast<double>(at.size());
+}
+
+/// The mean lightness ((r + g + b) / 3) of the lightest quarter of the pixels `at` of `px`: a line's own colour, its
+/// antialiased edges left out.
+[[nodiscard]] double lightest(const gpu::Pixels& px, std::span<const std::size_t> at) {
+    std::vector<double> l;
+    l.reserve(at.size());
+    for (const std::size_t i : at) {
+        l.push_back((static_cast<double>(px.rgba[i]) + px.rgba[i + 1] + px.rgba[i + 2]) / 3.0);
+    }
+    if (l.empty()) return 0.0;
+    std::ranges::sort(l, std::greater<>());
+    const std::size_t n = std::max<std::size_t>(1, l.size() / 4);
+    double sum = 0.0;
+    for (std::size_t k = 0; k < n; ++k) sum += l[k];
+    return sum / static_cast<double>(n);
+}
+
+/// One building chosen in the app's blue, as the app chose it (listed or not), drawn in `look`.
+[[nodiscard]] frame::Chosen chosen_one(const scene::Outline& outline, bool listed, std::uint32_t look) {
+    frame::Chosen c;
+    c.buildings.push_back(
+        {.key = 7, .id = outline.id, .relation = outline.relation, .rgb = 0x2E5BFFU, .listed = listed});
+    c.look = look;
+    return c;
+}
+
+/// Frames of `cam` at moment `th` at `seconds` until the frame is lit by night (`dark`) or by day.
+[[nodiscard]] bool lit_as(Scene& s, const style::CameraState& cam, const style::ThemeBlock& th, double seconds,
+                          bool dark) {
+    for (int n = 0; n < 60; ++n) {
+        if (!still(s, cam, th, seconds).has_value()) return false;
+        if (shaders::theme_has(s.builder->state().block.theme, shaders::THEME_NIGHT) == dark) return true;
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    }
+    return false;
+}
+
 } // namespace
 
 TEST_CASE("buildings: with nothing chosen the frame is today's, bit for bit: the chosen pass makes no pipeline and "
@@ -2829,6 +2935,177 @@ TEST_CASE("buildings: with nothing chosen the frame is today's, bit for bit: the
     CHECK(mine->builder->pipeline_count() == today->builder->pipeline_count());
     today->renderer.reset();
     mine->renderer.reset();
+    std::error_code ignored;
+    std::filesystem::remove(path, ignored);
+}
+
+TEST_CASE("buildings: a chosen building's rim in the frame by day and at night, a listed one's lighter; its walls "
+          "toward its colour; and the frame today's again once nothing is chosen") {
+    // frame/Chosen.hpp, passes/Chosen.cpp: the synthetic tile's building first met under the view (as a long press
+    // picks it) chosen in the app's blue. By day and at night, the rim look alone (its walls keep their colours): its
+    // rim where nothing was, bluer than what it lies on, the pass drawing; listed, its rim lighter than the chosen
+    // one's. The tint look alone, by day: its walls and roof toward the blue. Then nothing chosen: the frame before,
+    // pixel for pixel
+    auto session = test::open_session();
+    if (!session) return;
+    const gpu::Device& device = *session->device;
+    auto cache = gpu::PipelineCache::open(device.handle(), device.facts(), {}, 0, false);
+    ATLAS_REQUIRE(cache.has_value(), cache.error().text());
+    const std::string path = synthetic_pack();
+    const std::array<PackFile, 1> packs{PackFile{.id = "synthetic", .path = path}};
+    const double d = 1080.0 / 412.0;
+    style::CameraState cam = camera(52.37422, 4.88486, 20.0, 50.0, 260.0, 1080, 2400, d);
+    cam.flags |= style::camera_flag::rest;
+    const gpu::Configuration config{.config = gpu::FrameConfig::x1,
+                                    .route = gpu::Route::renderpass,
+                                    .form = gpu::FrameForm::composite,
+                                    .target = gpu::CompositeTarget::direct};
+    ATLAS_REQUIRE(device.facts().supports(config.config));
+    auto made = make_scene(*session, *cache, config, cam.width_px, cam.height_px, packs, 0x808080, true);
+    ATLAS_REQUIRE(made.has_value());
+    Scene& s = *made;
+    ATLAS_REQUIRE(s.chosen != nullptr);
+    ATLAS_REQUIRE(draw(s, cam, sunny()).has_value());
+    ATLAS_REQUIRE(s.settled);
+    const auto outlines = outlines_under(s, cam);
+    ATLAS_REQUIRE(!outlines.empty());
+    const std::array<std::shared_ptr<const scene::Outline>, 1> drawn{outlines.front()};
+    const scene::Outline& outline = *outlines.front();
+    style::ThemeBlock night = sunny();
+    night.flags |= style::theme_flag::night;
+    const double at = s.now + 1.0;
+    for (const bool dark : {false, true}) {
+        CAPTURE(dark);
+        const style::ThemeBlock& th = dark ? night : sunny();
+        ATLAS_REQUIRE(lit_as(s, cam, th, at, dark));
+        const auto before = still(s, cam, th, at);
+        ATLAS_REQUIRE(before.has_value());
+        const auto rim = chosen_still(s, cam, th, at, chosen_one(outline, false, frame::chosen_look::rim), drawn);
+        ATLAS_REQUIRE(rim.has_value());
+        const frame::PassCounters* own = counted(s, "chosen");
+        ATLAS_REQUIRE(own != nullptr);
+        const std::uint32_t draws = own->total().draws;
+        const auto listed = chosen_still(s, cam, th, at, chosen_one(outline, true, frame::chosen_look::rim), drawn);
+        ATLAS_REQUIRE(listed.has_value());
+        const auto none = still(s, cam, th, at);
+        ATLAS_REQUIRE(none.has_value());
+        const std::vector<std::size_t> rim_px = changed_pixels(*rim, *before);
+        const std::vector<std::size_t> listed_px = changed_pixels(*listed, *before);
+        MESSAGE(std::format("building {} chosen, {}: its rim {} pixels, {:.0f} bluer, lightest {:.0f}, in {} draws; "
+                            "listed {} pixels, lightest {:.0f}; nothing chosen again: {} pixels differ",
+                            outline.id, dark ? "at night" : "by day", rim_px.size(), bluer(*rim, *before, rim_px),
+                            lightest(*rim, rim_px), draws, listed_px.size(), lightest(*listed, listed_px),
+                            differing(*none, *before)));
+        if (std::getenv("ATLAS_CHOSEN_PPM") != nullptr) {           // NOLINT: the frames, to look at
+            const std::string out(std::getenv("ATLAS_CHOSEN_PPM")); // NOLINT
+            const std::string when = dark ? "night" : "day";
+            CHECK(gpu::write_ppm(*rim, std::format("{}/chosen-rim-{}.ppm", out, when)));
+            CHECK(gpu::write_ppm(*listed, std::format("{}/chosen-listed-{}.ppm", out, when)));
+        }
+        CHECK(draws >= 1);
+        CHECK(rim_px.size() > 300);
+        CHECK(bluer(*rim, *before, rim_px) > 30.0);
+        CHECK(listed_px.size() > 150);
+        CHECK(bluer(*listed, *before, listed_px) > 20.0);
+        CHECK(lightest(*listed, listed_px) > lightest(*rim, rim_px) + 8.0);
+        CHECK(differing(*none, *before) == 0);
+        if (!dark) {
+            // the tint alone: its walls and roof toward the blue, at their own lightness
+            const auto tinted =
+                chosen_still(s, cam, th, at, chosen_one(outline, false, frame::chosen_look::tint), drawn);
+            ATLAS_REQUIRE(tinted.has_value());
+            const std::vector<std::size_t> faces = changed_pixels(*tinted, *before);
+            MESSAGE(std::format("tinted: {} pixels, {:.0f} bluer", faces.size(), bluer(*tinted, *before, faces)));
+            CHECK(faces.size() > 500);
+            CHECK(bluer(*tinted, *before, faces) > 20.0);
+            const auto cleared = still(s, cam, th, at);
+            ATLAS_REQUIRE(cleared.has_value());
+            CHECK(differing(*cleared, *before) == 0);
+        }
+    }
+    s.renderer.reset();
+    std::error_code ignored;
+    std::filesystem::remove(path, ignored);
+}
+
+TEST_CASE("buildings: a chosen building behind another still reads: its walls' tops dashed through what stands in "
+          "front") {
+    // passes/Chosen.cpp's through draw: the synthetic tile's row of buildings seen along it from low down, so that
+    // they stand in front of one another; each building met under the view chosen in turn (the rim look): the pixels
+    // its rim changes where the first building the finger's ray meets is another, standing in front of it. At least
+    // one of them shows its rim there, bluer than what stands in front
+    auto session = test::open_session();
+    if (!session) return;
+    const gpu::Device& device = *session->device;
+    auto cache = gpu::PipelineCache::open(device.handle(), device.facts(), {}, 0, false);
+    ATLAS_REQUIRE(cache.has_value(), cache.error().text());
+    const std::string path = synthetic_pack();
+    const std::array<PackFile, 1> packs{PackFile{.id = "synthetic", .path = path}};
+    const double d = 1080.0 / 412.0;
+    // along the row (its buildings 6 m north of its south side, the middle one), 15 degrees down, 150 m off
+    style::CameraState cam = camera(52.37406, 4.88500, 90.0, 75.0, 150.0, 1080, 2400, d);
+    cam.flags |= style::camera_flag::rest;
+    const gpu::Configuration config{.config = gpu::FrameConfig::x1,
+                                    .route = gpu::Route::renderpass,
+                                    .form = gpu::FrameForm::composite,
+                                    .target = gpu::CompositeTarget::direct};
+    ATLAS_REQUIRE(device.facts().supports(config.config));
+    auto made = make_scene(*session, *cache, config, cam.width_px, cam.height_px, packs, 0x808080, true);
+    ATLAS_REQUIRE(made.has_value());
+    Scene& s = *made;
+    ATLAS_REQUIRE(s.chosen != nullptr);
+    ATLAS_REQUIRE(draw(s, cam, sunny()).has_value());
+    ATLAS_REQUIRE(s.settled);
+    const auto outlines = outlines_under(s, cam);
+    ATLAS_REQUIRE(outlines.size() >= 2);
+    const double at = s.now + 1.0;
+    ATLAS_REQUIRE(lit_as(s, cam, sunny(), at, false));
+    const auto before = still(s, cam, sunny(), at);
+    ATLAS_REQUIRE(before.has_value());
+    std::size_t most = 0;
+    std::int64_t most_id = 0;
+    double most_bluer = 0.0;
+    for (const std::shared_ptr<const scene::Outline>& outline : outlines) {
+        const std::array<std::shared_ptr<const scene::Outline>, 1> drawn{outline};
+        const auto rim =
+            chosen_still(s, cam, sunny(), at, chosen_one(*outline, false, frame::chosen_look::rim), drawn);
+        ATLAS_REQUIRE(rim.has_value());
+        const frame::FrameState& state = s.builder->state();
+        ATLAS_REQUIRE(state.view.has_value());
+        ATLAS_REQUIRE(state.ground_frame.has_value());
+        std::vector<scene::PickPack> packs_drawn;
+        for (const auto& tile : s.world->residency().resident()) {
+            if (tile != nullptr) packs_drawn.push_back({.id = tile->pack, .z = tile->key.z});
+        }
+        // the pixels its rim changed where another building stands in front (every one, or a sample of 4000)
+        const std::vector<std::size_t> changed = changed_pixels(*rim, *before);
+        const std::size_t step = std::max<std::size_t>(1, changed.size() / 4000);
+        std::vector<std::size_t> through;
+        std::size_t looked = 0;
+        for (std::size_t k = 0; k < changed.size(); k += step) {
+            ++looked;
+            const std::size_t p = changed[k] / 4;
+            const double x = static_cast<double>(p % rim->width) + 0.5;
+            const double y = static_cast<double>(p / rim->width) + 0.5;
+            const auto picked = scene::pick_building(s.world->store(), packs_drawn, *state.ground_frame,
+                                                     state.view->camera().eye(), scene::ray_of(*state.view, x, y));
+            if (picked && picked->id != outline->id) through.push_back(changed[k]);
+        }
+        const std::size_t counted_through = through.size() * step;
+        MESSAGE(std::format("building {} chosen: its rim {} pixels, {} of them (of {} looked at, every {}) where "
+                            "another stands in front, {:.0f} bluer there",
+                            outline->id, changed.size(), through.size(), looked, step,
+                            bluer(*rim, *before, through)));
+        if (counted_through > most) {
+            most = counted_through;
+            most_id = outline->id;
+            most_bluer = bluer(*rim, *before, through);
+        }
+    }
+    MESSAGE(std::format("most read through what stands in front: building {}, {} pixels", most_id, most));
+    CHECK(most > 100);
+    CHECK(most_bluer > 15.0);
+    s.renderer.reset();
     std::error_code ignored;
     std::filesystem::remove(path, ignored);
 }
