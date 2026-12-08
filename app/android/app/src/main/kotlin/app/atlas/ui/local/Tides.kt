@@ -34,11 +34,17 @@ class TideNow(val nextHigh: Instant?, val nextLow: Instant?, val lastHigh: Insta
                 val a = hours[i - 1].seaLevel
                 val b = hours[i].seaLevel
                 val c = hours[i + 1].seaLevel
-                // A turning point between three hourly values; its time refined by the parabola through them.
+                val high = b > a && b >= c
+                val low = b < a && b <= c
+                // A turning point between three hourly values; its time refined by the parabola through them, within
+                // half an hour of the middle one. Only a turning point's: where the level moves in even steps, a - 2b +
+                // c comes out a hair from zero, and the time it gave lay past what an Instant holds (a throw while Swim
+                // is drawn).
+                if (!high && !low) continue
                 val denom = a - 2 * b + c
                 val shift = if (denom != 0.0) 0.5 * (a - c) / denom else 0.0
                 val at = hours[i].time.plusSeconds((shift * 3600).toLong())
-                if (b > a && b >= c) highs += at else if (b < a && b <= c) lows += at
+                if (high) highs += at else lows += at
             }
             val nextHigh = highs.firstOrNull { it.isAfter(now) }
             val nextLow = lows.firstOrNull { it.isAfter(now) }
