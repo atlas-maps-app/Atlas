@@ -14,8 +14,8 @@
 #include "base/build_info.hpp"
 #include "base/log.hpp"
 #include "check/NumericsCheck.hpp"
-#include "frame/Chosen.hpp"
 #include "frame/Cadence.hpp"
+#include "frame/Chosen.hpp"
 #include "frame/CompositeCheck.hpp"
 #include "frame/Due.hpp"
 #include "frame/MapFrame.hpp"
@@ -2082,10 +2082,10 @@ jstring native_routes(JNIEnv* env, jclass /*cls*/, jlong handle, jobject block, 
     return java(env, "");
 }
 
-/// What the app has chosen, shown by its own shape instead of a pin (MK/state/ChosenBlock.kt's block in a direct buffer,
-/// frame/Chosen.hpp's read_chosen_block: buildings by their ids, shapes on the ground); a block of none takes them away.
-/// What it leaves out (past the bounds, a shape that cannot be drawn) is said in the log, and its pin stays. "" or why
-/// the block was refused.
+/// What the app has chosen, shown by its own shape instead of a pin (MK/state/ChosenBlock.kt's block in a direct
+/// buffer, frame/Chosen.hpp's read_chosen_block: buildings by their ids, shapes on the ground); a block of none takes
+/// them away. What it leaves out (past the bounds, a shape that cannot be drawn) is said in the log, and its pin stays.
+/// "" or why the block was refused.
 jstring native_chosen(JNIEnv* env, jclass /*cls*/, jlong handle, jobject block) {
     Core* core = core_of(handle);
     if (core == nullptr) return java(env, "no core");

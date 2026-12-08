@@ -2768,7 +2768,7 @@ namespace {
 /// time from the top), as a long press picks them, each once, in the order met: those their tiles give (the chosen
 /// pass draws a building by it).
 [[nodiscard]] std::vector<std::shared_ptr<const scene::Outline>> outlines_under(const Scene& s,
-                                                                               const style::CameraState& cam) {
+                                                                                const style::CameraState& cam) {
     std::vector<std::shared_ptr<const scene::Outline>> out;
     const frame::FrameState& state = s.builder->state();
     if (!state.view.has_value() || !state.ground_frame.has_value()) return out;
@@ -3067,8 +3067,7 @@ TEST_CASE("buildings: a chosen building behind another still reads: its walls' t
     double most_bluer = 0.0;
     for (const std::shared_ptr<const scene::Outline>& outline : outlines) {
         const std::array<std::shared_ptr<const scene::Outline>, 1> drawn{outline};
-        const auto rim =
-            chosen_still(s, cam, sunny(), at, chosen_one(*outline, false, frame::chosen_look::rim), drawn);
+        const auto rim = chosen_still(s, cam, sunny(), at, chosen_one(*outline, false, frame::chosen_look::rim), drawn);
         ATLAS_REQUIRE(rim.has_value());
         const frame::FrameState& state = s.builder->state();
         ATLAS_REQUIRE(state.view.has_value());
@@ -3094,8 +3093,7 @@ TEST_CASE("buildings: a chosen building behind another still reads: its walls' t
         const std::size_t counted_through = through.size() * step;
         MESSAGE(std::format("building {} chosen: its rim {} pixels, {} of them (of {} looked at, every {}) where "
                             "another stands in front, {:.0f} bluer there",
-                            outline->id, changed.size(), through.size(), looked, step,
-                            bluer(*rim, *before, through)));
+                            outline->id, changed.size(), through.size(), looked, step, bluer(*rim, *before, through)));
         if (counted_through > most) {
             most = counted_through;
             most_id = outline->id;
