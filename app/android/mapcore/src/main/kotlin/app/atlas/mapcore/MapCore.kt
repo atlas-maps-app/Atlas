@@ -3,6 +3,8 @@ package app.atlas.mapcore
 import android.content.res.AssetManager
 import android.os.Debug
 import android.os.SystemClock
+import android.system.Os
+import android.system.OsConstants
 import android.view.Surface
 import java.nio.ByteBuffer
 import kotlin.concurrent.thread
@@ -232,9 +234,13 @@ class MapCore private constructor(handle: Long, private val config: CoreConfig) 
      * The core's last hides in this process, for MapBench's table: each span's CPU, the memory at its start and the
      * core's return after it ([HideSpans]).
      */
-    val hides = HideSpans(SystemClock::elapsedRealtimeNanos, ProcStat::read, ProcStat.perSecond, ::readMemory) {
+    val hides = HideSpans(SystemClock::elapsedRealtimeNanos, ProcStat::read, clockTicks(), ::readMemory) {
         core.call<DoubleArray?>(null) { Native.lastReturn(it) }
     }
+
+    /** The clock's ticks a second (CLK_TCK: 100 on Android), [ProcStat]'s unit; 100 where it cannot be asked. */
+    private fun clockTicks(): Long =
+        runCatching { Os.sysconf(OsConstants._SC_CLK_TCK) }.getOrDefault(0L).takeIf { it > 0 } ?: 100L
 
     private fun setHidden(hidden: Boolean) {
         hides.edge(hidden)

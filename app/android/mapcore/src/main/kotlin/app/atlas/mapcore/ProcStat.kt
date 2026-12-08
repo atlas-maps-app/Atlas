@@ -1,13 +1,12 @@
 package app.atlas.mapcore
 
-import android.system.Os
-import android.system.OsConstants
 import java.io.File
 
 /**
  * The process's CPU as /proc/self says it, for the core's hides ([HideSpans], MapBench's table): the whole process's
  * user and system time (`stat`'s utime and stime) and its core's threads' (each `task/<tid>/stat` whose name begins
- * `atlas-`), in clock ticks. The sums are apart from the files, so that the JVM tests hold them on made-up text.
+ * `atlas-`), in clock ticks. The sums are apart from the files, so that the JVM tests hold them on made-up text. No
+ * Android types, so that :mapcorecheck compiles it too: the clock's ticks a second (CLK_TCK) are asked by [MapCore].
  */
 object ProcStat {
     /** The prefix of the core's threads' names (its workers, its frame loop's thread). */
@@ -44,9 +43,6 @@ object ProcStat {
     /** ms of CPU a second, [ticks] over [seconds] at [perSecond] ticks a second; NaN over no time. */
     fun msPerSecond(ticks: Long, seconds: Double, perSecond: Long): Double =
         if (seconds <= 0 || perSecond <= 0) Double.NaN else ticks * 1000.0 / perSecond / seconds
-
-    /** The clock's ticks a second (CLK_TCK: 100 on Android); 100 where it cannot be asked (the JVM's tests). */
-    val perSecond: Long by lazy { runCatching { Os.sysconf(OsConstants._SC_CLK_TCK) }.getOrDefault(0L).takeIf { it > 0 } ?: 100L }
 
     /** Now, from /proc/self: the process's ticks and its core's threads'; 0 for what cannot be read. */
     fun read(): Ticks {
