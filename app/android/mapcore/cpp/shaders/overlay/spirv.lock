@@ -1,4 +1,5 @@
 # SHA-256 of each compiled module (cmake/Shaders.cmake); update with the target atlas_spirv_lock.
+overlay_chosen 942d055fd420e354914e19390e467190fa9d6529139263186da596d616891706
 overlay_house d842d9c07f8102bc4e00f156f6301b796cdf0aa47cb813d8dcbe24116e0bd368
 overlay_location 2e297cf458458f3a939823a81fc17011658c1b21fdf84b3855b9db382fc06be4
 overlay_location_loc1 f9daa34c275074d9234699f841cb6733644bfc6d8d567b19356cd8f0e8f191ba
