@@ -213,8 +213,9 @@ struct PoolShape {
 
 /// An open place's pool on the picture (PoolShape's ellipse, its node and fade the caller's): the foot at (`x`, .05,
 /// `z`) seen by `cam`, rx 11 m at its depth, ry the picture's height of 11 m from it toward the eye along the ground
-/// (at least 1): the port's 11 m along z with north up, to the bit.
-[[nodiscard]] PoolShape open_pool_of(const view::Camera& cam, double x, double z) noexcept;
+/// (at least 1): the port's 11 m along z with north up, to the bit. In the `likeness` (engine mode's radius cut: the
+/// frames L1 holds to the port) ry is the port's own, 11 m along z, kept for parity until the parity cut.
+[[nodiscard]] PoolShape open_pool_of(const view::Camera& cam, double x, double z, bool likeness) noexcept;
 
 /// The `openpool` gradient (amsterdam.py's defs, as the lamps' `pool` in passes/Pools.cpp: the renders' constants, no
 /// style key): its stops' colours and opacities at 0, open_pool_middle and 1.

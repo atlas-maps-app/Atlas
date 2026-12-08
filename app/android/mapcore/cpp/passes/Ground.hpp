@@ -895,7 +895,9 @@ private:
 /// lamp's tile's own frame; nothing for a foot less than 2 m ahead of the eye. Its centre the foot's point, rx 10 m at
 /// its depth, ry the picture's height of 10 m from it toward the eye along the ground (at least .6): the port's 10 m
 /// along z with north up, to the bit.
-[[nodiscard]] std::optional<LampPool> pool_of(const view::Camera& cam, geometry::P2 at) noexcept;
+/// In the `likeness` (engine mode's radius cut: the frames L1 holds to the port) ry is the port's own, the picture's
+/// height of 10 m along z, kept for parity until the parity cut; every frame the app draws takes the eye's.
+[[nodiscard]] std::optional<LampPool> pool_of(const view::Camera& cam, geometry::P2 at, bool likeness) noexcept;
 
 /// face()'s test (amsterdam.py:610) of a face's corners: Camera.poly (camera coordinates clipped at the near plane,
 /// each edge as the port clips it) keeps three points or more, their box within `margin` of the frame, their shoelace
