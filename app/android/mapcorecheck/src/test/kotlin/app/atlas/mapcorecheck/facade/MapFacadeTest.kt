@@ -169,7 +169,7 @@ class MapFacadeTest {
                 )
                 val looks = listOf(look(30, 30), look(130, 30), look(20, 20))
                 val counts = listOf(MarkerBlock.Count(-1, 12, look(9, 7)))
-                assertEquals(20 + 3 * 16 + 4 * (900 + 3900 + 400) + 3 * 52 + 8 + 16 + 4 * 63, MarkerBlock.size(looks, markers, counts))
+                assertEquals(20 + 3 * 16 + 4 * (900 + 3900 + 400) + 3 * 56 + 8 + 16 + 4 * 63, MarkerBlock.size(looks, markers, counts))
                 assertEquals("", Native.markers(handle, MarkerBlock.write(2.625f, looks, markers, counts), 1L))
                 assertEquals("", Native.markers(handle, MarkerBlock.write(2.625f, emptyList(), emptyList(), emptyList()), 2L))
                 assertEquals(
@@ -238,7 +238,7 @@ class MapFacadeTest {
                 // the counts by pass of the frame builder made with the map (none drawn: hosts have no window), in the
                 // registry's order
                 assertEquals(
-                    listOf("composite", "frosted", "ground", "buildings", "house", "trees", "things", "items", "doors", "shopfronts",
+                    listOf("composite", "frosted", "ground", "buildings", "house", "chosen", "trees", "things", "items", "doors", "shopfronts",
                         "ground_text", "routes", "markers", "labels", "overlays", "world", "relief"),
                     Native.passCounts(handle).lines().filter { it.isNotBlank() }.map { it.substringBefore(' ') },
                 )

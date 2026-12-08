@@ -38,7 +38,7 @@ import kotlin.math.sin
 object MapBench {
     /** The core's passes, as its registry names them (`CP/frame/PassRegistry.cpp`), in its order. */
     val PASSES = listOf(
-        "composite", "frosted", "ground", "buildings", "house", "trees", "things", "items", "doors", "shopfronts",
+        "composite", "frosted", "ground", "buildings", "house", "chosen", "trees", "things", "items", "doors", "shopfronts",
         "ground_text", "routes", "markers", "labels", "overlays", "world", "relief",
     )
 
