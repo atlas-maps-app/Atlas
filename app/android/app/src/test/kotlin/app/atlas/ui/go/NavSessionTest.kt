@@ -511,6 +511,25 @@ class NavSessionTest {
     }
 
     /**
+     * The trip is finished when the voice is stopped (the app maintainer, 7 December 2026, batch 8c, reader A's 9):
+     * Stop says so in the speaking lock before it stops the voice, so a cue waiting for the lock finds the trip
+     * finished. Said after the lock was let go, a cue could take the lock between and be handed on after the voice was
+     * stopped, and no test saw it. The voice's own stop reads the session's word. This holds a little more than the
+     * need: said after the voice is stopped, still in the lock, would be as safe, and fail here.
+     */
+    @Test
+    fun theTripIsFinishedWhenTheVoiceIsStopped() {
+        val atStop = AtomicReference<Boolean>()
+        lateinit var s: NavSession
+        val voice = object : Voice by RecordingVoice() {
+            override fun stop() = atStop.set(s.finished)
+        }
+        s = session(Mode.BIKE, voice)
+        s.stop()
+        assertEquals("finished when the voice was stopped", true, atStop.get())
+    }
+
+    /**
      * A repeat and a summary wait on one of IO's threads, not Default's (the app maintainer, 23 November 2026, batch 7
      * point 5): Default has as many threads as cores, so a few presses while a fix held the session stalled the
      * windows, the search and all else there. Here every one of Default's threads is held, and both are said all the
