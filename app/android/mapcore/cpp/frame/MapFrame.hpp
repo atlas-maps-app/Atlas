@@ -301,6 +301,8 @@ private:
     std::shared_ptr<const Chosen> chosen_;
     std::vector<std::shared_ptr<const scene::Outline>> outlines_;
     std::vector<std::optional<std::pair<tiles::TileKey, std::string>>> outlines_refused_;
+    /// Each chosen building no drawn tile held when its outline was looked for: said once in the log.
+    std::vector<bool> outlines_unheld_;
     double outlines_due_ = 0;
     /// Reads each chosen building's outline where a resident tile draws it and the outline kept is not that tile's.
     void read_outlines();

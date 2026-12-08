@@ -448,6 +448,7 @@ void MapFrame::set_chosen(std::shared_ptr<const Chosen> chosen) {
     chosen_ = std::move(chosen);
     outlines_ = std::move(kept);
     outlines_refused_ = std::move(refused);
+    outlines_unheld_.assign(outlines_.size(), false);
     outlines_due_ = 0;
     if (chosen_ && made() && world_) read_outlines();
 }
@@ -458,7 +459,15 @@ void MapFrame::read_outlines() {
     for (std::size_t k = 0; k < chosen_->buildings.size() && k < outlines_.size(); ++k) {
         const ChosenBuilding& b = chosen_->buildings[k];
         const scene::ResidentTile* from = scene::house_tile(resident, b.id);
-        if (from == nullptr) continue;
+        if (from == nullptr) {
+            // an id no drawn tile holds (yet, or at all): nothing drawn for it, its pin stays; said once
+            if (k < outlines_unheld_.size() && !outlines_unheld_[k]) {
+                outlines_unheld_[k] = true;
+                log::info("vk chosen: no tile drawn now holds {} {} (its pin stays until one does)",
+                          b.relation ? "relation" : "way", b.id);
+            }
+            continue;
+        }
         const std::shared_ptr<const scene::Outline>& had = outlines_[k];
         if (had && had->key == from->key && had->pack == from->pack) continue;
         const auto& no = outlines_refused_[k];
