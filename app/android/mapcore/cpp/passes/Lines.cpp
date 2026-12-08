@@ -84,18 +84,28 @@ namespace {
     return least;
 }
 
-/// A dashed polyline's dash table (stroke_vs reads it): its dash and the pattern's period (metres on the ground:
-/// ground_dash's), then each point's place in the pattern, its distance from the line's first point along its points
-/// (the tile's metres) modulo the period. The pattern is the ground's (G2): it runs on along the whole line wherever
-/// the near plane, the screen's edge or a cut into pieces ends a run, and changes with nothing but the zoom's step.
-void dash_table(std::span<const geo::P2> line, const std::array<double, 2>& dash, std::vector<std::uint32_t>& out) {
-    const double period = dash[1];
+/// A dashed polyline's dash table (stroke_vs reads it): its dash and the pattern's period (CSS px), then each point's
+/// place in the pattern (its distance along the line's points on the screen from its run's first, as the vertex stage
+/// places them, modulo the period), each run of points ahead of the near plane starting the pattern again, as the
+/// SVG's dashes start again with each subpath.
+void dash_table(const TwinPlacer& placer, const DrawnTile& t, std::span<const geo::P2> line, double y,
+                const std::array<double, 2>& dash, std::vector<std::uint32_t>& out) {
+    const double period = dash[0] + dash[1];
     out.push_back(std::bit_cast<std::uint32_t>(static_cast<float>(dash[0])));
     out.push_back(std::bit_cast<std::uint32_t>(static_cast<float>(period)));
+    std::optional<twin::Point> before;
     double along = 0.0;
-    for (std::size_t i = 0; i < line.size(); ++i) {
-        if (i > 0) along = std::fmod(along + pm::hypot(line[i].x - line[i - 1].x, line[i].z - line[i - 1].z), period);
+    for (const geo::P2& p : line) {
+        const std::optional<twin::Point> q = placer.at(t, p, y);
+        if (q && before) {
+            const double dx = static_cast<double>(q->x) - static_cast<double>(before->x);
+            const double dy = static_cast<double>(q->y) - static_cast<double>(before->y);
+            along = std::fmod(along + pm::hypot(dx, dy), period);
+        } else {
+            along = 0.0;
+        }
         out.push_back(std::bit_cast<std::uint32_t>(static_cast<float>(along)));
+        before = q;
     }
 }
 
@@ -203,11 +213,8 @@ void Ground::write_lines(const frame::FrameState& state, std::vector<std::uint32
     std::uint32_t run = 0;
     std::vector<std::uint32_t> tables;
     std::vector<std::pair<std::size_t, std::size_t>> dashed; // a dashed run's flags word, its table's first word
-    // the metres a CSS px takes at the camera's target, whose step a park's edge's dashes on the ground take (none
-    // without a view: nothing dashed)
-    const std::optional<double> metres_per_px =
-        state.view ? std::optional<double>(state.view->camera().spec().dist / state.view->camera().focal())
-                   : std::nullopt;
+    const std::optional<TwinPlacer> placer =
+        state.view ? std::optional<TwinPlacer>(std::in_place, state, state.view->camera()) : std::nullopt;
     // the woods' shadows' union is drawn between the over lines before its slot and those after
     const std::uint32_t woods_slot = slot(geo::group::over + 4, 0, 0);
     std::optional<std::uint32_t> woods_split;
@@ -292,7 +299,7 @@ void Ground::write_lines(const frame::FrameState& state, std::vector<std::uint32
                 continue;
             }
             // butt caps, miter joins (limit 4): the SVG's defaults; a sett road's courses: lines of their own, the
-            // path's opacity a layer (the paint's alpha); a park's edge dashed on the ground (G2)
+            // path's opacity a layer (the paint's alpha); a park's edge dashed along the screen
             std::uint32_t flags = (pl.pairs ? shaders::LINE_PAIRS | shaders::LINE_LAYER : 0U) | in_metres;
             // the app's map: a bridge's lines at the edges of its street as wide as its way, each point twice as far
             // from the middle of it and its mirror on the other line (its words on, signed, where the table would be:
@@ -307,17 +314,15 @@ void Ground::write_lines(const frame::FrameState& state, std::vector<std::uint32
                              mirror < (std::int64_t{1} << (31U - shaders::LINE_DASH_SHIFT)));
                 flags |= static_cast<std::uint32_t>(static_cast<std::int32_t>(mirror)) << shaders::LINE_DASH_SHIFT;
             }
-            const bool dash = s.dash[0] > 0 && metres_per_px;
+            const bool dash = s.dash[0] > 0 && placer;
             if (dash) flags |= shaders::LINE_DASH;
-            const std::array<double, 2> on_ground =
-                dash ? ground_dash(*metres_per_px, s.dash) : std::array<double, 2>{};
             // in pieces where it is longer than a run holds, each its own words (the mirror's offset is the same for
             // every piece, both lines as long) and its slice of the line's one dash table, so the dashes run on across
             // a cut; within it, one run of the whole line
             const bool cut = !pl.pairs && n > most;
             if (dash && cut) {
                 whole.clear();
-                dash_table(std::span(g.points).subspan(pl.first, pl.count), on_ground, whole);
+                dash_table(*placer, tile, std::span(g.points).subspan(pl.first, pl.count), pl.y, s.dash, whole);
             }
             LinePiece piece = cut ? next_line_piece({}, n, most)
                                   : LinePiece{.from = 0, .points = pl.count, .first = 0, .segments = n};
@@ -338,7 +343,8 @@ void Ground::write_lines(const frame::FrameState& state, std::vector<std::uint32
                         tables.insert(tables.end(), whole.begin() + from,
                                       whole.begin() + from + static_cast<std::ptrdiff_t>(piece.points));
                     } else {
-                        dash_table(std::span(g.points).subspan(pl.first, pl.count), on_ground, tables);
+                        dash_table(*placer, tile, std::span(g.points).subspan(pl.first, pl.count), pl.y, s.dash,
+                                   tables);
                     }
                 }
                 words.push_back(flags);
@@ -475,8 +481,7 @@ void Ground::emit_lines(const frame::FrameState& state, twin::Stream& out, std::
             // the renders' one width (the twin is their frames': the app's map, whose lines in metres widen along
             // them, emits none)
             st.stroke_width = static_cast<float>(frame_.stroke_width[t.strokes + i]);
-            // a park's edge's stroke-dasharray (the renders' px along the screen: the frame's dashes lie on the
-            // ground, G2, so the twin no longer gives this one line's)
+            // a park's edge's stroke-dasharray
             const std::array<float, 2> dash{static_cast<float>(s.dash[0]), static_cast<float>(s.dash[1])};
             if (s.dash[0] > 0) st.dashes = dash;
             // a sett road's courses, a park's edge: the path at its opacity

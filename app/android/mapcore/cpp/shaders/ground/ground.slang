@@ -1335,13 +1335,6 @@ float3 ahead_toward(float3 end, float3 k, float near) {
     return k.z < near ? at_depth(end, k, near) : k;
 }
 
-/// The ground's share of a segment at share `s` of it on the screen, its ends `za` and `zb` deep (a perspective's: the
-/// screen's share is t · zb / ((1 − t) · za + t · zb)).
-float ground_share(float s, float za, float zb) {
-    float d = (1.0f - s) * zb + s * za;
-    return d > 0.0f ? s * za / d : s;
-}
-
 /// How far from `o` toward `e` (device px, `len` apart) a segment need go to cover the frame with `spare` px beyond:
 /// past the frame's middle's place along it by the frame's diagonal and the spare, at most `len`.
 float kept_along(float2 o, float2 e, float len, float spare) {
@@ -1388,7 +1381,6 @@ StrokeOut stroke_vs(uint vertex : SV_VulkanVertexID, uint instance : SV_VulkanIn
         ka = course_point(tile, first, ia);
         kb = course_point(tile, first, ia + 1u);
     }
-    float3 ka_run = ka; // the segment's start before the near plane moves it (a dashed run's place in the pattern)
     float near = frame.camera.frame.w;
     float focal = frame.camera.forward.w;
     // a run in metres: the part of the segment between the near plane and the depth where its px is its cut (none:
@@ -1433,11 +1425,6 @@ StrokeOut stroke_vs(uint vertex : SV_VulkanVertexID, uint instance : SV_VulkanIn
     }
     float2 a = device_of(ka);
     float2 b = device_of(kb);
-    // the segment as the near plane left it, before the frame's reach moves a free end (a dashed run's ground)
-    float3 kc = ka;
-    float3 kd = kb;
-    float2 ac = a;
-    float2 bc = b;
     float density = frame.camera.frame.z;
     float hw = width * density * 0.5f;
     float hb = hw;
@@ -1489,18 +1476,15 @@ StrokeOut stroke_vs(uint vertex : SV_VulkanVertexID, uint instance : SV_VulkanIn
     bool dashed = (flags & LINE_DASH) != 0u;
     info |= dashed ? LINE_SAMPLES : (wide <= 1.0f ? LINE_HAIR : (wide < 2.0f ? LINE_AREA : LINE_SAMPLES));
     if (dashed) {
-        // the table: the dash and the period (metres on the ground: G2), then each point's place in the pattern
-        // (Lines.cpp's dash_table). The ends as drawn on the ground: their places along the segment the near plane
-        // left, on the screen, taken back to the ground by its ends' depths. a's place: point seg's, on by the metres
-        // from it to where the drawn part begins (the near plane's, or the frame's reach's), wherever the pattern runs.
-        float2 sc = bc - ac;
-        float sl = dot(sc, sc);
-        float3 ea = kc + (kd - kc) * ground_share(sl > 0.0f ? dot(a - ac, sc) / sl : 0.0f, kc.z, kd.z);
-        float3 eb = kc + (kd - kc) * ground_share(sl > 0.0f ? dot(b - ac, sc) / sl : 1.0f, kc.z, kd.z);
-        float period = asfloat(words[table + 1u]);
-        float at = asfloat(words[table + 2u + seg]) + length(ea - ka_run);
-        o.dash = float4(at - period * floor(at / period), asfloat(words[table]), period, 1.0f);
-        o.ground = float2(length(eb - ea), ea.z / eb.z);
+        // the table: the dash and the period (CSS px), then each point's place in the pattern
+        o.dash = float4(asfloat(words[table + 2u + seg]), asfloat(words[table]), asfloat(words[table + 1u]), 1.0f);
+        o.dash.xyz *= density;
+        if (free_a) {
+            // a start at the near plane: its place such that the pattern reaches b at b's, the first point ahead of
+            // the near plane starting it again (Lines.cpp's dash_table)
+            float at = asfloat(words[table + 3u + seg]) * density - length(b - a);
+            o.dash.x = at - o.dash.z * floor(at / o.dash.z);
+        }
     }
     // the quad: along the segment, its join's wedge and the coverage's reach beyond each end, across by half the
     // width and the reach
