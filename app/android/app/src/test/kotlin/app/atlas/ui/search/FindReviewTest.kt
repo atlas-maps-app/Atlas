@@ -412,6 +412,51 @@ class FindReviewTest {
     }
 
     /**
+     * What the second clause costs, held as it is today till the zone map answers (the app maintainer, 7 December 2026,
+     * batch 8c, reader A's 1): in winter, near a phone that keeps one offset all year, places of the United States on
+     * Mountain or Central time read an hour ahead, where the sun's hour alone reads them right. El Paso, from Villa
+     * Ahumada in Chihuahua (−6 all year), reads Chicago's, where it keeps Denver's −7; Duluth, from Atikokan (−5 all
+     * year), reads Detroit's, where it keeps Chicago's −6. In July both read right. When the zone map reads them right
+     * in January this test turns: change it then, and not before.
+     */
+    @Test
+    fun theSecondClauseCostsElPasoAndDuluthAnHourInWinter() {
+        val jan = java.time.Instant.parse("2026-01-15T11:00:00Z")
+        val jul = java.time.Instant.parse("2026-07-15T11:00:00Z")
+        var n = 9_700L
+        // stores of sizes no other test's phones use here: what the regions said is kept by their count
+        var size = 301
+        // a place at [at] in the United States from a phone at [phone] on [phoneZone] whose regions say [phoneCountry],
+        // the app's clock at [now]
+        fun zoneOf(at: LatLon, phone: Triple<LatLon, String, String>, now: java.time.Instant): ZoneId {
+            val (where, phoneZone, phoneCountry) = phone
+            val here = (1..size++).map { i ->
+                Place(OsmId(OsmType.NODE, n++), LatLon(where.lat + i * 0.0005, where.lon), mapOf("name" to "Here $i", "amenity" to "cafe", "addr:country" to phoneCountry))
+            }
+            val s = testServices(clock = java.time.Clock.fixed(now, ZoneId.of(phoneZone)), stores = listOf(app.atlas.search.MemoryPlaces(here, country = null)))
+            try {
+                assertEquals("the phone's country", phoneCountry, HereContext.country(s, where))
+                val place = Place(OsmId(OsmType.NODE, n++), at, mapOf("name" to "X", "addr:country" to "US"))
+                return HereContext.localeOf(s, place, where, ZoneId.of(phoneZone)).zone
+            } finally {
+                s.close()
+            }
+        }
+        val villaAhumada = Triple(LatLon(30.62, -106.51), "America/Chihuahua", "MX")
+        val atikokan = Triple(LatLon(48.76, -91.62), "America/Atikokan", "CA")
+        val elPaso = LatLon(31.76, -106.49)
+        val duluth = LatLon(46.79, -92.10)
+        // the cost, as it is: an hour ahead in January
+        assertEquals("El Paso from Villa Ahumada in January, the clause's cost", "America/Chicago", zoneOf(elPaso, villaAhumada, jan).id)
+        assertEquals("Duluth from Atikokan in January, the clause's cost", "America/Detroit", zoneOf(duluth, atikokan, jan).id)
+        // right in July
+        val elPasoInJuly = zoneOf(elPaso, villaAhumada, jul)
+        assertEquals("El Paso from Villa Ahumada in July: ${elPasoInJuly.id}", ZoneId.of("America/Denver").rules.getOffset(jul), elPasoInJuly.rules.getOffset(jul))
+        val duluthInJuly = zoneOf(duluth, atikokan, jul)
+        assertEquals("Duluth from Atikokan in July: ${duluthInJuly.id}", ZoneId.of("America/Chicago").rules.getOffset(jul), duluthInJuly.rules.getOffset(jul))
+    }
+
+    /**
      * Chukotka east of the date line keeps Anadyr's clock, +12, read from far (the app maintainer, 1 December 2026,
      * batch 8 M8, reader Q's F7): Kaliningrad's row, Russia west of 23° E, took in Uelen, Lavrentiya, Provideniya and
      * Egvekinot too, so they read +2; bounded at 19.5° E alone, they would have read Moscow's, since the sun's hour was

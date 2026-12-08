@@ -339,13 +339,21 @@ object PlaceZone {
      * The second clause stays (1 December 2026, batch 8 M1: point 5 took it out the day before). In winter it reads
      * right the places on Chicago's clock near a phone on −6 all year, which no zone of the United States keeps:
      * Laredo, Zapata, Rio Grande City, McAllen, Mission, Edinburg and Harlingen from Monterrey, Presidio from
-     * Chihuahua, and Minot, Williston and Crosby from Estevan, where the sun's hour alone reads Denver's. What it costs
-     * is as before batch 8: in winter Mountain time near a Saskatchewan phone reads Chicago's (Plentywood, Scobey,
-     * Glasgow, Sidney, Wolf Point and Dickinson from Estevan, Havre from Swift Current), and International Falls from
-     * Atikokan reads Detroit's. In summer it and [guess] agree in all of these. The zone map ends both lists. What it
-     * did to Pskov from Estonia in January (Kaliningrad's clock) and to Kaliningrad from Lithuania in July (Moscow's)
-     * went with Kaliningrad's own part ([ISLANDS], [elsewhere]), not with the clause: no zone of Russia's elsewhere
-     * keeps +2.
+     * Chihuahua, and Minot, Williston and Crosby from Estevan, where the sun's hour alone reads Denver's. What it
+     * costs: in winter, near a phone that keeps one offset all year, places on Mountain or Central time read an hour
+     * ahead, where the sun's hour alone reads them right (7 December 2026, batch 8c, reader A's 1: this list was not
+     * whole). Near a phone in Saskatchewan (−6) they read Chicago's: Plentywood, Scobey, Glasgow, Sidney, Wolf Point
+     * and Dickinson from Estevan, Havre from Swift Current. Near one in Chihuahua state away from the border (−6; only
+     * the border's municipalities keep the United States' clock) they read Chicago's: El Paso, Las Cruces, Deming,
+     * Columbus and Fort Hancock from Villa Ahumada or Nuevo Casas Grandes, which read right while the clause was out
+     * (347930a7). Near Atikokan (−5) they read Detroit's: International Falls, Duluth, Two Harbors, Ely, Virginia,
+     * Hibbing, Grand Marais, Baudette and Bemidji. The guess ends where the zone map answers (builder `zonemap`'s
+     * work); till then this is its known cost, and `FindReviewTest.theSecondClauseCostsElPasoAndDuluthAnHourInWinter`
+     * holds two of it as it is. In summer the clause and [guess] agree in all of these: right for the places of the
+     * cost, an hour behind for those the clause reads right in winter (Laredo, McAllen and Minot read Denver's −6,
+     * where they keep −5). What it did to Pskov from Estonia in January (Kaliningrad's clock) and to Kaliningrad from
+     * Lithuania in July (Moscow's) went with Kaliningrad's own part ([ISLANDS], [elsewhere]), not with the clause: no
+     * zone of Russia's elsewhere keeps +2.
      *
      * The first clause costs where the country keeps the phone's offsets in one zone and the place keeps another: the
      * phone's clock is read where the country keeps it elsewhere, an hour or two off. Skagway from Whitehorse reads −7
