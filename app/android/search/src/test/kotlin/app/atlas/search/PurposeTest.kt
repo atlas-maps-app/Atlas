@@ -47,7 +47,8 @@ class PurposeTest {
         val lake = CategoryTree.preset("natural/water/lake")!!
         assertEquals(Layout.WINDOW, Purposes.of(lake).layout)
         assertEquals("swim", Purposes.of(lake).parts)
-        assertEquals(TellKey.SWIM, Purposes.of(lake).tells.first())
+        // a lake offers "Best rated", so a rating comes first where it has one, then whether one may swim (Search's G3)
+        assertEquals(listOf(TellKey.RATING, TellKey.SWIM), Purposes.of(lake).tells.take(2))
         // every kind, shelf to preset, has one, and its words are filters ("facet=value")
         for (n in CategoryTree.all()) {
             val p = Purposes.of(n)
@@ -169,6 +170,20 @@ class PurposeTest {
         assertTrue(free.hits.single().tells.none { it.key == TellKey.FEE })
         // the kind's own order by default
         assertEquals(Purposes.of(toilets).order, Browse.results(toilets, pool, here, saturday).order)
+    }
+
+    /** Every kind's rows can say a place's rating (Search's G3): first where the kind offers "Best rated", else last. */
+    @Test
+    fun everyKindsRowsCanSayARating() {
+        for (n in CategoryTree.all()) {
+            val p = Purposes.of(n)
+            assertEquals(n.id, 1, p.tells.count { it == TellKey.RATING })
+            assertEquals(n.id, if (Order.RATING in p.orders) 0 else p.tells.lastIndex, p.tells.indexOf(TellKey.RATING))
+        }
+        assertEquals(TellKey.RATING, Purposes.of(CategoryTree.category("restaurants")!!).tells.first())
+        val toilets = Purposes.of(CategoryTree.category("toilets")!!).tells
+        assertEquals(TellKey.FEE to TellKey.RATING, toilets.first() to toilets.last())
+        assertEquals(TellKey.RATING, Purposes.LIST.tells.last())
     }
 
     /** A row says a rating from 0 to 5 alone (Search's G4): none for one that is no rating, "4.5" as before. */

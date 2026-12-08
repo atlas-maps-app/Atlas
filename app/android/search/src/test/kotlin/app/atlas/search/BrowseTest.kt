@@ -149,6 +149,27 @@ class BrowseTest {
         assertEquals(shut.name("en"), pulse(listOf(shut, later)).nearest?.name("en"))
     }
 
+    /** Every kind's results offer "Best rated" once three of them are rated (Search's G3), and while it is the order chosen. */
+    @Test
+    fun bestRatedIsOfferedOnceThreeAreRated() {
+        val toilets = CategoryTree.category("toilets")!!
+        val restaurants = CategoryTree.category("restaurants")!!
+        assertFalse(Order.RATING in Purposes.of(toilets).orders)
+        fun place(id: Long, kind: Pair<String, String>, rating: String?) = PlaceRecord.of(
+            Place(OsmId(OsmType.NODE, id), LatLon(here.lat + (id % 100) * 0.0005, here.lon), mapOf(kind), extra = listOfNotNull(rating?.let { "rating" to it }).toMap()), country = null,
+        )
+        fun rated(vararg ratings: String?) = ratings.mapIndexed { i, r -> place(950_001L + i, "amenity" to "toilets", r) }
+        val two = rated("4.0", "3.5", null, "NaN")
+        assertEquals(Purposes.of(toilets).orders, Browse.results(toilets, two, here, saturday).purpose.orders)
+        assertEquals(Purposes.of(toilets).orders + Order.RATING, Browse.results(toilets, two, here, saturday, order = Order.RATING).purpose.orders)
+        val three = Browse.results(toilets, rated("4.0", "3.5", null, "NaN", "2.0"), here, saturday)
+        assertEquals(Purposes.of(toilets).orders + Order.RATING, three.purpose.orders)
+        assertEquals(Purposes.of(toilets).order, three.order)
+        // a kind that offers it already offers it once
+        val eat = listOf("4.0", "3.5", "2.0").mapIndexed { i, r -> place(950_101L + i, "amenity" to "restaurant", r) }
+        assertEquals(Purposes.of(restaurants).orders, Browse.results(restaurants, eat, here, saturday).purpose.orders)
+    }
+
     /** A rating that is no rating weighs as none in a kind's ranking (Search's G4); one of "4.5" as before. */
     @Test
     fun aRatingThatIsNoRatingWeighsAsNone() {

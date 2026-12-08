@@ -415,6 +415,9 @@ object Browse {
             )
         }.map { it.copy(score = Ranking.score(node, it, moment)) }.sortedByDescending { it.score }
         val chosen = order ?: purpose.order
+        // "Best rated" for every kind once three of the results are rated, and while it is the order chosen (Search's G3)
+        val offered = if (Order.RATING in purpose.orders || chosen != Order.RATING && ranked.count { PlaceRating.of(it.record.place) != null } < Purposes.RATED) purpose
+            else purpose.copy(orders = purpose.orders + Order.RATING)
         // as asked: the pool's own order (a query's "oldest first"), the ranking only between equals
         val ordered = if (chosen == Order.ASKED) {
             val at = java.util.IdentityHashMap<PlaceRecord, Int>().apply { pool.forEachIndexed { i, r -> put(r, i) } }
@@ -433,7 +436,7 @@ object Browse {
             node, if (parts.isEmpty()) bundle(hits, brandSearched, mixed) else parts.flatMap { it.items }, if (parts.isEmpty()) hits else parts.flatMap { it.hits },
             facets, if (filter != null) kindsAmong(node, facets.kept) else subcategories(node, if (with.isEmpty()) facets.kept else facets.kept.filter { holds(node, it) }),
             byHour = openByHour(facets.overHours, from, hours, moment.hours), hoursFrom = from,
-            purpose = purpose, order = chosen, aim = aim, parts = parts, closest = closest,
+            purpose = offered, order = chosen, aim = aim, parts = parts, closest = closest,
         )
     }
 
