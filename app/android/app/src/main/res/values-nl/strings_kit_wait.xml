@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A wait's line (ui/kit/Waits.kt): the time gone by, coarse, and a stall said in words. -->
+<resources>
+    <string name="kit_wait_seconds">%1$d\u00A0s</string>
+    <string name="kit_wait_minutes">%1$d\u00A0min</string>
+    <string name="kit_wait_hour">%1$d\u00A0u</string>
+    <string name="kit_wait_hours">%1$d\u00A0u %2$d\u00A0min</string>
+    <string name="kit_wait_stalled">traag op dit moment</string>
+</resources>

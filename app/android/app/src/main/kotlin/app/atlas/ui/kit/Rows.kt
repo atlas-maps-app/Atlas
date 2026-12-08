@@ -21,12 +21,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.testTag
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import app.atlas.places.Brand
 import kotlin.math.roundToInt
 
 /**
@@ -58,6 +61,7 @@ fun PlaceRow(
     metaColour: Color = argb(0xFF5A5F6C),
     trailing: String? = null,
     trailingColour: Color = argb(BOARD_INK),
+    sign: Brand? = null,
     onClick: (() -> Unit)? = null,
 ) {
     Row(
@@ -70,7 +74,11 @@ fun PlaceRow(
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (symbol != null) SymbolTile(symbol, colour)
+        when {
+            // the chain's sign in the tile's place, shape and size, its letter not said (the row says the name)
+            sign != null -> BrandSign(sign, sign.name, 42.dp, Modifier.clearAndSetSemantics { testTag = "sign:${sign.id}" }, shape = RoundedCornerShape(42.dp * (12f / 42f)))
+            symbol != null -> SymbolTile(symbol, colour)
+        }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             TxLine(name, txStyle(15f, 800, 19.5f), BOARD_INK)
             if (meta != null) Text(meta, style = txStyle(12f, 400, 15.5f), color = metaColour, maxLines = 1, overflow = TextOverflow.Ellipsis)

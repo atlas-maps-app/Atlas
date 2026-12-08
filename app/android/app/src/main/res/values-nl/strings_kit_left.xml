@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The time left of a job whose size is known (ui/kit/TimeLeft.kt), rounded as it is said. -->
+<resources>
+    <string name="kit_left_few">nog een paar seconden</string>
+    <string name="kit_left_seconds">nog ongeveer %1$d\u00A0s</string>
+    <string name="kit_left_minutes">nog ongeveer %1$d\u00A0min</string>
+    <string name="kit_left_hours">nog ongeveer %1$d\u00A0uur</string>
+    <string name="kit_left_hours_minutes">nog ongeveer %1$d\u00A0u %2$d\u00A0min</string>
+</resources>

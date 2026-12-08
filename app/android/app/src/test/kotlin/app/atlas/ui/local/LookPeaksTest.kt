@@ -149,6 +149,25 @@ class LookPeaksTest {
         assertTrue(StreetPhotos.searchUrl(LatLon(52.374512345, 4.884012345)).contains("place_position=4.8840,52.3745&"))
     }
 
+    /**
+     * A heading in Panoramax's answer that is not a number ("NaN", "Infinity": `toDoubleOrNull` reads both) is none.
+     * Turned into the view it made every pixel the picture's first (`floor(NaN).toInt()` is 0): a view of one colour.
+     * The photo's own heading that is not a number gives way to the camera's azimuth, as a missing one does (App's
+     * brief of 7 December 2026, point 3).
+     */
+    @Test
+    fun aHeadingThatIsNotANumberIsNone() {
+        val json = LookPeaksTest::class.java.getResourceAsStream("/local/panoramax_westerkerk.json")!!.bufferedReader().readText()
+        val pose = "\"Xmp.GPano.PoseHeading\": \"357.723593797079\""
+        val azimuth = "\"view:azimuth\": 360"
+        assertTrue(json.contains(pose) && json.contains(azimuth))
+        for (bad in listOf("NaN", "Infinity", "-Infinity")) {
+            val photo = StreetPhotos.parse(json.replace(pose, "\"Xmp.GPano.PoseHeading\": \"$bad\"").replace(azimuth, "\"view:azimuth\": \"$bad\""))!!
+            assertNull(bad, photo.poseHeading)
+        }
+        assertEquals(360.0, StreetPhotos.parse(json.replace(pose, "\"Xmp.GPano.PoseHeading\": \"NaN\""))!!.poseHeading!!, 1e-9)
+    }
+
     @Test
     fun aViewCutFromAPanoramaLooksWhereYouFace() {
         val w = 16

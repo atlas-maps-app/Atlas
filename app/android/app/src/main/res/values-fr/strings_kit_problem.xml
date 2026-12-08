@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- What went wrong and what to do next (ui/kit/Problems.kt), one pair a kind; the raw text only behind "Details". -->
+<resources>
+    <string name="kit_problem_offline">Pas de connexion</string>
+    <string name="kit_problem_offline_next">Réessayez une fois en ligne</string>
+    <string name="kit_problem_no_answer">Le serveur n’a pas répondu</string>
+    <string name="kit_problem_no_answer_next">Réessayez dans un instant</string>
+    <string name="kit_problem_busy">Le serveur est surchargé</string>
+    <string name="kit_problem_busy_next">Réessayez dans quelques minutes</string>
+    <string name="kit_problem_nothing_there">Introuvable sur le serveur</string>
+    <string name="kit_problem_nothing_there_next">Il a peut-être été déplacé : réessayez plus tard</string>
+    <string name="kit_problem_not_on_phone">Pas sur ce téléphone</string>
+    <string name="kit_problem_not_on_phone_next">Téléchargez-le pour l’utiliser hors ligne</string>
+    <string name="kit_problem_no_space">Pas assez d’espace sur ce téléphone</string>
+    <string name="kit_problem_no_space_next">Libérez de l’espace, puis réessayez</string>
+    <string name="kit_problem_switched_off">Cette source est désactivée</string>
+    <string name="kit_problem_switched_off_next">Activez-la dans %1$s</string>
+    <string name="kit_problem_needs_key">Cette source demande une clé</string>
+    <string name="kit_problem_needs_key_next">Ajoutez-en une dans %1$s</string>
+    <string name="kit_problem_signed_out">Déconnecté d’OpenStreetMap</string>
+    <string name="kit_problem_signed_out_next">Reconnectez-vous pour continuer</string>
+    <string name="kit_problem_damaged">Le téléchargement est endommagé</string>
+    <string name="kit_problem_damaged_next">Réessayez : il sera téléchargé à nouveau</string>
+    <string name="kit_problem_other">Un problème est survenu</string>
+    <string name="kit_problem_other_next">Les détails disent ce qui s’est passé</string>
+    <string name="kit_problem_details">Détails</string>
+</resources>
