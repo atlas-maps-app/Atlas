@@ -9,7 +9,9 @@
 - the cosine table is the planner's (planner/src/geo.rs), number for number, so both measure alike;
 - a table or a column the packer does not read is said, and with --strict refused with nothing written;
 - the rules that name a trip or a line and give a least time under what holds without them are counted in the summary;
-- so are the rules by which a vehicle waits where a rule of the same two rides bars the change;
+- so are the rules by which a vehicle waits where a rule of the same two rides bars the change, and where else the
+  rules are not read as GTFS has them: a bar over a change that a rule allows, a change recommended where no walk
+  leads, type 1 with the stops alone, type 5;
 - ttlist.py writes the list of published files, and says when only a changed feed is wanted.
 
 Python 3's standard library only.
@@ -234,6 +236,69 @@ class Packer(unittest.TestCase):
             ([("A", "B", "L", "M", none, none, 4, none), ("A", "C", "L", "M", none, none, 3, none), ("A", "B", "L", "M", none, none, 2, 60)], (0, 0)),
         ]:
             self.assertEqual(ttpack.bars_and_waits(rules, line_of), said, rules)
+
+    def test_where_else_the_rules_are_not_read_as_gtfs_has_them_is_counted(self):
+        # Against a rule that recommends a change or gives it a least time, a bar that names a ride holds as it does
+        # against a vehicle that waits: whichever of the two is the more specific. A change a rule recommends for a
+        # ride is not offered where nobody changes at the stop or no walk leads. A rule of type 1 that names the
+        # stops alone holds no vehicle, and type 5 is not read. The summary counts each, 0 too, so that the first
+        # feed with one is seen (README, "A vehicle that waits is one vehicle"). The keten feed has none; here it
+        # gets seventeen rules more.
+        import shutil
+
+        more = [
+            "QO,QO,Q1,Q2,,,3,",  # a bar from line to line,
+            "QO,QO,,,Q1a,Q2a,0,",  # over a change recommended for two trips of them: under
+            "QO,QO,,,Q1a,Q2b,2,90",  # and over a least time for two more: under
+            "QZ,QZ,,,Q2a,Q3a,3,",  # a bar for two trips
+            "QZ,QZ,,,Q2a,Q3a,0,",  # and the change recommended for the same two: beside
+            "RO,RO,,,R1a,R2a,3,",  # a bar for two trips, where their lines' change is recommended:
+            "RO,RO,R1,R2,,,0,",  # the bar is the more specific, GTFS's way
+            "RZ,RZ,R1,,,,3,",  # a bar from line R1
+            "RZ,RZ,R3,R2,,,0,",  # and a change recommended from line R3: another ride
+            "WO,WO,,,,,3,",  # nobody changes at WO,
+            "WO,WO,W1,W2,,,0,",  # so this change is not offered,
+            "WO,WO,,,W1a,W2a,2,",  # nor this one, a least time that gives none
+            "WO,WO,,,,,0,",  # (recommended there for everyone: it names no ride, and is not counted)
+            "DA,DB,D1,D2,,,0,",  # nor this one: the feed's own bar between DA and DB for everyone took the walk
+            "VO,VY,,,,,1,",  # type 1 with the stops alone: no vehicle waits
+            "VZ,VZ,,,V1a,V2a,5,",  # staying seated is not possible: not read,
+            "VZ,VZ,,,,,5,",  # whatever it names
+        ]
+        counts = (ttpack.ALLOWED_UNDER_BAR, ttpack.ALLOWED_AND_BAR, ttpack.RECOMMENDED_NOT_OFFERED, ttpack.WAIT_FOR_ALL, ttpack.NOT_SEATED)
+        with tempfile.TemporaryDirectory() as tmp:
+            feed = os.path.join(tmp, "keten")
+            shutil.copytree(os.path.join(DATA, "keten"), feed)
+            with open(os.path.join(feed, "transfers.txt"), "a") as f:
+                f.write("\n".join(more) + "\n")
+            r = subprocess.run([sys.executable, "-I", os.path.join(HERE, "ttpack.py"), feed, os.path.join(tmp, "out.tt")], check=True, capture_output=True, text=True)
+            self.assertIn("38 transfer rules", r.stdout)
+            for name, n in zip(counts, (2, 1, 3, 1, 2)):
+                self.assertIn(name + ": %d\n" % n, r.stdout)
+            # (and what was counted before stays as it was: the least time at WO gives none, so it is not "under")
+            for name in (ttpack.UNDER, ttpack.NOT_OFFERED, ttpack.BAR_OVER_WAIT, ttpack.BAR_AND_WAIT):
+                self.assertIn(name + ": 0\n", r.stdout)
+        # every feed written by hand says 0 of each
+        for feed in ("tiny", "edges", "autumn", "waits", "keten", "weeks"):
+            with tempfile.TemporaryDirectory() as tmp:
+                self.pack(os.path.join(tmp, "a.tt"), feed)
+                for name in counts:
+                    self.assertIn(name + ": 0\n", self.said, feed)
+        # and the ranks by themselves, as for a vehicle that waits
+        none = ttpack.NONE
+        line_of = {"a": "L", "b": "L", "x": "M"}
+        allowed = lambda kind, *names: ("A", "B") + names + (kind, none)  # noqa: E731
+        bar = lambda *names: ("A", "B") + names + (3, none)  # noqa: E731
+        for rules, said in [
+            ([allowed(0, none, none, "a", "x"), bar("L", "M", none, none), bar("L", none, none, none)], (1, 0)),
+            ([allowed(2, none, "M", "a", none), bar("L", none, none, "x")], (0, 1)),
+            ([allowed(0, "L", "M", none, none), bar(none, none, "a", "x")], (0, 0)),
+            ([allowed(0, none, none, none, none), bar("L", "M", none, none)], (0, 0)),
+            ([allowed(0, "L", "M", none, none), bar(none, none, none, none)], (0, 0)),
+            ([allowed(1, "L", "M", none, none), allowed(4, "L", "M", none, none), allowed(5, "L", "M", none, none), bar("L", none, none, none)], (0, 0)),
+            ([allowed(0, "L", "M", none, none), ("A", "C") + ("L", none, none, none, 3, none)], (0, 0)),
+        ]:
+            self.assertEqual(ttpack.allowed_and_bars(rules, line_of), said, rules)
 
     def test_the_days_the_clock_changes(self):
         day = datetime.date

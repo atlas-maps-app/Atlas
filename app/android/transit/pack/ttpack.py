@@ -53,19 +53,21 @@ UNDER = "transfer rules that name a trip or a line with a least time under the s
 NOT_OFFERED = "transfer rules that name a trip or a line with a least time where nobody changes or no walk leads, a change not offered"
 BAR_OVER_WAIT = "transfer rules by which a vehicle waits, under a less specific rule that bars the same two rides, where the bar holds"
 BAR_AND_WAIT = "transfer rules by which a vehicle waits, beside a rule as specific that bars the same two rides, where the bar holds"
+# and where else the rules are not read as GTFS has them (README, "A vehicle that waits is one vehicle")
+ALLOWED_UNDER_BAR = "transfer rules that recommend a change or give it a least time, under a less specific rule that bars the same two rides, where the bar holds"
+ALLOWED_AND_BAR = "transfer rules that recommend a change or give it a least time, beside a rule as specific that bars the same two rides, where the bar holds"
+RECOMMENDED_NOT_OFFERED = "transfer rules that name a trip or a line and recommend a change where nobody changes or no walk leads, a change not offered"
+WAIT_FOR_ALL = "transfer rules of type 1 that name the stops alone, by which no vehicle waits"
+NOT_SEATED = "transfer rules of type 5 (staying seated is not possible), which are not read"
 
 
-def bars_and_waits(rules, line_of, none=NONE):
-    """Of the rules by which a vehicle waits (types 1 and 4, naming a trip or a line): how many a rule that bars
-    (type 3) and names a trip or a line fits the same two rides of, at the same two stops, where the bar is the
-    less specific of the two, and how many where it is as specific.
+def fitting(rules, line_of, these, those, none=NONE):
+    """For each rule of the types `these` that names a trip or a line: its rank, and the ranks of the rules of the
+    types `those` that name a trip or a line and fit the same two rides, at the same two stops.
 
-    In GTFS the more specific rule counts for a pair of rides: both trips named, then a trip and the other side's
-    line, one trip, both lines, one line, the stops alone. The planner lets the bar hold whichever of the two is
-    the more specific (README, "A vehicle that waits is one vehicle"): a change that cannot be made is worse than
-    one not offered, and no feed says which way its authors mean such a pair. So the first count is where it
-    departs from GTFS, and the second where the feed contradicts itself. A bar that is the more specific is
-    GTFS's own reading, and one that names nothing is no bar to a vehicle that waits: neither is counted.
+    A rank is how specific a rule is, as GTFS orders them: 1 with both trips named, 2 with a trip and the other
+    side's line, 3 with one trip, 4 with both lines, 5 with one line. (The stops alone would be the sixth, and are
+    not asked about here.)
 
     `rules`: (from stop, to stop, from line, to line, from trip, to trip, kind, ...) each; `line_of[trip]`."""
 
@@ -89,17 +91,40 @@ def bars_and_waits(rules, line_of, none=NONE):
             return l1 == none or line_of[t2] == l1
         return l1 == none or l2 == none or l1 == l2
 
-    waits, bars = {}, {}
+    one, other = {}, {}
     for i, j, fl, tl, ft, tt, kind, *_ in rules:
-        if (fl, tl, ft, tt) != (none,) * 4 and kind in (1, 3, 4):
-            (bars if kind == 3 else waits).setdefault((i, j), []).append((fl, tl, ft, tt))
-    under = beside = 0
-    for pair, ws in waits.items():
-        for w in ws:
-            fits = [rank(*b) for b in bars.get(pair, ()) if meet(w[0], w[2], b[0], b[2]) and meet(w[1], w[3], b[1], b[3])]
-            under += any(r > rank(*w) for r in fits)
-            beside += any(r == rank(*w) for r in fits)
-    return under, beside
+        if (fl, tl, ft, tt) != (none,) * 4:
+            if kind in these:
+                one.setdefault((i, j), []).append((fl, tl, ft, tt))
+            if kind in those:
+                other.setdefault((i, j), []).append((fl, tl, ft, tt))
+    for pair, some in one.items():
+        for a in some:
+            yield rank(*a), [rank(*b) for b in other.get(pair, ()) if meet(a[0], a[2], b[0], b[2]) and meet(a[1], a[3], b[1], b[3])]
+
+
+def bars_and_waits(rules, line_of, none=NONE):
+    """Of the rules by which a vehicle waits (types 1 and 4, naming a trip or a line): how many a rule that bars
+    (type 3) and names a trip or a line fits the same two rides of, at the same two stops, where the bar is the
+    less specific of the two, and how many where it is as specific.
+
+    In GTFS the more specific rule counts for a pair of rides: both trips named, then a trip and the other side's
+    line, one trip, both lines, one line, the stops alone. The planner lets the bar hold whichever of the two is
+    the more specific (README, "A vehicle that waits is one vehicle"): a change that cannot be made is worse than
+    one not offered, and no feed says which way its authors mean such a pair. So the first count is where it
+    departs from GTFS, and the second where the feed contradicts itself. A bar that is the more specific is
+    GTFS's own reading, and one that names nothing is no bar to a vehicle that waits: neither is counted."""
+    found = list(fitting(rules, line_of, (1, 4), (3,), none))
+    return sum(any(r > own for r in fits) for own, fits in found), sum(any(r == own for r in fits) for own, fits in found)
+
+
+def allowed_and_bars(rules, line_of, none=NONE):
+    """The same of the rules that recommend a change or give it a least time (types 0 and 2, naming a trip or a
+    line): how many are under a less specific bar that names a trip or a line and fits the same two rides, and how
+    many beside one as specific. There too the planner lets the bar hold, where GTFS would have the change made
+    under the first and says nothing of the second."""
+    found = list(fitting(rules, line_of, (0, 2), (3,), none))
+    return sum(any(r > own for r in fits) for own, fits in found), sum(any(r == own for r in fits) for own, fits in found)
 
 
 class Feed:
@@ -748,6 +773,20 @@ def main():
     under, beside = bars_and_waits(rules, line_of)
     counted(BAR_OVER_WAIT, under)
     counted(BAR_AND_WAIT, beside)
+    # and where else the rules are not read as GTFS has them, or a type is read loosely: a bar over a rule that
+    # allows the same two rides' change; a change recommended for a ride (type 0, or a least time that gives none)
+    # where nobody changes or no walk leads, as NOT_OFFERED counts those with a least time; type 1 with the stops
+    # alone, by which GTFS has whatever leaves wait for whatever arrives; and type 5
+    under, beside = allowed_and_bars(rules, line_of)
+    counted(ALLOWED_UNDER_BAR, under)
+    counted(ALLOWED_AND_BAR, beside)
+    counted(RECOMMENDED_NOT_OFFERED, 0)
+    for i, j, *names, kind, mt in rules:
+        if (kind == 0 or (kind == 2 and mt == NONE)) and names != [NONE] * 4:
+            if (own.get(i, WALK_SAME_STOP_S) if i == j else walks[i].get(j, math.inf)) == math.inf:
+                counted(RECOMMENDED_NOT_OFFERED)
+    counted(WAIT_FOR_ALL, sum(kind == 1 and names == [NONE] * 4 for _, _, *names, kind, _ in rules))
+    counted(NOT_SEATED, sum(kind == 5 for *_, kind, _ in rules))
     log("walks", sum(len(w) for w in walks), "transfer rules", len(rules))
 
     # ---- META
