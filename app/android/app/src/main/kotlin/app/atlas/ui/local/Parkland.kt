@@ -380,9 +380,11 @@ object Parkland {
 
     /**
      * A park's size as people say it, in [locale]'s digits: "450 m²" and "0.4 ha" for a pocket park, "12 ha" under a square
-     * kilometre, "3.1 km²" up to ten, "55 km²" beyond; never more than it is.
+     * kilometre, "3.1 km²" up to ten, "55 km²" beyond; never more than it is. None for an area that is not a number (an
+     * outline with a coordinate read as infinite), which read "0 km²".
      */
-    fun areaText(m2: Double, locale: java.util.Locale = java.util.Locale.getDefault()): String {
+    fun areaText(m2: Double, locale: java.util.Locale = java.util.Locale.getDefault()): String? {
+        if (!m2.isFinite()) return null
         val tenths = java.text.NumberFormat.getNumberInstance(locale).apply { maximumFractionDigits = 1; minimumFractionDigits = 0 }
         return when {
             m2 < 1_000 -> "${max(10, (kotlin.math.round(m2 / 10) * 10).toInt())} m²"

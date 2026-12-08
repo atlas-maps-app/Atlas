@@ -1,7 +1,8 @@
 // The core's session (plan-vector D5, D5.10, K1): what the core draws with once it has started, on its render thread:
 // the window's surface and the output on it (a swapchain on the phone), VK bench's stand-in and the renderer that
-// draws it in a configuration and a colour depth, the frames and their records, device loss rebuilt at most twice a
-// session, the facts with Android's profiles, the pipeline cache's write-back, and the core's close.
+// draws it in a configuration and a colour depth, the frames and their records, device loss rebuilt (until three in a
+// row, each within five minutes of the one before: losses_off), the facts with Android's profiles, the pipeline
+// cache's write-back, and the core's close.
 //
 // Every call it makes of the driver runs behind one of the crash guard's stages (gpu/Guard.hpp), the narrowest that
 // holds it: the window's surface, its queries and the swapchain at 8 bits in the surface stage; the stand-in and a
@@ -188,7 +189,8 @@ public:
     /// waits for it, jni/Bridge.cpp): until the window goes (detach, or another attached), no frame begins, and the
     /// frame waiting for an image now gives it up within a slice of its wait (gpu::Output::give_up_when), its frame a
     /// skipped one, as at a timeout. The window's consumer may go only once the destroy callback that waits returns (a
-    /// TextureView's SurfaceTexture), so an image would come only after the acquire's whole bound.
+    /// TextureView's SurfaceTexture), so an image would come only after the acquire's whole bound. Nor is an output
+    /// made again for it meanwhile (remake_output): a resize posted before the destroy, or a stale frame's remake.
     void leave() noexcept { leaving_.store(true, std::memory_order_relaxed); }
     [[nodiscard]] bool attached() const noexcept { return window_ != nullptr; }
     /// The map moves, or has come to rest (the frame loop's word): the window is told its frames come at 120 a second
@@ -256,8 +258,9 @@ public:
     [[nodiscard]] std::string stats() const;
     /// The frame loop's health, the panel's lines that never wait for the render thread (a stuck frame keeps stats
     /// from answering): how long the frame drawn now has run (a fence or the swapchain that never returns), the frames
-    /// whose draw failed and the devices lost since the session began, the draws that drew nothing and why, then the
-    /// last failure's error on a line of its own. Any thread.
+    /// whose draw failed and the devices lost since the session began (and how many of those were frames recorded and
+    /// not submitted, where any were), the draws that drew nothing and why, then the last failure's error on a line of
+    /// its own. Any thread.
     [[nodiscard]] std::string health() const;
     /// Copies the frame records not read yet into `out` (at most `capacity`); returns how many. Any thread.
     std::size_t records(FrameRecord* out, std::size_t capacity);
@@ -276,17 +279,40 @@ public:
     [[nodiscard]] const gpu::Output* output() const noexcept { return output_.get(); }
     /// Whether the guard's colour stage is open (VK bench's 10-bit work may reach the driver).
     [[nodiscard]] bool colour_open() const noexcept { return colour_cache_ != nullptr; }
-    /// Why the map is off for this session (three devices lost, or one not made again after its loss); "" while it
-    /// is on.
+    /// Why the map is off for this session (the device lost losses_off times in a row, or not made again after a loss,
+    /// or the map's frame not made); "" while it is on.
     [[nodiscard]] const std::string& off_reason() const noexcept { return session_off_; }
+
+    /// The device's losses in a row that turn the map off for the session: each found within loss_span_minutes of the
+    /// one before, on the session's clock (now_ns, CLOCK_MONOTONIC: it stops while the phone sleeps, and a rest asleep
+    /// proves nothing of the device); a loss after a longer rest is the first again. Lost devices and frames recorded
+    /// and not submitted alike, since both take the same rebuild. Clock time rather than frames, since the map draws
+    /// nothing at rest: a count of frames would make a loss after an hour's rest the next one. Three, as since the
+    /// honest state came (step 1): one loss can come from the driver alone (a reset after a fault or a timeout), and so
+    /// can one in the rebuilt map's first frames, which do its heaviest work again (its pipelines, the world's heaps);
+    /// a third says the device cannot hold this map, and each rebuild costs the user seconds without one.
+    static constexpr int losses_off = 3;
+    /// Five minutes: a rebuild takes seconds (the device, the pipelines from the cache, the world's heaps again), so a
+    /// device that cannot hold the view loses it again within the minute or two the user spends at it; losses further
+    /// apart leave a usable map between them, and a rebuild of a few seconds now and then is better than the map off
+    /// for the rest of the session.
+    static constexpr int loss_span_minutes = 5;
+    static constexpr std::int64_t loss_span_ns = std::int64_t{loss_span_minutes} * 60 * 1'000'000'000;
+
 #if defined(ATLAS_TESTS)
     /// The tests' device loss: what a frame does when the device is lost.
-    void lose_device() { device_lost(); }
+    void lose_device() { device_lost(false); }
     /// A test's: the next frame is recorded and its submit fails (gpu::Frames::fail_next_submit), once a renderer is
     /// made.
     void fail_next_submit() {
         if (renderer_) renderer_->frames().fail_next_submit();
     }
+    /// A test's span for losses in a row, in loss_span_ns's place: 0 makes every loss the first again.
+    void set_loss_span(std::int64_t ns) noexcept { loss_span_ns_ = ns; }
+    /// A test's: `step` is called inside each loss of the device, with "teardown" once the lost device's frame and
+    /// output are let go of (the device not yet) and "rebuild" once the device is made again; a loss found there is
+    /// the one under way, and counts once.
+    void during_loss(std::function<void(std::string_view)> step) { during_loss_ = std::move(step); }
 #endif
 
 private:
@@ -320,7 +346,9 @@ private:
     /// `made` is the output from now on, its acquires given up while the window is going (leave).
     void take_output(std::unique_ptr<gpu::Output> made);
     /// The output made again at its size, retiring the old one (gone once the new one is made or refused), and the
-    /// renderer retargeted; refused, the renderer goes, and the colour stage closes.
+    /// renderer retargeted; either refused, the renderer goes, and the colour stage closes; the app's map makes its
+    /// frame afresh at the next frame into an output, once (renderer_due_). Nothing while the window is going
+    /// (leave): the detach behind it lets go of the output, the app's map keeping its frame for the next window.
     void remake_output();
     /// The frame drawn is about to change (another configuration, its output made again, a new renderer): the frames
     /// stage ends with the old frame (its marker taken by the stage entered next, which behind does not leave for the
@@ -364,7 +392,12 @@ private:
     [[nodiscard]] Drawn draw_frame(const style::CameraState& camera, const FrameTimes& times);
     /// The map off for this session, saying why (VkFacts' `vulkan.session:` line, and every bench call after).
     void turn_off_session(std::string why);
-    void device_lost();
+    /// A loss of the device, found by a frame (a lost device, or a frame recorded and not submitted: `unsubmitted`),
+    /// once: one found while it is torn down and made again is the same loss.
+    void device_lost(bool unsubmitted);
+    /// device_lost's work: the loss counted, what the lost device made let go of, then the device and what draws made
+    /// again, or on the losses_off-th loss in a row the map off.
+    void lose(bool unsubmitted);
     [[nodiscard]] std::string time_pipelines();
 
     gpu::Started& started_;
@@ -378,10 +411,11 @@ private:
     std::unique_ptr<StandIn> standin_;
     SessionMap* map_ = nullptr; // the app's map (mode 2), the façade's
     std::unique_ptr<gpu::Renderer> renderer_;
-    /// The map's renderer is made at its first frame (draw), not where its window is attached or the map switched
-    /// on: its pipelines take seconds on a slow device or with an empty cache, and the attach waits on the app's main
-    /// thread (an ANR on CI's emulator, 26 October). A renderer that cannot be made there turns the map off for the
-    /// session, which the frame loop tells the app (FrameSource.off).
+    /// The map's renderer is made at its first frame (draw), not where its window is attached, the map switched on or
+    /// a resize refused its frame or its output (remake_output): its pipelines take seconds on a slow device or with an
+    /// empty cache, and the attach waits on the app's main thread (an ANR on CI's emulator, 26 October). A renderer
+    /// that cannot be made there turns the map off for the session, which the frame loop tells the app
+    /// (FrameSource.off).
     bool renderer_due_ = false;
     /// The app's map's frame while no window is attached (keep_renderer): its targets gone with the window's output,
     /// the rest kept for the next window's first draw (make_renderer), which takes it as renderer_. Never both.
@@ -407,7 +441,13 @@ private:
     bool first_frames_saved_ = false; // the cache written back after the session's first 120 frames
     double first_pipelines_ms_ = -1;  // this launch's first pipelines (-1 until the stand-in draws)
     std::uint32_t first_pipelines_ = 0;
-    int lost_ = 0;
+    int lost_ = 0;                  // the device's losses in a row, each within the span of the one before
+    std::int64_t last_loss_ns_ = 0; // when the last of them was found (now_ns)
+    bool losing_ = false;           // a loss is torn down and made again now (device_lost)
+#if defined(ATLAS_TESTS)
+    std::int64_t loss_span_ns_ = loss_span_ns;          // set_loss_span's
+    std::function<void(std::string_view)> during_loss_; // during_loss's
+#endif
     /// The frames the renderer drew since it was made or remade (a configuration, a size): the frames stage guards its
     /// first 120.
     std::uint32_t presented_ = 0;
@@ -422,10 +462,12 @@ private:
     std::uint64_t read_ = 0;
     std::uint64_t count_ = 0;
     // health's (under records_mutex_): the frames whose draw failed (a device lost aside) and the last one's error, the
-    // devices lost, and the draws with no frame to draw and the last one's reason
+    // devices lost and how many of those were frames recorded and not submitted, and the draws with no frame to draw
+    // and the last one's reason
     std::uint64_t failed_frames_ = 0;
     std::string failed_why_;
     std::uint32_t lost_devices_ = 0;
+    std::uint32_t unsubmitted_losses_ = 0;
     std::uint64_t not_drawn_ = 0;
     std::string not_drawn_why_;
     /// When the frame drawn now began (now_ns), 0 between frames: health's stuck frame.

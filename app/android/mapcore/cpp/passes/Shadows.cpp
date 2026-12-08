@@ -312,7 +312,7 @@ gpu::Result<void> Ground::make_shadow_pipelines(const frame::PassContext& contex
     if (!context.owners) {
         if (auto made = make_soft_shadows(context, p); !made) {
             log::warn("vk ground: the soft shadows: {}; the shadows are drawn sharp", made.error().text());
-            p.soft.reset();
+            set_aside(p.soft, p.soft_aside, release_soft_targets); // its targets refused: the next size's
         }
     }
     return {};
@@ -449,6 +449,9 @@ gpu::Result<void> Ground::make_soft_shadows(const frame::PassContext& context, P
 }
 
 gpu::Result<void> Ground::make_soft_targets(const frame::PassContext& context, Pipelines& p) const {
+#if defined(ATLAS_TESTS)
+    if (refuse_targets_) return gpu::fail("planted: the device refused the soft shadows' targets");
+#endif
     const gpu::Device& device = context.device;
     const vk::raii::Device& d = device.handle();
     SoftShadows& s = *p.soft;

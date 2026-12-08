@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- What went wrong and what to do next (ui/kit/Problems.kt), one pair a kind; the raw text only behind "Details". -->
+<resources>
+    <string name="kit_problem_offline">No connection</string>
+    <string name="kit_problem_offline_next">Try again once you are online</string>
+    <string name="kit_problem_no_answer">The server didn’t answer</string>
+    <string name="kit_problem_no_answer_next">Try again in a moment</string>
+    <string name="kit_problem_busy">The server is busy</string>
+    <string name="kit_problem_busy_next">Try again in a few minutes</string>
+    <string name="kit_problem_nothing_there">Not found on the server</string>
+    <string name="kit_problem_nothing_there_next">It may have moved: try again later</string>
+    <string name="kit_problem_not_on_phone">Not on this phone</string>
+    <string name="kit_problem_not_on_phone_next">Download it to use it offline</string>
+    <string name="kit_problem_no_space">Not enough space on this phone</string>
+    <string name="kit_problem_no_space_next">Free some space, then try again</string>
+    <string name="kit_problem_switched_off">This source is switched off</string>
+    <string name="kit_problem_switched_off_next">Switch it on under %1$s</string>
+    <string name="kit_problem_needs_key">This source needs a key</string>
+    <string name="kit_problem_needs_key_next">Add one under %1$s</string>
+    <string name="kit_problem_signed_out">Signed out of OpenStreetMap</string>
+    <string name="kit_problem_signed_out_next">Sign in again to go on</string>
+    <string name="kit_problem_damaged">The download was damaged</string>
+    <string name="kit_problem_damaged_next">Try again: it downloads afresh</string>
+    <string name="kit_problem_other">Something went wrong</string>
+    <string name="kit_problem_other_next">The details say what happened</string>
+    <string name="kit_problem_details">Details</string>
+</resources>
