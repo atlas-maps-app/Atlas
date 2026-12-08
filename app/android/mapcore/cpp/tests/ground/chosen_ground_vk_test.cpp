@@ -4,11 +4,13 @@
 // in it, and a line of two points 200 m beyond it. Where the finger's ray meets the street inside the polygon and out
 // of its hole, its fill is drawn, over the roads it crosses (those the ground's pick names) as over the rest; in its
 // hole, nothing; where a building that stands on it meets the ray first, the building as it was; along the line, the
-// line. With nothing chosen again, the frame as it was.
+// line. With nothing chosen again, the frame as it was. And the measured frame MapController's bounds come from: the
+// chosen pass's draws and triangles at the app's bounds and at the core's, against today's frame and the budget.
 #if !defined(__ANDROID__)
 
 #include "base/pymath/PyMath.hpp"
 #include "frame/Chosen.hpp"
+#include "frame/Counters.hpp"
 #include "frame/FrameBuilder.hpp"
 #include "frame/PassRegistry.hpp"
 #include "geometry/Ground.hpp"
@@ -17,6 +19,7 @@
 #include "gpu/PipelineCache.hpp"
 #include "passes/Chosen.hpp"
 #include "passes/Ground.hpp"
+#include "scene/House.hpp"
 #include "scene/Pick.hpp"
 #include "scene/World.hpp"
 #include "style/CameraState.hpp"
@@ -37,6 +40,7 @@
 #include <filesystem>
 #include <format>
 #include <memory>
+#include <numbers>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -289,6 +293,201 @@ TEST_CASE("chosen ground: a shape on the ground lies over the roads it crosses a
     CHECK(along.seen >= 20);
     CHECK(along.share() >= 0.85);
     CHECK(differ * 1000 <= static_cast<std::size_t>(today->width) * today->height);
+    renderer->reset();
+}
+
+TEST_CASE("chosen ground: the measured frame the bounds come from: the chosen pass's draws and triangles at the app's "
+          "bounds and at the core's, against today's frame and the budget") {
+    // MapController's bounds (ShapeBounds: 16 buildings, 4096 points of ground shapes) from a measured frame: the
+    // Westerkerk home in the app's map with every pass of the registry, the buildings the view shows chosen (the first
+    // one chosen, the rest listed) and ground shapes of that many points (a park's ring and a street's run of 96); and
+    // at the core's own bounds (frame::Chosen's 64 and 16384). The counts are said for the report; at the app's bounds
+    // the pass draws a few draws and a tenth of a moving frame's budget of triangles at most, and the frame stays
+    // within the budget where today's does
+    const std::string dir = test::environment("ATLAS_TILES_DIR");
+    if (dir.empty()) {
+        MESSAGE("ATLAS_TILES_DIR is not set: the chosen shapes are not measured over the bundled packs here");
+        return;
+    }
+    auto session = test::open_session();
+    if (!session) return;
+    const gpu::Device& device = *session->device;
+    auto cache = gpu::PipelineCache::open(device.handle(), device.facts(), {}, 0, false);
+    ATLAS_REQUIRE(cache.has_value());
+    std::vector<std::unique_ptr<frame::Pass>> passes = frame::make_passes();
+    const passes::Chosen* chosen_pass = nullptr;
+    for (const std::unique_ptr<frame::Pass>& p : passes) {
+        // NOLINTNEXTLINE(cppcoreguidelines-pro-type-static-cast-downcast): "chosen" is passes::Chosen
+        if (p->name() == "chosen") chosen_pass = static_cast<const passes::Chosen*>(p.get());
+    }
+    ATLAS_REQUIRE(chosen_pass != nullptr);
+    auto builder = frame::FrameBuilder::create(device, *cache, std::move(passes), {.steps = 0, .grounded = true});
+    ATLAS_REQUIRE(builder.has_value());
+    double now = 0;
+    scene::WorldOptions world_options{.workers = 3, .sun = {.enabled = false}, .clock = [&now] { return now; }};
+    auto world = scene::World::create(device, (*builder)->passes(), world_options);
+    ATLAS_REQUIRE(world.has_value());
+    for (const char* name : {"amsterdam", "grachten"}) {
+        const std::filesystem::path path = std::filesystem::path(dir) / (std::string(name) + ".atlas");
+        ATLAS_REQUIRE(std::filesystem::exists(path), "ATLAS_TILES_DIR has no " << path.string());
+        ATLAS_REQUIRE(
+            (*world)->store().add({.id = name, .kind = tiles::PackKind::bundled, .path = path.string()}).has_value());
+    }
+    (*world)->set_active("amsterdam");
+    style::CameraState camera = test::home_camera();
+    camera.flags &= ~style::camera_flag::engine_mode;
+    const style::ThemeBlock theme = test::sunny();
+    const double kx = 111320.0 * pymath::cos(pymath::radians(camera.latitude));
+    constexpr double kz = 110540.0;
+    const auto place = [&](double east, double north) {
+        return std::array<double, 2>{camera.latitude + (north / kz), camera.longitude + (east / kx)};
+    };
+    std::span<const std::shared_ptr<const scene::Outline>> drawn_outlines;
+    const auto inputs = [&](const frame::Chosen* c) {
+        (*builder)->set_inputs({.camera = camera,
+                                .theme = theme,
+                                .seconds = 0,
+                                .mode = frame::Mode::structural,
+                                .scene = world->get(),
+                                .chosen = c,
+                                .outlines = drawn_outlines});
+    };
+    const vk::Extent2D extent{.width = camera.width_px, .height = camera.height_px};
+    auto output = gpu::Offscreen::create(device, extent, 2);
+    ATLAS_REQUIRE(output.has_value());
+    const gpu::Configuration config{.config = gpu::FrameConfig::c,
+                                    .route = gpu::Route::renderpass,
+                                    .form = gpu::FrameForm::composite,
+                                    .target = gpu::CompositeTarget::resolve};
+    auto renderer = gpu::Renderer::create(device, **output, **builder, config);
+    ATLAS_REQUIRE(renderer.has_value(), renderer.error().text());
+    int frames_drawn = 0;
+    const auto draw = [&](int frames, bool settling) {
+        for (int k = 0; k < frames; ++k) {
+            if (settling) now = static_cast<double>(frames_drawn) * 0.05;
+            ++frames_drawn;
+            auto report = (*renderer)->draw(0);
+            ATLAS_REQUIRE_OR_RETURN(false, report.has_value(), report.error().text());
+            (*world)->residency().wait_idle();
+        }
+        (*renderer)->drain();
+        return true;
+    };
+    const auto pass_count = [&]() {
+        for (const frame::PassCounters& c : (*builder)->counters()) {
+            if (c.pass() == "chosen") return c.total();
+        }
+        return frame::Count{};
+    };
+    inputs(nullptr);
+    ATLAS_REQUIRE(draw(40, true));
+    ATLAS_REQUIRE(draw(2, false));
+    const frame::Count today = (*builder)->total();
+    const std::string today_over = frame::over_budget(today);
+    // the buildings the view shows, as a long press picks them, each once, up to the core's bound
+    const frame::FrameState& state = (*builder)->state();
+    ATLAS_REQUIRE(state.view.has_value());
+    ATLAS_REQUIRE(state.ground_frame.has_value());
+    const auto resident = (*world)->residency().resident();
+    std::vector<scene::PickPack> packs;
+    for (const auto& tile : resident) {
+        if (tile != nullptr) packs.push_back({.id = tile->pack, .z = tile->key.z});
+    }
+    std::vector<std::shared_ptr<const scene::Outline>> outlines;
+    std::vector<std::int64_t> met;
+    for (int row = 1; row < 40 && outlines.size() < frame::Chosen::max_buildings; ++row) {
+        for (int col = 1; col < 20 && outlines.size() < frame::Chosen::max_buildings; ++col) {
+            const double x = static_cast<double>(camera.width_px) * col / 20.0;
+            const double y = static_cast<double>(camera.height_px) * row / 40.0;
+            const auto picked = scene::pick_building((*world)->store(), packs, *state.ground_frame,
+                                                     state.view->camera().eye(), scene::ray_of(*state.view, x, y));
+            if (!picked || std::ranges::find(met, picked->id) != met.end()) continue;
+            met.push_back(picked->id);
+            const scene::ResidentTile* from = scene::house_tile(resident, picked->id);
+            if (from == nullptr) continue;
+            auto outline = scene::outline_of((*world)->store(), *from, picked->id, picked->relation);
+            if (outline) outlines.push_back(std::move(outline));
+        }
+    }
+    ATLAS_REQUIRE(outlines.size() >= 16);
+    // `buildings` of them and ground shapes of `points` points: a park's ring 100 m about the target and a street's
+    // run of 96 points 200 m beyond it
+    const auto chosen_of = [&](std::size_t buildings, std::size_t points) {
+        frame::Chosen c;
+        for (std::size_t i = 0; i < buildings && i < outlines.size(); ++i) {
+            c.buildings.push_back({.key = static_cast<std::uint32_t>(100 + i),
+                                   .id = outlines[i]->id,
+                                   .relation = outlines[i]->relation,
+                                   .rgb = 0x2E5BFFU,
+                                   .listed = i > 0});
+        }
+        constexpr std::size_t run_points = 96;
+        const std::size_t ring_points = points - run_points;
+        std::vector<std::array<double, 2>> ring;
+        ring.reserve(ring_points);
+        for (std::size_t k = 0; k < ring_points; ++k) {
+            const double a = 2.0 * std::numbers::pi * static_cast<double>(k) / static_cast<double>(ring_points);
+            ring.push_back(place(100.0 * pymath::cos(a), 100.0 * pymath::sin(a)));
+        }
+        std::vector<std::array<double, 2>> run;
+        for (std::size_t k = 0; k < run_points; ++k) {
+            const double t = static_cast<double>(k) / static_cast<double>(run_points - 1);
+            run.push_back(place(-170.0 + (340.0 * t), 200.0 + (k % 2 == 0 ? 0.0 : 4.0)));
+        }
+        c.shapes.push_back({.key = 1,
+                            .rings = {std::move(ring)},
+                            .line = false,
+                            .fill = 0x662E'5BFFU,
+                            .stroke = 0xFF2E'5BFFU,
+                            .width_dp = 2.0F});
+        c.shapes.push_back(
+            {.key = 2, .rings = {std::move(run)}, .line = true, .fill = 0, .stroke = 0xFFE0'402BU, .width_dp = 6.0F});
+        return c;
+    };
+    struct Measured {
+        std::size_t buildings = 0;
+        std::size_t points = 0;
+        frame::Count pass;
+        frame::Count frame;
+        std::size_t shown = 0;
+    };
+    std::vector<Measured> measured;
+    for (const auto& [buildings, points] :
+         {std::pair<std::size_t, std::size_t>{16, 4096},
+          std::pair<std::size_t, std::size_t>{frame::Chosen::max_buildings, frame::Chosen::max_points}}) {
+        const frame::Chosen c = chosen_of(buildings, points);
+        drawn_outlines = std::span(outlines).first(std::min(buildings, outlines.size()));
+        inputs(&c);
+        for (int n = 0; n < 300 && !chosen_pass->made(); ++n) {
+            ATLAS_REQUIRE(draw(1, false));
+            if (!chosen_pass->made()) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        ATLAS_REQUIRE(chosen_pass->made());
+        ATLAS_REQUIRE(draw(2, false));
+        const frame::ChosenShown* shown = (*builder)->state().chosen_shown;
+        measured.push_back({.buildings = c.buildings.size(),
+                            .points = points,
+                            .pass = pass_count(),
+                            .frame = (*builder)->total(),
+                            .shown = shown == nullptr ? 0 : shown->shapes.size()});
+        const Measured& m = measured.back();
+        MESSAGE(std::format(
+            "{} buildings and {} points chosen: the chosen pass {}; {} shapes shown; the frame {} "
+            "(today's {}){}",
+            m.buildings, m.points, frame::text_of(m.pass), m.shown, frame::text_of(m.frame), frame::text_of(today),
+            frame::over_budget(m.frame).empty() ? std::string() : "; over the budget: " + frame::over_budget(m.frame)));
+    }
+    inputs(nullptr);
+    drawn_outlines = {};
+    ATLAS_REQUIRE(draw(2, false));
+    ATLAS_REQUIRE(measured.size() == 2);
+    const Measured& app = measured.front();
+    CHECK(app.buildings == 16);
+    CHECK(app.pass.draws >= 1);
+    CHECK(app.pass.draws <= 10);
+    CHECK(app.pass.triangles <= frame::Budget{}.triangles / 10);
+    CHECK(app.shown >= 2);
+    if (today_over.empty()) CHECK(frame::over_budget(app.frame).empty());
     renderer->reset();
 }
 
