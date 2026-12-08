@@ -189,6 +189,15 @@ class Timetable private constructor(private var handle: Long, val bounds: Bounds
      * another stop. (The gate was fair, and such a stop gave it up between two words, from when a plan said that
      * it was back under the gate. Since it does not, the two only let those others in a little sooner, a fair
      * gate queues, and so asks for memory, where a free one is simply taken, and no test failed without them.)
+     *
+     * That a word reaches no plan whose call was made after it (the header asks it of whoever says a word again:
+     * `abi/include/atlas_transit.h`, at `atlas_transit_stop`) is held by no test: only a race could show it. It
+     * rests on three things. The stop's look passes over a plan that read the count with this word in it. The
+     * word is said with the gate held: the look can be out of date, since a plan says that it is back without the
+     * gate, and the word then goes to a library with no call, which hears nothing; but every plan enters the
+     * library through the gate, so none whose call came after the word begins between the look and the word.
+     * Said with the gate let go, the word could end such a plan. And [under] is volatile: by that alone the look
+     * is right where the stop was not told that the plan is back (no memory for the telling).
      */
     private val gate = ReentrantLock()
     private val returned = gate.newCondition()
