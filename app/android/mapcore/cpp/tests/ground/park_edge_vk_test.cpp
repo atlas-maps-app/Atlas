@@ -459,6 +459,8 @@ void check_dashes(const EdgeDraw& drawn, const EdgeDraw& ground, const Ring& rin
     const std::vector<std::array<double, 2>>& path = drawn.twin.front();
     std::vector<std::array<double, 2>> at;
     std::vector<int> marks;
+    at.reserve(places.size());
+    marks.reserve(places.size());
     for (const double u : places) {
         const auto k = std::min(static_cast<std::size_t>(u), path.size() - 2);
         const double f = u - static_cast<double>(k);
@@ -493,6 +495,7 @@ struct Alike {
 [[nodiscard]] Alike alike(const EdgeDraw& a, const EdgeDraw& a_ground, const EdgeDraw& b, const EdgeDraw& b_ground,
                           const Ring& ring) {
     std::vector<double> places;
+    places.reserve(static_cast<std::size_t>(ring.points) * 12);
     for (std::uint32_t i = 0; i < ring.points * 12; ++i) places.push_back(static_cast<double>(i) / 12.0);
     const std::vector<int> fa = firm_marks(a, a_ground, places);
     const std::vector<int> fb = firm_marks(b, b_ground, places);

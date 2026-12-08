@@ -87,7 +87,8 @@ TEST_CASE("lines: a park's edge's dashes on the ground keep near their px at the
     std::array<double, 2> before{};
     // the metres a CSS px takes at the target from 2 cm (a camera some 20 m off) to 160 m (the world's reach), 1.05
     // times the one before
-    for (double m = 0.02; m < 160.0; m *= 1.05) {
+    double m = 0.02;
+    while (m < 160.0) {
         const std::array<double, 2> d = atlas::passes::ground_dash(m, park);
         INFO(std::format("{:.4f} m a px: a dash of {:.4f} m, a period of {:.4f} m", m, d[0], d[1]));
         // the dash between 1/√2 and √2 of its 7 px there, the gap 5 of the same px
@@ -99,6 +100,7 @@ TEST_CASE("lines: a park's edge's dashes on the ground keep near their px at the
         CHECK(std::frexp(d[0] / 7.0, &e) == 0.5);
         if (before[0] > 0) CHECK((d[1] == before[1] || d[1] == 2.0 * before[1]));
         before = d;
+        m *= 1.05;
     }
     // at a power of two the step is it: 7 and 12 of them
     CHECK(atlas::passes::ground_dash(0.25, park) == std::array<double, 2>{1.75, 3.0});
