@@ -1,8 +1,9 @@
 // The app's markers as the core takes them (markers/Markers.hpp): a block as MK/state/MarkerBlock.kt writes it read
-// back field for field, the blocks it refuses (another magic, one cut short or running on, a style or flag that is
-// none, an image larger than may be), and the sets MarkerSet::make refuses (a look that is none of the set's, a
-// cluster with one, a count of none, a place that is none, a density out of its range, images past the budget); a
-// set's texels one after another, and the clusters' counts found by their ink and the count's key.
+// back field for field (the shape a marker names among them), the blocks it refuses (another magic, one cut short or
+// running on, a style or flag that is none, an image larger than may be), and the sets MarkerSet::make refuses (a look
+// that is none of the set's, a cluster with one, a count of none, a place that is none, a density out of its range,
+// images past the budget); a set's texels one after another, and the clusters' counts found by their ink and the
+// count's key.
 #include "markers/Markers.hpp"
 
 #include <doctest/doctest.h>
@@ -34,6 +35,7 @@ public:
         put(static_cast<std::uint8_t>(m.style)).put(static_cast<std::uint8_t>(m.selected ? 1 : 0));
         put(static_cast<std::uint8_t>(m.value ? 1 : 0)).put(std::uint8_t{0});
         put(m.count).put(m.chip_text).put(m.name).put(m.colour).put(m.ink).put(m.look).put(m.look_left);
+        put(m.shape);
         return *this;
     }
     std::vector<std::byte> bytes;
@@ -63,7 +65,8 @@ std::vector<std::byte> sample(std::vector<Marker>* markers = nullptr) {
          .colour = 0xFFE8'612BU,
          .ink = 0xFFFF'FFFFU,
          .look = 0,
-         .look_left = 1},
+         .look_left = 1,
+         .shape = 0xC0FF'EE01U},
         {.latitude = 52.38, .longitude = 4.89, .style = Style::dot, .colour = 0xFFF2'F2F2U, .ink = 0xFF14'161BU},
         {.latitude = -33.9, .longitude = 151.2, .priority = -3, .style = Style::cluster, .count = 12},
     };
@@ -108,7 +111,9 @@ TEST_CASE("markers: a block read back as the app wrote it") {
     CHECK(pin.colour == 0xFFE8'612BU);
     CHECK(pin.look == 0);
     CHECK(pin.look_left == 1);
+    CHECK(pin.shape == 0xC0FF'EE01U); // the shape that stands for it (frame/Chosen.hpp)
     CHECK(read->markers[1].style == Style::dot);
+    CHECK(read->markers[1].shape == 0);
     CHECK(read->markers[2].count == 12);
     CHECK(read->markers[2].look == no_look);
     REQUIRE(read->counts.size() == 3);

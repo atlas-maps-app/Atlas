@@ -63,6 +63,9 @@ struct Marker {
     /// looks; no_look for a cluster.
     std::uint32_t look = no_look;
     std::uint32_t look_left = no_look;
+    /// The key of the shape that stands for it (frame/Chosen.hpp; 0: none): while the chosen pass draws that shape
+    /// over the bound, its pin is left out (frame::pin_gives_way).
+    std::uint32_t shape = 0;
 };
 
 /// A cluster's count as the app draws it: its text (MarkerPainter.countLabel's, which count_key decides) in an ink,
