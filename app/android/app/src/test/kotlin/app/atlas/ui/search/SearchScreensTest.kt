@@ -158,6 +158,11 @@ class SearchScreensTest {
         compose.onNodeWithText("52.3745, 4.8838").assertExists()
         // the one search's collection of every kind of place, under the recents
         waitFor("Every kind")
+        // the day's data comes after the grid's head: its closing shelf (with the lead's "Dinner" and the tiles' counts,
+        // in one write), then the kinds around. The picture waits for both: the evening is the fixed one of the app's
+        // clock (testServices' Fixtures.evening, read through Services.clock), never the machine's
+        waitFor("Before they close", 20_000)
+        waitFor(" kinds", 20_000)
         capture("search_empty")
         // The ways to find where they are used: the wheel first of the picks under the hero, a list among what is yours, the
         // brands around under the kinds, the quests last.
