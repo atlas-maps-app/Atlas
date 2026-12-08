@@ -16,6 +16,7 @@ import java.time.LocalDateTime
 import java.time.LocalTime
 import java.time.format.TextStyle
 import java.util.Locale
+import kotlin.math.roundToInt
 
 /**
  * What a result's row can say of a place besides how long it takes to reach and whether it is open, each read from the
@@ -286,7 +287,7 @@ object Tells {
             TellKey.BOTTLE -> if (state("bottle") == FactState.YES) tell(null, "bottle") else null
             TellKey.ROUTES -> tags["route_ref"]?.split(';', ',')?.map { it.trim() }?.filter { it.isNotEmpty() }?.distinct()
                 ?.takeIf { it.isNotEmpty() }?.let { refs -> tell(refs.take(4).joinToString(" · ") + if (refs.size > 4) " +${refs.size - 4}" else "", "route_ref") }
-            TellKey.ELEVATION -> tags["ele"]?.trim()?.substringBefore(' ')?.replace(',', '.')?.toDoubleOrNull()?.let { tell("${it.toInt()} m", "ele") }
+            TellKey.ELEVATION -> Elevation.metres(tags["ele"])?.let { tell("${it.roundToInt()} m", "ele") }
             TellKey.OPERATOR -> (tags["operator"] ?: tags["network"])?.trim()?.takeIf { it.isNotEmpty() && it.length <= 24 && it != tags["name"] && it != tags["brand"] }
                 ?.let { tell(it, if ("operator" in tags) "operator" else "network") }
             TellKey.DISPENSING -> if (state("dispensing") == FactState.YES) tell(null, "dispensing") else null

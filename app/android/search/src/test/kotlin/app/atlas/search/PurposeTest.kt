@@ -172,6 +172,21 @@ class PurposeTest {
         assertEquals(Purposes.of(toilets).order, Browse.results(toilets, pool, here, saturday).order)
     }
 
+    /**
+     * A row's height is read as the peaks' board reads it, to the nearest metre (Search's G5): a decimal or a thousands
+     * comma, the first of a list; none for a number that is no height above the sea, or one in feet.
+     */
+    @Test
+    fun aRowsHeightIsReadAsThePeaksAre() {
+        fun said(ele: String) = Tells.of(listOf(TellKey.ELEVATION), mapOf("natural" to "peak", "ele" to ele), "en", now).map { it.text }
+        assertEquals(listOf("1235 m"), said("1234,5"))
+        assertEquals(listOf("2052 m"), said("2052;2050"))
+        assertEquals(listOf("1235 m"), said("1,234.5"))
+        assertEquals(listOf("712 m"), said("712 m"))
+        assertEquals(listOf("2052 m"), said("2052"))
+        for (v in listOf("NaN", "Infinity", "-Infinity", "1e20", "4000 ft", "99999", "abc")) assertEquals(v, emptyList<String?>(), said(v))
+    }
+
     /** Every kind's rows can say a place's rating (Search's G3): first where the kind offers "Best rated", else last. */
     @Test
     fun everyKindsRowsCanSayARating() {
