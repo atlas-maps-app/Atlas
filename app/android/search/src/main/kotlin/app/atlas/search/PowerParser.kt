@@ -124,8 +124,9 @@ internal object PowerParser {
                     val target = rest.dropWhile { it.equals("of", true) || it.equals("around", true) }.joinToString(" ")
                     val center = if (target.isEmpty() || target.equals("me", true)) null else CoordinateParser.parse(target)
                     if (target.isNotEmpty() && !target.equals("me", true) && center == null) {
-                        query = Query.and(query, Query.InArea(null, target))
-                        chips += Chip(ChipKind.AREA, "ui-map-pin", target, target)
+                        // "within 2km of Rijksmuseum": the distance from the target, read as "near" reads its own; the
+                        // engine makes it the area grown by the distance where the name is one (Search's distance brief)
+                        query = Query.Near(query, nearTarget(target, d, lang, now, chips, unknown, ++nearRow), d)
                     } else {
                         query = Query.and(query, Query.Within(center, d))
                         chips += Chip(ChipKind.AREA, "ui-locate", "${format(d)}${center?.let { " · $it" } ?: ""}", d.roundToInt().toString())
@@ -139,12 +140,16 @@ internal object PowerParser {
                     chips += Chip(ChipKind.AREA, "ui-map-pin", name, name)
                 }
                 Kind.AROUND -> {
-                    val (d, rest) = trailingDistance(words)
+                    // a distance after a name counts only with its unit: "Schiphol Terminal 2" is a name
+                    val (d, rest) = trailingDistance(words, withUnit = true)
                     val name = rest.joinToString(" ")
                     recognised++
                     if (name.isEmpty() || name.equals("me", true)) {
                         query = Query.and(query, Query.Within(null, d ?: AROUND))
                         chips += Chip(ChipKind.AREA, "ui-locate", "around me", (d ?: AROUND).roundToInt().toString())
+                    } else if (d != null) {
+                        // "around Jordaan 500m": as "within 500m of Jordaan"
+                        query = Query.Near(query, nearTarget(name, d, lang, now, chips, unknown, ++nearRow), d)
                     } else {
                         query = Query.and(query, Query.InArea(null, name))
                         chips += Chip(ChipKind.AREA, "ui-map-pin", name, name)
@@ -170,6 +175,41 @@ internal object PowerParser {
         val confidence = if (total == 0) 0.0 else recognised.toDouble() / total
         val steps = if (query == Query.All && parts.isEmpty()) emptyList() else listOf(query)
         return ParsedQuery(text, steps, chips, unknown, confidence, QuerySyntax.POWER, null, structured = steps.isNotEmpty())
+    }
+
+    /**
+     * The target of "within <d> of <target>" or "around <target> <d>", read as "near" reads its own: a tag written as
+     * one is a tag ("amenity=townhall"), words that natural language reads whole are what they say ("a park"), and
+     * English "the" before a name is dropped ("of the Rijksmuseum"; other languages' articles begin names: "De Pijp",
+     * "Le Marais"). Anything else is a name ([Query.Name]: "Jordaan", "Schiphol Terminal 2"), which the engine
+     * resolves; a bare word is no tag key here, as it finds nothing so. With the distance's chip, on a row of its own as
+     * a "near" is. "The" is dropped only where the name with it names nothing: "The Hague" is the area the lexicon
+     * names so (Den Haag); and what is left of a name is never read as a kind ("Hague" is no "bague", Search's M9).
+     */
+    private fun nearTarget(text: String, d: Double, lang: String, now: ZonedDateTime?, chips: MutableList<Chip>, unknown: MutableList<String>, row: Int): Query {
+        val all = text.split(' ').filter { it.isNotEmpty() }
+        val article = all.size > 1 && all[0].equals("the", true)
+        val bare = (if (article) all.drop(1) else all).joinToString(" ")
+        chips += Chip(ChipKind.DISTANCE, "ui-ruler", format(d), d.roundToInt().toString(), row)
+        if (article && !looksLikePower(text)) {
+            val whole = NaturalParser(lang, now).parse(all.joinToString(" "))
+            val area = (whole.query as? Query.InArea)?.name?.takeIf { whole.steps.size == 1 && whole.unknown.isEmpty() && !it.startsWith("@") }
+            if (area != null) {
+                chips += Chip(ChipKind.NAME, "ui-map-pin", all.joinToString(" "), area, row)
+                return Query.Name(area)
+            }
+            // read whole and sure ("the park"), it says what it says; else the name without its article, as it stands
+            if (whole.steps.isEmpty() || whole.unknown.isNotEmpty() || whole.confidence < 1.0) {
+                chips += Chip(ChipKind.NAME, "ui-map-pin", bare, bare, row)
+                return Query.Name(bare)
+            }
+        }
+        val words = if (looksLikePower(bare)) null else NaturalParser(lang, now).parse(bare)
+        if (words == null || words.steps.isNotEmpty() && words.unknown.isEmpty() && words.query !is Query.Name) {
+            filterOrWords(bare, lang, now, chips, unknown, row)?.let { return it }
+        }
+        chips += Chip(ChipKind.NAME, "ui-map-pin", bare, bare, row)
+        return Query.Name(bare)
     }
 
     /** A tag filter, or failing that natural language ("near park"); null when neither makes sense of it. */
@@ -319,10 +359,10 @@ internal object PowerParser {
 
     private val CONNECTORS = setOf("and", "or", "&&", "||", "&", "|")
 
-    /** A distance at the end ("… 200m", "… 2 km"), and the chunks before it. */
-    private fun trailingDistance(chunks: List<String>): Pair<Double?, List<String>> {
+    /** A distance at the end ("… 200m", "… 2 km"), and the chunks before it; [withUnit]: not a bare number ("Terminal 2"). */
+    private fun trailingDistance(chunks: List<String>, withUnit: Boolean = false): Pair<Double?, List<String>> {
         if (chunks.isEmpty()) return null to chunks
-        distance(chunks.last())?.let { return it to chunks.dropLast(1) }
+        if (!withUnit || chunks.last().any { it.isLetter() }) distance(chunks.last())?.let { return it to chunks.dropLast(1) }
         if (chunks.size >= 2) {
             val unit = UNITS[chunks.last().lowercase(Locale.ROOT)]
             val n = chunks[chunks.size - 2].replace(',', '.').toDoubleOrNull()

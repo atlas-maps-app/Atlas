@@ -125,6 +125,7 @@ Scene::Scene(std::vector<std::shared_ptr<const SunTile>> tiles, double scene_max
     base_.reserve(tiles_.size());
     for (const std::shared_ptr<const SunTile>& part : tiles_) {
         const SunTile& t = *part;
+        if (!base_.empty()) b.part(); // each tile's solids within most_tile_grid_pairs
         base_.push_back(static_cast<PrismId>(b.size()));
         for (std::uint32_t s = 0; s < t.solids.size(); ++s) b.add(t.solids.xs(s), t.solids.zs(s), t.solids.h[s]);
     }

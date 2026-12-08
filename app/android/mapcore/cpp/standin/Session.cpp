@@ -65,7 +65,7 @@ Session::~Session() { close(); }
 // ---- The window.
 
 bool Session::attach(std::unique_ptr<SessionWindow> window, vk::Extent2D size, std::string& why) {
-    release_window();
+    release_window(true); // a window attached over another: the old one goes as at a detach
     if (closed_) {
         why = "the core is closed";
         return false;
@@ -118,8 +118,9 @@ bool Session::attach(std::unique_ptr<SessionWindow> window, vk::Extent2D size, s
     }
     if (!why.empty()) {
         // Nothing of the window is held: a refused attach has no detach after it, and the colour stage must not stay
-        // open on a window that went (a window that comes back attaches afresh).
-        release_window();
+        // open on a window that went (a window that comes back attaches afresh). A frame the app's map kept from the
+        // last window is not this one's, and waits for the next.
+        release_window(true);
         return false;
     }
     return true;
@@ -138,7 +139,7 @@ void Session::set_compression(gpu::Compression compression) {
     remake_output();
 }
 
-void Session::detach() { release_window(); }
+void Session::detach() { release_window(true); }
 
 void Session::set_moving(bool moving) {
     if (moving == moving_) return;
@@ -157,9 +158,13 @@ bool Session::tell_frame_rate() {
     return window_->set_frame_rate(fast_refresh_ && moving_ ? 120.0F : 60.0F, fast_refresh_);
 }
 
-void Session::release_window() {
+void Session::release_window(bool keep) {
     renderer_due_ = false;
-    drop_renderer();
+    if (keep) {
+        keep_renderer();
+    } else {
+        drop_renderer();
+    }
     drop_output();
     close_colour(); // nothing of 10 bits is left: a window come back opens it again (make_output)
     if (*surface_) {
@@ -169,19 +174,39 @@ void Session::release_window() {
         });
     }
     window_.reset();
+    leaving_.store(false, std::memory_order_relaxed); // the window leave spoke of is gone
 }
 
 void Session::drop_renderer() {
-    if (!renderer_) return;
+    if (!renderer_ && !kept_) return;
     // No frames without a renderer: the frames stage ends with it (its marker taken by the pipelines stage's, then
     // gone), and the next renderer's first draw opens it again. So no marker stays on disk while nothing is drawn: the
     // window gone, mode 0.
     guarding_ = false;
     behind(gpu::Stage::pipelines, [&] {
-        renderer_->drain();
+        if (renderer_) renderer_->drain();
         renderer_.reset();
+        kept_.reset(); // drained as the window went
         return true;
     });
+}
+
+void Session::keep_renderer() {
+    if (!renderer_) return; // none drawn: one kept from an earlier window stays
+    // The app's map at 8 bits, its frame whole and holding its parts apart: the rest of it stays for the next window.
+    // VK bench's stand-in holds none apart; a 10-bit frame goes whole, before the colour stage closes.
+    if (mode_ != 2 || colour_open() || !renderer_->keeps()) {
+        drop_renderer();
+        return;
+    }
+    // Nothing is drawn while no window is attached: the frames stage ends here, its marker taken by the pipelines
+    // stage's, which goes once the targets have (no marker on disk until the next window's first draw).
+    guarding_ = false;
+    behind(gpu::Stage::pipelines, [&] {
+        renderer_->release_targets();
+        return true;
+    });
+    kept_ = std::move(renderer_);
 }
 
 void Session::drop_output() {
@@ -218,7 +243,7 @@ std::string Session::make_output() {
                                        compression_);
             });
             if (made) {
-                output_ = std::move(*made);
+                take_output(std::move(*made));
                 output_error_.clear();
                 facts.deepest = output_->colour();
                 if (output_->colour().ten_bit()) return {};
@@ -245,10 +270,15 @@ std::string Session::make_output() {
         output_error_ = made.error().text();
         return output_error_;
     }
-    output_ = std::move(*made);
+    take_output(std::move(*made));
     output_error_.clear();
     note_colour();
     return {};
+}
+
+void Session::take_output(std::unique_ptr<gpu::Output> made) {
+    output_ = std::move(made);
+    output_->give_up_when(&leaving_);
 }
 
 void Session::remake_output() {
@@ -271,7 +301,7 @@ void Session::remake_output() {
         auto made = window_->output(*started_.device, *surface_, wanted_, output_.get(), depth_, compression_);
         release_output();
         if (made) {
-            output_ = std::move(*made);
+            take_output(std::move(*made));
         } else {
             why = made.error().text();
         }
@@ -385,6 +415,23 @@ std::string Session::make_renderer() {
     gpu::Content& content = map ? map_->content() : *standin_;
     const bool colour = colour_open();
     new_frame(); // a new frame: its first draws are guarded (the frames stage), under its name
+    if (map && kept_) {
+        // The frame the map kept as the last window went (keep_renderer): its targets made again for this output, as
+        // a resize makes them, no module and no pipeline where the output has the formats the frame was made for
+        // (otherwise it is made again whole, as for another format: gpu::Renderer::retarget). Refused, it goes, and a
+        // new one is made in its place.
+        auto back = behind(gpu::Stage::pipelines, [&] {
+            renderer_ = std::move(kept_);
+            return renderer_->retarget(*output_);
+        });
+        if (back) {
+            log_configuration();
+            save_cache(); // nothing new where no pipeline was made: nothing written
+            return {};
+        }
+        log::error("vk retarget: {}", back.error().text());
+        drop_renderer();
+    }
     std::string why = behind(gpu::Stage::pipelines, [&]() -> std::string {
         if (!map) {
             // In the colour stage the 10-bit frame's pipelines go through the stage's own cache.
@@ -637,7 +684,8 @@ bool Session::drawing() const noexcept {
 }
 
 Drawn Session::draw(const style::CameraState& camera, const FrameTimes& times) {
-    if (!drawing()) {
+    // none on a window going (leave): the detach behind this frame lets go of it
+    if (!drawing() || leaving_.load(std::memory_order_relaxed)) {
         note_not_drawing();
         return {};
     }
@@ -646,15 +694,6 @@ Drawn Session::draw(const style::CameraState& camera, const FrameTimes& times) {
     Drawn d = draw_frame(camera, times);
     frame_since_ns_.store(0, std::memory_order_relaxed);
     return d;
-}
-
-bool Session::update_scene(const style::CameraState& camera) {
-    // after the map's first frame (its renderer made), so that the scene's releases retire at a frame that went out
-    if (closed_ || mode_ != 2 || map_ == nullptr || !map_->ready() || renderer_ == nullptr || lost_ >= 3) return false;
-    const std::int64_t start = now_ns();
-    if (epoch_ns_ == 0) epoch_ns_ = start;
-    map_->update_scene(camera, static_cast<double>(start - epoch_ns_) / 1e9);
-    return true;
 }
 
 void Session::note_not_drawing() {
@@ -666,6 +705,7 @@ void Session::note_not_drawing() {
 
 std::string Session::not_drawing_why() const {
     if (closed_) return "the core is closed";
+    if (leaving_.load(std::memory_order_relaxed)) return "the window is going";
     if (lost_ >= 3) return session_off_.empty() ? std::string("the map is off") : "the map is off: " + session_off_;
     if (output_ == nullptr) return "no surface";
     if (mode_ == 2) return map_ == nullptr ? "no map" : "the map is not ready";
@@ -1073,7 +1113,8 @@ void Session::close() {
     if (closed_) return;
     // The frames stage ends with the session: the stages below take its marker, and the close's goes last.
     guarding_ = false;
-    release_window();
+    // A frame the app's map kept goes too, before what it drew with.
+    release_window(false);
     save_cache(); // the cache's last write: a reset may forget it from now on
     closed_ = true;
     gpu::Guard& guard = *started_.guard;

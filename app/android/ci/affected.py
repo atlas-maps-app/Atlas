@@ -11,7 +11,9 @@ the same name) and the test files that include its header; the shaders pick the 
 SPIR-V locks; the build's configuration or third-party code picks every entry. Every change of the core adds the JNI
 tests of :mapcorecheck that cover its area (the engine's references among them). A Kotlin module picks its own unit
 tests and those of each module that depends on it. The transit planner (app/android/transit) picks its own: the
-packer's check, the crate's tests, and the two checks of its C interface. Prints the commands; runs nothing.
+packer's check, the crate's tests, the two checks of its C interface, and the module's JVM tests against its host
+build (:transit, which the Rust's pin, the engine's cmake/Rust.cmake and the tools' pins, mapcore/tools.properties,
+pick too). Prints the commands; runs nothing.
 
 Python 3's standard library only.
 """
@@ -146,6 +148,9 @@ def main():
                 continue
             if top in ("CMakeLists.txt", "CMakePresets.json", "cmake", "third_party") or top.startswith("."):
                 everything = True
+                # (the function that builds a Rust library is the planner's module's too: transit/jni includes it)
+                if rel == Path("cmake/Rust.cmake"):
+                    gradle_changed.add("transit")
                 continue
             if top == "shaders":
                 labels.add("vk")
@@ -184,8 +189,10 @@ def main():
                 fuzz = True
                 packages.update(CHECK_PACKAGES["load"] + CHECK_PACKAGES["geometry"])
                 other.append(path)
-                # the pin is the planner's too
-                transit = transit or rel == Path("rust-toolchain.toml")
+                # the pin is the planner's too, and its module's
+                if rel == Path("rust-toolchain.toml"):
+                    transit = True
+                    gradle_changed.add("transit")
             elif rel.parts[0] == "mapcore" and len(rel.parts) > 1 and rel.parts[1] == "style":
                 gradle_changed.update(["mapcore", "packer"])
                 check_all = True
@@ -194,10 +201,17 @@ def main():
                 # the building traditions the core embeds (CMakeLists.txt's atlas_embed_data) and reads typed
                 names.add("load/tradition_test")
                 gradle_changed.add("mapcore")
+            elif rel == Path("mapcore/tools.properties"):
+                # the NDK's and CMake's pins: mapcore's, and so its dependents'; and the planner's module's, which
+                # reads them too (transit/build.gradle.kts) and depends on no module
+                gradle_changed.update(["mapcore", "transit"])
             elif rel.parts[0] == "ci":
                 other.append(path)
             elif rel.parts[0] == "transit":
                 transit = True
+                # the module (the Rust behind JNI, the façade): all of it but the packer and the words
+                if not (len(rel.parts) > 1 and rel.parts[1] == "pack") and rel.suffix != ".md":
+                    gradle_changed.add("transit")
             else:
                 gradle_changed.add(rel.parts[0])
         else:

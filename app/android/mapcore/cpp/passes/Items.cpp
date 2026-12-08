@@ -60,6 +60,13 @@ static_assert(shaders::ITEM_TOWER == 0 && shaders::ITEM_TURBINE == 1 && shaders:
               shaders::ITEM_MAST == 3 && shaders::ITEM_GANTRY == 4 && shaders::ITEM_CONVEYOR == 5 &&
               shaders::ITEM_POWER == 6 && shaders::ITEM_COASTER == 7 && shaders::ITEM_WOOD == 8 &&
               shaders::ITEM_ROOF_MAST == item_kind_stages);
+// The roof masts' list is the last of the jobs' lists: update takes them after the other kinds' (kind_words_, a list a
+// kind), and record_decide dispatches their stage from `rest`, the first job after the other kinds'. Every kind has its
+// group in geometry::region_item_group, so a kind added after the roof masts lengthens it and stops here.
+static_assert(geometry::region_item_group.size() == item_kind_stages + 1 &&
+                  static_cast<std::size_t>(geometry::RegionItemKind::roof_mast) + 1 ==
+                      geometry::region_item_group.size(),
+              "the roof masts' jobs are the last list: a kind after them needs a list and a stage before theirs");
 
 /// regions.py's POWER_NEAR and POWER_FAR: power lines drawn whole to 1,200 m, faded out by 2,000 m.
 constexpr double power_near = 1200.0;
@@ -649,6 +656,13 @@ std::uint64_t Items::camera_parts() const noexcept { return style::camera_part::
 gpu::Result<void> Items::build(scene::TileBuild& b) const {
     const geometry::TileRegionItems g =
         geometry::build_region_items({.tile = &b.tile(), .head = &b.head(), .kind = kind_});
+    if (g.coasters_cut > 0 || g.conveyors_cut > 0) {
+        const tiles::TileHeader& h = b.tile().header;
+        log::warn("vk items: {}/{}/{} holds more coaster pieces ({}) or conveyor gaps ({}) than a tile takes: {} "
+                  "coaster tracks and {} conveyors are left out",
+                  h.level, h.x, h.y, geometry::most_tile_coaster_pieces, geometry::most_tile_conveyor_gaps,
+                  g.coasters_cut, g.conveyors_cut);
+    }
     if (g.items.empty()) return {};
     const std::vector<hlsl::uint4> words = item_words(g, b.origin().x, b.origin().y, b.origin().z);
     ATLAS_GPU_LET(
@@ -944,6 +958,15 @@ void Items::update(const frame::FrameState& state) {
         std::memcpy(fades_[slot].bytes().data(), fade_words_.data(), fade_words_.size() * sizeof(std::uint32_t));
         fades_[slot].flush();
     }
+#if defined(ATLAS_TESTS)
+    if (testing_.readable && sentinel_) {
+        // the tests' (fill_records): every record this frame's stages are to write starts as the sentinel
+        for (const gpu::Buffer* list : {&faces_[slot], &parts_[slot], &sides_[slot]}) {
+            std::ranges::fill(list->bytes(), *sentinel_);
+            list->flush();
+        }
+    }
+#endif
     slot_ = slot;
     counts_ = {.jobs = jobs, .masts = masts, .faces = faces, .parts = parts, .sides = sides, .kinds = kinds};
 }
@@ -1094,12 +1117,25 @@ void Items::emit_records(const frame::FrameState& state, twin::Stream& out, std:
     const std::uint32_t me = index();
     const std::span<const scene::CoverTile> tiles = state.cover->upright();
     std::vector<std::uint32_t> extra;
+    std::uint32_t faces_n = 0;
+    std::uint32_t parts_n = 0;
+    std::uint32_t sides_n = 0;
     for (const Drawn& d : items) {
         const scene::CoverTile& t = tiles[d.cover];
         const scene::PassTile& mine = t.drawn->passes[me];
         const ItemTile& list = *mine.cpu_as<ItemTile>();
         extra.clear();
         const geometry::RegionItem& it = list.items[d.item];
+        // the frame's bound (update): an item whose records would take a list past max_records is left out, before
+        // its extra words are made
+        const auto kind = static_cast<std::uint32_t>(it.kind);
+        const std::uint32_t nf = shaders::item_job_faces(kind, it.gaps);
+        const std::uint32_t np = shaders::item_part_count(kind);
+        const std::uint32_t ns = shaders::item_side_count(kind);
+        if (faces_n + nf > max_records || parts_n + np > max_records || sides_n + ns > max_records) continue;
+        faces_n += nf;
+        parts_n += np;
+        sides_n += ns;
         if (it.kind == geometry::RegionItemKind::coaster) {
             const bool braces = (d.choice.flags & shaders::ITEM_JOB_BRACES) != 0;
             extra.push_back(braces ? (mine.ranges[0].offset / 16) + (d.prev_post * shaders::ITEM_VECTORS)

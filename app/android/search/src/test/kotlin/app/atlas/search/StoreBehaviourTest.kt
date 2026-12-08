@@ -243,6 +243,62 @@ class StoreBehaviourTest {
         }
     }
 
+    /**
+     * The reviewer's open question (18 November, finding 2): a store held open while a new file takes its path, and the
+     * process killed, so the store's log (`-wal`, `-shm`) stays beside the new file. A store that only read leaves a log
+     * of no frames, and the new file reads whole; one that wrote leaves frames of the old file, which SQLite reads into
+     * the new one at its next open: malformed. So nothing but the old file may meet its log: Services closes the store
+     * and removes the log before the move (`ServicesTest.anUpdateClosesTheStoreAndItsLogBeforeTheNewFileTakesItsPath`).
+     */
+    @Test
+    fun aKilledProcesssLogBesideANewFileIsReadIntoIt() {
+        fun leftBehind(wrote: Boolean): String {
+            val dir = tmp.newFolder()
+            val target = File(dir, "region.db")
+            PlaceStore.open(target).use { it.importPlaces((1L..3L).map { i -> place(i, 52.37 + i * 1e-5, 4.88, "amenity" to "cafe", "name" to "Old $i") }, regionName = "Old") }
+            val held = PlaceStore.open(target, refile = false)
+            if (wrote) held.importPlaces(listOf(place(4, 52.371, 4.88, "amenity" to "cafe", "name" to "Old 4")))
+            // the log as the process left it when it was killed: closing the store below would fold it in and remove it
+            val log = listOf("-wal", "-shm").associateWith { File(target.path + it).takeIf(File::exists)?.readBytes() }
+            val next = File(dir, "region.db.part")
+            PlaceStore.open(next).use { s ->
+                s.importPlaces((101L..500L).map { i -> place(i, 52.37 + i * 1e-5, 4.88, "amenity" to "cafe", "name" to "New $i") }, regionName = "New")
+                s.locked { s.exec("PRAGMA journal_mode=DELETE") }
+            }
+            assertTrue(next.renameTo(target))
+            held.close()
+            for ((suffix, bytes) in log) bytes?.let { File(target.path + suffix).writeBytes(it) }
+            return runCatching {
+                PlaceStore.open(target, refile = false).use { s ->
+                    "name=${s.name} places=${s.size} check=" + s.locked { s.stmt("PRAGMA quick_check") { st -> if (st.step()) st.getText(0) else "?" } }
+                }
+            }.getOrElse { "malformed: ${it.message}" }
+        }
+        assertEquals("name=New places=400 check=ok", leftBehind(wrote = false))
+        val wrote = leftBehind(wrote = true)
+        assertTrue(wrote, wrote.startsWith("malformed") && "malformed" in wrote.substringAfter(":"))
+    }
+
+    /**
+     * Why a region's file has one connection, the store Services holds (the app maintainer, 19 November, B1): a store
+     * reads its tag keys once, and a second connection that writes a place with a key the file lacked adds the key
+     * through itself; the first store's read of that place then fails. Services keeps the parks through the store it
+     * attached (StoreCare); this holds the reason for the next reader.
+     */
+    @Test
+    fun aSecondConnectionsNewKeyIsNotReadByTheFirst() {
+        val target = File(tmp.newFolder(), "region.db")
+        PlaceStore.open(target).use { it.importPlaces((1L..3L).map { i -> place(i, 52.37 + i * 1e-5, 4.88, "amenity" to "cafe", "name" to "C $i") }, regionName = "R") }
+        val held = PlaceStore.open(target, refile = false)
+        assertNotNull(held.get(OsmId(OsmType.NODE, 1)))
+        PlaceStore.open(target, refile = false).use { second ->
+            second.importPlaces(listOf(place(9, 52.371, 4.881, "boundary" to "national_park", "protect_class" to "2", "name" to "Park")))
+        }
+        val read = runCatching { held.get(OsmId(OsmType.NODE, 9)) }
+        assertTrue("the first store reads the second's new key: ${read.getOrNull()?.tags}", read.isFailure)
+        held.close()
+    }
+
     @Test
     fun aStoreOfAnotherSchemaIsRefused() {
         // 4, of the packs published from 17 November 2026 and of the Atlas before batch 4's brands, and 6, of an Atlas
@@ -274,6 +330,56 @@ class StoreBehaviourTest {
             }
         }
         assertTrue(PlaceStore.reads(PlaceStore.SCHEMA))
+    }
+
+    /**
+     * A box wider than 214.7 degrees from its pin (a country across the antimeridian, its pin in the west) keeps its east
+     * edge, and a box asked for near it finds it (the reviewer, 18 November, finding 8: two Ints of 1e-7 degree were
+     * taken apart before they were widened, and the box read back with its east at -249.5).
+     */
+    @Test
+    fun aBoxAcrossTheWorldKeepsItsEastEdge() {
+        PlaceStore.inMemory().use { s ->
+            val id = OsmId(OsmType.RELATION, 148838)
+            s.importPlaces(listOf(Place(id, LatLon(39.8, -98.6), mapOf("leisure" to "park", "name" to "Wide"), BBox(-180.0, 18.9, 180.0, 71.4))))
+            val read = s.get(id)?.place?.bbox
+            assertEquals("the box read back: $read", 180.0, read?.east ?: Double.NaN, 1e-6)
+            assertEquals("the box read back: $read", -180.0, read?.west ?: Double.NaN, 1e-6)
+            assertEquals(listOf(id), s.inBox(BBox(170.0, 50.0, 175.0, 60.0)).map { it.place.id })
+            // and a pin in the east, whose west lies more than 214.7 degrees from it (round 1d, point 4)
+            val east = OsmId(OsmType.RELATION, 60189)
+            s.importPlaces(listOf(Place(east, LatLon(60.0, 100.0), mapOf("leisure" to "park", "name" to "Wide East"), BBox(-180.0, 41.0, 180.0, 82.0))))
+            val box = s.get(east)?.place?.bbox
+            assertEquals("the box read back: $box", -180.0, box?.west ?: Double.NaN, 1e-6)
+            assertEquals("the box read back: $box", 180.0, box?.east ?: Double.NaN, 1e-6)
+        }
+    }
+
+    /**
+     * A region's store is opened without making one ([PlaceStore.open]'s create false): a file of no bytes, or an SQLite
+     * file without the store's schema row (one cut short, another program's), is no store, and is left as it was (the
+     * reviewer, 18 November, finding 6: it opened as a store of this schema with 0 places). A new store is still made
+     * where one may be.
+     */
+    @Test
+    fun aFileWithoutTheSchemaRowIsNoStore() {
+        val empty = tmp.newFile("cut.db")
+        val other = File(tmp.root, "other.db")
+        androidx.sqlite.driver.bundled.BundledSQLiteDriver().open(other.absolutePath).let { c ->
+            try { c.prepare("CREATE TABLE t(x)").use { it.step() } } finally { c.close() }
+        }
+        val otherBytes = other.readBytes()
+        for ((f, bytes) in listOf(empty to ByteArray(0), other to otherBytes)) {
+            val opened = runCatching { PlaceStore.open(f, refile = false, create = false) }
+            val size = opened.getOrNull()?.let { s -> s.size.also { s.close() } }
+            assertTrue("${f.name} opened as a store of schema ${StoreSchema.VERSION} with $size places", opened.isFailure)
+            assertFalse("${f.name}: ${opened.exceptionOrNull()}", opened.exceptionOrNull() is StoreVersionException)
+            assertTrue("${f.name} left as it was", f.readBytes().contentEquals(bytes))
+        }
+        // where a store may be made, it is
+        val fresh = File(tmp.root, "fresh.db")
+        PlaceStore.open(fresh).use { assertEquals(0, it.size) }
+        PlaceStore.open(fresh, refile = false, create = false).close()
     }
 
     @Test

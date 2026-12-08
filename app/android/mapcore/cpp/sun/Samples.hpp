@@ -220,6 +220,18 @@ struct TileCasters {
 [[nodiscard]] TileCasters solids_of(const tiles::Tile& tile, const tiles::Frame& frame, std::uint8_t level);
 
 /// A tile's part of the sun's scene at one level of the ladder.
+/// The most samples a tile's quay walls take (Kind::quay and Kind::quay_band: each piece of an edge outside the
+/// bridges' decks one, and a tall wall's bands three every 5 m of a piece where the region draws them), and the most
+/// steps of 2 m its edges near a deck take finding those pieces (each a test against the decks). Only the tile's
+/// coordinates bound an edge's length. An edge whose samples or steps would take the tile past either, and every quay
+/// edge after it in the tile, is left out whole (SunTile::quays_cut; finish_tile warns): no samples, and no pieces,
+/// so the frame draws no wall for it once the sun's bits have come (passes/Quays.cpp). Eight times the most a tile
+/// takes in the eleven regions (their windows as the phone builds them, the L13 and L12 tiles the windows make, and
+/// each region's own cut; 1 Dec 2026), rounded up to a power of two: 3,209 samples (grachten's window 14/8415/5384),
+/// 11,541 steps (grachten's window 14/8414/5384).
+inline constexpr std::uint32_t most_tile_quay_samples = 1U << 15U;
+inline constexpr std::uint32_t most_tile_quay_steps = 1U << 17U;
+
 struct SunTile {
     tiles::TileKey key;
     std::uint8_t level = 0;
@@ -228,6 +240,8 @@ struct SunTile {
     TileSamples samples;
     /// Its quay walls' pieces with their samples (null: none), which its published bits carry.
     std::shared_ptr<const std::vector<QuayPiece>> quays;
+    /// Its quay edges left out past most_tile_quay_samples or most_tile_quay_steps (none in a tile the regions hold).
+    std::uint32_t quays_cut = 0;
     /// Each mirror's first reflection sample (TileCasters::mirrors' order; null: none), which its published bits carry.
     std::shared_ptr<const std::vector<std::uint32_t>> reflections;
     /// Made whole (make_tile), or its solids alone (solids_tile: a tile of a scene whose bits no one asks for).
@@ -290,6 +304,22 @@ struct QuayMark {
 [[nodiscard]] bool deck_near(const QuayMark& q, const Deck& deck) noexcept;
 /// Every quay edge's mark of a tile's start, in its order.
 [[nodiscard]] std::vector<QuayMark> quay_marks(const TileStart& start);
+
+/// A deck's digest: its points' counts and points, its reach, its kind and its box, every byte of each (two decks of
+/// one digest are the same deck to a quay wall).
+[[nodiscard]] tiles::Sha256Digest deck_digest(const Deck& deck);
+/// What a whole tile's quay walls are made against: the set of `decks` near any of its quay edges `quays` (deck_near),
+/// their digests (`digests`: deck_digest's of `decks`, in their order) sorted, made unique and hashed. A tile's quay
+/// walls are the same over any list of decks with the same set, in any order and with any repeat (QuayMark): the sun's
+/// scenes keep a whole tile's part while the set's digest stays (scene::SunGlobals). The decks are first kept to the
+/// edges' box widened by their longest edge and a metre, which every near deck meets (the metre for the widening's
+/// rounding); a NaN mark is near no deck, as in finish_tile.
+[[nodiscard]] tiles::Sha256Digest near_digest(std::span<const QuayMark> quays, std::span<const Deck> decks,
+                                              std::span<const tiles::Sha256Digest> digests);
+/// Whether a tile's part made in `frame` with `region` is what a scene made in `f` with `r` would make of the same tile
+/// (start_tile and solids_of read their pack's head for its frame alone; the region is the six values a part reads).
+[[nodiscard]] bool same_ground(const tiles::Frame& frame, const Region& region, const tiles::Frame& f,
+                               const Region& r) noexcept;
 
 /// A tile's solids alone at ladder `level`, in `frame`'s metres, as make_tile makes them (those of records outside
 /// `live` left out): a tile of a scene whose bits no one asks for (the halo's around the resident tiles, SunGlobals),

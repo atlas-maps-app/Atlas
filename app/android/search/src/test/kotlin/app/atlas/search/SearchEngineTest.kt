@@ -250,6 +250,68 @@ class SearchEngineTest {
         assertNotNull(second.places.firstOrNull { it.hit.place.id == westerkerk })
     }
 
+    /**
+     * A place's importance has its part in the order (the reviewer, 18 November, finding 4): "utrecht" typed in
+     * Amsterdam finds the city, 35 km off, before the twenty "Utrecht…" streets, stops and cafés of the town around.
+     */
+    @Test
+    fun aTownTypedFarOffComesBeforeTheStreetsNamedAfterIt() {
+        var id = 1000L
+        fun at(name: String, lat: Double, lon: Double, vararg tags: Pair<String, String>) =
+            app.atlas.model.Place(OsmId(OsmType.NODE, ++id), LatLon(lat, lon), mapOf("name" to name, *tags))
+        val city = app.atlas.model.Place(OsmId(OsmType.NODE, 1), LatLon(52.0907, 5.1214),
+            mapOf("place" to "city", "name" to "Utrecht", "wikidata" to "Q803", "wikipedia" to "nl:Utrecht (stad)", "population" to "361924"))
+        val around = listOf(
+            at("Utrechtsestraat", 52.3655, 4.8935, "highway" to "residential"),
+            at("Utrechtsedwarsstraat", 52.3640, 4.8960, "highway" to "residential"),
+            at("Utrechtsestraat", 52.3651, 4.8941, "highway" to "bus_stop"),
+            at("Café Utrecht", 52.3660, 4.8930, "amenity" to "cafe"),
+            at("Hotel Utrecht", 52.3700, 4.8900, "tourism" to "hotel"),
+            at("Utrechtseweg", 52.3020, 4.8600, "highway" to "secondary"),
+            at("Utrechtsebrug", 52.3290, 4.9150, "highway" to "primary"),
+            at("Utrechtse Poort", 52.3550, 4.9200, "building" to "yes", "shop" to "convenience"),
+            at("Utrechtsepad", 52.3400, 4.9000, "highway" to "footway"),
+            at("Utrechtseplein", 52.3480, 4.9100, "highway" to "pedestrian"),
+            at("Utrechtsestraatweg", 52.2500, 4.9600, "highway" to "tertiary"),
+            at("Utrechtse Heuvelrug Info", 52.2200, 5.0500, "tourism" to "information"),
+            at("Bakkerij Utrecht", 52.3600, 4.8800, "shop" to "bakery"),
+            at("Utrechtsche Bank", 52.3720, 4.8920, "amenity" to "bank"),
+            at("Utrechtsekade", 52.3100, 4.9500, "highway" to "residential"),
+            at("Utrechtseweg", 52.2800, 4.9200, "highway" to "bus_stop"),
+            at("Utrechtlaan", 52.3300, 4.8500, "highway" to "residential"),
+            at("Utrechtsestraat 12", 52.3656, 4.8936, "shop" to "clothes"),
+            at("Utrechtse Boekhandel", 52.3650, 4.8950, "shop" to "books"),
+            at("Utrechtse Apotheek", 52.3645, 4.8945, "amenity" to "pharmacy"),
+        )
+        PlaceStore.inMemory().use { s ->
+            s.importPlaces(around + city)
+            val r = runBlocking { SearchEngine(s).search("utrecht", ctx) }
+            val order = r.places.map { it.hit.place.id }
+            assertEquals("the city at ${order.indexOf(city.id)} of ${order.size}: ${r.places.take(5).map { it.hit.tags["name"] }}", city.id, order.first())
+            // the street round the corner, typed whole, is still the street
+            val street = runBlocking { SearchEngine(s).search("utrechtsestraat", ctx) }
+            assertEquals("Utrechtsestraat", street.places.first().hit.tags["name"])
+        }
+    }
+
+    /**
+     * Twenty names typed as a person types them, from the fixtures around the Westerkerk: the first result is the place
+     * of that name, with importance in the order as without it (finding 4's fix must make none of them worse).
+     * "Embassy of the Free Mind" is not among them: typed, it reads as a query (an embassy, the brand Mind, free of
+     * charge) and finds no name, with importance or without; that is the parser's, not the order's.
+     */
+    @Test
+    fun twentyNamesTypedFindThatPlaceFirst() {
+        val names = listOf(
+            "Westerkerk", "Westertoren", "Anne Frank Huis", "Homomonument", "Jordaan", "Magna Plaza", "Huis Bartolotti",
+            "Theo Thijssen Museum", "Amsterdam Cheese Museum", "Electric Ladyland", "Amsterdam Tulip Museum", "Multatuli",
+            "Pulitzer", "The Hoxton", "Hotel de Westertoren", "Bloemgracht", "Egelantiersgracht", "Raadhuisstraat",
+            "Westermarkt", "Grachtengordel",
+        )
+        val firsts = names.associateWith { n -> search(n.lowercase()).places.firstOrNull()?.hit?.tags?.get("name") }
+        assertEquals(names.associateWith { it }, firsts)
+    }
+
     @Test
     fun aShortRefThatIsNotAnElementHereIsSearchedAsAName() {
         // "N201" is a Dutch provincial road and "N47" a night bus, not node 201 or 47

@@ -1,7 +1,7 @@
 //! Two of the feed's rules in one journey: what a change under one rule may lead to under the next.
 //!
 //! A feed written by hand for it (tests/data/keten, packed to keten.tt; the first two islands are the app
-//! maintainer's, 19 November 2026; Monday 5 April 2027 is day 0), five islands that no walk joins:
+//! maintainer's, 19 November 2026; Monday 5 April 2027 is day 0), nine islands that no walk joins:
 //!
 //! - **Keten.** Q1a leaves O at 09:50 and is in at A at 10:00. A and B are 302 m apart, a walk of 375 s. Q2a leaves B
 //!   at 10:01 and waits for Q1a (the feed's rule, which names both trips); Q2b leaves B at 10:03, and nobody off Q1a
@@ -39,6 +39,29 @@
 //!   and V3b at 10:45 for Z. So for V2a it is V3x that waits, which does not go to Z; V3a waits for V2b, which
 //!   nobody from O is on. From O it is V1a, V2a, the walk (at D at 10:24:33) and V3b: at Z at 11:02, and nobody is
 //!   there by 10:40.
+//! - **Enkel,** where the one bus of one arrival is kept behind the one bus of another. E1a leaves O at 09:51 and is
+//!   in at W at 09:56; E5a leaves O at 09:50 and is in at A at 10:00. Line E2 runs from P (382 s from W) by B (382 s
+//!   from A) to C: E2a at 09:57, 10:01 and 10:15, E2b two minutes behind it, E2c four. E2a waits at P for E1a and
+//!   E2b at B for E5a (the feed's rules, each naming both trips); nobody off either makes E2c on foot, and at B a
+//!   change takes ten minutes (the feed says so), so nobody gets off E2a there for a later bus. E3a leaves D (275 s
+//!   from C) at 10:19 and waits for E2c alone; E3b leaves at 10:45; each is at Z fifteen minutes later. So from O
+//!   it is E1a, E2a, the walk and E3b: from 09:51, at Z at 11:00 (by E5a and E2b one leaves a minute sooner for
+//!   the same). Nobody from O is at Z by 10:34, and with the rules off there is no way at all.
+//! - **Los,** where a bus is boarded from standing ready, behind riders under a rule. L0a brings people from N to
+//!   O at 09:48. L1a leaves O at 09:50 and is in at A at 10:00; L4a leaves O at 09:52 and is in at P at 10:08. Line
+//!   L2 runs from A by P to C: L2a at 10:02, 10:08 and 10:15, L2b two minutes behind it, L2c four. The feed says no
+//!   change is possible from L1a to L2c, so those off L1a board L2a under that rule. Those off L4a stand ready at P
+//!   at 10:09 and board L2b, behind L2a everywhere; and they may as well board L2c at 10:12, which L3a waits for
+//!   at D (276 s from C; it leaves at 10:19, L3b at 10:45, each at Z fifteen minutes later). So the way is L4a, L2c
+//!   and L3a: from O at 09:52, at Z at 10:34, and from N by L0a, from 09:40. With the rules off it is L4a, L2b, the
+//!   walk and L3b, at Z at 11:00. (From N those off L1a and those off L4a are in one search, as on Wissel; from O
+//!   the search from 09:52 has those off L4a to themselves.)
+//! - **Dicht,** where the feed bars the way between two stops for everyone and a bus waits there all the same. D1a
+//!   leaves O at 09:50 and is in at A at 10:00; D2a leaves B at 10:01, waits for D1a (a rule that names both trips)
+//!   and is at Z at 10:20. Of A to B the feed says besides, naming no trip and no line, that no change is possible:
+//!   that takes the walk away (the packer leaves it out; the walk back, 385 s, stays) and is no bar to the bus that
+//!   waits. So the way is D1a and D2a, at Z at 10:20; with the rules off there is none.
+//! - **Zelf,** a line that waits for itself: `a_line_that_waits_for_itself` below has it on paper.
 //!
 //! A search rides the first trip of a route it can catch, and holds the later trips of that route too where a
 //! vehicle waits for one of them (`later_arrivals` in plan.rs). A later trip may be given only to whoever could
@@ -51,6 +74,11 @@
 //! those who must be on T2a for T4a, behind T2b everywhere; T2a must still be held at B, where it waits for T1a.
 //! And on Venster the search back from Z boards V2b as an arrival V3a waits for, under a rule that names no trip:
 //! the trip before it, V2a, is an arrival of the same line, and V3a does not wait for it (V3x left in between).
+//! On Enkel the boarding kept is itself the one vehicle of an arrival (E2b, behind E2a, the one vehicle of another):
+//! its riders have no later bus, kept as little as riding (they were given E2c, the one trip E3a waits for at D,
+//! and E3a waited for them; nothing on the island waits for E2b itself). On Los those ahead are under a rule and the boarding kept is from standing
+//! ready, which has every later bus (it was let go as if those ahead could board all it can). And on Dicht the bar
+//! names no ride: a search that read it as one would let nothing wait.
 use atlas_transit::file::{StopText, TripText};
 use atlas_transit::reference::{Reference, impossible};
 use atlas_transit::{How, Journey, Leg, Place, Planner, Query, Timetable, What, Wish};
@@ -64,7 +92,7 @@ fn said(tt: &Timetable, j: &Journey) -> (u32, u32, String) {
     (j.depart as u32, j.arrive as u32, trips.join(" "))
 }
 
-/// The twenty-four questions of the five islands, leaving and arriving, with the rules and without: each answer is the
+/// The thirty-seven questions of the first eight islands, leaving and arriving, with the rules and without: each answer is the
 /// one worked out above, each journey in it can be made (`impossible` says nothing against it), and the scan
 /// agrees. One is held as it is today and named: see `SLOT_BACK`.
 #[test]
@@ -79,18 +107,24 @@ fn two_rules_in_one_journey() {
         (lo..hi).map(|i| tt.walk(i)).find(|w| w.0 == stop(z)).map(|w| w.1)
     };
     // what the workings above stand on
-    assert_eq!((walk("QA", "QB"), walk("QC", "QD"), walk("RC", "RD"), walk("QC", "QB"), tt.rules()), (Some(375), Some(270), Some(271), None, 11));
+    assert_eq!((walk("QA", "QB"), walk("QC", "QD"), walk("RC", "RD"), walk("QC", "QB"), tt.rules()), (Some(375), Some(270), Some(271), None, 21));
     assert_eq!((walk("WA", "WB"), walk("WS", "WT"), walk("WP", "WB"), walk("WO", "WA")), (Some(378), Some(272), None, None));
     assert_eq!((walk("TA", "TB"), walk("TS", "TT"), walk("TP", "TB"), walk("VA", "VB"), walk("VC", "VD"), walk("VD", "VY")), (Some(381), Some(274), None, Some(379), Some(273), None));
     // (from W4a to W2b at P there are five minutes; from T2a to T4a two, and from T2b none)
+    assert_eq!((walk("EW", "EP"), walk("EA", "EB"), walk("EC", "ED"), walk("EP", "EB"), walk("LC", "LD"), walk("LA", "LP")), (Some(382), Some(382), Some(275), None, Some(276), None));
+    // (the feed bars the walk from A to B on Dicht, for everyone: the packer leaves it out, and the walk back stays)
+    assert_eq!((walk("DA", "DB"), walk("DB", "DA")), (None, Some(385)));
     assert_eq!(tt.change_seconds(), 60);
     let keten = vec![(hm(9, 50), hm(10, 57), "Q1a Q2a Q3b")];
     let slot = vec![(hm(9, 50), hm(10, 57), "R1a R2a R3b")];
     let wissel = vec![(hm(9, 52), hm(10, 41), "W4a W2b W3a")];
     let terug = vec![(hm(9, 50), hm(10, 30), "T1a T2a T4a")];
     let venster = vec![(hm(9, 50), hm(11, 2), "V1a V2a V3b")];
+    let enkel = vec![(hm(9, 51), hm(11, 0), "E1a E2a E3b")];
+    let los = vec![(hm(9, 52), hm(10, 34), "L4a L2c L3a")];
+    let dicht = vec![(hm(9, 50), hm(10, 20), "D1a D2a")];
     // the question, from, to, the moment, arriving by, the rules, the answer on paper
-    let cases: [(&str, &str, &str, u32, bool, bool, Vec<(u32, u32, &str)>); 24] = [
+    let cases: [(&str, &str, &str, u32, bool, bool, Vec<(u32, u32, &str)>); 37] = [
         ("Keten, leaving at 09:45", "QO", "QZ", hm(9, 45), false, true, keten.clone()),
         ("Keten, there by 10:40", "QO", "QZ", hm(10, 40), true, true, vec![]),
         ("Keten, there by 10:57", "QO", "QZ", hm(10, 57), true, true, keten),
@@ -115,6 +149,19 @@ fn two_rules_in_one_journey() {
         ("Venster, there by 10:40", "VO", "VZ", hm(10, 40), true, true, vec![]),
         ("Venster, there by 11:02", "VO", "VZ", hm(11, 2), true, true, venster),
         ("Venster, leaving at 09:45, the rules off", "VO", "VZ", hm(9, 45), false, false, vec![]),
+        ("Enkel, leaving at 09:45", "EO", "EZ", hm(9, 45), false, true, enkel.clone()),
+        ("Enkel, there by 10:34", "EO", "EZ", hm(10, 34), true, true, vec![]),
+        ("Enkel, there by 11:00", "EO", "EZ", hm(11, 0), true, true, enkel),
+        ("Enkel, leaving at 09:45, the rules off", "EO", "EZ", hm(9, 45), false, false, vec![]),
+        ("Los, leaving at 09:45", "LO", "LZ", hm(9, 45), false, true, los.clone()),
+        ("Los, there by 10:34", "LO", "LZ", hm(10, 34), true, true, los.clone()),
+        ("Los, there by 11:00", "LO", "LZ", hm(11, 0), true, true, los),
+        ("Los, leaving at 09:45, the rules off", "LO", "LZ", hm(9, 45), false, false, vec![(hm(9, 52), hm(11, 0), "L4a L2b L3b")]),
+        ("Los from N, leaving at 09:35", "LN", "LZ", hm(9, 35), false, true, vec![(hm(9, 40), hm(10, 34), "L0a L4a L2c L3a")]),
+        ("Los from N, there by 10:34", "LN", "LZ", hm(10, 34), true, true, vec![(hm(9, 40), hm(10, 34), "L0a L4a L2c L3a")]),
+        ("Dicht, leaving at 09:45", "DO", "DZ", hm(9, 45), false, true, dicht.clone()),
+        ("Dicht, there by 10:20", "DO", "DZ", hm(10, 20), true, true, dicht),
+        ("Dicht, leaving at 09:45, the rules off", "DO", "DZ", hm(9, 45), false, false, vec![]),
     ];
     let mut wrong = Vec::new();
     for (name, from, to, at, by, rules, paper) in cases {
@@ -599,4 +646,56 @@ fn rules_at_two_changes_in_a_row() {
     }
     println!("{asked} questions of 320 chains ({cut} cut short and passed over): the rules change {differ} answers; in {waited} a change of the chain is made by a vehicle that waits, in {both} both changes; with the rules off {off} more; rules that wait {}, with a least time {}, that bar {}", kinds[1] + kinds[4], kinds[2], kinds[3]);
     assert!(asked == 1280 && cut < 13 && differ >= 400 && waited >= 40 && both >= 2, "{asked} {cut} {differ} {waited} {both}");
+}
+
+/// A line whose vehicles wait for its own. On Zelf, line ZX runs from B by C, M and D to Z, and the feed says that
+/// it waits at D for whatever of the same line arrives at C (no walk joins the two, nor A and B): for each arrival
+/// the first bus of the line to leave D once it is in, and never the bus that arrived, which does not wait for
+/// itself. ZX0 leaves B at 09:45, is at C at 09:50, leaves D at 09:53 and is at Z at 10:03; ZX1 leaves B at 10:02,
+/// is at C at 10:07, leaves D at 10:10, at Z at 10:20; ZX2 is a minute behind it everywhere. So at D, ZX1 waits for
+/// those off ZX0 (it is the first to leave after ZX0 itself) and for those off ZX2, which is at C at 10:08, before
+/// ZX1 has left D; and ZX2 waits for those off ZX1. Line ZW brings people from O to A, in at 09:40 and at 10:00,
+/// and ZX waits at B for it: ZX0 for the first, ZX1 for the second, ZX2 for nobody.
+///
+/// Nobody need change from the line to itself, until a wish keeps them from riding through M. Then from O it is
+/// ZW0, ZX0 to C and ZX1 from D, at Z at 10:20; or ZW1, ZX1 to C and ZX2 from D, at Z at 10:21. Nobody off ZW1 is
+/// at Z by 10:20: ZX1 from D is boarded off ZX0 and off ZX2, and they are on neither. Searching back from 10:20 the
+/// first arrival ZX1 is found to wait for is ZX2, and along the route back to B the earlier buses of the line are
+/// held too, each as an arrival of its own: ZX0, which ZX1 waits for though it was at C before the bus ahead of ZX1
+/// (itself) had left D; and not ZX1, which is no arrival for itself.
+#[test]
+fn a_line_that_waits_for_itself() {
+    let b = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/keten.tt")).unwrap();
+    let tt = Timetable::open(&b).unwrap();
+    let mut p = Planner::new(tt).unwrap();
+    let stop = |id: &str| (0..tt.stops()).find(|s| tt.stop_text(*s, StopText::Id) == id).unwrap();
+    let walks = |a: &str| tt.walks_from(stop(a)).1 - tt.walks_from(stop(a)).0;
+    assert_eq!((walks("ZA"), walks("ZB"), walks("ZC"), walks("ZD")), (0, 0, 0, 0));
+    let scan = Reference::new(&p, 0, -86_400, 3 * 86_400);
+    let (early, late) = ((hm(9, 30), hm(10, 20), "ZW0 ZX0 ZX1".to_string()), (hm(9, 50), hm(10, 21), "ZW1 ZX1 ZX2".to_string()));
+    let cases = [
+        (hm(9, 25), false, true, vec![early.clone()]),
+        (hm(9, 45), false, true, vec![late.clone()]),
+        (hm(10, 20), true, true, vec![early]),
+        (hm(10, 21), true, true, vec![late]),
+        (hm(10, 19), true, true, vec![]),
+        // (and without the wish one stays seated)
+        (hm(9, 25), false, false, vec![(hm(9, 30), hm(10, 3), "ZW0 ZX0".to_string())]),
+        (hm(10, 20), true, false, vec![(hm(9, 50), hm(10, 20), "ZW1 ZX1".to_string())]),
+    ];
+    for (at, by, wish, paper) in cases {
+        let mut q = Query::new(Place::Stop(stop("ZO")), Place::Stop(stop("ZZ")), 0, at);
+        q.arrive_by = by;
+        if wish {
+            q.wishes.push(Wish { what: What::Stop { stop: stop("ZM"), through: true }, how: How::Never });
+        }
+        let a = p.plan(&q);
+        assert!(!a.cut_short, "{at}, arriving by: {by}, the wish: {wish}");
+        let got: Vec<(u32, u32, String)> = a.journeys.iter().map(|j| said(&tt, j)).collect();
+        for (j, g) in a.journeys.iter().zip(got.iter()) {
+            assert_eq!(impossible(&p, &q, j), None, "{at}, arriving by: {by}, the wish: {wish}: {g:?}");
+        }
+        assert_eq!(scan.moment_differs(&p, &q, &a.journeys), None, "{at}, arriving by: {by}, the wish: {wish}: {got:?}");
+        assert_eq!(got, paper, "{at}, arriving by: {by}, the wish: {wish}");
+    }
 }

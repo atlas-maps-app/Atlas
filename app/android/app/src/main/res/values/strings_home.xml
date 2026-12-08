@@ -30,7 +30,7 @@
     <string name="home_results_all">See all</string>
     <string name="home_close_results">Close the list</string>
     <string name="home_location_title">Where are you?</string>
-    <string name="home_location_text">Your position stays on this phone. It puts you on the map and gives walking times.</string>
+    <string name="home_location_text">Your position puts you on the map and gives walking times. It goes only to the sources that need it, such as the forecast.</string>
     <string name="home_location_allow">Allow</string>
     <string name="home_location_later">Not now</string>
     <string name="home_location_settings">Open settings</string>

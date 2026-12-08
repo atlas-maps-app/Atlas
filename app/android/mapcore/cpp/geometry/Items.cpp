@@ -197,7 +197,7 @@ void points(const tl::Layer& layer, const tl::Frame& frame, std::uint16_t kind, 
 
 /// A coaster track's pieces: coasters.draw's subdivide(tr['pts'], tr['ys'], 3.0), each piece an item at its middle (its
 /// heights' mean), from 3 m; the track's points its radius cut tests.
-void coaster(const tl::Layer& layer, const tl::Frame& frame, std::uint16_t kind, std::uint32_t i,
+void coaster(const tl::Layer& layer, const tl::Frame& frame, std::uint16_t kind, std::uint32_t i, std::uint64_t& made,
              TileRegionItems& out) {
     const tl::RingView r = layer.ring(tl::line::line, i);
     const std::span<const std::int64_t> bits = layer.ids(tl::line::ys, i);
@@ -208,6 +208,17 @@ void coaster(const tl::Layer& layer, const tl::Frame& frame, std::uint16_t kind,
         pts.push_back({frame.x(r.lon[k]), frame.z(r.lat[k])});
         ys.push_back(std::bit_cast<double>(bits[k]));
     }
+    // its pieces counted first: past the tile's bound it has none, nor has any track after it
+    std::uint64_t pieces = 0;
+    for (std::size_t k = 1; k < pts.size(); ++k) {
+        pieces += static_cast<std::uint64_t>(
+            std::max<std::int64_t>(1, pymath::to_int(pymath::dist(pts[k - 1], pts[k]) / coaster_step)));
+    }
+    if (out.coasters_cut > 0 || pieces > most_tile_coaster_pieces - made) {
+        ++out.coasters_cut;
+        return;
+    }
+    made += pieces;
     const std::string_view name = layer.string(tl::line::kind, i).value_or("steel");
     const std::uint8_t ck = name == "wood" ? 1 : (name == "mono" ? 2 : 0);
     const auto index = static_cast<std::uint32_t>(layer.integer(tl::line::index, i));
@@ -270,10 +281,12 @@ void coaster(const tl::Layer& layer, const tl::Frame& frame, std::uint16_t kind,
 
 void lines(const tl::Layer& layer, const tl::Frame& frame, std::uint16_t kind, TileRegionItems& out) {
     std::vector<std::array<double, 2>> pts;
+    std::uint64_t pieces = 0; // the tile's coasters' pieces so far
+    std::uint64_t gaps = 0;   // and its conveyors' gaps
     for (std::uint32_t i = 0; i < layer.count; ++i) {
         const std::int64_t source = layer.integer(tl::line::source, i);
         if (source == line_coaster) {
-            coaster(layer, frame, kind, i, out);
+            coaster(layer, frame, kind, i, pieces, out);
             continue;
         }
         if (source != line_power && source != line_gantry && source != line_conveyor) continue;
@@ -287,6 +300,20 @@ void lines(const tl::Layer& layer, const tl::Frame& frame, std::uint16_t kind, T
                                  : source == line_gantry ? RegionItemKind::gantry
                                                          : RegionItemKind::conveyor;
         // H = gt['h'] or (7.0 if kind == 'gantry' else 6.0); a power line's 38
+        if (k == RegionItemKind::conveyor) {
+            // its gaps counted first, over all its segments: past the tile's bound it has none, nor has any conveyor
+            // after it
+            std::uint64_t own = 0;
+            for (std::size_t s = 0; s + 1 < pts.size(); ++s) {
+                const double lg = pymath::dist(pts[s], pts[s + 1]);
+                if (!(lg < 0.5)) own += conveyor_gaps(lg);
+            }
+            if (out.conveyors_cut > 0 || own > most_tile_conveyor_gaps - gaps) {
+                ++out.conveyors_cut;
+                continue;
+            }
+            gaps += own;
+        }
         const double height = k == RegionItemKind::power
                                   ? power_height
                                   : or_default(layer.decimal(tl::line::h, i), k == RegionItemKind::gantry ? 7.0 : 6.0);
@@ -328,7 +355,7 @@ void lines(const tl::Layer& layer, const tl::Frame& frame, std::uint16_t kind, T
                     reach = (lg / 2) + 0.6;
                 } else {
                     // nl = max(1, int(Lg / 22)): its legs every Lg / nl
-                    it.gaps = static_cast<std::uint32_t>(std::max<std::int64_t>(1, pymath::to_int(lg / 22)));
+                    it.gaps = conveyor_gaps(lg);
                     reach = (lg / 2) + 1.5;
                 }
             }
@@ -563,6 +590,12 @@ void roofs(const tl::Tile& tile, const tl::Frame& frame, TileRegionItems& out) {
 }
 
 } // namespace
+
+std::uint32_t conveyor_gaps(double lg) {
+    // nl = max(1, int(Lg / 22)); a segment of a tile's (its ends within 2^31 grid units) is under 2e8 m: 32 bits hold
+    // its gaps
+    return static_cast<std::uint32_t>(std::max<std::int64_t>(1, pymath::to_int(lg / 22)));
+}
 
 std::uint32_t region_item_slots(const RegionItem& item) noexcept {
     switch (item.kind) {

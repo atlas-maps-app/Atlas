@@ -6,7 +6,10 @@
 #include <algorithm>
 #include <bit>
 #include <cmath>
+#include <cstddef>
+#include <cstdint>
 #include <utility>
+#include <vector>
 
 namespace atlas::sun {
 
@@ -58,19 +61,39 @@ PrismId Grid::Builder::add(std::span<const double> x, std::span<const double> z,
     return static_cast<PrismId>(hs_.size() - 1);
 }
 
-Grid Grid::Builder::build(double scene_maxh) && {
+Grid Grid::Builder::build(double scene_maxh, std::uint64_t most_pairs) && {
     ATLAS_ASSERT(hs_.empty() || !(scene_maxh < maxh_), "the scene's tallest solid is below one the grid holds");
     Grid g;
     g.maxh_ = scene_maxh;
+    // the least shift at which no tile's solids make more than most_pairs pairs, each counted to past it at most
+    // (shifted 63 times, every cell holds all of a solid's box but for a coordinate's sign: four pairs at most)
+    const auto over = [&](unsigned s) {
+        std::size_t from = 0;
+        for (std::size_t p = 0; p <= parts_.size(); ++p) {
+            const std::size_t to = p < parts_.size() ? parts_[p] : hs_.size();
+            std::uint64_t n = 0;
+            for (std::size_t k = from; k < to; ++k) {
+                const double* b = &boxes_[4 * k];
+                const auto di = static_cast<std::uint64_t>((cell_of(b[1]) >> s) - (cell_of(b[0]) >> s)) + 1;
+                const auto dj = static_cast<std::uint64_t>((cell_of(b[3]) >> s) - (cell_of(b[2]) >> s)) + 1;
+                if (di > most_pairs || dj > most_pairs || di * dj > most_pairs - n) return true;
+                n += di * dj;
+            }
+            from = to;
+        }
+        return false;
+    };
+    while (g.shift_ < 63 && over(g.shift_)) ++g.shift_;
+    const unsigned shift = g.shift_;
     // every (cell, solid) pair, each solid in each cell its box covers, as Index's init lists them
     std::vector<std::pair<std::uint64_t, PrismId>> pairs;
     pairs.reserve(hs_.size() * 4);
     for (std::size_t k = 0; k < hs_.size(); ++k) {
         const double* b = &boxes_[4 * k];
-        const std::int64_t i0 = cell_of(b[0]);
-        const std::int64_t i1 = cell_of(b[1]);
-        const std::int64_t j0 = cell_of(b[2]);
-        const std::int64_t j1 = cell_of(b[3]);
+        const std::int64_t i0 = cell_of(b[0]) >> shift;
+        const std::int64_t i1 = cell_of(b[1]) >> shift;
+        const std::int64_t j0 = cell_of(b[2]) >> shift;
+        const std::int64_t j1 = cell_of(b[3]) >> shift;
         for (std::int64_t i = i0; i <= i1; ++i) {
             for (std::int64_t j = j0; j <= j1; ++j) pairs.emplace_back(cell_key(i, j), static_cast<PrismId>(k));
         }

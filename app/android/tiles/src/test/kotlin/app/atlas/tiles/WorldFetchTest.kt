@@ -528,6 +528,58 @@ class WorldFetchTest {
     }
 
     @Test
+    fun followWaitsBeforeItAsksAgainWhileWorldLatestIsDown() = runTest {
+        publish("world-20261102")
+        assertTrue(fetch().start())
+        // a day on: the phone online, its world on it, and world-latest answering 503
+        clock += WorldFetch.DAY_MS
+        gh.down = true
+        val before = gh.githubRequests.size
+        // the guard: after 25 requests world-latest answers again, so a follow that never waits ends, and this test with it
+        val fetch = WorldFetch(world, latest, now = { if (gh.githubRequests.size - before >= 25) gh.down = false; clock }, drop = { drops++ }, client = tilesClient)
+        val said = ArrayList<String>()
+        val follow = launch { fetch.follow(MutableStateFlow(true), { said += it }, {}) }
+        val asked = { gh.githubRequests.drop(before).count { it.url.encodedPath.endsWith("/world.json") } }
+        try {
+            runCurrent()
+            assertEquals("world.json asked for again and again with no wait between, while world-latest was down", 1, asked())
+            assertTrue(said.last(), said.last().startsWith("world-20261102 goes on, world.json not had: "))
+            // asked again once the wait is over, the wait doubling as after a failed start
+            advanceTimeBy(WorldFetch.FIRST_WAIT_MS - 1)
+            runCurrent()
+            assertEquals(1, asked())
+            advanceTimeBy(1)
+            runCurrent()
+            assertEquals(2, asked())
+            advanceTimeBy(2 * WorldFetch.FIRST_WAIT_MS - 1)
+            runCurrent()
+            assertEquals(2, asked())
+            advanceTimeBy(1)
+            runCurrent()
+            assertEquals(3, asked())
+            // up again: had once the wait is over, then not asked for until a day has passed
+            gh.down = false
+            advanceTimeBy(4 * WorldFetch.FIRST_WAIT_MS)
+            runCurrent()
+            assertEquals(4, asked())
+            advanceTimeBy(3 * WorldFetch.DUE_CHECK_MS)
+            runCurrent()
+            assertEquals(4, asked())
+            // a day on and down again: the wait starts over from the first
+            clock += WorldFetch.DAY_MS
+            gh.down = true
+            advanceTimeBy(WorldFetch.DUE_CHECK_MS)
+            runCurrent()
+            assertEquals(5, asked())
+            advanceTimeBy(WorldFetch.FIRST_WAIT_MS)
+            runCurrent()
+            assertEquals(6, asked())
+        } finally {
+            follow.cancel()
+        }
+    }
+
+    @Test
     fun followTakesTheWorldOnceOnlineTriesAgainAndLooksAgainEachDay() = runTest {
         val online = MutableStateFlow(false)
         val said = ArrayList<String>()
