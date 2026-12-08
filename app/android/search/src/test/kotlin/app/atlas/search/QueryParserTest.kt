@@ -260,6 +260,40 @@ class QueryParserTest {
         assertEquals(5, (limited as Query.Limit).count)
     }
 
+    /**
+     * Search's G7: a distance typed after tag syntax is a number as typed, and no farther than two places on Earth are
+     * apart. "NaN" threw from the chip (`roundToInt`), "Infinity" and "1e20" said "2147483647 m" or "2.147483647E8 km",
+     * "-5" said "-5000 m" and found nothing; each is now no distance, its words left as words. A run of digits beyond the
+     * Earth's farthest is that far, the whole Earth, and "2 km" reads as before.
+     */
+    @Test
+    fun aDistanceThatIsNoNumberIsNoDistance() {
+        val said = Regex("""(around me|[0-9]+ m|[0-9]+(\.[0-9])? km)( · .+)?""")
+        val huge = "99999999999999999999"
+        for (n in listOf("NaN", "Infinity", "-Infinity", "1e20", "-5", huge)) {
+            for (text in listOf(
+                "amenity=cafe within $n km", "amenity=cafe within ${n}km", "amenity=cafe near amenity=bench $n m",
+                "amenity=cafe not near amenity=bar $n m", "amenity=cafe around me $n m", "amenity=cafe around Jordaan $n km",
+                "amenity=cafe within $n km of Rijksmuseum",
+            )) {
+                val p = try { parse(text) } catch (e: Exception) { throw AssertionError("$text: $e", e) }
+                val q = p.query
+                val metres = find<Query.Within>(q).map { it.radius } + find<Query.Near>(q).map { it.maxDistance } + find<Query.NotNear>(q).map { it.minDistance }
+                assertTrue("$text: $metres", metres.all { it.isFinite() && it >= 0.0 })
+                val distances = p.chips.filter { it.kind == ChipKind.DISTANCE || it.symbol == "ui-locate" }
+                assertTrue("$text: ${distances.map { it.label }}", distances.all { said.matches(it.label) && "2147483647" !in it.label })
+            }
+        }
+        // the whole Earth: as far as two places on it are apart (pi times its mean radius, 6371.0088 km)
+        for (far in listOf("$huge km", "30000 km", "${huge}m")) assertEquals(far, 20_015_114.4, find<Query.Within>(parse("amenity=cafe within $far").query).single().radius, 1.0)
+        assertEquals(20_000_000.0, find<Query.Within>(parse("amenity=cafe within 20000 km").query).single().radius, 0.0)
+        assertEquals(2000.0, find<Query.Within>(parse("amenity=cafe within 2 km").query).single().radius, 0.0)
+        assertEquals(2500.0, find<Query.Within>(parse("amenity=cafe within 2,5km").query).single().radius, 0.0)
+        assertEquals(500.0, find<Query.Within>(parse("amenity=cafe within .5 km").query).single().radius, 0.0)
+        assertEquals(500.0, find<Query.Within>(parse("amenity=cafe around me 500 m").query).single().radius, 0.0)
+        assertEquals(150.0, (parse("amenity=cafe near amenity=bench 150 m").query as Query.Near).maxDistance, 0.0)
+    }
+
     @Test
     fun anIdTooLargeForOpenStreetMapIsNoId() {
         // OsmId.parse threw on it, which ended the Query screen as the digits were typed
