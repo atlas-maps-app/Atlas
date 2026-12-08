@@ -1129,9 +1129,18 @@ impl<'a> Planner<'a> {
     /// can ask for as the format and the query's bounds stand: see there). From the first day whose last moment
     /// (no trip's time passes `max_time`) is no sooner than the search's first second, to the last that has begun
     /// by its last second: to the second where every day has 86,400, and where the clock changes a day more at
-    /// either end wherever the two hours reach it. The two hours allow for one change of the clock within the
-    /// days a search reads: a file with two inside them (no real one, where the clock changes twice a year) could
-    /// have trips that matter on the day before the first read, or after the last.
+    /// either end wherever the two hours reach it. The two hours cover a net shift of up to two hours between
+    /// the asked day and any day read ([`Planner::zero`] sums the changes between the two, and the two ends
+    /// here are right to the second at 7,200): any number of changes that go one way and back, as a clock's
+    /// do through a year, and two of an hour the same way. They do not cover a net shift of more than two
+    /// hours, which the format allows, each odd day being read at up to two hours either way. A file that says
+    /// one opens as any other, a search may leave out the day before the first it reads or the day after the
+    /// last, and trips of that day that matter are then not found, with nothing said. The packer writes each
+    /// day as the feed's timezone has it and holds no sum, so it would write such a file for a zone that had
+    /// such days: none of the 598 zones of the tz database (2026f) has, from 2000 to 2037, where the largest
+    /// sum within the 32 days a search reads is one change of two hours. (Three of them have had a day more
+    /// than two hours off, a station in Antarctica by three and two islands that left a day out: the packer
+    /// writes such a day too, and it is read here as no odd day at all.)
     pub(crate) fn offsets(&self, earliest: i32, latest: i32) -> (i32, i32, bool) {
         // (where the clock changes, a day begins up to two hours off its 86,400 s)
         let slack = if self.ix.odd.is_empty() { 0 } else { 7200 };

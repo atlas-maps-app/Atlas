@@ -515,3 +515,71 @@ fn the_days_a_search_reads_are_those_that_can_matter() {
         assert!(plain || seen.0 > 0 && seen.1 > 0, "{name}: {seen:?}");
     }
 }
+
+/// What the two hours cover, and what they do not. `autumn.tt` says other days the clock changes here: its
+/// description rewritten in place, from the line of the walks' rule (which no reader reads) to its end, the same
+/// bytes long. Days that are together up to two hours short or long between the asked day and one read, and
+/// changes that go one way and back: every day that can matter is read, as with the one change the file has.
+/// More than two hours either way, which the format allows: the file opens as any other, and for some day asked
+/// about and some search the first day that can matter is not read, or the last. And a day more than two hours
+/// off is read as no odd day at all.
+#[test]
+fn the_two_hours_cover_days_two_hours_short_together_and_no_more() {
+    let autumn = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/autumn.tt")).unwrap();
+    let find = |what: &[u8]| autumn.windows(what.len()).position(|w| w == what).unwrap();
+    let was = b"odd_days=20271030:90000\n";
+    let (from, to) = (find(b"walks="), find(was) + was.len());
+    let saying = |odd: &str| {
+        let mut text = std::format!("odd_days={odd}\npad=");
+        assert!(text.len() < to - from, "{odd}");
+        while text.len() + 1 < to - from {
+            text.push('x');
+        }
+        text.push('\n');
+        let mut b = autumn.clone();
+        b[from..to].copy_from_slice(text.as_bytes());
+        b
+    };
+    // (the days the clock changes, how many of them are read as odd, whether every day that can matter is read)
+    for (odd, read, covered) in [
+        ("20271030:90000", 1, true),
+        ("20271029:82800 20271030:82800", 2, true),
+        ("20271030:79200", 1, true),
+        ("20271029:82800 20271030:82800 20271031:82800", 3, false),
+        ("20271029:79200 20271031:82800", 2, false),
+        ("20271030:93600", 1, true),
+        ("20271029:82800 20271030:90000 20271031:82800", 3, true),
+        ("20271029:90000 20271030:90000 20271031:90000", 3, false),
+        ("20271029:93600 20271030:93600", 2, false),
+        ("20271030:97200", 0, true),
+        ("20271030:75600", 0, true),
+    ] {
+        let b = saying(odd);
+        let tt = Timetable::open(&b).unwrap();
+        assert_eq!((tt.days(), tt.meta("odd_days")), (4, Some(odd)));
+        let p = Planner::new(tt).unwrap();
+        assert_eq!(p.ix.odd.len(), read, "{odd}");
+        let most = p.ix.max_time;
+        let mut short = 0;
+        for days in -4..=4 {
+            for by in [-10801, -10800, -7201, -7200, -3600, 0, 3600, 7200, 7201, 10800, 10801] {
+                // (the search's first second about the second a day's trips can end at, with three days to its
+                // last; and its last second about a day's first, five days after its first)
+                for (earliest, latest) in [(most + days * DAY + by, most + (days + 3) * DAY), (-5 * DAY - 10801, days * DAY + by)] {
+                    assert!(earliest <= latest);
+                    let (lo, hi, every) = p.offsets(earliest, latest);
+                    assert!(every, "{odd}: {earliest} to {latest}");
+                    for day in 0..tt.days() as i32 {
+                        let first = (-64..64).find(|&off| p.zero(day, off) + most >= earliest).unwrap();
+                        let last = (-64..64).rev().find(|&off| p.zero(day, off) <= latest).unwrap();
+                        // (never more than the one day more at either end)
+                        assert!(lo >= first - 1 && hi <= last + 1, "{odd}, day {day}: {earliest} to {latest}: {lo} to {hi}, and {first} to {last} can matter");
+                        short += (lo > first || hi < last) as u32;
+                    }
+                }
+            }
+        }
+        std::println!("{odd}: {read} read as odd, a day that can matter left out {short} times");
+        assert_eq!(short == 0, covered, "{odd}: {short}");
+    }
+}
