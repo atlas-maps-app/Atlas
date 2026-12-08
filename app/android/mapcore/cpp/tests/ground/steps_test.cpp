@@ -195,20 +195,36 @@ TEST_CASE("ground: a tile's lane lines take at most most_tile_dashes dashes, the
     const WindowGround t = window_ground(ways);
     const std::vector<Row> roads = of(t.lines, 201, 204);
     ATLAS_REQUIRE(roads.size() == 4);
+    // the renders' lane lines (the app's map's mitred copies apart: they take only the room left beside these)
     std::vector<std::uint64_t> kept;
+    std::vector<geo::Shown> shown;
+    std::size_t copies = 0;
     for (const geo::Stroke& s : t.g.strokes) {
-        if (s.kind == geo::StrokeKind::lanes) kept.push_back(s.count);
+        if (s.kind != geo::StrokeKind::lanes) continue;
+        if (s.shown == geo::Shown::app) {
+            ++copies;
+            continue;
+        }
+        kept.push_back(s.count);
+        shown.push_back(s.shown);
     }
     std::uint64_t dashes = 0;
     for (const std::uint64_t n : kept) dashes += n;
-    MESSAGE(std::format("{} segments a zigzag: {} lane dashes of at most {}, {} dashed lines left out", segments,
-                        dashes, geo::most_tile_dashes, t.g.cut.dashed));
+    MESSAGE(
+        std::format("{} segments a zigzag: {} lane dashes of at most {}, {} dashed lines left out, {} mitred copies",
+                    segments, dashes, geo::most_tile_dashes, t.g.cut.dashed, copies));
     CHECK(dashes <= geo::most_tile_dashes);
     ATLAS_REQUIRE(kept.size() < roads.size());
     CHECK(t.g.cut.dashed == roads.size() - kept.size());
     CHECK(kept.size() == 2);
     CHECK(dashes + kept.front() > geo::most_tile_dashes);
     CHECK(roads.back().id == 204);
+    // the zigzag's lane lines bend, so the app's map's copy lies apart: the first road's fits beside the renders'
+    // lines, the second's would pass the tile's bound, so the app's map draws that road's renders' lines (Shown::both)
+    CHECK(copies == 1);
+    ATLAS_REQUIRE(shown.size() == 2);
+    CHECK(shown[0] == geo::Shown::renders);
+    CHECK(shown[1] == geo::Shown::both);
 }
 
 TEST_CASE("ground: a tile's runways' centre lines share most_tile_dashes, a runway past it without its centre line") {

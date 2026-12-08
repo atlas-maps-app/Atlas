@@ -264,9 +264,10 @@ private:
     [[nodiscard]] static bool alike(std::span<const P2> renders, std::span<const P2> app) noexcept {
         if (renders.size() != app.size()) return false;
         for (std::size_t k = 0; k < renders.size(); ++k) {
-            if (!(std::fabs(renders[k].x - app[k].x) <= 1e-3 && std::fabs(renders[k].z - app[k].z) <= 1e-3)) {
-                return false;
-            }
+            // a coordinate that is not a number lies apart: no comparison with it holds
+            const bool within =
+                std::fabs(renders[k].x - app[k].x) <= 1e-3 && std::fabs(renders[k].z - app[k].z) <= 1e-3;
+            if (!within) return false;
         }
         return true;
     }
@@ -809,19 +810,27 @@ private:
             offset_line(points(c0, n), x0 + (lw * static_cast<double>(k)), app_side_, Bend::mitre);
             lanes_apart = !alike(side_, app_side_);
         }
-        // their dashes counted first, the app's map's copy's with the renders': past the tile's bound the road has no
-        // lane lines (dashes_take)
+        // their dashes counted first, the renders' alone as before the app's map's copies: past the tile's bound the
+        // road has no lane lines (dashes_take). The app's map's mitred copy is made only where its dashes fit in the
+        // room the tile has left beside them (app_dashes_take); where not, the app's map draws the renders' lines
         const std::uint64_t room = dashes_room();
         std::uint64_t turns = 0;
-        for (const Bend bend : {Bend::chord, Bend::mitre}) {
-            if (bend == Bend::mitre && !lanes_apart) break;
-            for (std::int64_t k = 1; k < lanes && turns <= room; ++k) {
-                side_.clear();
-                offset_line(points(c0, n), x0 + (lw * static_cast<double>(k)), side_, bend);
-                turns += dash_turns(side_, style_.lane_dash[0], style_.lane_dash[1], room - turns);
-            }
+        for (std::int64_t k = 1; k < lanes && turns <= room; ++k) {
+            side_.clear();
+            offset_line(points(c0, n), x0 + (lw * static_cast<double>(k)), side_);
+            turns += dash_turns(side_, style_.lane_dash[0], style_.lane_dash[1], room - turns);
         }
         if (!dashes_take(turns)) return;
+        if (lanes_apart) {
+            const std::uint64_t app_room = app_dashes_room();
+            std::uint64_t app_turns = 0;
+            for (std::int64_t k = 1; k < lanes && app_turns <= app_room; ++k) {
+                side_.clear();
+                offset_line(points(c0, n), x0 + (lw * static_cast<double>(k)), side_, Bend::mitre);
+                app_turns += dash_turns(side_, style_.lane_dash[0], style_.lane_dash[1], app_room - app_turns);
+            }
+            lanes_apart = app_dashes_take(app_turns);
+        }
         for (const Bend bend : {Bend::chord, Bend::mitre}) {
             if (bend == Bend::mitre && !lanes_apart) break;
             const auto d0 = static_cast<std::uint32_t>(out_.polylines.size());
@@ -1174,6 +1183,9 @@ private:
     bool setts_full_ = false;
     std::uint64_t dashes_made_ = 0;
     bool dashes_full_ = false;
+    // the app's map's mitred copies of lane lines: their dashes, and whether a copy's passed the room left for them
+    std::uint64_t app_dashes_made_ = 0;
+    bool app_dashes_full_ = false;
     std::uint64_t lit_points_ = 0;
     bool lit_full_ = false;
 
@@ -1190,6 +1202,23 @@ private:
             return false;
         }
         dashes_made_ += turns;
+        return true;
+    }
+    /// The dashes the app's map's mitred copies of lane lines still take: what most_tile_dashes leaves beside the
+    /// renders' and the copies made so far, none once a copy's passed it. The renders' are judged without them
+    /// (dashes_take), so a copy costs no later feature its lines, and a tile holds at most twice most_tile_dashes.
+    [[nodiscard]] std::uint64_t app_dashes_room() const noexcept {
+        const std::uint64_t made = dashes_made_ + app_dashes_made_;
+        return (app_dashes_full_ || made >= most_tile_dashes) ? 0 : most_tile_dashes - made;
+    }
+    /// A copy's `turns` dashes taken from that room where they fit; where not, that copy and every later one are not
+    /// made, and the app's map draws the renders' lines there (false). Nothing is left out: GroundCut counts no copy.
+    bool app_dashes_take(std::uint64_t turns) noexcept {
+        if (app_dashes_full_ || turns > app_dashes_room()) {
+            app_dashes_full_ = true;
+            return false;
+        }
+        app_dashes_made_ += turns;
         return true;
     }
 };

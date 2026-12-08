@@ -179,7 +179,7 @@ std::optional<gpu::Pixels> draw(const test::Session& session, const std::string&
     if (!packed) return std::nullopt;
     const frame::FrameState& state = (*builder)->state();
     CHECK(state.grounded);
-    const double density = static_cast<double>(state.block.camera.frame.z);
+    const auto density = static_cast<double>(state.block.camera.frame.z);
     // the meetings: two streets' ends at one point, each street's ray from it toward its next point
     for (const passes::DrawnTile& t : g->decided().tiles) {
         const view::Camera& cam = *t.cam;
@@ -228,7 +228,7 @@ std::optional<gpu::Pixels> draw(const test::Session& session, const std::string&
                 const geo::P2 j0 = ends[i].p;
                 const geo::P2 a = ends[i].ray;
                 const geo::P2 b = ends[j].ray;
-                const geo::P2 o = unit({0, 0}, {.x = -(a.x + b.x), .z = -(a.z + b.z)});
+                const geo::P2 o = unit({.x = 0, .z = 0}, {.x = -(a.x + b.x), .z = -(a.z + b.z)});
                 // the corner's sides: across each way's end, on the outer bisector's side
                 const auto side = [&](geo::P2 r) {
                     const geo::P2 s{.x = -r.z, .z = r.x};
@@ -342,9 +342,15 @@ TEST_CASE("roadjoins: where two streets meet, the outside of their corner is the
     std::size_t past_street = 0;
     std::size_t free_ends = 0;
     std::size_t free_street = 0;
+    std::vector<std::array<int, 3>> street_of;
+    std::vector<std::array<int, 3>> ground_of;
     for (std::size_t m = 0; m < meetings; ++m) {
-        ATLAS_REQUIRE(street[m].has_value() && ground[m].has_value(), "a meeting's references lie outside the frame");
-        CHECK(apart(*street[m], *ground[m]) >= 400);
+        const std::optional<std::array<int, 3>>& st = street[m];
+        const std::optional<std::array<int, 3>>& gr = ground[m];
+        ATLAS_REQUIRE(st.has_value() && gr.has_value(), "a meeting's references lie outside the frame");
+        CHECK(apart(*st, *gr) >= 400);
+        street_of.push_back(*st);
+        ground_of.push_back(*gr);
     }
     for (const Sample& s : samples) {
         if (s.want == Want::street || s.want == Want::ground) continue;
@@ -353,7 +359,7 @@ TEST_CASE("roadjoins: where two streets meet, the outside of their corner is the
         if (!c) continue;
         // a free end is told by the first meeting's references (one window, one street colour, one ground)
         const std::size_t m = s.want == Want::free_end ? 0 : s.meeting;
-        const bool on_street = apart(*c, *street.at(m)) < apart(*c, *ground.at(m));
+        const bool on_street = apart(*c, street_of.at(m)) < apart(*c, ground_of.at(m));
         if (s.want == Want::corner) {
             ++corner;
             corner_ground += on_street ? 0U : 1U;

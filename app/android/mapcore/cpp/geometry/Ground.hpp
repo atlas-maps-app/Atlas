@@ -468,6 +468,8 @@ inline constexpr std::array<double, 5> setts_tolerances{0.5, 1.0, 2.0, 4.0, 8.0}
 /// (bergen's L12 tile 12/2108/1180), 13,762 lit points (paris's L13 tile 13/4149/2818). The dashes' most is 3,699
 /// (schiphol's L12 tile 12/2102/1346), but their bound is more than a frame draws runs of (passes/Lines.cpp's 2^18),
 /// so that one dense tile can still fill them (line_runs_vk_test's 345,000 lane dashes): some 64 MB a tile at most.
+/// The app's map's mitred copies of lane lines take only the dashes' room left beside the renders' (Ground.cpp's
+/// app_dashes_take), so the renders' are cut as without them and a tile holds at most twice most_tile_dashes.
 inline constexpr std::uint32_t most_tile_sett_lines = 1U << 19U;
 inline constexpr std::uint32_t most_tile_dashes = 1U << 19U;
 inline constexpr std::uint32_t most_tile_lit_points = 1U << 17U;

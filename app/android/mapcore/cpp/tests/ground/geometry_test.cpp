@@ -386,14 +386,15 @@ std::vector<std::vector<geo::P2>> mitre_lines() {
 constexpr double roadjoins_lat = 52.3700;
 constexpr double roadjoins_lon = 4.8850;
 
-/// A way of a window, as Overpass JSON: its tags (JSON members) and its points, east and north metres from the target.
+/// A way of a window, as Overpass JSON: its tags (JSON members) and its points, east and north metres from the target,
+/// in degrees to seven places: the frame's grid (load/Cut.cpp's lat and lon).
 std::string window_way(int id, std::string_view tags, const std::vector<std::array<double, 2>>& pts) {
     std::string geometry;
     for (const auto& [east, north] : pts) {
         const double lat = roadjoins_lat + (north / 110540.0);
         const double lon =
             roadjoins_lon + (east / (111320.0 * atlas::pymath::cos(roadjoins_lat * std::numbers::pi / 180)));
-        geometry += std::format(R"({}{{"lat": {:.8f}, "lon": {:.8f}}})", geometry.empty() ? "" : ", ", lat, lon);
+        geometry += std::format(R"({}{{"lat": {:.7f}, "lon": {:.7f}}})", geometry.empty() ? "" : ", ", lat, lon);
     }
     return std::format(R"({{"type": "way", "id": {}, "tags": {{{}}}, "geometry": [{}]}})", id, tags, geometry);
 }
@@ -629,7 +630,7 @@ TEST_CASE("ground: a street mitred at the width drawn folds no more than today's
     std::vector<std::pair<std::vector<geo::P2>, double>> shapes;
     std::vector<geo::P2> bend{{0, 0}};
     double a = 0;
-    geo::P2 p{0, 0};
+    geo::P2 p{.x = 0, .z = 0};
     for (int i = 0; i < 10; ++i) {
         p = {.x = p.x + atlas::pymath::cos(a), .z = p.z + atlas::pymath::sin(a)};
         bend.push_back(p);
@@ -760,8 +761,8 @@ TEST_CASE(
     CHECK(trams == std::array<std::size_t, 3>{0, 2, 2});
 }
 
-TEST_CASE("ground: what the app's map alone draws costs a few KiB on the canal ring's tile and a suburban one "
-          "(ATLAS_REGIONS_DIR)") {
+TEST_CASE("ground: what the app's map alone draws on the canal ring's tile and a suburban one, in triangles, bytes "
+          "and stage T's ms (ATLAS_REGIONS_DIR)") {
     const std::string regions = atlas::test::environment("ATLAS_REGIONS_DIR");
     if (regions.empty()) {
         MESSAGE("ATLAS_REGIONS_DIR is not set: no region's window is built here");
