@@ -1819,29 +1819,42 @@ TEST_CASE("the clouds' shadows on the ground go with the ladder's caps: as they 
         ATLAS_REQUIRE(world_style != nullptr);
         ATLAS_REQUIRE(world_style->ladder.has_value());
         const tiles::WorldLadder& ladder = *world_style->ladder;
+        // why the frame asked for last was not taken: the state it was left in, for the failure's message
+        std::string unsettled;
         // Draws `cam` until the map is complete, the world wants nothing more and nothing of it fades, and the fields
         // the clouds' shadows are read from are bound; at most a minute.
         const auto settle = [&](const style::CameraState& cam) {
             const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(60);
             int frames = 0;
+            bool complete = false;
+            bool fields = false;
+            const char* world = "none";
+            std::size_t wanted = 0;
+            bool fading = false;
             while (std::chrono::steady_clock::now() < until) {
                 const standin::Drawn drawn = session.draw(cam, {});
                 if (drawn.stale) session.remake();
                 frames += drawn.drawn ? 1 : 0;
                 scene::WorldTiles* tiles = map.world() != nullptr ? map.world()->world_tiles() : nullptr;
                 const scene::WorldFrame* f = tiles != nullptr ? tiles->frame() : nullptr;
+                world = f == nullptr ? "none" : (f->under ? "under the cover" : "drawn");
+                wanted = f != nullptr ? f->wanted : 0;
+                fading = f != nullptr && f->fading;
                 const frame::FrameBuilder* b = map.builder();
-                const bool fields = b != nullptr && (b->state().block.info.x & shaders::FRAME_FIELDS) != 0U;
-                if (map.complete() && (f == nullptr || (f->wanted == 0 && !f->fading)) && fields && frames > 2) {
-                    return true;
-                }
+                fields = b != nullptr && (b->state().block.info.x & shaders::FRAME_FIELDS) != 0U;
+                complete = map.complete();
+                if (complete && wanted == 0 && !fading && fields && frames > 2) return true;
                 if (tiles != nullptr) tiles->wait_idle();
             }
+            unsettled = std::format("not settled in a minute: the map complete {}, the world's frame {}, {} of its "
+                                    "tiles wanted, fading {}, the fields bound {}, {} frames drawn",
+                                    complete, world, wanted, fading, fields, frames);
             return false;
         };
-        // The frame `distance` metres over the land around Amsterdam, straight down (the globe tile's cell 2 is land
-        // from 0 to 90 E and 42.5 to 85 N: no water and no name in view), read back without its clouds' shadows, with
-        // them, and without them again; and the screen layers of the frame with them.
+        // The frame `distance` metres over the land around Amsterdam, straight down (beyond 18 km the globe tile's
+        // cell 2, land from 0 to 90 E and 42.5 to 85 N: no water and no name in view; up to 18 km the plain land under
+        // the cover), read back without its clouds' shadows, with them, and without them again; and the screen layers
+        // of the frame with them.
         struct Shot {
             gpu::Pixels without;
             gpu::Pixels with;
@@ -1849,7 +1862,11 @@ TEST_CASE("the clouds' shadows on the ground go with the ladder's caps: as they 
             shaders::FrameLayers layers{};
         };
         const auto shot = [&](double distance) -> std::optional<Shot> {
-            const style::CameraState clouded = camera(52.37, 4.89, 0.0, 0.0, distance);
+            style::CameraState clouded = camera(52.37, 4.89, 0.0, 0.0, distance);
+            // no pack but the world's, so no country's levels at the place, as the app flags it: up to 18 km the world
+            // draws under the cover too (the plain land: no fine pack holds the place), where without the flag nothing
+            // is drawn and the map is never complete; beyond 18 km the flag changes nothing
+            clouded.flags |= style::camera_flag::world_under;
             style::CameraState bare = clouded;
             bare.parts |= style::camera_part::cloud_shadows;
             if (!settle(clouded)) return std::nullopt;
@@ -1863,9 +1880,15 @@ TEST_CASE("the clouds' shadows on the ground go with the ladder's caps: as they 
                     if (d.stale) session.remake();
                     drawn = drawn || d.drawn;
                 }
-                if (!drawn || kept->kept == nullptr) return std::nullopt;
+                if (!drawn || kept->kept == nullptr) {
+                    unsettled = "a frame of the three was not drawn";
+                    return std::nullopt;
+                }
                 auto pixels = kept->kept->read(kept->kept->latest());
-                if (!pixels) return std::nullopt;
+                if (!pixels) {
+                    unsettled = "a frame of the three was not read back: " + pixels.error().text();
+                    return std::nullopt;
+                }
                 *into = std::move(*pixels);
                 if (into == &s.with) s.layers = map.builder()->state().block.layers;
             }
@@ -1892,7 +1915,8 @@ TEST_CASE("the clouds' shadows on the ground go with the ladder's caps: as they 
              {Height{.name = "10", .distance = 10'000.0}, Height{.name = "30", .distance = 30'000.0},
               Height{.name = "300", .distance = 300'000.0}, Height{.name = "2000", .distance = 2'000'000.0}}) {
             const std::optional<Shot> s = shot(h.distance);
-            ATLAS_REQUIRE(s.has_value(), std::format("the frame at {} km was not drawn and read back", h.name));
+            ATLAS_REQUIRE(s.has_value(),
+                          std::format("the frame at {} km was not drawn and read back: {}", h.name, unsettled));
             const double caps = scene::ladder_weights(ladder, h.distance).caps;
             const std::size_t shaded = apart(s->with, s->without);
             const std::size_t moved = apart(s->without, s->again);
