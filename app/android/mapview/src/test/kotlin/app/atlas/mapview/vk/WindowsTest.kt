@@ -1358,7 +1358,7 @@ class WindowsTest {
             assertEquals(listOf(true, t2, t2), listOf(ofNear.tiles, ofNear.since, ofNear.waitSince))
             // a window no lane works on waits while they do, with its own facts: no wait of its own begun, no bytes
             val ofFar = lanes.statusOf(far) as Windows.Status.Fetching
-            assertEquals(listOf(-1L, -1L, 0), listOf(ofFar.waitSince, ofFar.bytes, ofFar.failures))
+            assertEquals(listOf<Any>(-1L, -1L, 0), listOf(ofFar.waitSince, ofFar.bytes, ofFar.failures))
         } finally {
             release.countDown()
             data.join(20_000)

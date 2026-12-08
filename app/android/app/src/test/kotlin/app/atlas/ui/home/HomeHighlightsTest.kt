@@ -8,6 +8,8 @@ import app.atlas.places.Symbols
 import app.atlas.search.Regions
 import app.atlas.testing.Fixtures
 import app.atlas.testing.Nowhere
+import app.atlas.ui.kit.BrandSigns
+import app.atlas.ui.kit.signOf
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -31,7 +33,8 @@ class HomeHighlightsTest {
     /**
      * A kind of place among the highlights wears the colour its pin has on every other screen, its family's: the Anne
      * Frank Huis Culture & sights', the Westermarkt stop Getting around's, the chargers Charge's (the board's purple and
-     * blue had come to read as Fun and Water). The saved place, the landmark's star and a chain's tile keep the board's.
+     * blue had come to read as Fun and Water). The saved place and the landmark's star keep the board's, and so does a
+     * chain's tile, but for a chain with a colour of its own, which wears its sign's ([signOf]): Bagels & Beans' brown.
      */
     @Test
     fun aKindOfPlaceWearsItsFamilysColour() {
@@ -39,7 +42,8 @@ class HomeHighlightsTest {
         val markers = HomeHighlights.markers(h, country = null)
         fun argb(c: Int) = c.toLong() and 0xFFFFFFFFL
         for ((hl, m) in h.zip(markers)) {
-            val want = hl.kind.colour ?: argb(Symbols.colourFor(hl.place.tags))
+            val sign = if (hl.kind == HighlightKind.BRANCH) signOf(hl.place, null) else null
+            val want = sign?.let { argb(BrandSigns.argb(it)) } ?: hl.kind.colour ?: argb(Symbols.colourFor(hl.place.tags))
             assertEquals("${hl.kind} ${hl.place.tags["name"]}", want, m.colour)
         }
         fun colourOf(kind: HighlightKind) = markers[h.indexOfFirst { it.kind == kind }].colour

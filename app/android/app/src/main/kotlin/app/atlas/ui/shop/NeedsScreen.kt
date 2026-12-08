@@ -61,7 +61,8 @@ import app.atlas.model.Place
 import app.atlas.nav.Dest
 import app.atlas.nav.LocalServices
 import app.atlas.nav.Navigator
-import app.atlas.ui.go.CompassHeadings
+import app.atlas.services.Compass
+import app.atlas.ui.search.HereContext
 import app.atlas.ui.kit.SansFamily
 import app.atlas.ui.kit.StateMessage
 import app.atlas.ui.kit.Symbol
@@ -94,7 +95,7 @@ private fun look(kind: NeedKind) = when (kind) {
  * A need, pointed at (the Toilet, Water and Food boards): a big compass whose arrow turns to the nearest place that
  * fits, the distance in large figures and the minutes on foot, what the tags say about it (free, step-free, baby
  * changing, drinkable, off for the winter), the next few places with the way to each, and "Guide me by voice", which
- * starts the audio beacon of Ears only on it. The arrow follows the phone's rotation-vector sensor, else the way you are
+ * starts the audio beacon of Ears only on it. The arrow follows the app's one compass (true north), else the way you are
  * moving; without either it is drawn with north up and says so.
  */
 @Composable
@@ -169,7 +170,7 @@ fun NeedsScreen(args: Dest.Needs, nav: Navigator) {
                 Modifier.align(Alignment.BottomCenter).padding(start = 16.dp, end = 16.dp, bottom = 26.dp + boardLift()).fillMaxWidth().height(56.dp)
                     .boardBox(look.accent, round(28f))
                     .clickable(role = Role.Button) {
-                        val session = services.go.startEars(context, CompassHeadings.flow(context))
+                        val session = services.go.startEars(context, Compass.flow(context.applicationContext, { HereContext.phoneAt(services) }, services.clock))
                         session.toggleBeacon(beaconOf(top, here, heading?.toDouble()))
                     },
                 horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
