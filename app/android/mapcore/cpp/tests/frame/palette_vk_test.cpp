@@ -9,7 +9,8 @@
 // style::palette_move's), the others by the palette's block. And the reflections under a palette: the walls' and the
 // trees' changes move pixels the reflections alone draw. A kind no bundled pack draws in these views (brick paving,
 // lead roofs, evergreens, bark, benches, lamp posts, turbines, pylons) is held by the test where its colour is made
-// (held_elsewhere).
+// (held_elsewhere). Each view is measured with the tiles of the view before let go of (World::forget_undrawn); a view's
+// frame stays as they go; and a frame that drifts prints where (the canal drift, 8 December: its cause not proven).
 #include "base/pymath/PyMath.hpp"
 #include "frame/FrameBuilder.hpp"
 #include "frame/MapFrame.hpp"
@@ -47,6 +48,7 @@
 #include <memory>
 #include <optional>
 #include <set>
+#include <span>
 #include <sstream>
 #include <string>
 #include <string_view>
@@ -449,6 +451,81 @@ private:
     return static_cast<std::size_t>(std::ranges::count(v, true));
 }
 
+/// draw_still, then the tiles the frame does not draw let go of and draw_still again: a view drawn before this one
+/// leaves its tiles resident, to go 30 s after it was left (scene::World's forget_seconds), which builds their packs'
+/// sun scenes again and makes the bits of the tiles drawn again, mid-way through a measurement taking longer (a
+/// palette's, some 75 s); let go of now (World::forget_undrawn), each view's frames are its own alone, as on a map
+/// left where it is. False where either never is.
+[[nodiscard]] bool draw_still_alone(standin::Session& session, frame::MapFrame& map, const style::CameraState& camera) {
+    if (!draw_still(session, map, camera) || map.world() == nullptr) return false;
+    map.world()->forget_undrawn();
+    return draw_still(session, map, camera);
+}
+
+/// The sun's lanes as they stand: each one's pack, its runs so far and its scene's tiles (none without a sun).
+[[nodiscard]] std::vector<scene::SunGlobals::LaneSeen> lanes_of(frame::MapFrame& map) {
+    scene::SunGlobals* sun = map.world() != nullptr ? map.world()->sun() : nullptr;
+    return sun != nullptr ? sun->lanes_seen() : std::vector<scene::SunGlobals::LaneSeen>{};
+}
+
+/// Where the frame of `view` moved from `before` to `after` (a drift, printed so that a flake names its cause): the
+/// first 16 pixels that differ, their places and values in each; each of the sun's lanes' runs and its scene's tiles
+/// in each (`lanes_before`, `lanes_after`: the tiles both hold counted, the others named).
+void where(std::string_view view, const gpu::Pixels& before, const gpu::Pixels& after,
+           const std::vector<scene::SunGlobals::LaneSeen>& lanes_before,
+           const std::vector<scene::SunGlobals::LaneSeen>& lanes_after) {
+    using Seen = std::pair<std::uint64_t, std::uint8_t>;
+    std::string out = std::format("{}: where the frame moved", view);
+    const auto rgba = [](const gpu::Pixels& p, std::size_t i) {
+        if (p.rgba.size() < (4 * i) + 4) return std::string("none");
+        return std::format("{:02x}{:02x}{:02x}{:02x}", p.rgba[4 * i], p.rgba[(4 * i) + 1], p.rgba[(4 * i) + 2],
+                           p.rgba[(4 * i) + 3]);
+    };
+    const std::vector<bool> moved = changed(before, after);
+    const std::size_t width = std::max<std::size_t>(before.width, 1);
+    std::size_t shown = 0;
+    for (std::size_t i = 0; i < moved.size() && shown < 16; ++i) {
+        if (!moved[i]) continue;
+        ++shown;
+        out += std::format("\n  pixel ({}, {}): {} then {}", i % width, i / width, rgba(before, i), rgba(after, i));
+    }
+    const auto tile = [](const Seen& t) {
+        const tiles::TileKey k = tiles::TileKey::unpack(t.first);
+        return std::format(" {}/{}/{} at L{}", k.z, k.x, k.y, t.second);
+    };
+    const auto lane = [](const std::vector<scene::SunGlobals::LaneSeen>& lanes, const std::string& pack) {
+        const auto it = std::ranges::find(lanes, pack, &scene::SunGlobals::LaneSeen::pack);
+        return it != lanes.end() ? &*it : nullptr;
+    };
+    std::set<std::string> packs;
+    for (const scene::SunGlobals::LaneSeen& l : lanes_before) packs.insert(l.pack);
+    for (const scene::SunGlobals::LaneSeen& l : lanes_after) packs.insert(l.pack);
+    for (const std::string& pack : packs) {
+        const scene::SunGlobals::LaneSeen* b = lane(lanes_before, pack);
+        const scene::SunGlobals::LaneSeen* a = lane(lanes_after, pack);
+        const std::span<const Seen> was = b != nullptr ? std::span<const Seen>(b->tiles) : std::span<const Seen>();
+        const std::span<const Seen> now = a != nullptr ? std::span<const Seen>(a->tiles) : std::span<const Seen>();
+        std::size_t both = 0;
+        std::string gone;
+        std::string come;
+        for (const Seen& t : was) {
+            if (std::ranges::binary_search(now, t)) {
+                ++both;
+            } else {
+                gone += tile(t);
+            }
+        }
+        for (const Seen& t : now) {
+            if (!std::ranges::binary_search(was, t)) come += tile(t);
+        }
+        out += std::format("\n  lane {}: {} runs, then {}; its scene's tiles {}, then {} ({} in both; before alone:{}; "
+                           "after alone:{})",
+                           pack, b != nullptr ? b->runs : 0, a != nullptr ? a->runs : 0, was.size(), now.size(), both,
+                           gone.empty() ? " none" : gone, come.empty() ? " none" : come);
+    }
+    MESSAGE(out);
+}
+
 /// The colours of the mirrored trees the map's ground pass decided for its last frame.
 [[nodiscard]] std::vector<std::uint32_t> mirrored_trees(const frame::MapFrame& map) {
     std::vector<std::uint32_t> out;
@@ -486,6 +563,36 @@ struct View {
     style::ThemeBlock theme;
 };
 
+/// The palette's views, in their order: the bundled packs near and from the canal ring's board, by day and at night,
+/// and the globe beyond every pack by a plain day.
+[[nodiscard]] std::array<View, 7> palette_views() {
+    const double kx = 111320 * pymath::cos(pymath::radians(52.3746));
+    // a plain day over the globe, the sun low over the cities' place, the terminator across the disc (the cities in
+    // the night beyond it light)
+    style::ThemeBlock plain = sunny();
+    plain.flags = 0;
+    plain.weather_code = 255;
+    plain.cloud = plain.cloud_low = plain.wind = plain.gust = plain.wind_direction = 0.0;
+    plain.temperature = plain.pressure = plain.visibility = plain.humidity = 0.0;
+    plain.shadow_blur = plain.cloud_shadows = 0.0;
+    return {{
+        {.name = "home",
+         .camera = camera_at(52.3746 + (30.0 / 110540.0), 4.8840 - (10.0 / kx), 52.0, 52.0, 430.0, 1),
+         .theme = sunny()},
+        {.name = "canal", .camera = camera_at(52.3756, 4.8846 + (40.0 / kx), 213.5, 70.0, 260.0, 1), .theme = sunny()},
+        {.name = "shops",
+         .camera =
+             camera_at(52.3746 - (297.49641 / 110540.0), 4.8840 + (425.44906 / kx), 269.23868878579214, 60.0, 70.0, 1),
+         .theme = sunny()},
+        {.name = "board", .camera = camera_at(52.3746, 4.884, 52.0, 46.0, 2300.0, 2), .theme = sunny()},
+        {.name = "grachten",
+         .camera = camera_at(52.3756, 4.8846 + (40.0 / kx), 213.5, 70.0, 260.0, 2),
+         .theme = sunny()},
+        {.name = "night", .camera = camera_at(52.3756, 4.8846 + (40.0 / kx), 213.5, 70.0, 260.0, 1), .theme = night()},
+        {.name = "globe", .camera = camera_at(20.0, 10.0, 0.0, 0.0, 54'000'000.0, 0), .theme = plain},
+    }};
+}
+
 /// Each slot's changed pixels in each view, and the views' noise (today drawn twice).
 struct Moves {
     std::map<std::uint32_t, std::vector<std::pair<std::string_view, std::size_t>>> by_slot;
@@ -494,7 +601,8 @@ struct Moves {
 
 /// Draws each view of `views` with today's palette, then with each slot alone set far from today's colour (its theme
 /// as the app recolours it), and records how many pixels moved beyond the view's noise (none at rest); today's palette
-/// again, and the greys' switch again, draw their first frames byte for byte.
+/// again, and the greys' switch again, draw their first frames byte for byte. Each view drawn alone first
+/// (draw_still_alone); a drift prints where.
 void measure(standin::Session& session, frame::MapFrame& map, KeptWindow& window, std::span<const View> views,
              Moves& out) {
     const style::PaletteBlock today{};
@@ -505,14 +613,16 @@ void measure(standin::Session& session, frame::MapFrame& map, KeptWindow& window
     for (const View& v : views) {
         map.set_palette(today);
         map.set_theme(v.theme);
-        ATLAS_REQUIRE(draw_still(session, map, v.camera), std::string(v.name) + " never complete");
+        ATLAS_REQUIRE(draw_still_alone(session, map, v.camera), std::string(v.name) + " never complete");
         const gpu::Pixels base = settled(session, map, window, v.camera, v.theme);
+        const std::vector<scene::SunGlobals::LaneSeen> lanes_base = lanes_of(map);
         const std::size_t noise = count(changed(base, settled(session, map, window, v.camera, v.theme)));
         out.noise.emplace_back(v.name, noise);
         // at rest the frame stays: work that lands after a frame was called still (the sun's, 18 November) shows here
         CHECK_MESSAGE(noise == 0, v.name);
         map.set_palette(greys);
         const gpu::Pixels base_greys = settled(session, map, window, v.camera, v.theme);
+        const std::vector<scene::SunGlobals::LaneSeen> lanes_base_greys = lanes_of(map);
         const std::vector<std::uint64_t> tiles = drawn_tiles(map);
         std::vector<std::pair<std::uint32_t, gpu::Pixels>> moved;
         moved.reserve(slots.size());
@@ -530,16 +640,24 @@ void measure(standin::Session& session, frame::MapFrame& map, KeptWindow& window
         map.set_palette(greys);
         map.set_theme(v.theme);
         const gpu::Pixels again_greys = settled(session, map, window, v.camera, v.theme);
+        const std::vector<scene::SunGlobals::LaneSeen> lanes_again_greys = lanes_of(map);
         map.set_palette(today);
         const gpu::Pixels again = settled(session, map, window, v.camera, v.theme);
         // (a frame taken before the sun's late work drifted here: 12 and 16 pixels over the canal, 3 at night, until
-        // the settling waited for the sun, 18 November)
+        // the settling waited for the sun, 18 November; and up to 16 over the canal now and then since, its cause not
+        // proven: each view is measured with the view before's tiles gone, the one change the clock made in every
+        // measurement, 8 December)
         const std::size_t drift = count(changed(base, again));
-        if (drift > 0) MESSAGE(v.name, ": ", drift, " pixels differ between today's first frame and today's again");
+        if (drift > 0) {
+            MESSAGE(v.name, ": ", drift, " pixels differ between today's first frame and today's again");
+            where(v.name, base, again, lanes_base, lanes_of(map));
+        }
         CHECK_MESSAGE(drift == 0, v.name);
         const std::size_t drift_greys = count(changed(base_greys, again_greys));
-        if (drift_greys > 0)
+        if (drift_greys > 0) {
             MESSAGE(v.name, ": ", drift_greys, " pixels differ between the greys' first frame and again");
+            where(std::string(v.name) + " (the greys)", base_greys, again_greys, lanes_base_greys, lanes_again_greys);
+        }
         CHECK_MESSAGE(drift_greys == 0, v.name);
         for (const auto& [code, frame] : moved) {
             const std::size_t n = count(changed(grey(code) ? base_greys : base, frame));
@@ -640,35 +758,7 @@ TEST_CASE("the map's palette: each slot changed alone moves a frame that shows i
         ATLAS_REQUIRE(session.attach(std::move(window), size, why), why);
         map.set_theme(sunny());
         map.set_screen(true, false, false); // the haze on: its slot draws nowhere else; no vignette, no grain
-        const double kx = 111320 * pymath::cos(pymath::radians(52.3746));
-        // a plain day over the globe, the sun low over the cities' place, the terminator across the disc (the cities
-        // in the night beyond it light)
-        style::ThemeBlock plain = sunny();
-        plain.flags = 0;
-        plain.weather_code = 255;
-        plain.cloud = plain.cloud_low = plain.wind = plain.gust = plain.wind_direction = 0.0;
-        plain.temperature = plain.pressure = plain.visibility = plain.humidity = 0.0;
-        plain.shadow_blur = plain.cloud_shadows = 0.0;
-        const std::array<View, 7> views{{
-            {.name = "home",
-             .camera = camera_at(52.3746 + (30.0 / 110540.0), 4.8840 - (10.0 / kx), 52.0, 52.0, 430.0, 1),
-             .theme = sunny()},
-            {.name = "canal",
-             .camera = camera_at(52.3756, 4.8846 + (40.0 / kx), 213.5, 70.0, 260.0, 1),
-             .theme = sunny()},
-            {.name = "shops",
-             .camera = camera_at(52.3746 - (297.49641 / 110540.0), 4.8840 + (425.44906 / kx), 269.23868878579214, 60.0,
-                                 70.0, 1),
-             .theme = sunny()},
-            {.name = "board", .camera = camera_at(52.3746, 4.884, 52.0, 46.0, 2300.0, 2), .theme = sunny()},
-            {.name = "grachten",
-             .camera = camera_at(52.3756, 4.8846 + (40.0 / kx), 213.5, 70.0, 260.0, 2),
-             .theme = sunny()},
-            {.name = "night",
-             .camera = camera_at(52.3756, 4.8846 + (40.0 / kx), 213.5, 70.0, 260.0, 1),
-             .theme = night()},
-            {.name = "globe", .camera = camera_at(20.0, 10.0, 0.0, 0.0, 54'000'000.0, 0), .theme = plain},
-        }};
+        const std::array<View, 7> views = palette_views();
         measure(session, map, *kept, views, moves);
     }
     const std::string table = table_of(moves);
@@ -699,6 +789,55 @@ TEST_CASE("the map's palette: each slot changed alone moves a frame that shows i
     CHECK(in(style::palette_slot::lit_windows, "globe") > 0);
     // and the canal ring's lit shops at night with the lit windows
     CHECK(in(style::palette_slot::lit_windows, "night") > 0);
+}
+
+TEST_CASE("a view's frame stays as the tiles it does not draw go: after its first frame the tiles of the view before "
+          "let go of (World::forget_undrawn), their packs' sun scenes built again, no pixel moves in the palette's "
+          "views (the canal drift's red of 8 December kept: the drawn tiles' bits change there, the frame key's; the "
+          "drift's cause is not proven)") {
+    const std::string tiles_dir = environment("ATLAS_TILES_DIR");
+    if (tiles_dir.empty()) {
+        MESSAGE("ATLAS_TILES_DIR is not set: the map is not drawn over the bundled packs here");
+        return;
+    }
+    if (!test::open_session()) return; // no Vulkan here
+    const Folder folder("forget");
+    const fs::path& dir = folder.path();
+    std::optional<gpu::Started> started = start(dir);
+    if (!started) return;
+    write_globe(dir);
+    frame::MapFrame map(2, [] {}, {.cache_dir = dir});
+    standin::Session session(*started, {.cache_file = dir / "pipelines.bin", .spirv = 42});
+    (void)map.set_packs(ring_packs(tiles_dir, dir));
+    CHECK(session.map(&map).empty());
+    auto window = std::make_unique<KeptWindow>();
+    KeptWindow* kept = window.get();
+    std::string why;
+    ATLAS_REQUIRE(session.attach(std::move(window), size, why), why);
+    map.set_theme(sunny());
+    map.set_screen(true, false, false);
+    std::size_t gone = 0; // the resident tiles the forgets let go of, over every view
+    for (const View& v : palette_views()) {
+        map.set_theme(v.theme);
+        // drawn as the palette's measure drew it until 8 December (draw_still): the view before's tiles still resident
+        ATLAS_REQUIRE(draw_still(session, map, v.camera), std::string(v.name) + " never complete");
+        const gpu::Pixels base = settled(session, map, *kept, v.camera, v.theme);
+        const std::vector<scene::SunGlobals::LaneSeen> lanes_base = lanes_of(map);
+        ATLAS_REQUIRE(map.world() != nullptr);
+        const std::size_t resident = map.world()->residency().resident().size();
+        map.world()->forget_undrawn();
+        ATLAS_REQUIRE(draw_still(session, map, v.camera), std::string(v.name) + " never complete again");
+        const gpu::Pixels again = settled(session, map, *kept, v.camera, v.theme);
+        const std::size_t left = map.world()->residency().resident().size();
+        const std::size_t went = resident > left ? resident - left : 0;
+        gone += went;
+        const std::size_t moved = count(changed(base, again));
+        MESSAGE(v.name, ": ", went, " resident tiles let go of, ", moved, " pixels moved");
+        if (moved > 0) where(v.name, base, again, lanes_base, lanes_of(map));
+        CHECK_MESSAGE(moved == 0, v.name);
+    }
+    // the forgets let go of tiles: a view drawn after another leaves that one's resident
+    CHECK(gone > 0);
 }
 
 TEST_CASE("the reflections under the map's palette: the walls' and the leaves' changes move pixels that the "
@@ -751,6 +890,7 @@ TEST_CASE("the reflections under the map's palette: the walls' and the leaves' c
         off.parts |= style::camera_part::reflections;
         map.set_palette(today);
         const gpu::Pixels today_on = settled(session, map, *kept, on, sunny());
+        const std::vector<scene::SunGlobals::LaneSeen> lanes_on = lanes_of(map);
         const std::vector<std::uint32_t> trees = mirrored_trees(map);
         const gpu::Pixels today_off = settled(session, map, *kept, off, sunny());
         // where the reflections draw
@@ -775,12 +915,16 @@ TEST_CASE("the reflections under the map's palette: the walls' and the leaves' c
         CHECK_MESSAGE(theirs >= least, name);
         // today's palette mirrors them as before
         map.set_palette(today);
-        const std::size_t drift = count(changed(today_on, settled(session, map, *kept, on, sunny())));
-        if (drift > 0) MESSAGE(name, ": ", drift, " pixels differ between today's first frame and today's again");
+        const gpu::Pixels today_again = settled(session, map, *kept, on, sunny());
+        const std::size_t drift = count(changed(today_on, today_again));
+        if (drift > 0) {
+            MESSAGE(name, ": ", drift, " pixels differ between today's first frame and today's again");
+            where(name, today_on, today_again, lanes_on, lanes_of(map));
+        }
         CHECK_MESSAGE(drift == 0, name);
         return std::pair{trees.size(), moved_trees};
     };
-    ATLAS_REQUIRE(draw_still(session, map, home), "home never complete");
+    ATLAS_REQUIRE(draw_still_alone(session, map, home), "home never complete");
     (void)measure_mirror("walls", home, walls, 21);
     // the trees themselves left out (their crowns over the canal hide their reflections from above, and take the
     // leaves' colour with the reflections drawn or not): the reflections still mirror them
@@ -788,7 +932,7 @@ TEST_CASE("the reflections under the map's palette: the walls' and the leaves' c
     for (style::CameraState on : canals) {
         on.parts |= style::camera_part::trees;
         map.set_palette(today);
-        ATLAS_REQUIRE(draw_still(session, map, on), "a canal never complete");
+        ATLAS_REQUIRE(draw_still_alone(session, map, on), "a canal never complete");
         if (mirrored_trees(map).empty()) continue;
         // every mirrored crown's record, which the reflections' shader draws in its own colour, takes the user's
         // leaves; in this test's frame (180 x 400 at density 1) the crowns move no pixel even with the trees left
@@ -844,10 +988,14 @@ TEST_CASE("a frame is called still only once the sun's shadows are in: the canal
     sun->hold(false);
     ATLAS_REQUIRE(draw_still(session, map, board), "the board never complete");
     const gpu::Pixels base = settled(session, map, *kept, board, sunny());
+    const std::vector<scene::SunGlobals::LaneSeen> lanes_base = lanes_of(map);
     const std::size_t fell = count(changed(*by_day, base));
     MESSAGE("the board's shadows moved ", fell, " pixels as they fell in");
     CHECK(fell > 0);
-    CHECK(count(changed(base, settled(session, map, *kept, board, sunny()))) == 0);
+    const gpu::Pixels again = settled(session, map, *kept, board, sunny());
+    const std::size_t drift = count(changed(base, again));
+    if (drift > 0) where("the board", base, again, lanes_base, lanes_of(map));
+    CHECK(drift == 0);
 }
 
 #endif
