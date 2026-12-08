@@ -384,7 +384,8 @@ object PlaceZone {
      * keeps no summer time, and Honolulu Adak's, which does); none of none. The hours wrap at the date line: an offset
      * reaches +14 and the sun's hour −12, so their gap is the shorter way round the day (1 December 2026, batch 8 M8,
      * reader Q's F7: Chukotka east of 180° read Russia's smallest offset, the Aleutians west of it the largest of the
-     * United States).
+     * United States; and Kiribati, which the table reads by the sun's hour (`UTC`), read Tarawa's +12 at Kanton, which
+     * keeps +13, and at Kiritimati, which keeps +14: batch 8c, reader A's 5).
      */
     private fun nearestSun(zones: List<ZoneId>, country: String, p: LatLon, at: Instant): ZoneId? {
         val sun = p.lon / 15.0
@@ -421,9 +422,11 @@ object PlaceZone {
      * 12° W, the Azores west of 20° W, Easter Island west of 100° W (Chile's, two hours behind Santiago: batch 5 A8,
      * right on 38ddafa1), and Kaliningrad's oblast, Russia from 19.5° E to 23° E, an hour behind Moscow all year (the
      * app maintainer, 30 November 2026, batch 8 point 5: from Lithuania in July it read Moscow's; no other Russian
-     * ground lies between 19.5° E and 27° E). Its row is bounded on both sides (1 December 2026, batch 8 M8, reader Q's
-     * F7): west of 23° E alone is Chukotka east of the date line too, and Uelen, Lavrentiya, Provideniya and Egvekinot
-     * read +2 where they keep Anadyr's +12.
+     * ground lies between 19.5° E and Gogland's west shore, about 26.95° E). Its row is bounded on both sides (1
+     * December 2026, batch 8 M8, reader Q's F7): west of 23° E alone is Chukotka east of the date line too, and Uelen,
+     * Lavrentiya, Provideniya and Egvekinot read +2 where they keep Anadyr's +12. Its `eastOf` reads the same anywhere
+     * between Big Diomede, about 169.05° W, and the Vistula Spit's Russian end, about 19.63° E; its `westOf` anywhere
+     * between the oblast's east end, about 22.87° E, and Gogland (batch 8c, reader A's 5 and 11c).
      */
     private val ISLANDS = listOf(
         Island("ES", -12.0, "Atlantic/Canary"),

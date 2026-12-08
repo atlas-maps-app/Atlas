@@ -474,6 +474,8 @@ class FindReviewTest {
      * Egvekinot too, so they read +2; bounded at 19.5° E alone, they would have read Moscow's, since the sun's hour was
      * taken without the day's wrap and so Russia's smallest offset won. The row is bounded on both sides now (Nesterov
      * and Baltiysk, near its sides, are [kaliningradKeepsItsOwnClockAndWesternRussiaMoscows]'s), and the hour wraps.
+     * The row's `eastOf` is held only between Uelen's 169.81° W and Baltiysk's 19.91° E, not nearer the Vistula
+     * Spit's Russian end, about 19.63° E, where the answers change (batch 8c, reader A's 5: harmless).
      */
     @Test
     fun chukotkaEastOfTheDateLineKeepsAnadyrsClock() {
@@ -486,6 +488,29 @@ class FindReviewTest {
                     val seen = HereContext.localeOf(s, place, LatLon(52.37, 4.89), ZoneId.of("Europe/Amsterdam")).zone
                     assertEquals("$name from Amsterdam at $now: ${seen.id}", ZoneId.of("Asia/Anadyr").rules.getOffset(now), seen.rules.getOffset(now))
                 }
+            }
+        } finally {
+            s.close()
+        }
+    }
+
+    /**
+     * Kiribati's islands keep their own clocks, read by the sun's hour since the table names none for the country
+     * (`UTC`): Tarawa +12, Kanton +13, Kiritimati +14 (the app maintainer, 7 December 2026, batch 8c, reader A's 5).
+     * The hour's wrap at the date line (batch 8 M8) mended Kanton and Kiritimati too, which read Tarawa's +12 before
+     * it; with the wrap but no modulo, gaps past a day would turn negative, and Kanton would read Kiritimati's +14.
+     */
+    @Test
+    fun kiribatisIslandsKeepTheirOwnClocks() {
+        val s = testServices()
+        try {
+            var n = 9_950L
+            val now = java.time.Instant.parse("2026-01-15T11:00:00Z")
+            val islands = listOf(Triple("Tarawa", LatLon(1.45, 172.97), 12), Triple("Kanton", LatLon(-2.80, -171.72), 13), Triple("Kiritimati", LatLon(1.87, -157.40), 14))
+            for ((name, at, hours) in islands) {
+                val place = Place(OsmId(OsmType.NODE, n++), at, mapOf("name" to "X", "addr:country" to "KI"))
+                val seen = HereContext.localeOf(s, place, LatLon(52.37, 4.89), ZoneId.of("Europe/Amsterdam")).zone
+                assertEquals("$name from Amsterdam: ${seen.id}", java.time.ZoneOffset.ofHours(hours), seen.rules.getOffset(now))
             }
         } finally {
             s.close()
