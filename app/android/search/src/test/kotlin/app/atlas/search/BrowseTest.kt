@@ -320,6 +320,24 @@ class BrowseTest {
         assertEquals(FitReason.SUNSET, sunset.fit(evening).second)
     }
 
+    /**
+     * A narrower kind calls up only the intents that are its own (Search's G1): one that names it or a kind above it,
+     * or whose filter holds its tags, not one that names only its family; a category keeps every intent naming it.
+     */
+    @Test
+    fun aNarrowerKindCallsUpOnlyItsOwnIntents() {
+        fun ids(node: CategoryNode) = Intents.of(node).map { it.id }
+        fun preset(id: String) = CategoryTree.preset(id) ?: error("no preset $id in the tree")
+        for (id in listOf("leisure/pitch/american_football", "leisure/golf_course")) {
+            assertFalse("$id: ${ids(preset(id))}", "run" in ids(preset(id)))
+            assertFalse("$id: ${ids(preset(id))}", "ice_skate" in ids(preset(id)))
+        }
+        assertTrue(ids(preset("leisure/track/running")).toString(), "run" in ids(preset("leisure/track/running")))
+        assertTrue(ids(preset("leisure/ice_rink")).toString(), "ice_skate" in ids(preset("leisure/ice_rink")))
+        assertTrue(ids(CategoryTree.category("sports")!!).containsAll(listOf("run", "ice_skate")))
+        assertTrue(ids(preset("natural/water/lake")).containsAll(listOf("swim", "sunset")))
+    }
+
     @Test
     fun theMomentOrdersTheCategories() {
         val ids = Categories.leaves().map { it.id }

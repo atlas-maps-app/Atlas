@@ -370,10 +370,20 @@ object Intents {
 
     fun byId(id: String): Intent? = byId[id]
 
-    /** The intents a kind of thing calls up: a lake, swimming and the sunset. */
+    /**
+     * The intents a kind of thing calls up: a lake, swimming and the sunset. A category calls up every intent that names
+     * it (Sport: a run and ice skating); a narrower kind only those that are its own: one that names it or a kind above
+     * it ([Intent.presets]), or whose own filter holds its tags (a running track the run, an ice rink the skating), and
+     * not one that names only its family (Search's G1): a golf course calls up neither.
+     */
     fun of(node: CategoryNode): List<Intent> {
         val path = CategoryTree.pathOf(node.id)
-        return all.filter { i -> path.any { n -> n.preset?.id in i.presets || n.kind == NodeKind.CATEGORY && n.category.id in i.categories } }
+        fun named(i: Intent) = path.any { n -> n.preset?.id in i.presets }
+        return when (node.kind) {
+            NodeKind.CATEGORY -> all.filter { i -> named(i) || node.category.id in i.categories }
+            NodeKind.PRESET -> node.preset?.tags.orEmpty().let { tags -> all.filter { i -> named(i) || i.filter.matches(tags) } }
+            else -> all.filter { named(it) }
+        }
     }
 
     /** The intents of a thing with [tags] ("natural=water + water=lake": swimming, the sunset), drawn as a point or an area. */
