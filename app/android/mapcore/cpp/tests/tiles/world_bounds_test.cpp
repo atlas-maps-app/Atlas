@@ -2,7 +2,8 @@
 // stage T cuts each triangle and segment to its level's length, and only the tile's coordinates bound their lengths
 // (a triangle's pieces grow as the square of its edges', up to 4^16 a triangle). A feature's pieces are counted before
 // any is made; a feature that would take the tile past its bound, and every one after it of its kind, is left out
-// whole. A fill across the whole world and a river around it many times among small ones, at L11.
+// whole. A fill across the whole world and a river around it many times among small ones, at L11; fills that make
+// the triangles' bound to the last.
 #include "scene/WorldTiles.hpp"
 #include "tests/base/require.hpp"
 #include "tests/tiles/support.hpp"
@@ -125,6 +126,35 @@ TEST_CASE("scene: a world tile's fills take at most most_tile_world_triangles tr
     CHECK(g.triangles == 2);
     CHECK(g.cut == 2);
     CHECK(g.words.size() == 4U * g.triangles);
+}
+
+TEST_CASE("scene: fills that make most_tile_world_triangles triangles to the last are kept, and one more is left "
+          "out") {
+    // a fill a degree a side over Amsterdam, cut into some hundreds of triangles at L11
+    const Ring degree{.lat = {520'000'000, 520'000'000, 530'000'000, 530'000'000},
+                      .lon = {45'000'000, 55'000'000, 55'000'000, 45'000'000},
+                      .keep = {}};
+    const std::uint32_t each = built(tile_of({degree}, {})).triangles;
+    INFO(std::format("a degree's fill: {} triangles", each));
+    ATLAS_REQUIRE(each >= 64U);
+    ATLAS_REQUIRE(each <= 65'536U);
+    // as many of them as fit (an even number where each is odd), and small fills of two triangles to the last
+    std::uint64_t k = atlas::scene::most_tile_world_triangles / each;
+    if (each % 2 == 1 && k % 2 == 1) --k;
+    const std::uint64_t left = atlas::scene::most_tile_world_triangles - (k * each);
+    ATLAS_REQUIRE(left % 2 == 0);
+    std::vector<Ring> fills(k, degree);
+    fills.insert(fills.end(), left / 2, small_fill());
+    {
+        const atlas::scene::WorldGeometry full = built(tile_of(fills, {}));
+        CHECK(full.triangles == atlas::scene::most_tile_world_triangles);
+        CHECK(full.cut == 0);
+    }
+    // one small fill more: left out, the bound's triangles kept
+    fills.push_back(small_fill());
+    const atlas::scene::WorldGeometry past = built(tile_of(fills, {}));
+    CHECK(past.triangles == atlas::scene::most_tile_world_triangles);
+    CHECK(past.cut == 1);
 }
 
 TEST_CASE("scene: a world tile's lines take at most most_tile_world_segments segments, the lines past them none") {

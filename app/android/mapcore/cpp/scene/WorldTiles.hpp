@@ -176,9 +176,11 @@ struct WorldGeometry {
 /// and a triangle's pieces grow as the square of its edges' (each edge halved up to 16 times: 4^16 pieces a
 /// triangle). A feature's pieces are counted before any is made; a feature whose would take the tile past its bound,
 /// and every one after it of its kind (fills; lines and the coast), is left out whole (WorldGeometry::cut; the world
-/// pass warns). Eight times the most a tile of the world holds (the packs and globe of world-20261102-planet-3, 26,478
-/// tiles; 1 Dec 2026), rounded up to a power of two: 577,288 triangles (8/131/90), 40,550 segments (8/224/101).
-inline constexpr std::uint64_t most_tile_world_triangles = std::uint64_t{1} << 23U;
+/// pass warns). The most a tile of the world holds (the packs and globe of world-20261102-planet-3, 26,478 tiles; 1 Dec
+/// 2026): 577,288 triangles (8/131/90), 40,550 segments (8/224/101). The segments' bound is eight times theirs rounded
+/// up to a power of two; the triangles' 2^22, 7.3 times theirs (eight times rounded down), 64 MiB at the four words a
+/// triangle (2^23 would be 128 MiB for one tile).
+inline constexpr std::uint64_t most_tile_world_triangles = std::uint64_t{1} << 22U;
 inline constexpr std::uint64_t most_tile_world_segments = std::uint64_t{1} << 19U;
 
 /// The places of a level-`z` world tile that are lit at night (ENGINE.md step 5, "City lights"): the globe's (L0 to
