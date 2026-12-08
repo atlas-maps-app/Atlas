@@ -82,8 +82,9 @@ enum class NoAnswer {
      * walk's seconds below 0, a circle's radius below 0: 0). But for one of a [Query]'s numbers that may be left
      * as it is ([Query.window] to [Query.stepsK]): below 0 it is the planner's own and not its least (`horizon =
      * -1` asks for a day; [Query.labels] and [Query.stepsK] below 0 are the planner's own too, not the
-     * timetable's [Bounds]). `abi/include/atlas_transit.h` lists all the library refuses under "What is
-     * refused"; the rest of it no [Query] can say.
+     * timetable's [Bounds.labels] and [Bounds.stepsK], and the labels are held all the same to what
+     * [Bounds.memoryMost] leaves, as every plan's are). `abi/include/atlas_transit.h` lists all the library
+     * refuses under "What is refused"; the rest of it no [Query] can say.
      */
     UNREADABLE,
 
