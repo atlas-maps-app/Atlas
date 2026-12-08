@@ -47,7 +47,7 @@ class OsmEditsTest {
     fun theCodeBecomesATokenAndTheTokenAName() = runBlocking {
         Mock().use { m ->
             m.enqueue("""{"access_token":"tok-1","token_type":"Bearer","scope":"read_prefs write_api","created_at":1}""")
-            m.enqueue("""{"version":"0.6","user":{"id":42,"display_name":"Erika"}}""")
+            m.enqueue("""{"version":"0.6","user":{"id":42,"display_name":"Sam"}}""")
             val auth = OsmAuth(testHttp(), "client-1", "atlas://osm-signin", web = m.base, api = m.base)
             assertEquals("tok-1", auth.exchange("code-1", "verifier-1"))
             val exchange = m.take()
@@ -59,7 +59,7 @@ class OsmEditsTest {
             assertEquals("verifier-1", f["code_verifier"])
             assertEquals("client-1", f["client_id"])
             assertEquals("atlas://osm-signin", f["redirect_uri"])
-            assertEquals("Erika", auth.userName("tok-1"))
+            assertEquals("Sam", auth.userName("tok-1"))
             assertEquals("Bearer tok-1", m.take().headers["Authorization"])
         }
     }

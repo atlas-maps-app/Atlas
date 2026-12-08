@@ -4,6 +4,7 @@ import app.atlas.geo.BBox
 import app.atlas.providers.OverpassArea
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import kotlin.random.Random
 
@@ -32,10 +33,12 @@ class FuzzTest {
         val evaluator = OfflineEvaluator(Fixtures.store)
         val ctx = Fixtures.context()
         val failures = ArrayList<String>()
+        var read = 0
         repeat(400) {
             val t = text(rnd, 8)
             try {
                 val p = QueryParser.parse(t, Lexicon.LANGS[rnd.nextInt(4)], Fixtures.saturday)
+                if (p.steps.isNotEmpty()) read++
                 for (s in p.steps) {
                     evaluator.run(s, ctx)
                     OverpassCompiler.compile(s, OverpassArea.Box(box), Fixtures.westerkerk)
@@ -46,6 +49,8 @@ class FuzzTest {
             }
         }
         assertEquals(emptyList<String>(), failures.take(10))
+        // a floor: a parser that understood nothing would throw nothing too (the reviewer, 18 November, finding 9)
+        assertTrue("$read of 400 texts gave a step", read >= FLOOR)
     }
 
     @Test
@@ -66,5 +71,13 @@ class FuzzTest {
             }
         }
         assertEquals(emptyList<String>(), failures.take(10))
+    }
+
+    private companion object {
+        /**
+         * Of the 400 seeded texts, how many give at least one step, less a margin: 288 on 19 November 2026 (86dfa321's
+         * parser and batch 2's alike), so a parser that reads a sixteenth less fails here.
+         */
+        const val FLOOR = 270
     }
 }

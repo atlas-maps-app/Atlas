@@ -13,6 +13,20 @@ import org.junit.Test
 class PlaceStoreTest {
     private val store get() = Fixtures.store
 
+    /** A name's matches come back most important first, as the text index holds them (the reviewer, 18 November, finding 4). */
+    @Test
+    fun aNamesMatchesComeMostImportantFirst() {
+        PlaceStore.inMemory().use { s ->
+            // stored least important first, so the keys' own order is the other way
+            val kinds = listOf("highway" to "footway", "amenity" to "cafe", "railway" to "station", "place" to "town", "place" to "city")
+            s.importPlaces(kinds.mapIndexed { i, (k, v) ->
+                app.atlas.model.Place(OsmId(OsmType.NODE, 10L + i), app.atlas.geo.LatLon(52.0 + i * 0.01, 5.0), mapOf(k to v, "name" to "Zuilen $i"))
+            })
+            val got = s.text("zuilen", null, null, 10).map { it.tags.getValue(it.tags.keys.first { k -> k != "name" }) }
+            assertEquals(listOf("city", "town", "station", "cafe", "footway"), got)
+        }
+    }
+
     @Test
     fun importsTheThreeExtracts() {
         val s = store

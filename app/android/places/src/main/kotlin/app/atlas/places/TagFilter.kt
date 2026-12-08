@@ -264,10 +264,13 @@ sealed class TagFilter {
 
         private fun ql(s: String) = "\"" + s.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
 
-        /** Keys whose values are `;` lists by convention ("italian;pizza"); Overpass needs a list-aware regex for them. */
-        internal val listKeys = setOf(
+        /**
+         * Keys whose values are `;` lists by convention ("italian;pizza"); Overpass needs a list-aware regex for them.
+         * The one list: the search's compiler takes it too, so a filter finds online what it finds offline.
+         */
+        val listKeys: Set<String> = setOf(
             "cuisine", "sport", "vending", "beauty", "clothes", "shoes", "healthcare:speciality", "produce", "crop", "trade",
-            "social_facility:for", "school", "massage", "repair", "service:bicycle", "craft",
+            "social_facility:for", "school", "massage", "repair", "service:bicycle", "craft", "diet", "religion", "service:vehicle",
         )
 
         /** A POSIX regex for one `;` part of a value matching [alternatives] (already a regex). */

@@ -57,6 +57,10 @@ public final class NodesCache {
 
   private boolean directWeaving = !Boolean.getBoolean("disableDirectWeaving");
 
+  // ATLAS begin: the route's cell source (CellSource.java), asked for a square no 5-degree file holds
+  public CellSource cellSource;
+  // ATLAS end
+
   public String formatStatus() {
     return "collecting=" + garbageCollectionEnabled + " noGhosts=" + ghostCleaningDone + " cacheSum=" + cacheSum + " cacheSumClean=" + cacheSumClean + " ghostSum=" + ghostSum + " ghostWakeup=" + ghostWakeup;
   }
@@ -187,6 +191,11 @@ public final class NodesCache {
       if (segment == null || (waypointMatcher != null && ((WaypointMatcherImpl) waypointMatcher).useDynamicRange)) {
         checkEnableCacheCleaning();
         segment = osmf.createMicroCache(ilon, ilat, dataBuffers, expCtxWay, waypointMatcher, directWeaving ? nodesMap : null);
+        // ATLAS begin: a cell no region lists
+        if (segment == null) {
+          return null;
+        }
+        // ATLAS end
 
         cacheSum += segment.getDataSize();
       } else if (segment.ghost) {
@@ -379,7 +388,17 @@ public final class NodesCache {
       fileCache.put(filenameBase, ra);
     }
     ra = fileCache.get(filenameBase);
-    OsmFile osmf = new OsmFile(ra, lonDegree, latDegree, dataBuffers);
+    // ATLAS begin: only when no 5-degree file holds the square, the cell source is asked for it
+    OsmFile osmf = null;
+    if (ra == null && cellSource != null) {
+      CellSource.Square square = cellSource.square(lonDegree, latDegree);
+      if (square != null) {
+        currentFileName = square.name();
+        osmf = new OsmFile(square, lonDegree, latDegree);
+      }
+    }
+    if (osmf == null) osmf = new OsmFile(ra, lonDegree, latDegree, dataBuffers);
+    // ATLAS end
 
     if (first_file_access_name == null) {
       first_file_access_name = currentFileName;

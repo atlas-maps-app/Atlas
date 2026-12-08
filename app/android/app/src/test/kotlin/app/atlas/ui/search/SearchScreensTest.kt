@@ -425,11 +425,6 @@ class SearchScreensTest {
     }
 
     /**
-     * Fun's row of kinds ends with Sport, its pitches and gyms a press away and not on Fun's map (the owner, 6 November:
-     * "Doesnt sports somehow also belong in fun?"); the climbing walls, ice rinks and pools it holds too follow its own
-     * kinds where there are any, each in Sport's or Water's colour.
-     */
-    /**
      * Fun's two playgrounds, neither with a name of its own, lie on one deck (the owner, 6 November: "If there are
      * multiple like 2 playgrounds make that visible at first glance. A stack?", then "Yes, build decks"): "Playground",
      * 2 near; pressed, it spreads them out, each by the street it is on, and pressed again it stacks them.
@@ -442,6 +437,8 @@ class SearchScreensTest {
         assertTrue(compose.onAllNodes(hasTestTag(PLACE_TAG)).fetchSemanticsNodes().isEmpty())
         compose.onNode(deck).performClick()
         compose.waitUntil(20_000) { compose.onAllNodes(hasTestTag(PLACE_TAG)).fetchSemanticsNodes().size == 2 }
+        // Fun's door into Sport comes with the grid's counts: the picture waits for it, as funLeadsIntoSport's does
+        compose.waitUntil(20_000) { compose.onAllNodes(hasText("Sport") and hasClickAction()).fetchSemanticsNodes().isNotEmpty() }
         compose.waitForIdle()
         capture("category_fun_deck")
         compose.onNode(deck).performClick()
@@ -474,6 +471,11 @@ class SearchScreensTest {
         capture("grid_fuel")
     }
 
+    /**
+     * Fun's row of kinds ends with Sport, its pitches and gyms a press away and not on Fun's map (the owner, 6 November:
+     * "Doesnt sports somehow also belong in fun?"); the climbing walls, ice rinks and pools it holds too follow its own
+     * kinds where there are any, each in Sport's or Water's colour.
+     */
     @Test
     fun funLeadsIntoSport() {
         open(Dest.Category("fun"))

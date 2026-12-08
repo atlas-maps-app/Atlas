@@ -123,8 +123,10 @@ gpu::Result<void> Buildings::build(scene::TileBuild& b) const {
                    .kit_boards = style.kit ? style.kit->boards : std::nullopt},
         .kind = kind_,
         .share = {},
-        .blocks = 1,
-        .lean = lean_every_};
+        .blocks = 1};
+#if defined(ATLAS_TESTS)
+    in.lean = lean_every_;
+#endif
     // a dense tile's records in blocks on the residency's idle workers (gain 9), joined as one walk makes them: a block
     // for this worker and one for each worker waiting for work now
     if (const unsigned helpers = b.helpers(); helpers > 0) {
@@ -136,6 +138,13 @@ gpu::Result<void> Buildings::build(scene::TileBuild& b) const {
         const tiles::TileHeader& h = b.tile().header;
         log::warn("vk buildings: {}/{}/{} holds more windows than a frame draws ({}): {} walls go without theirs",
                   h.level, h.x, h.y, tiles::building::most_tile_windows, g.windows_cut);
+    }
+    if (g.boards_cut > 0 || g.courses_cut > 0) {
+        const tiles::TileHeader& h = b.tile().header;
+        log::warn("vk buildings: {}/{}/{} holds more kit boards ({}) or roof courses ({}) than a tile takes: {} walls "
+                  "go without their boards' lines and {} slopes without their courses",
+                  h.level, h.x, h.y, geometry::most_tile_boards, geometry::most_tile_courses, g.boards_cut,
+                  g.courses_cut);
     }
     if (g.items.empty()) return {};
     auto layout = std::make_shared<BuildingTile>();

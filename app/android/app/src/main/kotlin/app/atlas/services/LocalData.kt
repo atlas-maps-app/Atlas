@@ -708,7 +708,11 @@ class LocalData(
     }
 
     private fun fromStore(s: PlaceSource, at: LatLon): LocalAddress? {
-        val found = storesOf(s).mapNotNull { st -> st.nearestAddress(at, HOUSE_M) }.minByOrNull { it.distanceTo(at) } ?: return null
+        // a store a region's update closed under the question answers nothing; the others stand (round 1d, point 4: this
+        // reads the stores themselves, not through Regions.ask)
+        val found = storesOf(s).mapNotNull { st ->
+            try { st.nearestAddress(at, HOUSE_M) } catch (_: app.atlas.search.StoreClosedException) { null }
+        }.minByOrNull { it.distanceTo(at) } ?: return null
         val t = found.tags
         val (quarter, town) = placeNames(s, at)
         return LocalAddress(

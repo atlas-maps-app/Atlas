@@ -144,7 +144,9 @@ fun ColourMapScreen(args: Dest.ColourMap, nav: Navigator) {
     var asking by rememberSaveable { mutableStateOf(false) }
     var naming by rememberSaveable { mutableStateOf(false) }
     var name by rememberSaveable { mutableStateOf("") }
-    var saving by rememberSaveable { mutableStateOf(false) }
+    // a write under way: this screen's, whose coroutine ends with it, so not kept when the screen is made again (a
+    // turn, the app sent back): kept, Save stayed dead with nothing writing (the reviewer, 18 November, finding 12)
+    var saving by remember { mutableStateOf(false) }
     var saved by rememberSaveable { mutableStateOf(false) }
     // what a tap met and where, a building's face or the ground: its colour picked, its callout over the map until the
     // map moves or the sheet picks another
@@ -155,9 +157,10 @@ fun ColourMapScreen(args: Dest.ColourMap, nav: Navigator) {
         val prefs = settings.data.first()
         val now = MapLookModel.current(prefs[SettingsKeys.MAP_PALETTE])
         val list = MapLookModel.savedOf(prefs[SettingsKeys.MAP_PALETTES])
-        // the saved palette the map draws, else the one its look came from where that is still saved
-        val came = list.getOrNull(MapLookModel.savedIndex(list, MapLookModel.drawn(prefs)))
-            ?: list.firstOrNull { it.code == prefs[SettingsKeys.MAP_LOOK_FROM] }
+        // the saved palette the map draws (the one its look came from, where two draw it alike), else the one its look
+        // came from where that is still saved: by its name and code (round 1e, point 8)
+        val from = MapLookModel.from(prefs)
+        val came = list.getOrNull(MapLookModel.savedIndex(list, MapLookModel.drawn(prefs), from)) ?: from
         fromCode = came?.code
         fromName = came?.name
         takenNames = list.map { it.name }
@@ -196,7 +199,7 @@ fun ColourMapScreen(args: Dest.ColourMap, nav: Navigator) {
         if (saving || !ready || MapLookModel.nameSays(clean, others()) != MapLookModel.NameSays.Fine) return
         saving = true
         val kept = working
-        val replace = fromCode?.takeIf { clean == fromName }
+        val replace = fromCode?.takeIf { clean == fromName }?.let { SavedPalette(fromName!!, it) }
         scope.launch {
             var as_ = clean
             settings.edit { as_ = MapLookWrites.save(it, kept, clean, replace) }

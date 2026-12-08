@@ -50,6 +50,9 @@ internal class ByteSink(capacity: Int = 128) {
 internal class ByteSource(private val buf: ByteArray, private var pos: Int = 0, private val end: Int = buf.size) {
     val hasMore: Boolean get() = pos < end
 
+    /** The bytes left to read: what a count read from the blob is checked against before it is used. */
+    val remaining: Int get() = end - pos
+
     fun varint(): Long {
         var shift = 0
         var out = 0L
@@ -72,13 +75,13 @@ internal class ByteSource(private val buf: ByteArray, private var pos: Int = 0, 
 
     /** Steps over [length] bytes. */
     fun skip(length: Int) {
-        if (length < 0 || pos + length > end) throw IllegalStateException("a string runs past the end of its blob")
+        if (length < 0 || length > end - pos) throw IllegalStateException("a string runs past the end of its blob")
         pos += length
     }
 
     /** [length] bytes of UTF-8 as a string. */
     fun string(length: Int): String {
-        if (length < 0 || pos + length > end) throw IllegalStateException("a string runs past the end of its blob")
+        if (length < 0 || length > end - pos) throw IllegalStateException("a string runs past the end of its blob")
         val s = String(buf, pos, length, Charsets.UTF_8)
         pos += length
         return s

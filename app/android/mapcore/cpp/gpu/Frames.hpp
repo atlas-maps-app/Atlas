@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cstdint>
 #include <memory>
 #include <span>
@@ -61,6 +62,10 @@ public:
     }
     /// Asks for the next image, signalling `acquired` when it may be written (when acquire_signals() is true).
     [[nodiscard]] virtual Acquired acquire(vk::Semaphore acquired, std::uint32_t& index) = 0;
+    /// From now on an acquire still waiting for an image gives it up (a timeout) within a slice of its wait once
+    /// `flag` is set, and one asked for then waits for none: the window it draws into is going (standin/Session.hpp's
+    /// leave). Null: none. A swapchain's; an offscreen output never waits.
+    virtual void give_up_when(const std::atomic<bool>* flag) noexcept { (void)flag; }
     /// Whether acquire() signals its semaphore, so the frame must wait for it (a swapchain); offscreen it does not.
     [[nodiscard]] virtual bool acquire_signals() const noexcept { return true; }
     /// The semaphore that a frame drawn into image `index` signals and the present waits for.
@@ -105,6 +110,9 @@ public:
     /// phone's GPU (integrated or discrete) finishes a frame in milliseconds: 2 s. A rasterizer on the CPU or a virtual
     /// GPU (CI's lavapipe, the emulator's) takes seconds over a whole map's frame under the sanitizers: 60 s.
     [[nodiscard]] static std::uint64_t wait_ns(const Device& device) noexcept;
+    /// An acquire's wait for an image goes in slices of this, up to wait_ns in all (acquire_in_slices), so that a
+    /// window going gives it up within one: 100 ms. An image not starved comes within the first.
+    static constexpr std::uint64_t acquire_slice_ns = 100'000'000;
 
     [[nodiscard]] static Result<Frames> create(const Device& device);
 
@@ -124,6 +132,7 @@ public:
     [[nodiscard]] double waited_ms() const noexcept { return waited_ms_; }
     /// How long a begin waits for its slot's previous frame at most, ns: wait_ns(device), or a test's shorter limit.
     [[nodiscard]] std::uint64_t slot_wait_ns() const noexcept { return slot_wait_ns_; }
+#if defined(ATLAS_TESTS)
     /// A test's: a begin waits `most` ns at most, when that is shorter.
     void limit_slot_wait(std::uint64_t most) noexcept { slot_wait_ns_ = std::min(most, slot_wait_ns_); }
     /// A test's: the next begin's slot is taken as holding a frame the GPU never finishes (its fence unsignalled and
@@ -131,7 +140,6 @@ public:
     /// alone, which the GPU then signals. A held slot's earlier frame is waited for first.
     [[nodiscard]] Result<void> hold_next();
     [[nodiscard]] Result<void> let_go();
-#if defined(ATLAS_TESTS)
     /// A test's: the next submit ends its frame's commands, then fails as a queue that refuses them does (out of device
     /// memory) before they reach the GPU: a frame recorded and never submitted.
     void fail_next_submit() noexcept { fail_submit_ = true; }
@@ -150,9 +158,9 @@ private:
     vk::raii::QueryPool statistics_{nullptr}; // empty without pipelineStatisticsQuery
     std::uint32_t next_ = 0;
     std::uint64_t slot_wait_ns_ = 0;
-    std::uint32_t held_ = in_flight; // the slot hold_next() holds, else in_flight
 #if defined(ATLAS_TESTS)
-    bool fail_submit_ = false; // fail_next_submit
+    std::uint32_t held_ = in_flight; // the slot hold_next() holds, else in_flight
+    bool fail_submit_ = false;       // fail_next_submit
 #endif
     double period_ns_ = 1.0;
     std::uint64_t mask_ = 0;
@@ -173,6 +181,20 @@ struct FrameContext {
 };
 
 /// What the frames draw: the stand-in for VK bench now, the map's frame builder from K7.
+///
+/// What outlives what. The device outlives the content, and the content every renderer that draws it. What prepare
+/// makes has two lives:
+/// - the device part, what depends only on the device, the configuration and the main pass's formats and samples (the
+///   shader modules, pipelines, layouts, pools and render passes), lives as long as the renderer's frame: it goes at
+///   release, as the renderer goes or makes its frame again (another configuration, another format);
+/// - the targets, what is sized to the output or made of its images or the main pass's attachments (images,
+///   framebuffers, buffers of the output's size, the descriptor writes to them), live no longer than the output they
+///   were made for. Where the content keeps them apart (resizes), they go at release_targets before that output goes
+///   (an output made again at another size; a window gone while the renderer keeps its frame for the next one) and
+///   prepare_targets makes them for the next output; otherwise they go at release, with the device part.
+/// So nothing of an output outlives it, and a renderer kept without one (Renderer::release_targets) holds the device
+/// part alone. A 10-bit frame goes whole before the crash guard's colour stage closes (standin::Session). Each call
+/// comes after the GPU has finished every frame that used what it lets go of.
 class Content {
 public:
     Content() = default;
@@ -182,16 +204,47 @@ public:
     Content& operator=(Content&&) = delete;
     virtual ~Content() = default;
 
-    /// Makes what depends on the main pass and the output (pipelines, images of the output's size, descriptor sets),
-    /// after the GPU has finished every frame that used the old ones; what an earlier prepare made goes first.
+    /// Makes the device part and the targets for `pass` and `output`; what an earlier prepare made goes first.
     [[nodiscard]] virtual Result<void> prepare(const MainPass& pass, const Output& output) = 0;
-    /// Lets go of everything prepare made, after the GPU has finished every frame that used it. The renderer that
-    /// prepared it calls it as it goes, so nothing made for a main pass and an output outlives the renderer of them (a
-    /// 10-bit frame's pipelines, in VK bench's colour stage, go before the crash guard's colour stage closes).
+    /// Lets go of everything prepare made: the device part, and the targets where they are still there. The renderer
+    /// that prepared it calls it as its frame goes, so nothing made for a frame outlives the renderer of it.
     virtual void release() = 0;
     /// Records one frame: the offscreen passes, then Mark::offscreen; the main pass, then Mark::main; what follows it.
     virtual void record(const FrameContext& frame) = 0;
+
+    /// Whether what prepare made holds the device part apart from the targets: then an output made again at another
+    /// size with the same formats, or given again after one went, lets go of the targets alone (release_targets) and
+    /// makes them again (prepare_targets), and no module and no pipeline is made. No by default: the renderer releases
+    /// and prepares it whole, as for another configuration.
+    [[nodiscard]] virtual bool resizes() const noexcept { return false; }
+    /// Lets go of the targets alone. The device part stays, for prepare_targets, or for release with the frame.
+    virtual void release_targets() {}
+    /// Makes again what release_targets let go of, for `pass` (resized, of the formats and samples it was prepared for)
+    /// and `output`: no shader module and no pipeline.
+    [[nodiscard]] virtual Result<void> prepare_targets(const MainPass& pass, const Output& output) {
+        (void)pass;
+        (void)output;
+        return {};
+    }
 };
+
+/// An acquire's wait for an image in slices (Output::give_up_when): `once(ns)` asks for one, waiting at most `ns`, and
+/// is called again for as long as it answers with a timeout (eTimeout, or eNotReady), each call waiting at most
+/// `slice_ns`, `bound_ns` in all. A set `give_up` ends the wait at the next slice, a timeout; set already, no call is
+/// made. Any other answer comes back at once, as it was given; the last timeout comes back once the bound is spent.
+template <typename Once>
+[[nodiscard]] vk::ResultValue<std::uint32_t> acquire_in_slices(std::uint64_t bound_ns, std::uint64_t slice_ns,
+                                                               const std::atomic<bool>* give_up, const Once& once) {
+    std::uint64_t waited = 0;
+    while (true) {
+        if (give_up != nullptr && give_up->load(std::memory_order_relaxed)) return {vk::Result::eTimeout, 0};
+        const std::uint64_t ns = std::min(slice_ns, bound_ns - waited);
+        vk::ResultValue<std::uint32_t> answer = once(ns);
+        if (answer.result != vk::Result::eTimeout && answer.result != vk::Result::eNotReady) return answer;
+        waited += ns;
+        if (waited >= bound_ns) return answer;
+    }
+}
 
 /// One drawn frame, as the frame loop saw it.
 struct FrameReport {
@@ -207,7 +260,8 @@ struct FrameReport {
 /// The frame loop's GPU half: the main pass of one configuration on one output, the frames in flight, the content.
 class Renderer {
 public:
-    /// The renderer of `configuration` on `output`, drawing `content` (both outlive it). `watch` (the crash guard) is
+    /// The renderer of `configuration` on `output`, drawing `content` (which outlives it; the output lives until
+    /// retarget gives the renderer another or release_targets lets go of it). `watch` (the crash guard) is
     /// told before the renderer lets go of a frame (its main pass and what it prepared in the content), and whose frame
     /// its work is (PipelineWatch::frame_of): a frame's making, drawing and going are its configuration's, until the
     /// renderer goes.
@@ -232,8 +286,23 @@ public:
     /// Switches the configuration (VK bench): waits for the frames in flight, then remakes the main pass and the
     /// content.
     [[nodiscard]] Result<void> reconfigure(const Configuration& configuration);
-    /// The output was remade (a resize, a rotation): the same, for the new output.
+    /// The output was remade (a resize, a rotation), or one is given again after release_targets (a window back):
+    /// waits for the frames in flight, then, where the frame keeps its parts apart (keeps()) and the new output has the
+    /// formats and the final layout it was made for, lets go of the frame's targets alone (announced, announce_release:
+    /// `targets`; gone already after release_targets) and makes them again: the main pass's attachments and
+    /// framebuffers, the content's parts sized to the output; its pipelines stay. Otherwise it remakes the main pass
+    /// and the content, as reconfigure does.
     [[nodiscard]] Result<void> retarget(Output& output);
+    /// Whether the frame holds its parts apart (Content::resizes) and has all of them: then its targets can go alone,
+    /// and a new output with the same formats needs no module and no pipeline (retarget).
+    [[nodiscard]] bool keeps() const noexcept { return pass_ && whole_ && content_.resizes(); }
+    /// The output goes, and the frame waits for another (a window gone, its surface with it): waits for the frames in
+    /// flight, then, where keeps(), lets go of the frame's targets alone, announced (`targets`), as a resize does. What
+    /// depends only on the device, the configuration and the formats stays: the content's device parts, the main
+    /// pass's render pass, the frames in flight's pools, fences and semaphores. Nothing of the output is held after
+    /// it, so the output may go; nothing is drawn until retarget gives the renderer one again. Where the frame does not
+    /// keep its parts apart, nothing changes: the caller lets the renderer go.
+    void release_targets();
     /// Waits for every frame in flight (before the output or the device goes away).
     void drain();
 
@@ -248,6 +317,20 @@ private:
     [[nodiscard]] Result<void> remake(const Configuration& configuration);
     /// Lets go of the frame drawn so far (announced first, if there is one): the content's prepared objects, the pass.
     void release_frame();
+    /// Lets go of the frame's targets (announced first) where they are made: the content's parts sized to the output,
+    /// the main pass's attachments and framebuffers.
+    void let_go_of_targets();
+    /// Lets go of the frame's targets (let_go_of_targets), then makes them again for the output.
+    [[nodiscard]] Result<void> resize_targets();
+    /// What the frame's pass and the content's device parts were made for, of the output: they hold for a new output
+    /// with the same.
+    struct Made {
+        vk::Format format = vk::Format::eUndefined;
+        vk::ImageLayout final_layout = vk::ImageLayout::eUndefined;
+        bool transfer_source = false;
+        friend bool operator==(const Made&, const Made&) = default;
+    };
+    [[nodiscard]] static Made made_of(const Output& output) noexcept;
 
     const Device& device_;
     Output* output_;
@@ -257,6 +340,9 @@ private:
     std::unique_ptr<Frames> frames_;
     std::unique_ptr<MainPass> pass_;
     bool prepared_ = false;    // the content holds what this renderer prepared for pass_
+    bool whole_ = false;       // and all of it: the last prepare, or prepare_targets, succeeded
+    bool targets_ = false;     // the frame's targets are made (not let go of with an output, or by a failed resize)
+    Made made_;                // what the frame was made for (retarget)
     bool unsubmitted_ = false; // unsubmitted()
     std::uint64_t number_ = 0;
 };

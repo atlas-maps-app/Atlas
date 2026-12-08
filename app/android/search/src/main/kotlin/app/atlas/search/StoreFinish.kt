@@ -25,6 +25,29 @@ internal class StoreFinish(private val store: PlaceStore, private val langs: Lis
         vocabulary()
     }
 
+    /**
+     * The counts of the lookup rows and presets of the places [keys], counted again over the whole store: what a writer
+     * that adds a few places without a finish (the national parks) leaves right. Each count of the pairs those places
+     * have is the store's own, whether they were new or there before; the counts of every key's places (by their tags,
+     * which takes a pass over the store) are not.
+     */
+    fun recount(keys: Collection<Long>) {
+        if (keys.isEmpty()) return
+        val json = keys.joinToString(",", "[", "]")
+        store.locked { counts(json) }
+    }
+
+    private fun counts(json: String) {
+        store.stmt(
+            "INSERT OR REPLACE INTO stat(k, v, n) SELECT l.k, l.v, (SELECT count(*) FROM lookup x WHERE x.k = l.k AND x.v = l.v) " +
+                "FROM (SELECT DISTINCT k, v FROM lookup WHERE place IN (SELECT value FROM json_each(?1))) l",
+        ) { st -> st.bindText(1, json); st.step() }
+        store.stmt(
+            "INSERT OR REPLACE INTO stat(k, v, n) SELECT ${StoreSchema.PRESET_KEY}, p.preset, (SELECT count(*) FROM place x WHERE x.preset = p.preset) " +
+                "FROM (SELECT DISTINCT preset FROM place WHERE preset IS NOT NULL AND id IN (SELECT value FROM json_each(?1))) p",
+        ) { st -> st.bindText(1, json); st.step() }
+    }
+
     private fun streets() {
         store.exec("DELETE FROM street_rt")
         store.exec("INSERT INTO street_fts(street_fts) VALUES ('delete-all')")

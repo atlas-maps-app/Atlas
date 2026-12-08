@@ -3,19 +3,23 @@ package app.atlas.ui.mine
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isSelectable
 import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextReplacement
@@ -250,6 +254,46 @@ class MapLookScreenTest {
         compose.onNodeWithText("Keep editing").assertExists()
     }
 
+    /**
+     * A save cut by the screen being made again (a rotation while the write waits) leaves an editor whose Save saves:
+     * `saving` was kept across it, so Save did nothing for ever (the reviewer, 18 November, finding 12). Another write
+     * holds the settings meanwhile, so the save waits as a slow write makes it wait.
+     */
+    @Test
+    fun aSaveCutByTheScreenBeingMadeAgainLeavesSaveWorking() {
+        val s = phone(palettes = false)
+        val nav = BackStackNavigator(listOf(Dest.Home(), Dest.MapLook(), Dest.ColourMap))
+        val restore = StateRestorationTester(compose)
+        restore.setContent { AtlasRoot(s, nav) }
+        compose.settle(30_000)
+        change()
+        compose.onNodeWithText("Save").performClick()
+        compose.settle()
+        compose.onNode(hasContentDescription("Name of the palette")).performTextReplacement("Brighter")
+        compose.settle()
+        val holding = java.util.concurrent.CountDownLatch(1)
+        val release = java.util.concurrent.CountDownLatch(1)
+        val other = kotlin.concurrent.thread { runBlocking { s.settings.edit { holding.countDown(); release.await() } } }
+        assertTrue(holding.await(10, java.util.concurrent.TimeUnit.SECONDS))
+        compose.onNode(hasTestTag("save-sheet")).performClick()
+        compose.waitForIdle()
+        restore.emulateSavedInstanceStateRestore()
+        release.countDown()
+        other.join(10_000)
+        compose.settle(30_000)
+        // the cut save wrote nothing; the editor is back, and its Save saves
+        assertEquals(emptyList<String>(), s.saved().map { it.name })
+        if (compose.onAllNodes(hasTestTag("save-sheet")).fetchSemanticsNodes().isEmpty()) {
+            compose.onNodeWithText("Save").performClick()
+            compose.settle()
+            compose.onNode(hasContentDescription("Name of the palette")).performTextReplacement("Brighter")
+            compose.settle()
+        }
+        compose.onNode(hasTestTag("save-sheet")).performClick()
+        compose.settle()
+        soon { assertEquals(listOf("Brighter"), s.saved().map { it.name }) }
+    }
+
     @Test
     fun saveSavesOnceUnderTheNameGivenAndSaysSo() {
         val s = phone(palettes = false)
@@ -343,5 +387,244 @@ class MapLookScreenTest {
         compose.onNodeWithText("Delete").performClick()
         compose.settle()
         soon { assertEquals(listOf("Canal evening"), s.saved().map { it.name }) }
+    }
+
+    /**
+     * Saved palettes are written by their code, not their place in the list (the reviewer, 18 November, finding 12): a
+     * second tap on Delete before the list is drawn again deleted the palette that moved into the place. Another write
+     * holds the settings meanwhile, as a slow write does.
+     */
+    @Test
+    fun aSecondDeleteBeforeTheListIsDrawnAgainDeletesNoOtherPalette() {
+        val s = phone()
+        s.edit { it[SettingsKeys.MAP_PALETTES] = it[SettingsKeys.MAP_PALETTES] + "\nAT1-NOPE-K7QF2-M4XRB\tFrom the future\nAT1-NOPE-K7QF3-M4XRC\tAlso from it" }
+        show(Dest.MapLook(), s)
+        compose.onNodeWithText("From the future").performScrollTo()
+        compose.onNode(hasContentDescription("Delete From the future")).performClick()
+        compose.settle()
+        val holding = java.util.concurrent.CountDownLatch(1)
+        val release = java.util.concurrent.CountDownLatch(1)
+        val other = kotlin.concurrent.thread { runBlocking { s.settings.edit { holding.countDown(); release.await() } } }
+        assertTrue(holding.await(10, java.util.concurrent.TimeUnit.SECONDS))
+        val delete = compose.onNodeWithText("Delete")
+        delete.performClick()
+        delete.performClick()
+        compose.waitForIdle()
+        release.countDown()
+        other.join(10_000)
+        compose.settle()
+        soon { assertEquals(listOf("Canal evening", "Also from it"), s.saved().map { it.name }) }
+    }
+
+    /**
+     * A saved palette is its name and its code together, in the sheet as in the rows (the app maintainer, 23 November,
+     * round 1d's point 9): two of one code, the sheet opened from the second shows the second, renames it and follows
+     * it under its new name, and its Delete deletes it and no other.
+     */
+    @Test
+    fun theSheetOfTheSecondOfTwoPalettesOfOneCodeIsTheSeconds() {
+        val s = phone()
+        val canal = s.saved().single()
+        s.edit { it[SettingsKeys.MAP_PALETTES] = MapLookModel.textOf(listOf(canal, SavedPalette("Canal copy", canal.code)))!! }
+        show(Dest.MapLook(), s)
+        compose.onNode(hasContentDescription("Share Canal copy")).performScrollTo().performClick()
+        compose.settle()
+        val field = compose.onNode(hasContentDescription("Name of the palette"))
+        fun named() = field.fetchSemanticsNode().config[SemanticsProperties.EditableText].text
+        assertEquals("Canal copy", named())
+        field.performTextReplacement("Canal again")
+        field.performImeAction()
+        compose.settle()
+        soon { assertEquals(listOf("Canal evening", "Canal again"), s.saved().map { it.name }) }
+        // the sheet is still the second's, under its new name
+        soon { assertEquals("Canal again", named()) }
+        compose.onAllNodes(hasContentDescription("Delete Canal again")).onLast().performClick()
+        compose.settle()
+        compose.onAllNodesWithText("Delete").onLast().performClick()
+        compose.settle()
+        soon { assertEquals(listOf(canal), s.saved()) }
+    }
+
+    /** The sheet's Delete tapped twice in one frame deletes its palette and no other (round 1d's point 9). */
+    @Test
+    fun theSheetsDeleteTappedTwiceDeletesOne() {
+        val s = phone()
+        val canal = s.saved().single()
+        val ink = SavedPalette("Ink", PaletteCode.write(Palette(Preset.INK)))
+        val sepia = SavedPalette("Sepia", PaletteCode.write(Palette(Preset.SEPIA)))
+        s.edit { it[SettingsKeys.MAP_PALETTES] = MapLookModel.textOf(listOf(canal, ink, sepia))!! }
+        show(Dest.MapLook(), s)
+        compose.onNode(hasContentDescription("Share Ink")).performScrollTo().performClick()
+        compose.settle()
+        compose.onAllNodes(hasContentDescription("Delete Ink")).onLast().performClick()
+        compose.settle()
+        val tap = compose.onAllNodesWithText("Delete").onLast().fetchSemanticsNode().config[SemanticsActions.OnClick].action!!
+        compose.runOnUiThread {
+            tap()
+            tap()
+        }
+        compose.settle()
+        soon { assertEquals(listOf(canal, sepia), s.saved()) }
+    }
+
+    /**
+     * Two saved palettes on one code: a tap on the second's row rings it, and Colour the map opens from it and its Save
+     * replaces it, "Mine" as it was (the app maintainer, 30 November, round 1e's point 8; the reader S2's finding 3: by
+     * the code alone the tap did nothing, the ring and the line meant the first, and Save wrote over "Mine").
+     */
+    @Test
+    fun theSecondOfTwoPalettesOfOneCodeIsTheOneTappedAndSaved() {
+        val s = phone(palettes = false)
+        val mine = SavedPalette("Mine", PaletteCode.write(Palette(Preset.INK)))
+        val copy = SavedPalette("Mine copy", mine.code)
+        s.edit {
+            it[SettingsKeys.MAP_PALETTES] = MapLookModel.textOf(listOf(mine, copy))!!
+            MapLookWrites.take(it, mine.palette!!, mine)
+        }
+        val nav = show(Dest.MapLook(), s)
+        fun row(name: String) = compose.onNode(hasText(name) and isSelectable())
+        row("Mine").performScrollTo().assertIsSelected()
+        row("Mine copy").performScrollTo().performClick()
+        compose.settle()
+        soon { row("Mine copy").assertIsSelected() }
+        row("Mine").assertIsNotSelected()
+        assertEquals(copy.name, s.prefs()[SettingsKeys.MAP_LOOK_FROM_NAME])
+        // and the line under the presets says it (round 1e's C12)
+        soon { lineSays("Mine copy") }
+        compose.runOnUiThread { nav.go(Dest.ColourMap) }
+        compose.settle(30_000)
+        change()
+        compose.onNodeWithText("Save").performClick()
+        compose.settle()
+        val offered = compose.onNode(hasContentDescription("Name of the palette")).fetchSemanticsNode().config[SemanticsProperties.EditableText].text
+        assertEquals("the name offered is the copy's", "Mine copy", offered)
+        compose.onNode(hasTestTag("save-sheet")).performClick()
+        compose.settle()
+        soon { assertEquals(Dest.MapLook(), nav.stack.last()) }
+        val after = s.saved()
+        assertEquals(listOf("Mine", "Mine copy"), after.map { it.name })
+        assertEquals("Mine is as it was", mine, after[0])
+        assertNotEquals("the copy is replaced", mine.code, after[1].code)
+        soon { row("Mine copy").performScrollTo().assertIsSelected() }
+    }
+
+    /** That the line under the presets says [name]: the one text of it that is no row's. */
+    private fun lineSays(name: String) {
+        assertEquals("the line says $name", 1, compose.onAllNodes(hasText(name) and !isSelectable()).fetchSemanticsNodes().size)
+    }
+
+    /** Colour the map from the Map look: a change, Save, the name offered, saved under it; then back on the Map look. */
+    private fun saveFromColourTheMap(nav: BackStackNavigator, offered: String) {
+        compose.runOnUiThread { nav.go(Dest.ColourMap) }
+        compose.settle(30_000)
+        change()
+        compose.onNodeWithText("Save").performClick()
+        compose.settle()
+        val name = compose.onNode(hasContentDescription("Name of the palette")).fetchSemanticsNode().config[SemanticsProperties.EditableText].text
+        assertEquals("the name offered", offered, name)
+        compose.onNode(hasTestTag("save-sheet")).performClick()
+        compose.settle()
+        soon { assertEquals(Dest.MapLook(), nav.stack.last()) }
+    }
+
+    /**
+     * Renaming the palette the look came from carries the look's source with it (round 1e's C11): two palettes on one
+     * code, the look from "Mine copy", renamed "Evening" in its sheet. "Evening" is ringed and named in the line, and
+     * Colour the map's Save replaces "Evening", "Mine" as it was.
+     */
+    @Test
+    fun renamingThePaletteTheLookCameFromCarriesTheLook() {
+        val s = phone(palettes = false)
+        val mine = SavedPalette("Mine", PaletteCode.write(Palette(Preset.INK)))
+        val copy = SavedPalette("Mine copy", mine.code)
+        s.edit {
+            it[SettingsKeys.MAP_PALETTES] = MapLookModel.textOf(listOf(mine, copy))!!
+            MapLookWrites.take(it, copy.palette!!, copy)
+        }
+        val nav = show(Dest.MapLook(), s)
+        fun row(name: String) = compose.onNode(hasText(name) and isSelectable())
+        compose.onNode(hasContentDescription("Share Mine copy")).performScrollTo().performClick()
+        compose.settle()
+        val field = compose.onNode(hasContentDescription("Name of the palette"))
+        field.performTextReplacement("Evening")
+        field.performImeAction()
+        compose.settle()
+        soon { assertEquals(listOf("Mine", "Evening"), s.saved().map { it.name }) }
+        assertEquals("Evening", s.prefs()[SettingsKeys.MAP_LOOK_FROM_NAME])
+        compose.onAllNodes(hasContentDescription("Close")).onLast().performClick()
+        compose.settle()
+        soon { row("Evening").assertIsSelected() }
+        row("Mine").assertIsNotSelected()
+        soon { lineSays("Evening") }
+        saveFromColourTheMap(nav, offered = "Evening")
+        val after = s.saved()
+        assertEquals(listOf("Mine", "Evening"), after.map { it.name })
+        assertEquals("Mine is as it was", mine, after[0])
+        assertNotEquals("Evening is replaced", mine.code, after[1].code)
+    }
+
+    /**
+     * A phone whose look kept its code alone (from before round 1e), with two palettes on that code, reads the first as
+     * the look's source, as it did then (round 1e's C13): the ring, the line, and Colour the map's Save, which replaces
+     * the first, the second as it was.
+     */
+    @Test
+    fun aLookWithItsCodeAloneCameFromTheFirstOfTwo() {
+        val s = phone(palettes = false)
+        val mine = SavedPalette("Mine", PaletteCode.write(Palette(Preset.INK)))
+        val copy = SavedPalette("Mine copy", mine.code)
+        s.edit {
+            it[SettingsKeys.MAP_PALETTES] = MapLookModel.textOf(listOf(mine, copy))!!
+            MapLookWrites.take(it, mine.palette!!, mine)
+            it.remove(SettingsKeys.MAP_LOOK_FROM_NAME)
+        }
+        assertEquals(mine.code, s.prefs()[SettingsKeys.MAP_LOOK_FROM])
+        val nav = show(Dest.MapLook(), s)
+        fun row(name: String) = compose.onNode(hasText(name) and isSelectable())
+        row("Mine").performScrollTo().assertIsSelected()
+        row("Mine copy").assertIsNotSelected()
+        lineSays("Mine")
+        saveFromColourTheMap(nav, offered = "Mine")
+        val after = s.saved()
+        assertEquals(listOf("Mine", "Mine copy"), after.map { it.name })
+        assertNotEquals("Mine is replaced", mine.code, after[0].code)
+        assertEquals("the copy is as it was", copy, after[1])
+    }
+
+    /**
+     * A save that landed though the screen was made again before it went back is not saved again (the app maintainer,
+     * 23 November, round 1d's point 10): Save under the same name makes no "Brighter 2". The settings' write cannot be
+     * cut here mid-write (the store has no seam for it), so the test makes what such a cut leaves: the palette saved,
+     * then the editor made again with its name sheet open.
+     */
+    @Test
+    fun aSaveThatLandedBeforeTheScreenWasMadeAgainIsNotSavedTwice() {
+        val s = phone(palettes = false)
+        val nav = BackStackNavigator(listOf(Dest.Home(), Dest.MapLook(), Dest.ColourMap))
+        val restore = StateRestorationTester(compose)
+        restore.setContent { AtlasRoot(s, nav) }
+        compose.settle(30_000)
+        change()
+        compose.onNodeWithText("Save").performClick()
+        compose.settle()
+        compose.onNode(hasContentDescription("Name of the palette")).performTextReplacement("Brighter")
+        compose.settle()
+        // the save's write, landed
+        val working = MapEngine.palette
+        s.edit { MapLookWrites.save(it, working, "Brighter", null) }
+        assertEquals(listOf("Brighter"), s.saved().map { it.name })
+        restore.emulateSavedInstanceStateRestore()
+        compose.settle(30_000)
+        if (compose.onAllNodes(hasTestTag("save-sheet")).fetchSemanticsNodes().isEmpty()) {
+            compose.onNodeWithText("Save").performClick()
+            compose.settle()
+            compose.onNode(hasContentDescription("Name of the palette")).performTextReplacement("Brighter")
+            compose.settle()
+        }
+        compose.onNode(hasTestTag("save-sheet")).performClick()
+        compose.settle()
+        soon { assertEquals(Dest.MapLook(), nav.stack.last()) }
+        assertEquals(listOf("Brighter"), s.saved().map { it.name })
+        soon { assertEquals("Saved as Brighter", ShadowToast.getTextOfLatestToast()) }
     }
 }

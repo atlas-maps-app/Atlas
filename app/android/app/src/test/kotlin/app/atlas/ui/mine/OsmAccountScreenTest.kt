@@ -124,8 +124,8 @@ class OsmAccountScreenTest {
 
     @Test
     fun signedInEachEditSaysWhereItStands() {
-        val taps = show(Account("Erika", edits))
-        compose.onNodeWithText("Erika").assertExists()
+        val taps = show(Account("Sam", edits))
+        compose.onNodeWithText("Sam").assertExists()
         compose.onNodeWithText("Signed in on openstreetmap.org").assertExists()
         compose.onNodeWithText("On OpenStreetMap · changeset 126").assertExists()
         compose.onNodeWithText("Not sent · the building changed on OpenStreetMap since you looked").assertExists()
@@ -144,7 +144,7 @@ class OsmAccountScreenTest {
 
     @Test
     fun offlineAWaitingEditWaitsForTheNetwork() {
-        show(Account("Erika", listOf(edit(1, EditQueue.State.PENDING, "Leliegracht 49 · building:colour")), online = false))
+        show(Account("Sam", listOf(edit(1, EditQueue.State.PENDING, "Leliegracht 49 · building:colour")), online = false))
         compose.onNodeWithText("Waiting · sent once you are online").assertExists()
         compose.onNodeWithText("Send now").assertDoesNotExist()
     }
@@ -161,7 +161,7 @@ class OsmAccountScreenTest {
         change(Account(null, noBrowser = true))
         compose.onNodeWithText("No browser on this phone opens the sign-in page.").assertExists()
         // signed in, none of it shows
-        change(Account("Erika", failure = OsmAccount.Failure(declined = true), noBrowser = true))
+        change(Account("Sam", failure = OsmAccount.Failure(declined = true), noBrowser = true))
         compose.onNodeWithText("No browser on this phone opens the sign-in page.").assertDoesNotExist()
         compose.onNodeWithText("You did not let Atlas edit with your account.").assertDoesNotExist()
     }

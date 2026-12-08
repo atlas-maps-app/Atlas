@@ -32,6 +32,16 @@ sealed interface RouteResult {
     /** The offline routing data for the area is missing: [missingTiles] names the segment files to download. */
     data class NoData(val missingTiles: List<String>, override val message: String = "no routing data for ${missingTiles.joinToString()}") : Failure
 
+    /**
+     * Routing cells of a region on the phone, listed there, that the route needed and could not have: not on the phone,
+     * unreadable, or damaged when they came. [cells] names them. Not [NoData] (no 5° file is to be offered for them),
+     * not [NoRoute] (the way may well be there), not [Error] (nothing to retry).
+     */
+    data class CellsMissing(
+        val cells: List<app.atlas.route.cells.CellKey>,
+        override val message: String = "routing cells not on the phone: ${cells.joinToString()}",
+    ) : Failure
+
     /** The data is there but no way connects the points for this mode (an island, a forbidden area, a point far from any way). */
     data class NoRoute(override val message: String) : Failure
 

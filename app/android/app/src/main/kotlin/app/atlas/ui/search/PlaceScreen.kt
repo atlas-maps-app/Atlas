@@ -53,7 +53,6 @@ import app.atlas.R
 import app.atlas.geo.CoordinateFormat
 import app.atlas.mapview.MapOverlays
 import app.atlas.mapview.Marker
-import app.atlas.mapview.MarkerStyle
 import app.atlas.model.Place
 import app.atlas.nav.Dest
 import app.atlas.nav.LocalServices
@@ -64,7 +63,6 @@ import app.atlas.ui.kit.SheetStop
 import app.atlas.ui.kit.StateMessage
 import app.atlas.ui.kit.rememberHere
 import app.atlas.ui.kit.rememberSheetState
-import app.atlas.ui.kit.markOf
 import app.atlas.ui.kit.rememberCountryAt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -134,7 +132,7 @@ private fun PlaceView(
     val saved = remember(lists, place.key) { lists.any { l -> l.places.any { it.place.key == place.key } } }
     var saveTo by remember { mutableStateOf(false) }
     val country = rememberCountryAt(place.location)
-    val (symbol, colour) = remember(place, country) { markOf(place, country) }
+    val pin = remember(place, country) { placePin(place, country) }
     // the map on screen, which goes to the place in its own look (over the Map home's, the home brings it out itself)
     val over = rememberOverMap(place.location)
     val map = if (ownMap) over else null
@@ -152,7 +150,7 @@ private fun PlaceView(
                 background = Color(SHEET_PAPER),
                 hostModifier = Modifier.backdropSource(LocalBackdrop.current),
                 overlays = MapOverlays(
-                    markers = listOf(Marker(place.key, place.location, symbol, colour.toLong() and 0xFFFFFFFFL, MarkerStyle.PIN, selected = true, priority = 1_000, place = place)),
+                    markers = listOf(pin),
                     measure = false,
                 ),
                 ownPadding = PaddingValues(top = 80.dp, bottom = halfDp),
@@ -270,3 +268,6 @@ private val PLACE_SHEET = SheetLook(
     Modifier.boardBox(SHEET_PAPER, CssCorners(30f, 30f, 0f, 0f), listOf(CssShadow(0f, -10f, 30f, 0f, 0x1F181C30))),
     Color(0xFFD8D4CC),
 )
+
+/** The page's pin on its own map: the place, chosen, over any other, on its chain's sign else its mark ([signPin]). */
+internal fun placePin(place: Place, country: String?): Marker = signPin(place, country, selected = true, priority = 1_000)

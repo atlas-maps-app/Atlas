@@ -758,7 +758,8 @@ fn a_full_bag_says_so() {
     assert!(asked[0] > 200 && lost[0] > 20, "{asked:?} {lost:?}");
 }
 
-/// A plan can be told to stop. It asks every `LOOK_EVERY` steps whether to go on; told no, it ends where it next
+/// A plan can be told to stop. It asks as it begins, and then every `LOOK_EVERY` steps, whether to go on; told no, it
+/// ends where it next
 /// reads its steps, gives what it has, and says that it was stopped: by a bit of its own, and by no cap's, since
 /// it met none. It does not ask again. The same question asked afterwards is answered whole.
 #[test]
@@ -769,7 +770,7 @@ fn a_plan_told_to_stop_ends_soon_and_says_so() {
     let tt = Timetable::open(&b).unwrap();
     let mut p = Planner::new(tt).unwrap();
     let stops = served(&tt);
-    let (mut long, mut most_after) = (0, 0u64);
+    let (mut long, mut most_after, mut left) = (0, 0u64, 0u32);
     for (i, (a, z)) in pairs(&tt, 12, 311).into_iter().enumerate() {
         // two hours with wishes that cost, and every option asked for: the longest kind of plan
         let (sa, sz) = (tt.stop(a), tt.stop(z));
@@ -798,11 +799,18 @@ fn a_plan_told_to_stop_ends_soon_and_says_so() {
             });
             // asked `looks` times and once more, and not again
             assert_eq!(asked.get(), looks + 1, "pair {i}, told to stop at look {looks}");
+            // (told to stop as it begins, after a plan that left its journeys and labels in the working memory:
+            // nothing of them, and nothing done)
+            if looks == 0 {
+                left = left.max(again.labels);
+                assert_eq!((got.journeys.len(), got.steps, got.searches, got.labels), (0, 0, 0, 0), "pair {i}");
+            }
             assert_eq!((got.cut_short, got.cut_by), (true, Answer::STOPPED), "pair {i}, told to stop at look {looks}");
-            // it ended soon: within the steps to the look that said no, and what a loop under way still counts
-            let after = got.steps.saturating_sub((looks + 1) * LOOK_EVERY);
+            // it ended soon: within the steps to the look that said no (the first look is at the plan's beginning,
+            // each later one `LOOK_EVERY` steps on at the least), and what a loop under way still counts
+            let after = got.steps.saturating_sub(looks * LOOK_EVERY);
             most_after = most_after.max(after);
-            assert!(got.steps >= (looks + 1) * LOOK_EVERY && got.steps < whole.steps / 2, "pair {i}, told to stop at look {looks}: {} steps of {}", got.steps, whole.steps);
+            assert!(got.steps >= looks * LOOK_EVERY && got.steps < whole.steps / 2, "pair {i}, told to stop at look {looks}: {} steps of {}", got.steps, whole.steps);
             // and what it has can be made
             for j in got.journeys.iter() {
                 assert_eq!(impossible(&p, &q, j), None, "pair {i}, told to stop at look {looks}\n{j:?}");
@@ -812,9 +820,230 @@ fn a_plan_told_to_stop_ends_soon_and_says_so() {
         let after = p.plan(&q);
         assert_eq!((&after.journeys, after.steps, after.cut_by), (&whole.journeys, whole.steps, 0), "pair {i}");
     }
-    println!("{long} long plans told to stop: at most {most_after} steps after the look that said no");
-    // (29,587 here: what the loops under way count before each reads that the search is over)
-    assert!(long >= 6 && most_after < 64 * LOOK_EVERY, "{long} long plans, {most_after} steps after");
+    println!("{long} long plans told to stop: at most {most_after} steps after the look that said no; the plan before one told to stop as it began left {left} labels at the most");
+    // (29,742 here: what the loops under way count before each reads that the search is over)
+    assert!(long >= 6 && most_after < 64 * LOOK_EVERY && left > 0, "{long} long plans, {most_after} steps after, {left} labels left");
+}
+
+/// A query's wishes are read before the search, and reading them is steps like the search's own: sixteen stops,
+/// lines or trips looked at are a step, and so are sixteen corners of an outline tried for a stop (an outline is
+/// as long as its caller makes it). So the cap on steps holds whatever is asked, and a plan told to stop ends
+/// while it reads its wishes as it ends while it searches. A reading that was ended leaves no journey: a search
+/// with some of the wishes would answer another question than was asked.
+#[test]
+fn reading_the_wishes_is_steps_and_a_stop_ends_it() {
+    use atlas_transit::query::{MAX_STEPS, MIN_STEPS};
+    use std::cell::Cell;
+    // (the header's sixteen, as a number of this test's own: the planner's is held to it)
+    const UNITS_A_STEP: u64 = 16;
+    let b = bytes("utrecht-20261117.tt");
+    let tt = Timetable::open(&b).unwrap();
+    let mut p = Planner::new(tt).unwrap();
+    let (stops, lines, trips) = (tt.stops() as u64, tt.lines() as u64, tt.trips() as u64);
+    let lats: Vec<i32> = (0..tt.stops()).map(|s| tt.stop(s).lat).collect();
+    let (south, north) = (*lats.iter().min().unwrap(), *lats.iter().max().unwrap());
+    let east = (0..tt.stops()).map(|s| tt.stop(s).lon).max().unwrap();
+    // a strip east of every stop, as an outline of `corners` corners: its long sides run the city's whole height
+    // less a little at either end, so most stops lie between its latitudes and each of those is tried against
+    // every corner, and none is inside
+    let (low, high) = (south + 20_000, north - 20_000);
+    let strip = |corners: usize| -> Vec<(i32, i32)> {
+        let side = corners / 2;
+        let up = (0..side).map(|i| (low + ((high - low) as i64 * i as i64 / (side as i64 - 1)) as i32, east + 100_000));
+        let down = (0..side).map(|i| (high - ((high - low) as i64 * i as i64 / (side as i64 - 1)) as i32, east + 200_000));
+        up.chain(down).collect()
+    };
+    let between = lats.iter().filter(|lat| (low..=high).contains(*lat)).count() as u64;
+    assert!(between > stops / 2 && between < stops, "{between} of {stops} stops between the strip's latitudes");
+    let never = |what: What| Wish { what, how: How::Never };
+    let (mut asked, mut with_journeys) = (0, 0);
+    for (i, (a, z)) in pairs(&tt, 12, 77).into_iter().enumerate() {
+        let mut q = Query::new(Place::Stop(a), Place::Stop(z), 0, 8 * 3600 + 600 * i as u32);
+        q.arrive_by = i % 3 == 2;
+        let plain = p.plan(&q);
+        assert!(!plain.cut_short, "pair {i}");
+        asked += 1;
+        with_journeys += !plain.journeys.is_empty() as u32;
+        // wishes that name nothing the file has, of each kind, and the strip: the answer is the plain one, and the
+        // steps are the plain search's and the reading's, to the step
+        let corners = 1000 + 2 * i;
+        let nothing = vec![
+            never(What::Stop { stop: tt.stops() + 5, through: i % 2 == 0 }),
+            never(What::Station { station: tt.stops() + 5, through: false }),
+            never(What::Line(tt.lines() + 5)),
+            never(What::Operator(1 << 30)),
+            never(What::Trip(tt.trips() + 5)),
+            never(What::Kind("no such kind".into())),
+            never(What::Area { area: Area::Outline(strip(corners)), through: i % 2 == 1 }),
+            never(What::Area { area: Area::Box { south: low, west: east + 100_000, north: high, east: east + 200_000 }, through: false }),
+        ];
+        let units = 2 * stops + 2 * lines + 2 * trips + between * (1 + corners as u64) + between;
+        q.wishes = nothing.clone();
+        let read = p.plan(&q);
+        assert_eq!((&read.journeys, read.cut_by), (&plain.journeys, 0), "pair {i}");
+        assert_eq!(read.steps, plain.steps + units / UNITS_A_STEP, "pair {i}: {units} units read");
+        // a wish to prefer what lies in the strip looks at every stop, not only those between its latitudes. (With
+        // it a trip that is preferred, so that every other trip costs, here nothing: the trips are looked at for
+        // the wish and gone over once more for what each route costs at the least. What a wish's reading counts by
+        // itself is held where the reading can be asked alone: src/plan/tests.rs, `what_reading_a_wish_counts`.)
+        let prefer = |what: What| Wish { what, how: How::Prefer(0) };
+        q.wishes = vec![prefer(What::Area { area: Area::Outline(strip(corners)), through: false }), prefer(What::Trip(tt.trips() + 5))];
+        let soft = p.plan(&q);
+        q.wishes = vec![prefer(What::Area { area: Area::Box { south: low, west: east + 100_000, north: high, east: east + 200_000 }, through: false }), prefer(What::Trip(tt.trips() + 5))];
+        let soft_box = p.plan(&q);
+        assert_eq!((&soft.journeys, soft.cut_by), (&soft_box.journeys, soft_box.cut_by), "pair {i}");
+        assert_eq!(soft.steps - (stops * (1 + corners as u64) + 2 * trips) / UNITS_A_STEP, soft_box.steps - (stops + 2 * trips) / UNITS_A_STEP, "pair {i}");
+
+        // An outline too long to read within the steps, and after it a wish that closes every stop: the plan ends
+        // at the first stop it tries, cut short by its steps, with no journey (the wish after it was never read,
+        // so nothing may be answered). The steps are the one stop's, and whatever a search that is over from its
+        // first moment still counts.
+        let long = 32 * MIN_STEPS as usize + 2 * i;
+        let a_stop = (1 + long as u64) / UNITS_A_STEP;
+        q.wishes = vec![never(What::Area { area: Area::Outline(strip(long)), through: false }), never(What::Area { area: Area::Box { south, west: i32::MIN, north, east }, through: false })];
+        q.limits.steps = MIN_STEPS;
+        let cut = p.plan(&q);
+        assert_eq!((cut.journeys.len(), cut.cut_short, cut.cut_by), (0, true, Answer::STEPS), "pair {i}");
+        assert!(cut.steps >= a_stop && cut.steps < a_stop + MIN_STEPS, "pair {i}: {} steps, a stop tried is {a_stop}", cut.steps);
+        // with steps enough both are read, and there is no journey where every stop is closed
+        q.limits.steps = MAX_STEPS;
+        let whole = p.plan(&q);
+        assert_eq!((whole.journeys.len(), whole.cut_by), (0, 0), "pair {i}");
+        assert!(whole.steps >= between * a_stop, "pair {i}: {} steps", whole.steps);
+        // told to stop once it has begun, it ends as soon: it asks as it begins and again at the first stop
+        // tried, and says that it was stopped
+        let looks = Cell::new(0u32);
+        let stopped = p.plan_while(&q, &|| {
+            looks.set(looks.get() + 1);
+            looks.get() == 1
+        });
+        assert_eq!((stopped.journeys.len(), stopped.cut_short, stopped.cut_by, looks.get()), (0, true, Answer::STOPPED, 2), "pair {i}");
+        assert!(stopped.steps >= a_stop && stopped.steps < a_stop + MIN_STEPS, "pair {i}: {} steps", stopped.steps);
+        // and the stop comes while the wishes are read, not after: the first wish alone, which closes nothing,
+        // and a plan told to stop gives nothing of what the plain question has
+        q.wishes.truncate(1);
+        let begun = Cell::new(false);
+        let stopped = p.plan_while(&q, &|| !begun.replace(true));
+        assert_eq!((stopped.journeys.len(), stopped.cut_by), (0, Answer::STOPPED), "pair {i}");
+        assert!(stopped.steps >= a_stop && stopped.steps < a_stop + MIN_STEPS, "pair {i}: {} steps", stopped.steps);
+        // asked afterwards without the wishes: the plain answer
+        q.wishes.clear();
+        let after = p.plan(&q);
+        assert_eq!((&after.journeys, after.steps), (&plain.journeys, plain.steps), "pair {i}");
+    }
+    assert!(asked == 12 && with_journeys >= 8, "{with_journeys} of {asked} questions have a journey");
+}
+
+/// A plan ended while it reads its wishes gives no journey, the walk all the way neither. Between two points near
+/// enough the walk is an option whatever the wishes say, and it is found without a search: but a plan that was
+/// ended before it knew its question answers nothing of it, so that whoever reads the answer never shows a journey
+/// of a question that was not asked. (Read whole, the same wishes leave the walk.)
+#[test]
+fn a_plan_ended_while_it_reads_its_wishes_gives_no_walk_either() {
+    use atlas_transit::query::{MAX_STEPS, MIN_STEPS};
+    use atlas_transit::Spot;
+    use std::cell::Cell;
+    let b = bytes("utrecht-20261117.tt");
+    let tt = Timetable::open(&b).unwrap();
+    let mut p = Planner::new(tt).unwrap();
+    let east = (0..tt.stops()).map(|s| tt.stop(s).lon).max().unwrap();
+    let (south, north) = ((0..tt.stops()).map(|s| tt.stop(s).lat).min().unwrap(), (0..tt.stops()).map(|s| tt.stop(s).lat).max().unwrap());
+    // an outline east of every stop, of more corners than the fewest steps read for one stop
+    let long = 32 * MIN_STEPS as usize;
+    let outline: Vec<(i32, i32)> = (0..long).map(|i| (south + ((north - south) as i64 * (i % (long / 2)) as i64 / (long as i64 / 2)) as i32, east + if i < long / 2 { 100_000 } else { 200_000 })).collect();
+    for (i, (a, _)) in pairs(&tt, 6, 78).into_iter().enumerate() {
+        // two points some 400 m apart, north to south, by a stop
+        let at = tt.stop(a);
+        let (from, to) = (Place::Point { lat: at.lat + 18_000, lon: at.lon }, Place::Point { lat: at.lat - 18_000, lon: at.lon });
+        let mut q = Query::new(from, to, 0, 8 * 3600 + 900 * i as u32);
+        q.arrive_by = i % 2 == 1;
+        let walks = |a: &Answer| a.journeys.iter().filter(|j| matches!(j.legs[..], [Leg::Walk { from: Spot::Origin, to: Spot::Destination, .. }])).count();
+        let plain = p.plan(&q);
+        assert_eq!((walks(&plain), plain.cut_by), (1, 0), "pair {i}");
+        // with the outline read whole the walk is there: no wish is about a walk
+        q.wishes = vec![Wish { what: What::Area { area: Area::Outline(outline.clone()), through: false }, how: How::Never }];
+        q.limits.steps = MAX_STEPS;
+        let whole = p.plan(&q);
+        assert_eq!((&whole.journeys, whole.cut_by), (&plain.journeys, 0), "pair {i}");
+        // ended by its steps while it reads: nothing
+        q.limits.steps = MIN_STEPS;
+        let cut = p.plan(&q);
+        assert_eq!((cut.journeys.len(), cut.cut_short, cut.cut_by), (0, true, Answer::STEPS), "pair {i}: {:?}", cut.journeys);
+        // told to stop while it reads (at its first look after the one it begins with): nothing
+        q.limits.steps = MAX_STEPS;
+        let begun = Cell::new(false);
+        let stopped = p.plan_while(&q, &|| !begun.replace(true));
+        assert_eq!((stopped.journeys.len(), stopped.cut_short, stopped.cut_by), (0, true, Answer::STOPPED), "pair {i}: {:?}", stopped.journeys);
+        // (the first stop's corners were tried: it was the reading that ended)
+        assert!(stopped.steps >= MIN_STEPS, "pair {i}: {} steps", stopped.steps);
+        // (a plan ended in its search, its wishes read, still has the walk: without wishes, told to stop at the
+        // first look after its beginning)
+        q.wishes.clear();
+        let begun = Cell::new(false);
+        let searching = p.plan_while(&q, &|| !begun.replace(true));
+        assert_eq!((walks(&searching), searching.cut_by & Answer::STOPPED), (1, Answer::STOPPED), "pair {i}");
+        // and told to stop before it begins, it gives nothing of the question at all, the walk neither
+        let unbegun = p.plan_while(&q, &|| false);
+        assert_eq!((unbegun.journeys.len(), unbegun.cut_short, unbegun.cut_by), (0, true, Answer::STOPPED), "pair {i}: {:?}", unbegun.journeys);
+    }
+}
+
+/// A plan looks once as it begins, before it reads a wish: told to stop there, it has asked once and done nothing.
+/// It reads no wish (an outline of any length costs it nothing), makes no day's list (each a pass over every trip
+/// of the file, and no step), searches nothing and gives no journey: not a step, not a search, not a label,
+/// whatever is asked and whatever the plan before left. (The first look came after `LOOK_EVERY` steps before: a
+/// plan of fewer never asked, and was answered whole as if nobody had spoken; one that had a journey within them
+/// gave it.) A plan that goes on reads its wishes and makes its lists as ever.
+#[test]
+fn a_plan_told_to_stop_as_it_begins_has_done_nothing() {
+    use atlas_transit::file::StopText;
+    use atlas_transit::plan::LOOK_EVERY;
+    use std::cell::Cell;
+    // the small feed, from one stop to another: a plan of fewer steps than lie between two looks
+    let b = bytes("tiny.tt");
+    let tt = Timetable::open(&b).unwrap();
+    let stop = |id: &str| (0..tt.stops()).find(|s| tt.stop_text(*s, StopText::Id) == id).unwrap();
+    let mut q = Query::new(Place::Stop(stop("A")), Place::Stop(stop("E")), 0, 6 * 3600);
+    let mut p = Planner::new(tt).unwrap();
+    let asked = Cell::new(0u32);
+    let stopped = p.plan_while(&q, &|| {
+        asked.set(asked.get() + 1);
+        false
+    });
+    let nothing = |a: &Answer| (a.journeys.len(), a.cut_short, a.cut_by, a.steps, a.searches, a.labels);
+    assert_eq!((nothing(&stopped), asked.get()), ((0, true, Answer::STOPPED, 0, 0, 0), 1));
+    assert_eq!(p.day_lists(), (0, 0), "a plan told to stop as it begins made a day's list");
+    let whole = p.plan(&q);
+    assert!(!whole.journeys.is_empty() && whole.cut_by == 0 && (100..LOOK_EVERY).contains(&whole.steps), "{} steps", whole.steps);
+    assert!(p.day_lists().0 >= 1);
+    // after a plan that found journeys, with wishes that cost or without: nothing of that plan's is this one's,
+    // and the next is whole again
+    let mut costly = q.clone();
+    (costly.weigh, costly.wishes) = (false, vec![Wish { what: What::Mode(Mode::Bus), how: How::Avoid(240) }, Wish { what: What::Mode(Mode::Rail), how: How::Avoid(60) }]);
+    let before = p.plan(&costly);
+    println!("the small feed, stop to stop: {} steps; with wishes that cost {} steps", whole.steps, before.steps);
+    assert!(!before.journeys.is_empty() && before.cut_by == 0);
+    for asked in [&costly, &q] {
+        assert_eq!(nothing(&p.plan_while(asked, &|| false)), (0, true, Answer::STOPPED, 0, 0, 0));
+    }
+    assert_eq!((&p.plan(&costly), &p.plan(&q)), (&before, &whole));
+    // a wish with an outline of 100,000 corners east of every stop, which is 6,250 steps for each stop it is tried
+    // for: told to stop as it begins, the plan counts not a step, and a new planner makes no list for it
+    let lats = || (0..tt.stops()).map(|s| tt.stop(s).lat);
+    let (south, north, east) = (lats().min().unwrap(), lats().max().unwrap(), (0..tt.stops()).map(|s| tt.stop(s).lon).max().unwrap());
+    let outline = (0..100_000i64).map(|i| (south + ((north - south) as i64 * (i % 50_000) / 50_000) as i32, east + if i < 50_000 { 100_000 } else { 200_000 })).collect();
+    q.wishes = vec![Wish { what: What::Area { area: Area::Outline(outline), through: false }, how: How::Never }];
+    let mut fresh = Planner::new(tt).unwrap();
+    let with = fresh.plan_while(&q, &|| false);
+    assert_eq!((nothing(&with), fresh.day_lists()), ((0, true, Answer::STOPPED, 0, 0, 0), (0, 0)));
+    // told to stop at the next look, the wish's reading has begun (one stop's corners at the least), and there
+    // it ends; read whole, the wish closes nothing and the answer is the plain one
+    let begun = Cell::new(false);
+    let reading = fresh.plan_while(&q, &|| !begun.replace(true));
+    assert!(reading.journeys.is_empty() && reading.cut_by == Answer::STOPPED && (6_250..12_500).contains(&reading.steps) && reading.searches == 0, "{} steps", reading.steps);
+    let read = fresh.plan(&q);
+    // (6,250 steps for each stop the outline is tried for: nine of the feed's, which is 56,250)
+    assert!(read.journeys == whole.journeys && read.cut_by == 0 && read.steps > whole.steps + 6_250 && (read.steps - whole.steps) % 6_250 == 0, "{} steps", read.steps);
 }
 
 /// The answers to a fixed set of questions, folded into one number: the same on every platform, or something in the
@@ -922,6 +1151,157 @@ fn a_search_stops_at_its_caps() {
     q.limits.options = 1;
     let one = p.plan(&q);
     assert_eq!((one.journeys.len(), one.cut_short, one.cut_by), (1, true, Answer::OPTIONS));
+}
+
+/// The labels a plan may hold and the steps it may take are held to their bounds at both ends, and inside them a
+/// plan is given the number asked for: what the search itself was given says so (`Planner::given`). No answer could:
+/// a plan that tells the most labels from fewer would hold 512 MB of them, and the most steps are minutes.
+/// (The planner is made within a gigabyte, which has room for the most labels: within the library's own 256 MB a
+/// plan's labels are held to what that leaves, as `tests/memory.rs` holds.)
+#[test]
+fn a_plan_is_given_its_caps_held_to_their_bounds() {
+    use atlas_transit::query::{MAX_LABELS, MAX_STEPS, MIN_LABELS, MIN_STEPS};
+    let b = bytes("tiny.tt");
+    let tt = Timetable::open(&b).unwrap();
+    let mut p = Planner::within(tt, &atlas_transit::Limits { memory: 1 << 30, ..Default::default() }).unwrap();
+    assert_eq!(p.given(), (0, 0));
+    let mut q = Query::new(Place::Stop(0), Place::Stop(1), 0, 8 * 3600);
+    p.plan(&q);
+    // (the planner's own, where a query says nothing: the README's and the header's two numbers)
+    assert_eq!(p.given(), (2_000_000, 100_000_000));
+    let labels = [
+        (0, MIN_LABELS),
+        (1, MIN_LABELS),
+        (MIN_LABELS - 1, MIN_LABELS),
+        (MIN_LABELS, MIN_LABELS),
+        (MIN_LABELS + 1, MIN_LABELS + 1),
+        (5000, 5000),
+        (2_000_000, 2_000_000),
+        (4_000_000, 4_000_000),
+        (4_000_001, 4_000_001),
+        (MAX_LABELS - 1, MAX_LABELS - 1),
+        (MAX_LABELS, MAX_LABELS),
+        (MAX_LABELS + 1, MAX_LABELS),
+        (u32::MAX, MAX_LABELS),
+    ];
+    let steps = [
+        (0, MIN_STEPS),
+        (MIN_STEPS - 1, MIN_STEPS),
+        (MIN_STEPS, MIN_STEPS),
+        (MIN_STEPS + 1, MIN_STEPS + 1),
+        (1_000_000_000, 1_000_000_000),
+        (1_000_000_001, 1_000_000_001),
+        (1 << 32, 1 << 32),
+        (MAX_STEPS - 1, MAX_STEPS - 1),
+        (MAX_STEPS, MAX_STEPS),
+        (MAX_STEPS + 1, MAX_STEPS),
+        (u64::MAX, MAX_STEPS),
+    ];
+    for (asked, given) in labels {
+        q.limits = Default::default();
+        q.limits.labels = asked;
+        p.plan(&q);
+        assert_eq!(p.given(), (given as usize, 100_000_000), "{asked} labels asked for");
+    }
+    for (asked, given) in steps {
+        q.limits = Default::default();
+        q.limits.steps = asked;
+        p.plan(&q);
+        assert_eq!(p.given(), (2_000_000, given), "{asked} steps asked for");
+    }
+    // (the bounds as the header and the README have them)
+    assert_eq!((MIN_LABELS, MAX_LABELS, MIN_STEPS, MAX_STEPS), (1024, 16_000_000, 10_000, 10_000_000_000));
+}
+
+/// The seconds a query asks about (its moment, its window and its horizon) may reach a service day the file does
+/// not have. Then the answer says so, with a word of its own that is no cap's (`Answer::outside`; cut short by
+/// the search it is not): asked about a day after the file's last or before its first it never looks whole and
+/// empty, whatever the moment and however short the horizon; the file's last evening lacks the morning after, and
+/// its first small hours lack what was still under way from the evening before. To the second: a day the file does not have counts from the first departure to the
+/// last arrival that the file's own days have (read off the file here, trip by trip), so a question that ends a
+/// second before the next morning's first departure is whole, and one that begins a second after the last arrival
+/// of the evening before. A day in the file's middle is never said, with the longest window and horizon there are.
+/// On the feed written by hand (seven days, 08:00 to 24:10) and on Utrecht's two days. (The reviewer's finding 9 of
+/// 30 Nov: a file asked about the day after its last gave no journeys and said the answer was whole.)
+#[test]
+fn a_day_the_file_does_not_have_is_said() {
+    const DAY: i32 = 86_400;
+    // (where an answer's caps and this are written as one number, its bit is none of theirs)
+    assert!(Answer::CAPS.iter().all(|cap| cap.0 & Answer::OUTSIDE == 0) && Answer::OUTSIDE.is_power_of_two());
+    for (name, runs_on_paper) in [("tiny.tt", Some((8 * 3600, 24 * 3600 + 600))), ("utrecht-20261117.tt", None)] {
+        let b = bytes(name);
+        let tt = Timetable::open(&b).unwrap();
+        let mut p = Planner::new(tt).unwrap();
+        let stops = served(&tt);
+        let (from, to) = (stops[0], stops[stops.len() - 1]);
+        let days = tt.days() as i32;
+        // when the file's trips are under way: from the earliest first departure to the latest last arrival
+        let (mut first, mut last) = (i32::MAX, 0);
+        for t in 0..tt.trips() {
+            let (times, places) = (tt.trip_times(t), tt.route(tt.route_of_trip(t)).stops);
+            (first, last) = (first.min(tt.time(times, 0).1 as i32), last.max(tt.time(times, places - 1).0 as i32));
+        }
+        assert!(runs_on_paper.is_none_or(|paper| paper == (first, last)), "{name}: {first} to {last}");
+        // (past midnight, and the first departure late enough for a question to end before it: the cases below)
+        assert!(last > DAY && last < DAY + first && first > 3600, "{name}: {first} to {last}");
+        let mut said = |day: i32, time: i32, window: i32, horizon: i32, arrive_by: bool| {
+            let mut q = Query::new(Place::Stop(from), Place::Stop(to), day, time as u32);
+            (q.window, q.limits.horizon, q.arrive_by) = (window as u32, horizon as u32, arrive_by);
+            let got = p.plan(&q);
+            // (the days are no cap: the search did all it does with the file it has)
+            assert_eq!((got.cut_short, got.cut_by), (false, 0), "{name}: {q:?}");
+            for j in got.journeys.iter() {
+                assert_eq!(impossible(&p, &q, j), None, "{name}: {q:?}");
+            }
+            (got.outside, got.journeys.len())
+        };
+        // a day the file has, in the morning: nothing to say (and the day before it is under way no longer)
+        assert!(!said(0, first + 600, 0, 3600, false).0, "{name}");
+        // The asked day is not the file's: said, at every moment and with the shortest horizon there is, in the
+        // dead of night too; and no journey where the file's own days are out of reach.
+        for day in [days, days + 1, days + 5, -2, -7, 100_000, -100_000, i32::MAX, i32::MIN] {
+            for time in [0, 3 * 3600, first - 600, 12 * 3600, last] {
+                for arrive_by in [false, true] {
+                    assert_eq!(said(day, time, 0, 3600, arrive_by), (true, 0), "{name}: day {day} at {time}, arriving by: {arrive_by}");
+                }
+            }
+        }
+        // (the day before the first, asked at an hour that is the first day's morning: said, whatever it finds)
+        assert!(said(-1, DAY + first + 600, 0, 3600, false).0, "{name}");
+        // The file's last day, leaving: the day after it is reached when the question's last second is the next
+        // morning's first departure, and not a second sooner. With a window the same: it is part of the span.
+        let at = 9 * 3600;
+        let reach = DAY + first - at;
+        assert!((3600..=172_800).contains(&reach));
+        assert_eq!((said(days - 1, at, 0, reach, false).0, said(days - 1, at, 0, reach - 1, false).0), (true, false), "{name}");
+        assert_eq!((said(days - 1, at, 600, reach - 600, false).0, said(days - 1, at, 600, reach - 601, false).0), (true, false), "{name}");
+        // arriving by: the day after the last counts once the asked arrival is its first departure
+        assert_eq!((said(days - 1, DAY + first, 0, 3600, true).0, said(days - 1, DAY + first - 1, 0, 3600, true).0), (true, false), "{name}");
+        // The file's first day, leaving: the day before it is still under way until its last arrival, and not a
+        // second later; arriving by, where the question's first second is that arrival or sooner.
+        assert_eq!((said(0, last - DAY, 0, 3600, false).0, said(0, last - DAY + 1, 0, 3600, false).0), (true, false), "{name}");
+        let back = at - (last - DAY);
+        assert!((3600..=172_800).contains(&back));
+        assert_eq!((said(0, at, 0, back, true).0, said(0, at, 0, back - 1, true).0), (true, false), "{name}");
+        assert_eq!((said(0, at, 900, back - 900, true).0, said(0, at, 900, back - 901, true).0), (true, false), "{name}");
+        // A day with a day of the file on either side, and the most there is to ask: a window of a day and a
+        // horizon of two reach three days on, to where the fourth has not begun.
+        if days >= 7 {
+            assert!(!said(3, first, 86_400, 172_800, false).0, "{name}");
+            // (and a day later the same question reaches past the file's last day)
+            assert!(said(4, first, 86_400, 172_800, false).0, "{name}");
+            // Arriving by, the same three days back: from a second before the first departure they begin after the
+            // last arrival of the day before, on the file's last day and on its fourth; on its third, the day before
+            // the file's first is still under way in them.
+            assert!(!said(days - 1, first - 1, 86_400, 172_800, true).0, "{name}");
+            assert!(!said(3, first - 1, 86_400, 172_800, true).0, "{name}");
+            assert!(said(2, first - 1, 86_400, 172_800, true).0, "{name}");
+        } else {
+            // (two days: from the first, a day's horizon ends in the second)
+            assert!(!said(0, first, 0, 86_400, false).0, "{name}");
+            assert!(said(1, first, 0, 86_400, false).0, "{name}");
+        }
+    }
 }
 
 /// Whatever cap a search meets, and wherever in it, the answer says so: an answer that is not the whole one is

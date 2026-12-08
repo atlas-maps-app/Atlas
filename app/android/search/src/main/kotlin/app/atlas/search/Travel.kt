@@ -22,6 +22,9 @@ enum class TravelMode(val kmh: Double, val detour: Double, val minutesExtra: Dou
  * more; this answers at once and offline.
  */
 object Travel {
+    /** The longest a "within N min" asks for: a day. */
+    private const val DAY_MINUTES = 1_440
+
     fun minutes(metres: Double, mode: TravelMode): Int {
         val way = metres * mode.detour
         val hours = when (mode) {
@@ -33,6 +36,28 @@ object Travel {
         }
         val extra = if (mode == TravelMode.TRANSIT && way < 1_000) 0.0 else mode.minutesExtra
         return max(1, ceil(hours * 60 + extra).toInt())
+    }
+
+    /**
+     * The farthest a place can be, in whole metres, that [minutes] reaches by [mode]: what "within 10 min walk" asks,
+     * so that every result it finds says at most that many minutes ([minutes]), and one a tenth farther says more. None
+     * for less than the mode's own cost (a car's parking, a bike's unlocking).
+     */
+    fun metres(minutes: Double, mode: TravelMode): Double {
+        // none is no circle; more than a day is a day's, so that any figure typed is read at once (Search's S1: "cafe
+        // 9999999999 min" never came back, the doubling below held for ever where minutes() stood at Int.MAX_VALUE)
+        if (minutes.isNaN() || minutes < 1) return 0.0
+        val n = kotlin.math.floor(minOf(minutes, DAY_MINUTES.toDouble()) + 1e-9).toInt()
+        if (n < 1 || minutes(1.0, mode) > n) return 0.0
+        // minutes() grows with the distance: the last metre at or under n
+        var lo = 1.0
+        var hi = 1.0
+        while (minutes(hi, mode) <= n) hi *= 2
+        while (hi - lo > 1) {
+            val mid = kotlin.math.floor((lo + hi) / 2)
+            if (minutes(mid, mode) <= n) lo = mid else hi = mid
+        }
+        return lo
     }
 
     /** The way of getting about that reaches [metres] soonest of [modes], and in how many minutes. */

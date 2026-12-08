@@ -29,6 +29,9 @@ enum class SortBy {
  */
 enum class Ask { LIST, COUNT, HOURS, FACT }
 
+/** The side of a time a change is on: "closes before 6", "opens after 9" ([Query.ChangesAt.side]). */
+enum class ChangeSide { AT_OR_BEFORE, AT_OR_AFTER }
+
 /** When a place should be open: now, at a time, tonight, late, on a day. Resolved against the search's clock. */
 sealed interface OpenTime {
     /** Open at the moment of the search. */
@@ -150,7 +153,14 @@ sealed interface Query {
      * Places that open or close ([kind]) within [withinMinutes] of [at], on [day] (today when null): "what shops
      * close around 19:30".
      */
-    data class ChangesAt(val kind: ChangeKind, val at: LocalTime, val withinMinutes: Int = 30, val day: DayOfWeek? = null) : Query
+    data class ChangesAt(
+        val kind: ChangeKind,
+        val at: LocalTime,
+        val withinMinutes: Int = 30,
+        val day: DayOfWeek? = null,
+        /** One-sided: the day's last closing at or before [at], or its first opening at or after it; null, within [withinMinutes] of it. */
+        val side: ChangeSide? = null,
+    ) : Query
 
     /** Places whose own colour, their building's or their roof's, is of [family] ("red", "white"): a red church. */
     data class Coloured(val family: String) : Query

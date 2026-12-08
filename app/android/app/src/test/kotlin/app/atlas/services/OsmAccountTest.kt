@@ -58,7 +58,7 @@ class OsmAccountTest {
             return "tok-1"
         }
 
-        override suspend fun userName(token: String) = if (token == "tok-1") "Erika" else error("unknown token")
+        override suspend fun userName(token: String) = if (token == "tok-1") "Sam" else error("unknown token")
 
         override suspend fun revoke(token: String): Boolean {
             if (revokeFails) throw IOException("offline")
@@ -88,7 +88,7 @@ class OsmAccountTest {
         assertEquals(page.queryParameter("code_challenge"), OsmAuth.challenge(osm.verifier!!))
         assertEquals("tok-1", a.token())
         // the name shows as the sign-in finishes
-        assertEquals("Erika", a.user.value)
+        assertEquals("Sam", a.user.value)
         // the token is kept sealed, never as its text
         val kept = File(dir.root, "osm.preferences_pb").readBytes().toString(Charsets.ISO_8859_1)
         assertFalse(kept.contains("tok-1"))
@@ -158,7 +158,7 @@ class OsmAccountTest {
         val a = OsmAccount(store, sealer, FakeOsm(), scope)
         assertTrue(a.awaits("${OsmAccount.REDIRECT}?code=c&state=$state"))
         assertTrue(a.finish("${OsmAccount.REDIRECT}?code=c&state=$state"))
-        assertEquals("Erika", a.user.value)
+        assertEquals("Sam", a.user.value)
         assertFalse(a.waiting.value)
     }
 

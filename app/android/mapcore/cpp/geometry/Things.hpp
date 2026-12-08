@@ -4,8 +4,9 @@
 // its place in S['nodes'], sorted by the depth of (x, 1, z), from 2 m, the radius cut at it; and the bridges' railings
 // (amsterdam.py's railing, with weather): each side of a bridge road's ribbon(pts, w / 2 + 0.15) cut into pieces of
 // 2 m along each of its segments, each piece an item at the depth of its middle 0.5 m over the railing's foot, from
-// 0.8 m, no radius cut (drawn with its road). What each draws (draw_lamp, draw_bench, draw_box, draw_bollard,
-// draw_rack, railing) the frame decides at its camera (shaders/tree/things.slangh).
+// 0.8 m, no radius cut (drawn with its road), a tile's pieces at most most_tile_railing_pieces. What each draws
+// (draw_lamp, draw_bench, draw_box, draw_bollard, draw_rack, railing) the frame decides at its camera
+// (shaders/tree/things.slangh).
 #pragma once
 
 #include "scene/ItemTable.hpp"
@@ -36,6 +37,17 @@ inline constexpr std::uint32_t railings_list = 5;
 /// A bridge's railing's foot over the street (amsterdam.py: the road's 0.05 + 0.4 on a bridge, and 0.02).
 inline constexpr double railing_foot = 0.47;
 
+/// The most railing pieces a tile holds. Each piece is a Thing and an item (some 200 bytes), and a railing's pieces
+/// follow its length, which its bridge's lines and width set: without a bound one tile's railings could take any
+/// memory (fuzz_stage_t ran out at 1.8 GB). Eight times the most any tile holds, rounded up to a power of two, so that
+/// no real tile reaches it: of the eleven regions' tiles (each region's cut, its windows as the phone builds them, and
+/// the L13 and L12 tiles its windows make), grachten's L12 tile 12/2103/1345 holds the most, 16,178 pieces of 315
+/// bridges (23 November 2026). A level's tile keeps each of its places' features once, so it holds at most sixteen
+/// times the densest window's, 7,533 (14/8415/5383): within the bound too. A tile's bridges keep their railings in
+/// the tile's order while their pieces fit; from the first bridge whose railings would take the tile past it, the
+/// railings still to come are left out whole, and TileThings::railings_cut counts them.
+inline constexpr std::uint32_t most_tile_railing_pieces = 1U << 17U;
+
 /// One thing: a piece of street furniture, or a railing's piece.
 struct Thing {
     std::int64_t id = 0;    ///< its OSM node (a railing's: its road's way)
@@ -53,6 +65,10 @@ struct Thing {
 struct TileThings {
     std::vector<Thing> things;
     std::vector<scene::ItemSpec> items;
+    /// The railings left out, which would have taken the tile past most_tile_railing_pieces: a bridge's four (each
+    /// side of the renders' and of the app's), from the first bridge whose railings did not fit on. None in a real
+    /// tile.
+    std::uint32_t railings_cut = 0;
 };
 
 /// What the things read: the tile, its pack's head (its frame), and the items' kind.

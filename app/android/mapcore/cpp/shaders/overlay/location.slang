@@ -8,6 +8,8 @@
 //     at 25 degrees left of its axis, none at 25 degrees right of it, and none from 75 degrees left round to there);
 //   - a disc of 20 dp at 16 %, a glow of 10 dp at 55 % 2 dp lower, blurred as the canvas's BlurMaskFilter blurs it (a
 //     Gaussian of 4 dp), a white disc of 10 dp and the blue dot of 7 dp.
+// An old position (the camera state's look old: a last known one) is drawn the same, grey (#6C717B) wherever the
+// blue (#2E5BFF) is: the dot, the disc, the glow, the accuracy's fill and edge, and the cone (LOCATION_OLD).
 // An edge's coverage is the pixel's distance from it, as Skia's antialiased circles; the colours are sRGB values over
 // sRGB values, premultiplied, as the canvas blends them. The accuracy's circle is the street's: each pixel's ray meets
 // the street, and its distance from the fix is measured there, in the frame's metres.
@@ -30,7 +32,7 @@ struct LocationPush {
     float4 ground;   // xyz: the fix on the street relative to the eye (frame metres); w: the accuracy's radius (frame
                      // metres)
     float4 boxes[2]; // the accuracy's and the puck's quads: left, top, right, bottom (the view's device px)
-    uint4 flags;     // x: LOCATION_HEADING
+    uint4 flags;     // x: LOCATION_HEADING, LOCATION_OLD
 };
 [[vk::push_constant]] ConstantBuffer<LocationPush> push;
 
@@ -41,9 +43,13 @@ static const uint LOCATION_ACCURACY = 0u;
 static const uint LOCATION_PUCK = 1u;
 /// The fix has a heading: the puck draws its cone.
 static const uint LOCATION_HEADING = 1u;
+/// The fix is an old one (a last known position): grey wherever the blue is.
+static const uint LOCATION_OLD = 2u;
 
 /// The puck's blue, #2E5BFF.
 static const float3 location_blue = float3(46.0f, 91.0f, 255.0f) / 255.0f;
+/// An old position's grey, #6C717B.
+static const float3 location_grey = float3(108.0f, 113.0f, 123.0f) / 255.0f;
 
 struct LocationOut {
     float4 position : SV_Position;
@@ -73,8 +79,11 @@ struct LocationColour {
 #endif
 };
 
-/// The blue at opacity `a`, premultiplied.
-float4 location_tint(float a) { return float4(location_blue * a, a); }
+/// The puck's colour at opacity `a`, premultiplied: the blue, or the grey for an old position.
+float4 location_tint(float a) {
+    float3 c = (push.flags.x & LOCATION_OLD) != 0u ? location_grey : location_blue;
+    return float4(c * a, a);
+}
 
 /// The accuracy's circle at the output's pixel `position` (its view point `view`).
 float4 location_accuracy(FrameCamera c, float2 view) {

@@ -90,9 +90,11 @@ const RippleLayer* Ground::ripple_layer() const noexcept {
 
 bool Ground::rippled(const frame::FrameState& state) const noexcept {
     // a filter of the renders: in full mode alone, where the fields are bound
-    return !frame_.reflections.empty() && !no_ripple_ && !frame_.out(style::camera_part::ripple) &&
-           state.mode == frame::Mode::full && (state.block.info.x & shaders::FRAME_FIELDS) != 0U &&
-           pipelines_ != nullptr && pipelines_->ripple != nullptr;
+#if defined(ATLAS_TESTS)
+    if (no_ripple_) return false;
+#endif
+    return !frame_.reflections.empty() && !frame_.out(style::camera_part::ripple) && state.mode == frame::Mode::full &&
+           (state.block.info.x & shaders::FRAME_FIELDS) != 0U && pipelines_ != nullptr && pipelines_->ripple != nullptr;
 }
 
 void Ground::write_ripple(std::vector<std::uint32_t>& words, const frame::FrameState& state) {
@@ -341,7 +343,9 @@ void Ground::key_ripple(const std::vector<std::uint32_t>& words, const frame::Fr
         add(w.leaf_offsets, 257);
         if (w.ripple_map != 0) add(w.ripple_map, 9);
         if (w.ripple_plan != 0) add(w.ripple_plan, words.size() - w.ripple_plan); // the plan, the words' last
+#if defined(ATLAS_TESTS)
         ++ripple_keyed_;
+#endif
     }
     ripple_stale_ = key != ripple_key_;
     ripple_next_ = std::move(key); // the frame's, once its layer records (record_ripple_layer)
@@ -351,61 +355,11 @@ gpu::Result<void> Ground::make_ripple(const frame::PassContext& context, Pipelin
     const gpu::Device& device = context.device;
     const vk::raii::Device& d = device.handle();
     auto s = std::make_unique<RippleLayer>();
+#if defined(ATLAS_TESTS)
     s->kept = keep_ripple_;
-    // the view's device px, the output's turned back: the fields' pixels
-    vk::Extent2D view = context.output.extent();
-    if (turned(context.output.transform())) std::swap(view.width, view.height);
-    s->extent = view;
-    using U = vk::ImageUsageFlagBits;
-    auto image = [&](vk::Format format, vk::SampleCountFlagBits samples, vk::ImageUsageFlags usage,
-                     gpu::MemoryUse use) {
-        return device.memory().image({.imageType = vk::ImageType::e2D,
-                                      .format = format,
-                                      .extent = {.width = view.width, .height = view.height, .depth = 1},
-                                      .mipLevels = 1,
-                                      .arrayLayers = 1,
-                                      .samples = samples,
-                                      .tiling = vk::ImageTiling::eOptimal,
-                                      .usage = usage,
-                                      .initialLayout = vk::ImageLayout::eUndefined},
-                                     use);
-    };
-    // the samples and their depths in lazily allocated memory where the frame's are (no pages on a tiler), else, or
-    // where that fails, in ordinary memory
-    const bool lazy = context.pass.spec().config.lazy();
+#endif
     const vk::Format colour = vk::Format::eR8G8B8A8Unorm;
     const vk::Format depth_format = context.pass.spec().depth_stencil;
-    auto transient = [&](vk::Format format, vk::ImageUsageFlags usage) -> gpu::Result<gpu::Image> {
-        auto made = image(format, vk::SampleCountFlagBits::e4, usage | U::eTransientAttachment,
-                          lazy ? gpu::MemoryUse::lazy : gpu::MemoryUse::gpu);
-        if (!made && lazy) made = image(format, vk::SampleCountFlagBits::e4, usage, gpu::MemoryUse::gpu);
-        return made;
-    };
-    ATLAS_GPU_LET(samples, transient(colour, U::eColorAttachment));
-    s->samples = std::move(samples);
-    ATLAS_GPU_LET(depth, transient(depth_format, U::eDepthStencilAttachment));
-    s->depth = std::move(depth);
-    ATLAS_GPU_LET(layer, image(colour, vk::SampleCountFlagBits::e1,
-                               U::eColorAttachment | U::eSampled | (s->kept ? U::eTransferSrc : vk::ImageUsageFlags{}),
-                               gpu::MemoryUse::gpu));
-    s->layer = std::move(layer);
-    auto view_of = [&](const gpu::Image& i, vk::Format format,
-                       vk::ImageAspectFlags aspect) -> gpu::Result<vk::raii::ImageView> {
-        ATLAS_VK_LET(v,
-                     d.createImageView({.image = i.handle(),
-                                        .viewType = vk::ImageViewType::e2D,
-                                        .format = format,
-                                        .subresourceRange = {.aspectMask = aspect, .levelCount = 1, .layerCount = 1}}),
-                     "the ripple's layer's view");
-        return std::move(v);
-    };
-    using Aspect = vk::ImageAspectFlagBits;
-    ATLAS_GPU_LET(samples_view, view_of(s->samples, colour, Aspect::eColor));
-    s->samples_view = std::move(samples_view);
-    ATLAS_GPU_LET(depth_view, view_of(s->depth, depth_format, Aspect::eDepth));
-    s->depth_view = std::move(depth_view);
-    ATLAS_GPU_LET(layer_view, view_of(s->layer, colour, Aspect::eColor));
-    s->layer_view = std::move(layer_view);
     // the layer's pass: the samples and their depths cleared and drawn, the samples resolved into the layer; record
     // moves the layer into the colour layout before it and out after it
     using L = vk::ImageLayout;
@@ -469,35 +423,6 @@ gpu::Result<void> Ground::make_ripple(const frame::PassContext& context, Pipelin
                                      .pDependencies = dependencies.data()}),
                  "the ripple's layer's render pass");
     s->pass = std::move(pass);
-    const std::array<vk::ImageView, 3> views{*s->samples_view, *s->depth_view, *s->layer_view};
-    ATLAS_VK_LET(framebuffer,
-                 d.createFramebuffer({.renderPass = *s->pass,
-                                      .attachmentCount = static_cast<std::uint32_t>(views.size()),
-                                      .pAttachments = views.data(),
-                                      .width = view.width,
-                                      .height = view.height,
-                                      .layers = 1}),
-                 "the ripple's layer's framebuffer");
-    s->framebuffer = std::move(framebuffer);
-    // the filter's two buffers (readable where the tests keep them), and the kept layer's copy
-    using B = vk::BufferUsageFlagBits;
-    const vk::DeviceSize texels = vk::DeviceSize{view.width} * view.height * 4;
-    const gpu::MemoryUse look = s->kept ? gpu::MemoryUse::readback : gpu::MemoryUse::gpu;
-    for (gpu::Buffer& b : s->buffers) {
-        ATLAS_GPU_LET(made, device.memory().buffer(texels, B::eStorageBuffer, look));
-        b = std::move(made);
-    }
-    if (s->kept) {
-        ATLAS_GPU_LET(copy, device.memory().buffer(texels, B::eTransferDst, gpu::MemoryUse::readback));
-        s->layer_copy = std::move(copy);
-    }
-    // the composite reads both from the soft shadows' sets (the ground's set 3, the same two in each frame slot's)
-    for (const vk::raii::DescriptorSet& set : p.soft_sets) {
-        gpu::SetWriter(*set)
-            .buffer(3, vk::DescriptorType::eStorageBuffer, s->buffers[0].handle())
-            .buffer(4, vk::DescriptorType::eStorageBuffer, s->buffers[1].handle())
-            .apply(d);
-    }
     // the stages' set: the layer, a buffer to read and one to write, both ways
     constexpr auto in_compute = vk::ShaderStageFlagBits::eCompute;
     const std::array bindings{
@@ -509,14 +434,9 @@ gpu::Result<void> Ground::make_ripple(const frame::PassContext& context, Pipelin
     const std::array<std::span<const gpu::Binding>, 1> kinds{bindings};
     ATLAS_GPU_LET(pool, gpu::make_pool(d, kinds, static_cast<std::uint32_t>(s->sets.size())));
     s->pool = std::move(pool);
-    for (std::size_t i = 0; i < s->sets.size(); ++i) {
-        ATLAS_GPU_LET(set, gpu::allocate_set(d, s->pool, s->set_layout));
-        s->sets[i] = std::move(set);
-        gpu::SetWriter(*s->sets[i])
-            .image(0, vk::DescriptorType::eSampledImage, *s->layer_view, L::eShaderReadOnlyOptimal)
-            .buffer(1, vk::DescriptorType::eStorageBuffer, s->buffers[i].handle())
-            .buffer(2, vk::DescriptorType::eStorageBuffer, s->buffers[1 - i].handle())
-            .apply(d);
+    for (vk::raii::DescriptorSet& set : s->sets) {
+        ATLAS_GPU_LET(made, gpu::allocate_set(d, s->pool, s->set_layout));
+        set = std::move(made);
     }
     const std::array<vk::DescriptorSetLayout, 4> sets{
         context.layout.frame_set_layout(), context.layout.global_set_layout(), *p.set_layout, *s->set_layout};
@@ -558,7 +478,140 @@ gpu::Result<void> Ground::make_ripple(const frame::PassContext& context, Pipelin
     ATLAS_GPU_LET(draw, frame::make_pipeline(context, layer_draw, frame::Overdraw::none));
     s->draw = std::move(draw);
     p.ripple = std::move(s);
+    return make_ripple_targets(context, p);
+}
+
+gpu::Result<void> Ground::make_ripple_targets(const frame::PassContext& context, Pipelines& p) const {
+    const gpu::Device& device = context.device;
+    const vk::raii::Device& d = device.handle();
+    RippleLayer& s = *p.ripple;
+    // the view's device px, the output's turned back: the fields' pixels
+    vk::Extent2D view = context.output.extent();
+    if (turned(context.output.transform())) std::swap(view.width, view.height);
+    s.extent = view;
+    using U = vk::ImageUsageFlagBits;
+    auto image = [&](vk::Format format, vk::SampleCountFlagBits samples, vk::ImageUsageFlags usage,
+                     gpu::MemoryUse use) {
+        return device.memory().image({.imageType = vk::ImageType::e2D,
+                                      .format = format,
+                                      .extent = {.width = view.width, .height = view.height, .depth = 1},
+                                      .mipLevels = 1,
+                                      .arrayLayers = 1,
+                                      .samples = samples,
+                                      .tiling = vk::ImageTiling::eOptimal,
+                                      .usage = usage,
+                                      .initialLayout = vk::ImageLayout::eUndefined},
+                                     use);
+    };
+    // the samples and their depths in lazily allocated memory where the frame's are (no pages on a tiler), else, or
+    // where that fails, in ordinary memory
+    const bool lazy = context.pass.spec().config.lazy();
+    const vk::Format colour = vk::Format::eR8G8B8A8Unorm;
+    const vk::Format depth_format = context.pass.spec().depth_stencil;
+    auto transient = [&](vk::Format format, vk::ImageUsageFlags usage) -> gpu::Result<gpu::Image> {
+        auto made = image(format, vk::SampleCountFlagBits::e4, usage | U::eTransientAttachment,
+                          lazy ? gpu::MemoryUse::lazy : gpu::MemoryUse::gpu);
+        if (!made && lazy) made = image(format, vk::SampleCountFlagBits::e4, usage, gpu::MemoryUse::gpu);
+        return made;
+    };
+    ATLAS_GPU_LET(samples, transient(colour, U::eColorAttachment));
+    s.samples = std::move(samples);
+    ATLAS_GPU_LET(depth, transient(depth_format, U::eDepthStencilAttachment));
+    s.depth = std::move(depth);
+#if defined(ATLAS_TESTS)
+    const vk::ImageUsageFlags copied = s.kept ? U::eTransferSrc : vk::ImageUsageFlags{};
+#else
+    const vk::ImageUsageFlags copied{};
+#endif
+    ATLAS_GPU_LET(layer, image(colour, vk::SampleCountFlagBits::e1, U::eColorAttachment | U::eSampled | copied,
+                               gpu::MemoryUse::gpu));
+    s.layer = std::move(layer);
+    auto view_of = [&](const gpu::Image& i, vk::Format format,
+                       vk::ImageAspectFlags aspect) -> gpu::Result<vk::raii::ImageView> {
+        ATLAS_VK_LET(v,
+                     d.createImageView({.image = i.handle(),
+                                        .viewType = vk::ImageViewType::e2D,
+                                        .format = format,
+                                        .subresourceRange = {.aspectMask = aspect, .levelCount = 1, .layerCount = 1}}),
+                     "the ripple's layer's view");
+        return std::move(v);
+    };
+    using Aspect = vk::ImageAspectFlagBits;
+    ATLAS_GPU_LET(samples_view, view_of(s.samples, colour, Aspect::eColor));
+    s.samples_view = std::move(samples_view);
+    ATLAS_GPU_LET(depth_view, view_of(s.depth, depth_format, Aspect::eDepth));
+    s.depth_view = std::move(depth_view);
+    ATLAS_GPU_LET(layer_view, view_of(s.layer, colour, Aspect::eColor));
+    s.layer_view = std::move(layer_view);
+    using L = vk::ImageLayout;
+    const std::array<vk::ImageView, 3> views{*s.samples_view, *s.depth_view, *s.layer_view};
+    ATLAS_VK_LET(framebuffer,
+                 d.createFramebuffer({.renderPass = *s.pass,
+                                      .attachmentCount = static_cast<std::uint32_t>(views.size()),
+                                      .pAttachments = views.data(),
+                                      .width = view.width,
+                                      .height = view.height,
+                                      .layers = 1}),
+                 "the ripple's layer's framebuffer");
+    s.framebuffer = std::move(framebuffer);
+    // the filter's two buffers (readable where the tests keep them), and the kept layer's copy
+    using B = vk::BufferUsageFlagBits;
+    const vk::DeviceSize texels = vk::DeviceSize{view.width} * view.height * 4;
+#if defined(ATLAS_TESTS)
+    const gpu::MemoryUse look = s.kept ? gpu::MemoryUse::readback : gpu::MemoryUse::gpu;
+#else
+    const gpu::MemoryUse look = gpu::MemoryUse::gpu;
+#endif
+    for (gpu::Buffer& b : s.buffers) {
+        ATLAS_GPU_LET(made, device.memory().buffer(texels, B::eStorageBuffer, look));
+        b = std::move(made);
+    }
+#if defined(ATLAS_TESTS)
+    if (s.kept) {
+        ATLAS_GPU_LET(copy, device.memory().buffer(texels, B::eTransferDst, gpu::MemoryUse::readback));
+        s.layer_copy = std::move(copy);
+    }
+#endif
+    // the composite reads both from the soft shadows' sets (the ground's set 3, the same two in each frame slot's)
+    for (const vk::raii::DescriptorSet& set : p.soft_sets) {
+        gpu::SetWriter(*set)
+            .buffer(3, vk::DescriptorType::eStorageBuffer, s.buffers[0].handle())
+            .buffer(4, vk::DescriptorType::eStorageBuffer, s.buffers[1].handle())
+            .apply(d);
+    }
+    // the stages' sets: the layer, a buffer to read and one to write, both ways
+    for (std::size_t i = 0; i < s.sets.size(); ++i) {
+        gpu::SetWriter(*s.sets[i])
+            .image(0, vk::DescriptorType::eSampledImage, *s.layer_view, L::eShaderReadOnlyOptimal)
+            .buffer(1, vk::DescriptorType::eStorageBuffer, s.buffers[i].handle())
+            .buffer(2, vk::DescriptorType::eStorageBuffer, s.buffers[1 - i].handle())
+            .apply(d);
+    }
+    // no result yet
+    s.result = 0;
+    s.ran_fused = false;
+    s.out = {};
+    s.drawn = {};
     return {};
+}
+
+void release_ripple_targets(RippleLayer& s) noexcept {
+    s.framebuffer.clear();
+    s.layer_view.clear();
+    s.depth_view.clear();
+    s.samples_view.clear();
+    s.layer = {};
+    s.depth = {};
+    s.samples = {};
+    s.buffers = {};
+#if defined(ATLAS_TESTS)
+    s.layer_copy = {};
+#endif
+    s.extent = {};
+    s.result = 0;
+    s.ran_fused = false;
+    s.out = {};
+    s.drawn = {};
 }
 
 void Ground::record_ripple_layer(const frame::Recording& r) {
@@ -569,7 +622,11 @@ void Ground::record_ripple_layer(const frame::Recording& r) {
     drew_ripple_ = false;
     const Words& w = *words_;
     if (!rippled(r.state) || w.reflection_count == 0) return;
-    if (drew && !ripple_stale_ && !ripple_always_) {
+    bool stands = drew && !ripple_stale_;
+#if defined(ATLAS_TESTS)
+    stands = stands && !ripple_always_; // make_ripple_always
+#endif
+    if (stands) {
         // the last frame's result stands: the buffers hold it, and the composite reads them again
         drew_ripple_ = true;
         return;
@@ -584,7 +641,9 @@ void Ground::record_ripple_layer(const frame::Recording& r) {
         drew_ripple_ = true;
         return;
     }
+#if defined(ATLAS_TESTS)
     ++ripple_made_;
+#endif
     const vk::raii::CommandBuffer& cmd = r.frame.cmd;
     const gpu::Sync& sync = r.frame.sync;
     using S = vk::PipelineStageFlagBits2;
@@ -645,7 +704,11 @@ void Ground::record_ripple_layer(const frame::Recording& r) {
                                            .old_layout = L::eColorAttachmentOptimal,
                                            .new_layout = L::eShaderReadOnlyOptimal});
 
-    if (fuse_ripple_ && plan.rx <= ripple_reach && plan.ry <= ripple_reach) {
+    bool fused = plan.rx <= ripple_reach && plan.ry <= ripple_reach;
+#if defined(ATLAS_TESTS)
+    fused = fused && fuse_ripple_;
+#endif
+    if (fused) {
         // 2. the displacement and the boxes in one dispatch, a tile of the result a workgroup (ripple_fused_cs), into
         // the buffer the last frame's composite did not read: the frame before it, which may have, has finished
         const std::uint32_t t = 1U - s.result;
@@ -722,6 +785,7 @@ void Ground::record_ripple_layer(const frame::Recording& r) {
         }
         s.result = result;
     }
+#if defined(ATLAS_TESTS)
     if (s.kept) {
         // the tests' look: the layer, a row after another (after the last frame's copy), and the buffers readable by
         // the host
@@ -750,6 +814,7 @@ void Ground::record_ripple_layer(const frame::Recording& r) {
                                                 .dst_stage = S::eHost,
                                                 .dst_access = A::eHostRead});
     }
+#endif
     drew_ripple_ = true;
 }
 

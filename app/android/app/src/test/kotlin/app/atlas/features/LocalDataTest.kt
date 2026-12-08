@@ -269,6 +269,14 @@ class LocalDataTest {
         assertNull(packOnly().address(utrecht))
     }
 
+    /** A region's store closed under the address lookup answers nothing; the other region's address stands (round 1d, 4). */
+    @Test
+    fun anAddressSkipsAStoreClosedUnderIt() {
+        val gone = app.atlas.search.PlaceStore.inMemory().also { it.close() }
+        val data = LocalData(stores = { app.atlas.search.Regions(listOf(gone, Fixtures.amsStore)) }, packs = { null }, countryAt = { null })
+        assertEquals("Westermarkt 72", data.address(here)?.line)
+    }
+
     @Test
     fun whatsHereAtTheWesterkerk() = runBlocking {
         val h = both().whatsHere(here)

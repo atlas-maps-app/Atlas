@@ -128,7 +128,7 @@ internal fun BrandBand(
         Fascia(brand, ink, FASCIA)
         Column(Modifier.weight(1f).padding(start = 12.dp, end = 8.dp)) {
             Text(brandName(brand), Modifier.semantics { heading() }, style = indexTitle(21f), color = ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            what?.let { Text(it, style = INDEX_META, color = ink.copy(alpha = 0.82f), maxLines = 1, overflow = TextOverflow.Ellipsis) }
+            what?.let { Text(it, style = INDEX_META, color = ink.copy(alpha = 0.82f), maxLines = 2, overflow = TextOverflow.Ellipsis) }
             if (results != null) Figures(results, ink, Modifier.padding(top = 4.dp), size = 14f)
         }
         RowStar(starred, onStar, tint = ink)
