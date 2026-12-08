@@ -967,7 +967,9 @@ fn what_is_remembered_for_an_arrival_is_a_list_no_longer_than_it_says() {
 
 /// That list is kept in order, so a thing named goes to its place in it and what stands after it there is moved:
 /// nothing where a file names them in rising order, every one before it in falling order, 0 + 1 + … + 1,023 moves
-/// for one arrival under 1,024 rules that each name another trip. They are counted, `MOVED_A_STEP` things moved a
+/// for one arrival under 1,024 rules that each name another trip. (Rising and falling are said of what the rules
+/// name, the list's own order. It is the packer's for these 1,024, which name a trip each and no line, and not
+/// for every file: the test after this one.) They are counted, `MOVED_A_STEP` things moved a
 /// step, to the step: the same file with the rules of that pair of stops the other way round finds the same in
 /// that many steps more, and a cap that the rising order stays under cuts the falling one short, which says the
 /// steps. (They were not counted: here the falling order took 118 µs more for that one arrival, where the 25,671
@@ -1020,6 +1022,58 @@ fn what_an_arrivals_rules_move_in_the_remembered_list_is_counted() {
     assert!(!under.cut_short && under.steps == up.steps && under.journeys == up.journeys);
     assert_eq!((cut.cut_short, cut.cut_by), (true, Answer::STEPS));
     assert!(cut.steps > q.limits.steps && cut.steps <= q.limits.steps + (hi - lo) as u64 + 8 + (REMEMBERED as u64).div_ceil(MOVED_A_STEP), "{} steps with a cap of {}", cut.steps, q.limits.steps);
+}
+
+/// The list's order is not the packer's. The list has what an arrival's rules name by the far stop, then its trip,
+/// then its line; the packer sorts a file's rules by all eight numbers, the lines before the trips. The two agree
+/// where the rules are all from one trip to another, as OVapi's are. Where some of an arrival's rules name a line
+/// and others a trip, the packer has the lines' first and the list the trips', and a file in the packer's own
+/// order moves things: for one arrival, four rules that name a line and four that name a trip are sixteen moves,
+/// a step more to the step than the same eight with the trips' first, which move nothing. And fewer than
+/// `MOVED_A_STEP` moved for one arrival are no step: with three that name a trip, twelve moves, the two orders
+/// take the same.
+#[test]
+fn the_packers_order_moves_what_names_a_trip_before_what_names_a_line() {
+    let b = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/utrecht-20261117.tt")).unwrap();
+    let tt = Timetable::open(&b).unwrap();
+    let (hub, _, a, x) = hub_and_an_arrival(&tt);
+    let (lo, hi) = tt.routes_at(hub);
+    // (the hub's routes are of one line: the lines are the file's first, the hub's among them, and what a rule
+    // names is remembered whether or not a vehicle of it calls there)
+    let mut lines: Vec<u32> = (0..tt.routes()).map(|r| tt.route(r).line).chain([tt.route(tt.route_at(lo).0).line]).collect();
+    let mut trips: Vec<u32> = (lo..hi).map(|e| tt.route(tt.route_at(e).0)).flat_map(|r| r.first_trip..r.first_trip + r.trips).collect();
+    for list in [&mut lines, &mut trips] {
+        list.sort_unstable();
+        list.dedup();
+    }
+    let n = MOVED_A_STEP as usize / 4;
+    assert!(n * n == MOVED_A_STEP as usize && lines.len() >= n && trips.len() >= n, "{} lines, {} trips", lines.len(), trips.len());
+    let mut q = Query::new(Place::Stop(a), Place::Stop(x), 0, hm(8, 0));
+    q.max_rides = 1;
+    // the steps of a plan on the file with `n` rules that name a line and `named` that name a trip, in the
+    // packer's order and with the trips' first
+    let steps = |named: usize| {
+        let mut rules: Vec<[u32; 8]> = section(&b, b"TRUL").chunks_exact(8).map(|r| r.try_into().unwrap()).collect();
+        assert!(!rules.iter().any(|r| (r[0], r[1]) == (x, hub)));
+        rules.extend(lines[..n].iter().map(|l| [x, hub, NONE, *l, NONE, NONE, 1, 0]));
+        rules.extend(trips[..named].iter().map(|t| [x, hub, NONE, NONE, NONE, *t, 1, 0]));
+        rules.sort_unstable();
+        let first = rules.iter().position(|r| (r[0], r[1]) == (x, hub)).unwrap();
+        // (the packer's order: the rules that name a line lie before those that name a trip)
+        assert!(rules[first..first + n].iter().all(|r| r[3] != NONE && r[5] == NONE) && rules[first + n..first + n + named].iter().all(|r| r[3] == NONE && r[5] != NONE));
+        let packers = with_section(&b, b"TRUL", &rules.concat(), rules.len() as u32);
+        rules[first..first + n + named].rotate_left(n);
+        let lists = with_section(&b, b"TRUL", &rules.concat(), rules.len() as u32);
+        let plan = |file: &[u8]| Planner::new(Timetable::open(file).unwrap()).unwrap().plan(&q);
+        let (packed, listed) = (plan(&packers), plan(&lists));
+        assert!(!packed.cut_short && !listed.cut_short && !packed.journeys.is_empty() && packed.journeys == listed.journeys);
+        (packed.steps, listed.steps)
+    };
+    let (packed, listed) = steps(n);
+    println!("{n} rules that name a line and {n} that name a trip: {packed} steps in the packer's order, {listed} with the trips' first");
+    assert_eq!(packed - listed, 1);
+    let (packed, listed) = steps(n - 1);
+    assert_eq!(packed, listed);
 }
 
 /// Searching back the arrival is a vehicle that leaves, and what is remembered for it is the vehicle that left
