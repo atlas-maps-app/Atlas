@@ -91,7 +91,7 @@ class CountryTilesTest {
                     "0 overlapping pairs, 0 outlines uncovered, 0 unsettled, 0 unmeasured, ",
             ),
         )
-        assertTrue(buildings, buildings.endsWith("; at most 800 windows in a tile (14/${A.first}/${A.second}), 0 tiles that can pass the 1048576 a frame draws"))
+        assertTrue(buildings, buildings.endsWith("; at most 800 windows in a tile (14/${A.first}/${A.second}), 0 tiles that can pass the 1048576 a frame draws$NO_SEAMS"))
         assertFalse(said.joinToString("\n"), said.any { it.startsWith("the cleaning left") })
         // the two files, and nothing of the batches' left beside them
         assertEquals(listOf("test.tiles", "test.tiles.idx"), out.list()!!.sorted())
@@ -269,7 +269,7 @@ class CountryTilesTest {
                 """
                 #!/bin/sh
                 said=${'$'}("${tool.path}" "${'$'}@"); code=${'$'}?
-                [ -z "${'$'}said" ] || printf '%s\n' "${'$'}said" | sed 's/^\(${A.first} ${A.second} .*\) windows=[0-9]*${'$'}/\1 windows=1048577/'
+                [ -z "${'$'}said" ] || printf '%s\n' "${'$'}said" | sed 's/^\(${A.first} ${A.second} .*\) windows=[0-9]* /\1 windows=1048577 /'
                 exit ${'$'}code
                 """.trimIndent() + "\n",
             )
@@ -290,14 +290,14 @@ class CountryTilesTest {
             )
         }
         // the run's numbers first, and no tiles left
-        assertTrue(said.joinToString("\n"), said.any { it.startsWith("  the buildings: ") && it.endsWith("at most 1048577 windows in a tile ($a), 1 tiles that can pass the 1048576 a frame draws") })
+        assertTrue(said.joinToString("\n"), said.any { it.startsWith("  the buildings: ") && it.endsWith("at most 1048577 windows in a tile ($a), 1 tiles that can pass the 1048576 a frame draws$NO_SEAMS") })
         assertEquals(emptyList<String>(), out.list()!!.toList())
         // let through, the tile is kept, named on a line of its own, and its tiles are the core's as without it
         val kept = tmp.newFolder("kept")
         said.clear()
         assertEquals(0, country(past, kept, "--allow-past", "1", said = said))
         assertEquals(listOf("can pass the 1048576 windows a frame draws, let through: $a: 1048577 windows"), said.filter { it.startsWith("can pass") })
-        assertTrue(said.joinToString("\n"), said.single { it.startsWith("  the buildings: ") }.endsWith(", 1 tiles that can pass the 1048576 a frame draws"))
+        assertTrue(said.joinToString("\n"), said.single { it.startsWith("  the buildings: ") }.endsWith(", 1 tiles that can pass the 1048576 a frame draws$NO_SEAMS"))
         val whole = tmp.newFolder("whole")
         said.clear()
         assertEquals(0, country(tool, whole, said = said))
@@ -615,6 +615,9 @@ class CountryTilesTest {
         val B = 8404 to 5384
         val C = 8403 to 5385
         val D = 8404 to 5385
+
+        /** How the buildings' line ends for these windows: houses apart, each a ring in one piece, so no seam is marked. */
+        const val NO_SEAMS = "; 0 seams between pieces and 0 to courtyards marked in the tiles, 0 rings whose marks do not pair"
 
         /** An L14 tile's box: south, west, north, east. */
         fun tileBox(x: Int, y: Int): DoubleArray {
