@@ -2940,12 +2940,12 @@ TEST_CASE("buildings: with nothing chosen the frame is today's, bit for bit: the
 }
 
 TEST_CASE("buildings: a chosen building's rim in the frame by day and at night, a listed one's lighter; its walls "
-          "toward its colour; and the frame today's again once nothing is chosen") {
+          "toward its colour; the frame today's again once nothing is chosen, and with an id no tile holds") {
     // frame/Chosen.hpp, passes/Chosen.cpp: the synthetic tile's building first met under the view (as a long press
     // picks it) chosen in the app's blue. By day and at night, the rim look alone (its walls keep their colours): its
     // rim where nothing was, bluer than what it lies on, the pass drawing; listed, its rim lighter than the chosen
     // one's. The tint look alone, by day: its walls and roof toward the blue. Then nothing chosen: the frame before,
-    // pixel for pixel
+    // pixel for pixel; and a building by an id no tile holds: nothing drawn
     auto session = test::open_session();
     if (!session) return;
     const gpu::Device& device = *session->device;
@@ -3023,6 +3023,22 @@ TEST_CASE("buildings: a chosen building's rim in the frame by day and at night, 
             CHECK(differing(*cleared, *before) == 0);
         }
     }
+    // a building by an id no tile holds (MapFrame gives it no outline): nothing drawn, nothing shown, the frame as it
+    // was
+    ATLAS_REQUIRE(lit_as(s, cam, sunny(), at, false));
+    const auto before = still(s, cam, sunny(), at);
+    ATLAS_REQUIRE(before.has_value());
+    frame::Chosen nobody;
+    nobody.buildings.push_back({.key = 9, .id = 999'999'999'999, .relation = false, .rgb = 0x2E5BFFU, .listed = false});
+    const std::array<std::shared_ptr<const scene::Outline>, 1> unheld{nullptr};
+    const auto held_by_none = chosen_still(s, cam, sunny(), at, nobody, unheld);
+    ATLAS_REQUIRE(held_by_none.has_value());
+    const frame::PassCounters* own = counted(s, "chosen");
+    ATLAS_REQUIRE(own != nullptr);
+    CHECK(own->total().draws == 0);
+    const frame::ChosenShown* shown = s.builder->state().chosen_shown;
+    CHECK((shown == nullptr || shown->shapes.empty()));
+    CHECK(differing(*held_by_none, *before) == 0);
     s.renderer.reset();
     std::error_code ignored;
     std::filesystem::remove(path, ignored);
