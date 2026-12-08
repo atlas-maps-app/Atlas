@@ -41,7 +41,9 @@ inline constexpr double cell_size = 16.0;
 /// step hits only inside a solid's box, and the cell holding the step lists every solid whose box covers it). Eight
 /// times the most a tile makes in the eleven regions (their windows as the phone builds them, the L13 and L12 tiles
 /// the windows make, and each region's own cut; 1 Dec 2026), rounded up to a power of two: 51,946 (grachten's L13
-/// tile 13/4207/2692; the most one solid makes, 1,110, in paris's own tile 14/8298/5636).
+/// tile 13/4207/2692; the most one solid makes, 1,110, in paris's own tile 14/8298/5636). A tile of more than half as
+/// many solids is held to twice its solids instead: each makes a pair at least at any size of cell, so no coarser cells
+/// would hold it to less than its count, and every step would test every solid of one cell.
 inline constexpr std::uint64_t most_tile_grid_pairs = std::uint64_t{1} << 19U;
 
 /// The port's GridMap.key of cell (i, j): i in the high half, j's low 32 bits in the low half.
@@ -76,7 +78,8 @@ public:
         void part() { parts_.push_back(hs_.size()); }
 
         /// The grid over the solids added; `scene_maxh` is the scene's tallest solid (at least the tallest added). Its
-        /// cells are cell_size * 2^s for the least s at which no tile's solids (part) make more than `most_pairs`.
+        /// cells are cell_size * 2^s for the least s at which no tile's solids (part) make more than `most_pairs`, or
+        /// more than twice their count where that is more.
         [[nodiscard]] Grid build(double scene_maxh, std::uint64_t most_pairs = most_tile_grid_pairs) &&;
 
         /// The tallest solid added so far, as Python's max of their heights (the first of the largest); 0 for none.

@@ -75,17 +75,19 @@ struct ThinEdge {
 /// 40 m cells would hold some 10^12), and only its edges' lengths their entries. Eight times the most a tile holds in
 /// the eleven regions (their windows as the phone builds them, the L13 and L12 tiles the windows make, and each
 /// region's own cut; 1 Dec 2026), rounded up to a power of two: 34,410 cells (newyork's L12 tile 12/1206/1539), 18,396
-/// entries (port's L12 tile 12/2094/1353). No tile there takes cells past thin_most.
+/// entries (port's L12 tile 12/2094/1353). No tile there takes cells past thin_most. A tile of more than half as many
+/// edges as the entries' bound is held to twice its edges instead: each is an entry at least in any cells.
 inline constexpr std::size_t most_tile_thin_cells = std::size_t{1} << 19U;
 inline constexpr std::uint64_t most_tile_thin_entries = std::uint64_t{1} << 18U;
 
 #if defined(ATLAS_TESTS)
 /// The tests' (only where the tests are built): the grid thin_edges sorts these pieces' edges by, its cells' side,
-/// their count and the entries in them.
+/// their count and the entries in them, and the edges it sorts (every edge of the pieces, those along a side too).
 struct ThinGrid {
     double side = thin_most;
     std::size_t cells = 0;
     std::uint64_t entries = 0;
+    std::uint64_t banks = 0;
 };
 [[nodiscard]] ThinGrid thin_grid(std::span<const P2> points, std::span<const ThinRing> rings, P2 lo, P2 hi);
 #endif

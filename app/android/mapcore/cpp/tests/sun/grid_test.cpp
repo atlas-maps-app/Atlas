@@ -12,10 +12,13 @@
 
 #include <doctest/doctest.h>
 
+#include <algorithm>
 #include <array>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#include <format>
 #include <string>
 #include <vector>
 
@@ -306,6 +309,65 @@ TEST_CASE("sun: a solid 2,000 km across takes the grid's cells to the least size
     CHECK(g.entries() <= most_tile_grid_pairs);
     CHECK(pairs_at(solids, s - 1) > most_tile_grid_pairs);
     marches_as_brute(g, solids, rnd, 260.0);
+}
+
+TEST_CASE("sun: a tile of more one-cell solids than most_tile_grid_pairs keeps its cells: 2^19 + 1 of them take a "
+          "shift within one of 2^19 - 1's, and are built and marched in time near their size") {
+    // triangles 4 m a side, each inside a cell of cell_size of its own, 1,024 cells a row: a pair a solid at any shift,
+    // so past the bound no coarser cells hold the tile within it
+    struct Made {
+        unsigned shift = 0;
+        std::uint64_t entries = 0;
+        std::size_t widest = 0; // the most solids a march's first cell lists
+        double build_ms = 0;
+        double march_ms = 0;
+    };
+    const auto made = [](std::uint64_t n) {
+        using clock = std::chrono::steady_clock;
+        const auto t0 = clock::now();
+        Grid::Builder b;
+        for (std::uint64_t k = 0; k < n; ++k) {
+            const std::uint64_t row = k / 1024;
+            const double x = (static_cast<double>(k % 1024) * cell_size) + 6.0;
+            const double z = (static_cast<double>(row) * cell_size) + 6.0;
+            const std::array<double, 3> xs{x, x + 4.0, x};
+            const std::array<double, 3> zs{z, z, z + 4.0};
+            (void)b.add(xs, zs, 12.0);
+        }
+        const double maxh = b.maxh();
+        const Grid g = std::move(b).build(maxh);
+        const auto t1 = clock::now();
+        // 128 marches from points among the solids, the sun low in the south-east: some 20 steps each
+        Made m{.shift = g.shift(), .entries = g.entries()};
+        pm::PyRandom rnd(19);
+        const Sun sun = sun_vector(140.0, 20.0);
+        const std::uint64_t full_rows = n / 1024;
+        const double rows = static_cast<double>(full_rows) * cell_size;
+        std::size_t lit_count = 0;
+        for (int i = 0; i < 128; ++i) {
+            const double x = rnd.uniform(0.0, 1024.0 * cell_size);
+            const double z = rnd.uniform(0.0, rows);
+            m.widest = std::max(m.widest, g.cell(g.key_of(x, z)).size());
+            lit_count += lit(g, sun, x, 1.0, z) ? 1 : 0;
+        }
+        const auto t2 = clock::now();
+        m.build_ms = std::chrono::duration<double, std::milli>(t1 - t0).count();
+        m.march_ms = std::chrono::duration<double, std::milli>(t2 - t1).count();
+        CHECK(lit_count < 128U);
+        return m;
+    };
+    const Made under = made(most_tile_grid_pairs - 1);
+    const Made past = made(most_tile_grid_pairs + 1);
+    MESSAGE(std::format("2^19 - 1 solids: shift {}, {} entries, a march's cell {} at most, built in {:.1f} ms, 128 "
+                        "marches in {:.1f} ms; 2^19 + 1: shift {}, {} entries, {} at most, {:.1f} ms, {:.1f} ms",
+                        under.shift, under.entries, under.widest, under.build_ms, under.march_ms, past.shift,
+                        past.entries, past.widest, past.build_ms, past.march_ms));
+    ATLAS_REQUIRE(under.shift == 0);
+    CHECK(past.shift <= under.shift + 1);
+    CHECK(past.entries == most_tile_grid_pairs + 1);
+    CHECK(past.widest <= 4U);
+    CHECK(past.build_ms < (4.0 * under.build_ms) + 100.0);
+    CHECK(past.march_ms < (4.0 * under.march_ms) + 100.0);
 }
 
 TEST_CASE("sun: each tile's solids make their pairs apart, the grid's cells coarser only where one tile's pass the "

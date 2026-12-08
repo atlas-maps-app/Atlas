@@ -54,19 +54,21 @@ struct Hit {
 };
 
 /// The banks by the cells of a grid over the box, each in every cell its own box meets: cells thin_most a side,
-/// doubled until the grid holds at most most_tile_thin_cells cells and most_tile_thin_entries entries, or is one cell
-/// (a box no tile has, or banks no tile holds; a ray then tests more banks, the nearest it meets the same).
+/// doubled until the grid holds at most most_tile_thin_cells cells and most_tile_thin_entries entries (twice the banks
+/// where that is more: a bank is an entry at least in any cells), or is one cell (a box no tile has; a ray then tests
+/// more banks, the nearest it meets the same).
 class Banks {
 public:
     Banks(std::span<const Bank> banks, P2 size) : banks_(banks) {
         // an extent past what doubles to one cell (none a tile's box has) is one cell
         const double sx = std::isfinite(size.x) ? size.x : 0.0;
         const double sz = std::isfinite(size.z) ? size.z : 0.0;
+        const std::uint64_t most_entries = std::max(most_tile_thin_entries, 2 * std::uint64_t{banks_.size()});
         for (;;) {
             nx_ = cells(sx, side_);
             nz_ = cells(sz, side_);
             if ((nx_ == 1 && nz_ == 1) || (static_cast<std::uint64_t>(nx_) * nz_ <= most_tile_thin_cells &&
-                                           entries(most_tile_thin_entries) <= most_tile_thin_entries)) {
+                                           entries(most_entries) <= most_entries)) {
                 break;
             }
             side_ *= 2.0;
@@ -107,7 +109,7 @@ public:
 
 #if defined(ATLAS_TESTS)
     [[nodiscard]] ThinGrid grid() const noexcept {
-        return {.side = side_, .cells = nx_ * nz_, .entries = items_.size()};
+        return {.side = side_, .cells = nx_ * nz_, .entries = items_.size(), .banks = banks_.size()};
     }
 #endif
 

@@ -65,18 +65,22 @@ Grid Grid::Builder::build(double scene_maxh, std::uint64_t most_pairs) && {
     ATLAS_ASSERT(hs_.empty() || !(scene_maxh < maxh_), "the scene's tallest solid is below one the grid holds");
     Grid g;
     g.maxh_ = scene_maxh;
-    // the least shift at which no tile's solids make more than most_pairs pairs, each counted to past it at most
-    // (shifted 63 times, every cell holds all of a solid's box but for a coordinate's sign: four pairs at most)
+    // the least shift at which no tile's solids make more than most_pairs pairs, or twice their own count where that
+    // is more (a solid makes one pair at least at every shift: past twice that, coarser cells save at most half the
+    // pairs and give each step more solids to test, and 2^19 solids of a cell each would end in one cell, every step
+    // testing every one), each counted to past it at most (shifted 63 times, every cell holds all of a solid's box but
+    // for a coordinate's sign: four pairs at most)
     const auto over = [&](unsigned s) {
         std::size_t from = 0;
         for (std::size_t p = 0; p <= parts_.size(); ++p) {
             const std::size_t to = p < parts_.size() ? parts_[p] : hs_.size();
+            const std::uint64_t most = std::max(most_pairs, 2 * std::uint64_t{to - from});
             std::uint64_t n = 0;
             for (std::size_t k = from; k < to; ++k) {
                 const double* b = &boxes_[4 * k];
                 const auto di = static_cast<std::uint64_t>((cell_of(b[1]) >> s) - (cell_of(b[0]) >> s)) + 1;
                 const auto dj = static_cast<std::uint64_t>((cell_of(b[3]) >> s) - (cell_of(b[2]) >> s)) + 1;
-                if (di > most_pairs || dj > most_pairs || di * dj > most_pairs - n) return true;
+                if (di > most || dj > most || di * dj > most - n) return true;
                 n += di * dj;
             }
             from = to;
