@@ -1,6 +1,6 @@
 {
   "about": "The engine's own references (ENGINE.md, from step 1): the core's frames at the boards' views and moments, as the app draws them (no engine mode, every effect, S1), stored per engine version as the SHA-256 of each frame's pixels on each platform that drew them; from version 33 a version holds CI's frames (lavapipe-x86_64) alone. likeness/EngineRefs.kt holds the engine to the current version's frames, and on a platform with none of them says so and skips; a deliberate change to what it draws is a new version, its frames pasted in from CI's likeness report (engine/engine.json).",
-  "version": "32",
+  "version": "33",
   "size": "S1",
   "mode": "full",
   "frames": [
@@ -571,6 +571,21 @@
           "board grey": "3cf2885ed05d96ed109d6e9e8df6186ba48da566c10b93c3469166a188b3b359",
           "board wet": "31d1fe7022374250426757bd59efa0a667c2ac406b869703818d4c6edf3242ce",
           "board night": "e6ec87c04a9a4f824d311189c547bb862d62ea3f697de08c3cf8426a5d53f951"
+        }
+      }
+    },
+    "33": {
+      "note": "A street lamp's pool as high at every bearing (J3 of the notes): its height is the picture's height of 10 m from the lamp toward the eye along the ground, where it was 10 m along z, right with north up alone; an open place's pool likewise (11 m, drawn with the daylight). So home wet, home night, board wet and board night change (the wet moment is a night, its lamps lit); the other four are version 32's to the bit. The likeness (engine mode, the frames L1 holds to the port) keeps the port's rule until the parity cut. From this version a version holds CI's frames (lavapipe-x86_64) alone: these are Android run 47963178709's (poolturn eb45d1e1; these frames draw no open places' pools, the daylight off).",
+      "platforms": {
+        "lavapipe-x86_64": {
+          "home sunny": "045f9ecacaebb9efe17bdaee70e9a8ca8fb285e413d307764ae158e6e7c400c9",
+          "home grey": "096921f095a60f570ce4b1fdfce999da15ed40c96380194000a7c3c9bc3fda39",
+          "home wet": "d7b308309b4ba11df73e81456ca6a78a6dd0f8e27e956332e7605a6f175b19b7",
+          "home night": "2fe317bd1cafef7a534e0dd45821a43b48a30d0f5e71cfe3549c15b6e4afa03b",
+          "board sunny": "bdf5b98547746dbef88cc15b530cb9436809d2d24fe30ab5de0c2c3b737e9015",
+          "board grey": "3cf2885ed05d96ed109d6e9e8df6186ba48da566c10b93c3469166a188b3b359",
+          "board wet": "df876d15aaf1c4bcda8c4a47729e709e9a6c30d48a9a9048e00eb70396bc8ef0",
+          "board night": "093f16e290dfde1de4a194c711cf3c24525c6cc219f279b34a73b747fd69e14e"
         }
       }
     }
