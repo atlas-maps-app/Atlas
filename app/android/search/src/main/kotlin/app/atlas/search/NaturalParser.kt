@@ -2452,13 +2452,13 @@ internal class NaturalParser(
         /**
          * The words of the moment and of duty, folded, with which an "open now" is asked for, not only said by the bare
          * verb or state: where the hours are asked it stays (Search's F2). English now, right now, currently, still; Dutch
-         * nu, nog, dienstdoende; German jetzt, noch, (im) Notdienst, Notdienstapotheke; French maintenant, actuellement,
+         * nu, nog, dienstdoende; German jetzt, noch, (im) Notdienst, Notdienstapotheke(n); French maintenant, actuellement,
          * encore, de garde, de service.
          */
         val NOW_ASKED = setOf(
             "now", "right now", "currently", "still",
             "nu", "nog", "dienstdoende", "dienstdoend",
-            "jetzt", "noch", "notdienst", "im notdienst", "notdienstapotheke",
+            "jetzt", "noch", "notdienst", "im notdienst", "notdienstapotheke", "notdienstapotheken",
             "maintenant", "actuellement", "encore", "de garde", "de service",
         )
         val OUTDOOR_KEYS = setOf("leisure", "landuse", "natural", "boundary")

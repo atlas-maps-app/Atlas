@@ -532,6 +532,34 @@ class QueryParserTest {
         }
     }
 
+    /**
+     * The lexicon's two gaps at "open now" (Search's G9): French "actuellement ouverte", "ouverts" and "ouvertes" stand
+     * beside "actuellement ouvert" ("actuellement" was an area); German "Notdienstapotheke", the pharmacies on duty,
+     * names the pharmacy too, as the night pharmacies' names do (it read open now and no kind). Dutch "dienstdoende
+     * apotheek" and French "pharmacie de garde" read so already.
+     */
+    @Test
+    fun theWordsOfOpenNowAndOfDutyAreAllRead() {
+        for ((line, lang) in listOf(
+            "pharmacie actuellement ouverte horaires" to "fr", "pharmacies actuellement ouvertes horaires" to "fr",
+            "magasins actuellement ouverts horaires" to "fr", "Notdienstapotheke Öffnungszeiten" to "de",
+            "Notdienstapotheken Öffnungszeiten" to "de", "dienstdoende apotheek openingstijden" to "nl", "pharmacie de garde horaires" to "fr",
+        )) {
+            val p = parse(line, lang)
+            assertEquals("$line: asks the hours", Ask.HOURS, p.ask)
+            assertTrue("$line: open now: ${p.query}", find<Query.OpenAt>(p.query).any { it.time == OpenTime.Now })
+            assertTrue("$line: no area: ${p.query}", find<Query.InArea>(p.query).isEmpty())
+        }
+        for ((line, lang) in listOf(
+            "pharmacie actuellement ouverte horaires" to "fr", "Notdienstapotheke Öffnungszeiten" to "de", "Notdienstapotheke" to "de",
+            "Notdienstapotheken" to "de", "dienstdoende apotheek" to "nl", "pharmacie de garde" to "fr",
+        )) {
+            val p = parse(line, lang)
+            assertTrue("$line: the pharmacy: ${p.query}", "value=pharmacy" in "${p.query}")
+            assertTrue("$line: open now: ${p.query}", find<Query.OpenAt>(p.query).any { it.time == OpenTime.Now })
+        }
+    }
+
     /** The reviewer's W5: two times are no way's ends. */
     @Test
     fun twoTimesAreNoWaysEnds() {
