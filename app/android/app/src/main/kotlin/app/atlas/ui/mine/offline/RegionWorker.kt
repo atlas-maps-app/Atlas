@@ -33,6 +33,8 @@ class WorkRegionScheduler(private val context: Context) : RegionScheduler {
             .setConstraints(constraints)
             .setInputData(Data.Builder().putString(RegionWorker.ID, id).putBoolean(RegionWorker.UPDATE, update).build())
             .addTag(TAG)
+            // the record says what the work is for (WorkFacts): its input is not in it
+            .apply { if (update) addTag(UPDATE_TAG) }
             .build()
         // REPLACE, so asking again (a different Wi-Fi setting, an update after a download) starts from the new request.
         WorkManager.getInstance(context).enqueueUniqueWork(work(id), ExistingWorkPolicy.REPLACE, request)
@@ -42,10 +44,17 @@ class WorkRegionScheduler(private val context: Context) : RegionScheduler {
         WorkManager.getInstance(context).cancelUniqueWork(work(id))
     }
 
-    private fun work(id: String) = "region-$id"
-
     companion object {
         const val TAG = "atlas-region"
+
+        /** On work an update of a region's stale layers. */
+        const val UPDATE_TAG = "atlas-region-update"
+
+        /** On work the person sent on any network with "Download now", whatever "Wi-Fi only" says (M5). */
+        const val NOW_TAG = "atlas-region-now"
+
+        /** The name of region [id]'s unique work, whose record its card reads ([WorkManagerRecords]). */
+        fun work(id: String) = "region-$id"
     }
 }
 
@@ -72,7 +81,8 @@ class RegionWorker(context: Context, params: WorkerParameters) : CoroutineWorker
                 when {
                     result.isSuccess -> Result.success()
                     runAttemptCount < MAX_ATTEMPTS && result.exceptionOrNull().let { it is java.io.IOException && it !is RegionException } -> Result.retry()
-                    else -> Result.failure()
+                    // its kind stays in WorkManager's record, for the card after the process has died (WorkFacts.kind)
+                    else -> Result.failure(WorkFacts.failureOutput(result.exceptionOrNull()))
                 }
             } finally {
                 watcher.cancel()
