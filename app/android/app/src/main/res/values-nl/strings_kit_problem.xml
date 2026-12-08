@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- What went wrong and what to do next (ui/kit/Problems.kt), one pair a kind; the raw text only behind "Details". -->
+<resources>
+    <string name="kit_problem_offline">Geen verbinding</string>
+    <string name="kit_problem_offline_next">Probeer het opnieuw als je online bent</string>
+    <string name="kit_problem_no_answer">De server gaf geen antwoord</string>
+    <string name="kit_problem_no_answer_next">Probeer het zo nog eens</string>
+    <string name="kit_problem_busy">De server heeft het te druk</string>
+    <string name="kit_problem_busy_next">Probeer het over een paar minuten nog eens</string>
+    <string name="kit_problem_nothing_there">Niet gevonden op de server</string>
+    <string name="kit_problem_nothing_there_next">Misschien is het verplaatst: probeer het later nog eens</string>
+    <string name="kit_problem_not_on_phone">Niet op deze telefoon</string>
+    <string name="kit_problem_not_on_phone_next">Download het om het offline te gebruiken</string>
+    <string name="kit_problem_no_space">Te weinig ruimte op deze telefoon</string>
+    <string name="kit_problem_no_space_next">Maak ruimte vrij en probeer het opnieuw</string>
+    <string name="kit_problem_switched_off">Deze bron staat uit</string>
+    <string name="kit_problem_switched_off_next">Zet hem aan onder %1$s</string>
+    <string name="kit_problem_needs_key">Deze bron heeft een sleutel nodig</string>
+    <string name="kit_problem_needs_key_next">Voeg er een toe onder %1$s</string>
+    <string name="kit_problem_signed_out">Uitgelogd bij OpenStreetMap</string>
+    <string name="kit_problem_signed_out_next">Log opnieuw in om verder te gaan</string>
+    <string name="kit_problem_damaged">De download is beschadigd</string>
+    <string name="kit_problem_damaged_next">Probeer het opnieuw: hij wordt opnieuw gedownload</string>
+    <string name="kit_problem_other">Er ging iets mis</string>
+    <string name="kit_problem_other_next">De details zeggen wat er gebeurde</string>
+    <string name="kit_problem_details">Details</string>
+</resources>

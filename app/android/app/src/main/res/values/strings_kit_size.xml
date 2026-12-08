@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A size in words (ui/kit/SizeWords.kt): the number, a no-break space, the unit; "at least" before a guess. -->
+<resources>
+    <string name="kit_size_b">%1$s\u00A0B</string>
+    <string name="kit_size_kb">%1$s\u00A0kB</string>
+    <string name="kit_size_mb">%1$s\u00A0MB</string>
+    <string name="kit_size_gb">%1$s\u00A0GB</string>
+    <string name="kit_size_at_least">at least %1$s</string>
+</resources>
