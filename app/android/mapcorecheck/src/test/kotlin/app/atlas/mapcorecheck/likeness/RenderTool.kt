@@ -46,8 +46,27 @@ class RenderTool {
     }
 }
 
-/** A frame the host core drew for the tools: its size, its R G B A bytes, its view, and how long it took. */
-internal class HostFrame(val w: Int, val h: Int, val density: Double, val rgba: ByteArray, val view: LiveView, val ms: Long) {
+/** A frame the host core drew for the tools: its size, its R G B A bytes, its view, how long it took, and its counts. */
+internal class HostFrame(
+    val w: Int, val h: Int, val density: Double, val rgba: ByteArray, val view: LiveView, val ms: Long, val counters: List<String> = emptyList(),
+) {
+    /**
+     * How many of the frame's draws of [kind], their instances and their triangles, summed over its counters'
+     * `kind <pass> <kind> draws d dispatches x triangles t instances i` lines.
+     */
+    fun drawn(kind: String): Triple<Long, Long, Long> {
+        val line = Regex("""kind \S+ (.+) draws (\d+) dispatches \d+ triangles (\d+) instances (\d+)""")
+        var draws = 0L
+        var triangles = 0L
+        var instances = 0L
+        for (c in counters) {
+            val m = line.matchEntire(c.trim()) ?: continue
+            if (m.groupValues[1] != kind) continue
+            draws += m.groupValues[2].toLong(); triangles += m.groupValues[3].toLong(); instances += m.groupValues[4].toLong()
+        }
+        return Triple(draws, instances, triangles)
+    }
+
     fun describe(): String =
         "${w}x$h at $density, view ${"%.6f".format(view.lat)} ${"%.6f".format(view.lon)} zoom ${"%.2f".format(view.zoom)} " +
             "bearing ${view.bearing} pitch ${view.pitch}, $ms ms on ${TestCases.device()}"
@@ -79,7 +98,8 @@ internal object HostFrames {
         assertTrue("the core failed: ${HostCore.error(r)}: ${TestCases.lastError()}", r >= 0)
         val rgba = ByteArray(w * h * 4)
         pixels.get(0, rgba)
-        return HostFrame(w, h, density, rgba, v, (System.nanoTime() - t0) / 1_000_000)
+        val ms = (System.nanoTime() - t0) / 1_000_000
+        return HostFrame(w, h, density, rgba, v, ms, TestCases.counters().lines().filter { it.isNotBlank() })
     }
 
     /** Writes [frame] to [file] as a PNG. */

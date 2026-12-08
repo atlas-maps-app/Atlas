@@ -52,6 +52,10 @@ class EngineRefsTest {
             HostFrames.png(frame, File(out, "${name.replace(' ', '-')}.png"))
             drawn[name] = sha256(frame.rgba)
             println("engine ref $name: ${drawn[name]} (${frame.ms} ms)")
+            // the night's pools it decided (passes/Pools.cpp's lamps', an instance each; passes/Shopfronts.cpp's open
+            // places', two triangles each): what a version's note can name when its pools move
+            println("engine ref $name: ${frame.drawn("ground lamp pools").second} lamps' pools, " +
+                "${frame.drawn("open pools").third / 2} open places' pools")
         }
         assumeTrue("no frame could be drawn here: $missing", drawn.isNotEmpty())
         val stored = refs["versions"]?.jsonObject?.get(version)?.jsonObject?.get("platforms")?.jsonObject?.get(platform)?.jsonObject

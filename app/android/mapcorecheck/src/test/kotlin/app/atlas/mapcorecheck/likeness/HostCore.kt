@@ -51,6 +51,9 @@ internal object TestCases {
     /** The device the last case on this thread was drawn on: its name, Vulkan version, driver, and the validation layer. */
     @JvmStatic external fun device(): String
 
+    /** The last case's counts on this thread: a `pass`, `kind` and `total` line each (the frame's counters); empty after a failure. */
+    @JvmStatic external fun counters(): String
+
     /**
      * Draws [case] (a [CASE_BYTES] direct buffer, [caseBuffer]'s layout) at [camera] and [theme] (a camera state and a
      * theme block, [CaseState]'s) into [pixels] (w·h·4 bytes, R, G, B, A rows) and, when given, [owners] (w·h
