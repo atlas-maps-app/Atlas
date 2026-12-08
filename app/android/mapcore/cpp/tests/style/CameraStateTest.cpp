@@ -25,7 +25,7 @@ namespace flag = atlas::style::camera_flag;
 /// The Main board's camera on a 1080 × 2400 phone, at rest, with the home's two frosted pills.
 CameraState home() {
     CameraState s{};
-    s.version = 3;
+    s.version = atlas::style::camera_state_version;
     s.flags = flag::rest;
     s.sequence = 41;
     s.latitude = 52.3746;
@@ -139,12 +139,20 @@ TEST_CASE("a camera state out of its ranges is refused, with the reason") {
     const std::vector<Breakage> breakages = {
         {"version 0", [](CameraState& s) { s.version = 0; }, CameraError::version},
         {"version 2", [](CameraState& s) { s.version = 2; }, CameraError::version},
+        {"version 3", [](CameraState& s) { s.version = 3; }, CameraError::version},
         {"an unknown flag", [](CameraState& s) { s.flags = 8192; }, CameraError::flags},
         {"version 2's trees flag", [](CameraState& s) { s.flags |= 64U; }, CameraError::flags},
         {"an unknown part", [](CameraState& s) { s.parts = std::uint64_t{1} << 56U; }, CameraError::parts},
         {"the parts' last bit", [](CameraState& s) { s.parts = std::uint64_t{1} << 63U; }, CameraError::parts},
         {"a heading without a location", [](CameraState& s) { s.flags |= flag::heading; }, CameraError::flags},
         {"a stale location", [](CameraState& s) { s.location.latitude = 52.37; }, CameraError::reserved},
+        {"a stale look", [](CameraState& s) { s.location.look = 1; }, CameraError::reserved},
+        {"look 2",
+         [](CameraState& s) {
+             s.flags |= flag::location;
+             s.location.look = 2;
+         },
+         CameraError::location},
         {"a location off the globe",
          [](CameraState& s) {
              s.flags |= flag::location;
@@ -241,6 +249,9 @@ TEST_CASE("a camera state out of its ranges is refused, with the reason") {
     CHECK(accepted(s));
     s.flags |= flag::heading;
     s.location.heading = 371.5F;
+    CHECK(accepted(s));
+    // a last known position, drawn grey (its look old)
+    s.location.look = 1;
     CHECK(accepted(s));
     // the map leaving out every part it knows
     s = home();

@@ -9,7 +9,7 @@
 
 use super::*;
 use crate::file::{StopText, TripText};
-use crate::{How, Place, Query, What, Wish};
+use crate::{How, Mode, Place, Query, What, Wish};
 
 fn waits() -> std::vec::Vec<u8> {
     std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/waits.tt")).unwrap()
@@ -58,6 +58,24 @@ fn what_reading_a_wish_counts() {
     let thrice = [wish(no_line.clone(), How::Never), wish(no_line.clone(), How::Avoid(60)), wish(no_line, How::Prefer(60))];
     assert_eq!(read(&thrice), (3 * lines / 16, false));
     assert!(3 * lines / 16 > 3 * (lines / 16), "{lines} lines: nothing is left over");
+    // a wish by the kind of vehicle and one by the operator look at every line, as one that names a line does
+    assert_eq!(read(&[wish(What::Mode(Mode::Bus), How::Avoid(60))]), (lines / 16, false));
+    assert_eq!(read(&[wish(What::Operator(1 << 30), How::Avoid(60))]), (lines / 16, false));
+    // A wish about wheelchairs looks at every trip and then at every stop (a stop that does not say takes its
+    // station's word), and one about bicycles at every trip. Where a trip is found to cost, the trips are gone
+    // over once more: whether one is, is the file's to say, and is read from it here.
+    for (what, costs) in [
+        (What::NoWheelchair, (0..tt.trips()).any(|t| tt.trip(t).wheelchair == 2)),
+        (What::WheelchairUnknown, (0..tt.trips()).any(|t| tt.trip(t).wheelchair == 0)),
+    ] {
+        assert_eq!(read(&[wish(what.clone(), How::Avoid(60))]), ((trips + stops + if costs { trips } else { 0 }) / 16, costs), "{what:?}");
+    }
+    for (what, costs) in [(What::NoBicycles, (0..tt.trips()).any(|t| tt.trip(t).bicycles == 2)), (What::BicyclesUnknown, (0..tt.trips()).any(|t| tt.trip(t).bicycles == 0))] {
+        assert_eq!(read(&[wish(what.clone(), How::Avoid(60))]), ((trips + if costs { trips } else { 0 }) / 16, costs), "{what:?}");
+    }
+    // (the stops of a wheelchair wish are a sixteenth of them in steps, and seen in the count: not lost in what
+    // is left over of the trips')
+    assert!(stops >= 16 && (trips + stops) / 16 > trips / 16);
 }
 
 /// The question asked with every cap on the steps from none to its need: for each, the answer's `cut_by`. And the
@@ -248,5 +266,209 @@ fn the_least_a_route_costs_is_an_open_trips() {
         assert_eq!(a.steps - read(&open), e.steps - read(&every), "{what}");
         let (said, _) = at_every_cap(&mut p, &open);
         assert_eq!(reading_on(&said), [], "{what}");
+    }
+}
+
+fn avoid_ids(tt: &Timetable, ids: &[&str]) -> std::vec::Vec<Wish> {
+    ids.iter().map(|id| Wish { what: What::Trip((0..tt.trips()).find(|t| tt.trip_text(*t, TripText::Id) == *id).unwrap()), how: How::Avoid(60) }).collect()
+}
+
+/// Reading on is not said at the turn to a service day none of whose trips can lie within the search's limit: such
+/// a day is not read, and the reading ended with the day before it. (It was said there. The cap that ended the
+/// search as the first trip past the limit was read, or as the day's last was, came to the next day's head with
+/// the word still standing, though nothing of that day could be boarded: one cap too many, each time.)
+#[test]
+fn reading_on_is_not_said_at_the_turn_to_a_day_with_nothing_within_the_limit() {
+    let b = waits();
+    let tt = Timetable::open(&b).unwrap();
+    let mut p = Planner::new(tt).unwrap();
+    let ask = |day: i32, time: u32, by: bool, horizon: u32| {
+        let mut q = Query::new(Place::Stop(stop(&tt, "KA")), Place::Stop(stop(&tt, "KB")), day, time);
+        (q.weigh, q.max_rides, q.limits.options, q.limits.bag, q.arrive_by, q.limits.horizon) = (false, 16, 1024, 16, by, horizon);
+        q.wishes = avoid(&tt, 5..45);
+        q
+    };
+    // To be at B by 09:25 on the feed's second day, with an hour's horizon: the limit is 08:25. K1_40 (in at
+    // 09:25) is boarded and the thirty before it to K1_10 (in at 08:25) are read; K1_09 (08:23) is past the limit
+    // and ends the reading. The first day's buses, searching back the next to read, were all in a day before
+    // that. Thirty-one caps, and the one that ends the search as K1_09 is read is not one.
+    let (said, need) = at_every_cap(&mut p, &ask(1, hm(9, 25), true, 3600));
+    let runs = reading_on(&said);
+    std::println!("thirty-one costly trips back to the search's limit, and a day before it: {need} steps, rows of caps that say reading on: {runs:?}");
+    assert_eq!(runs.iter().max(), Some(&31), "{runs:?}");
+    // Leaving at 08:09 on the first day with sixteen hours' horizon: the limit is 00:09 of the second day. K1_05
+    // (08:10) is boarded and the 39 after it are read to K1_44, the day's last; the second day's first bus leaves
+    // at 08:00, hours past the limit. Thirty-nine caps: the one that ends the search as K1_44 is read is not one,
+    // for nothing is left to read. (With a day's horizon it is one: reading_on_for_a_cheaper_trip_is_said_only_
+    // where_a_boarding_was has that, where the second day's first bus lies within the limit.)
+    let (said, need) = at_every_cap(&mut p, &ask(0, hm(8, 9), false, 16 * 3600));
+    let runs = reading_on(&said);
+    std::println!("forty costly trips to the day's last, and the next day's first is past the limit: {need} steps, rows of caps that say reading on: {runs:?}");
+    assert_eq!(runs.iter().max(), Some(&39), "{runs:?}");
+}
+
+/// And it is said at a day's turn where trips of the next day do lie within the limit, as they do where service
+/// days overlap: a reading that ended at the limit in one day has not ended in the other. tests/data/weeks has a
+/// night line for it (weeks.rs has the island whole): X1 leaves Nacht A at 00:00, 00:35, 24:30 and 25:30 of every
+/// service day (X1o, X1a, X1b, X1c) and is at Nacht B ten minutes later, the 00:00 after five. So the bus of half
+/// past midnight is the day before's, and the 00:35 after it the day's own.
+#[test]
+fn reading_on_goes_over_a_days_turn_to_trips_within_the_limit() {
+    let b = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/weeks.tt")).unwrap();
+    let tt = Timetable::open(&b).unwrap();
+    let mut p = Planner::new(tt).unwrap();
+    let ask = |time: u32, by: bool, costly: &[&str]| {
+        let mut q = Query::new(Place::Stop(stop(&tt, "XA")), Place::Stop(stop(&tt, "XB")), 30, time);
+        (q.weigh, q.max_rides, q.limits.options, q.limits.bag, q.arrive_by, q.limits.horizon) = (false, 16, 1024, 16, by, 3600);
+        q.wishes = avoid_ids(&tt, costly);
+        q
+    };
+    // Leaving at 00:20, the limit 01:20, the two late buses avoided. The day before's 24:30 (00:30) is boarded;
+    // its 25:30 (01:30) is past the limit and ends that day's reading; the day's own 00:35 is within the limit,
+    // costs nothing, and is still to read. Two caps: the one that ends the search as the 00:30 is boarded, and
+    // the one that ends it as the 01:30 is read, with the cheaper bus of the day after unread.
+    let (said, need) = at_every_cap(&mut p, &ask(hm(0, 20), false, &["X1b", "X1c"]));
+    let runs = reading_on(&said);
+    std::println!("a costly night bus, the limit, and the next day's bus within it: {need} steps, rows of caps that say reading on: {runs:?}");
+    assert_eq!(runs.iter().max(), Some(&2), "{runs:?}");
+    // To be at B by 01:10, the limit 00:10, the two early buses avoided. The day's own 00:35 (in at 00:45) is
+    // boarded; its 00:00 (in at 00:05) is past the limit and ends that day's reading; the day before's 24:30 (in
+    // at 00:40) is within the limit and costs nothing. Two caps again.
+    let (said, need) = at_every_cap(&mut p, &ask(hm(1, 10), true, &["X1o", "X1a"]));
+    let runs = reading_on(&said);
+    std::println!("the same searching back: {need} steps, rows of caps that say reading on: {runs:?}");
+    assert_eq!(runs.iter().max(), Some(&2), "{runs:?}");
+}
+
+/// The same of a vehicle that waits, over a day's turn. Searching back, a vehicle waits for every arrival since
+/// the one before it left, and the days' arrivals are read day by day from the earliest. In tests/data/weeks the
+/// 00:50 of X2 waits at Nacht C for what X1 brings to Nacht B after the 00:20 has left: the day before's 24:30 (in
+/// at 00:40) and the day's own 00:35 (in at 00:45). With the day before's avoided, it is boarded; that day's bus
+/// before it was in a day earlier and ends the day's reading; and the day's own, which costs nothing, is still to
+/// read. Three caps: two as the costly arrival is boarded (the trip, and the feed's one rule for that arrival),
+/// and the one that ends the search as the bus of a day earlier is read, with the next day's cheaper arrival unread.
+#[test]
+fn reading_on_for_what_a_vehicle_waits_for_goes_over_a_days_turn() {
+    let b = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/weeks.tt")).unwrap();
+    let tt = Timetable::open(&b).unwrap();
+    let mut p = Planner::new(tt).unwrap();
+    let mut q = Query::new(Place::Stop(stop(&tt, "XA")), Place::Stop(stop(&tt, "XZ")), 30, hm(1, 0));
+    (q.weigh, q.max_rides, q.limits.options, q.limits.bag, q.arrive_by) = (false, 16, 1024, 16, true);
+    q.wishes = avoid_ids(&tt, &["X1b"]);
+    let (said, need) = at_every_cap(&mut p, &q);
+    let runs = reading_on(&said);
+    std::println!("a costly arrival of the day before, and the day's own within the wait: {need} steps, rows of caps that say reading on: {runs:?}");
+    assert_eq!(runs.iter().max(), Some(&3), "{runs:?}");
+}
+
+/// A reading that ended at a trip of the least cost is over, and over a day's turn too: the days after it are
+/// read (a later service day may have an earlier bus), but not for a cheaper trip, and steps that run out there
+/// say nothing of one. On the night line of tests/data/weeks, leaving Nacht A at 00:20 with two hours' horizon
+/// and the day before's 24:30 avoided: that bus (00:30) is boarded and the reading goes on; the day before's
+/// 25:30 (01:30) costs nothing and ends it. The day's own buses are read after it all the same. One cap says
+/// reading on, the one that ends the search as the 00:30 is boarded; the one that ends it as the 01:30 is read
+/// does not, though the next day's head comes after it.
+#[test]
+fn a_reading_that_ended_at_the_least_is_over_at_the_next_days_head() {
+    let b = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/weeks.tt")).unwrap();
+    let tt = Timetable::open(&b).unwrap();
+    let mut p = Planner::new(tt).unwrap();
+    let mut q = Query::new(Place::Stop(stop(&tt, "XA")), Place::Stop(stop(&tt, "XB")), 30, hm(0, 20));
+    (q.weigh, q.max_rides, q.limits.options, q.limits.bag, q.limits.horizon) = (false, 16, 1024, 16, 7200);
+    q.wishes = avoid_ids(&tt, &["X1b"]);
+    let (said, need) = at_every_cap(&mut p, &q);
+    let runs = reading_on(&said);
+    std::println!("a costly night bus, then one that costs nothing, then the next day: {need} steps, rows of caps that say reading on: {runs:?}");
+    assert_eq!(runs.iter().max(), Some(&1), "{runs:?}");
+}
+
+/// The search's limit is looked at before the wish. A trip nobody may board ends a reading where it lies past the
+/// limit, as any other trip does there, and is not read past. (It was the other way about: a closed trip was
+/// passed over before its time was looked at, so a boarding that was reading on for a cheaper trip said so among
+/// buses that leave after the search has ended.) On `waits`, leaving at 08:09 with an hour's horizon (the limit
+/// 09:09), K1_05 to K1_34 avoided and the ten after them, which leave from 09:10, closed: K1_05 is boarded, the
+/// 29 to K1_34 are read, and K1_35 is past the limit and ends the reading, closed or not. Thirty caps say reading
+/// on, as with those ten open.
+#[test]
+fn the_limit_ends_a_reading_whatever_a_wish_says_of_the_trip_there() {
+    let b = waits();
+    let tt = Timetable::open(&b).unwrap();
+    let mut p = Planner::new(tt).unwrap();
+    let mut q = Query::new(Place::Stop(stop(&tt, "KA")), Place::Stop(stop(&tt, "KB")), 0, hm(8, 9));
+    (q.weigh, q.max_rides, q.limits.options, q.limits.bag, q.limits.horizon) = (false, 16, 1024, 16, 3600);
+    q.wishes = avoid(&tt, 5..35);
+    q.wishes.extend(avoid(&tt, 35..45).into_iter().map(|w| Wish { what: w.what, how: How::Never }));
+    let (said, need) = at_every_cap(&mut p, &q);
+    let runs = reading_on(&said);
+    std::println!("thirty costly trips to the search's limit and ten closed ones past it: {need} steps, rows of caps that say reading on: {runs:?}");
+    assert_eq!(runs.iter().max(), Some(&30), "{runs:?}");
+}
+
+/// And no step is taken for a closed trip past the limit. With every bus within the limit closed nobody boards,
+/// and the boarding reads the closed buses as far as the limit: closing those past it as well takes not a step
+/// more of the search. (Before, each of them was a step, on every day in reach and at every boarding: where a
+/// wish closes the trips of a route one by one, as the wheelchair's do, a boarding read the route to the day's
+/// end.) Leaving at 08:09 with an hour's horizon, K1_05 to K1_34 leave within the limit; to be there by 09:25,
+/// with the limit 08:25, K1_40 back to K1_10 are in within it. (Reading a wish is steps too: sixteen trips
+/// looked at are one, the trips of all the wishes counted together. Those are taken off here.)
+#[test]
+fn a_closed_trip_past_the_limit_takes_no_step() {
+    let b = waits();
+    let tt = Timetable::open(&b).unwrap();
+    let mut p = Planner::new(tt).unwrap();
+    let ask = |time: u32, by: bool, closed: core::ops::Range<u32>| {
+        let mut q = Query::new(Place::Stop(stop(&tt, "KA")), Place::Stop(stop(&tt, "KB")), 0, time);
+        (q.weigh, q.max_rides, q.limits.options, q.limits.bag, q.arrive_by, q.limits.horizon) = (false, 16, 1024, 16, by, 3600);
+        q.wishes = avoid(&tt, closed).into_iter().map(|w| Wish { what: w.what, how: How::Never }).collect();
+        q
+    };
+    let read = |q: &Query| q.wishes.len() as u64 * tt.trips() as u64 / crate::query::UNITS_A_STEP;
+    for (what, time, by, within, every) in [("leaving at 08:09", hm(8, 9), false, 5..35, 5..45), ("to be there by 09:25", hm(9, 25), true, 10..41, 0..41)] {
+        let (near, all) = (ask(time, by, within), ask(time, by, every));
+        let (a, e) = (p.plan(&near), p.plan(&all));
+        assert!(!a.cut_short && !e.cut_short && a.journeys.is_empty() && e.journeys.is_empty(), "{what}");
+        std::println!("{what}, nobody boards: {} steps of the search with the buses within the limit closed, {} with those past it closed too", a.steps - read(&near), e.steps - read(&all));
+        assert_eq!(a.steps - read(&near), e.steps - read(&all), "{what}");
+    }
+}
+
+/// The days a search reads begin with the first whose last moment is no sooner than the search's first second,
+/// and end with the last that has begun by its last second. (The first was rounded down: wherever the search did
+/// not begin in the very second of the day a file's trips can end at, the day before the first that can matter was
+/// read too. No trip of it can be boarded, so no journey was wrong; a list of its trips was made and kept for it,
+/// and at the most days a search may read the answer said days were left out of which none could matter.) A day
+/// too few loses journeys, a day too many costs a list: held to the second, by the days themselves. Where a
+/// file has a day the clock changes on, a day begins up to two hours off, and one day more may be read at
+/// either end, never one fewer, whichever day is asked about.
+#[test]
+fn the_days_a_search_reads_are_those_that_can_matter() {
+    for (name, plain) in [("waits.tt", true), ("weeks.tt", true), ("autumn.tt", false)] {
+        let b = std::fs::read(std::format!("{}/tests/data/{name}", env!("CARGO_MANIFEST_DIR"))).unwrap();
+        let tt = Timetable::open(&b).unwrap();
+        let p = Planner::new(tt).unwrap();
+        let most = p.ix.max_time;
+        assert_eq!(p.ix.odd.is_empty(), plain, "{name}");
+        let mut seen = (0, 0);
+        for days in -2..=2 {
+            for by in [-7201, -7200, -3601, -3600, -1, 0, 1, 3599, 3600, 7200, 7201, DAY / 2] {
+                // the search's first second about the second a day's trips can end at, and its last about a day's first
+                for (earliest, latest) in [(most + days * DAY + by, most + (days + 3) * DAY), (-DAY, days * DAY + by)] {
+                    let (lo, hi, every) = p.offsets(earliest, latest);
+                    assert!(every, "{name}: {earliest} to {latest}");
+                    for day in 0..tt.days() as i32 {
+                        let first = (-64..64).find(|&off| p.zero(day, off) + most >= earliest).unwrap();
+                        let last = (-64..64).rev().find(|&off| p.zero(day, off) <= latest).unwrap();
+                        if plain {
+                            assert_eq!((lo, hi), (first, last), "{name}, day {day}: {earliest} to {latest}");
+                        } else {
+                            assert!((lo == first || lo == first - 1) && (hi == last || hi == last + 1), "{name}, day {day}: {earliest} to {latest}: {lo} to {hi}, and {first} to {last} can matter");
+                            seen = (seen.0 + (lo == first) as u32, seen.1 + (lo < first) as u32);
+                        }
+                    }
+                }
+            }
+        }
+        // (with the clock's change both are met: the day more is read only where the two hours reach it)
+        assert!(plain || seen.0 > 0 && seen.1 > 0, "{name}: {seen:?}");
     }
 }

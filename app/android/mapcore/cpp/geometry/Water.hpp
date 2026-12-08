@@ -10,6 +10,7 @@
 
 #include "geometry/Ribbons.hpp"
 
+#include <cstddef>
 #include <cstdint>
 #include <span>
 #include <vector>
@@ -66,5 +67,27 @@ struct ThinEdge {
 /// edge's stretches from its first point on.
 [[nodiscard]] std::vector<ThinEdge> thin_edges(std::span<const P2> points, std::span<const ThinRing> rings, P2 lo,
                                                P2 hi);
+
+/// The most cells of the grid thin_edges sorts a tile's pieces' edges by, and the most entries in them (an edge in
+/// every cell its box meets): cells thin_most a side over the tile's box, doubled until the grid holds no more of
+/// either, or is one cell. A coarser grid gives a ray more edges to test, the nearest it meets the same. Only the
+/// tile's box bounds its cells (a tile's header may be of any level up to tiles::max_zoom: a level 0 tile's grid of
+/// 40 m cells would hold some 10^12), and only its edges' lengths their entries. Eight times the most a tile holds in
+/// the eleven regions (their windows as the phone builds them, the L13 and L12 tiles the windows make, and each
+/// region's own cut; 1 Dec 2026), rounded up to a power of two: 34,410 cells (newyork's L12 tile 12/1206/1539), 18,396
+/// entries (port's L12 tile 12/2094/1353). No tile there takes cells past thin_most.
+inline constexpr std::size_t most_tile_thin_cells = std::size_t{1} << 19U;
+inline constexpr std::uint64_t most_tile_thin_entries = std::uint64_t{1} << 18U;
+
+#if defined(ATLAS_TESTS)
+/// The tests' (only where the tests are built): the grid thin_edges sorts these pieces' edges by, its cells' side,
+/// their count and the entries in them.
+struct ThinGrid {
+    double side = thin_most;
+    std::size_t cells = 0;
+    std::uint64_t entries = 0;
+};
+[[nodiscard]] ThinGrid thin_grid(std::span<const P2> points, std::span<const ThinRing> rings, P2 lo, P2 hi);
+#endif
 
 } // namespace atlas::geometry

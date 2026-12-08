@@ -440,9 +440,34 @@ struct ShadowTree {
 
 /// A sett road's courses (amsterdam.py's road loop): every setts_step metres along each segment, from its start.
 inline constexpr double setts_step = 0.6;
+
 /// The most lines a line looks back at (its reaches' six bits), and the world distances of its reaches (metres).
 inline constexpr std::uint32_t setts_back = 63;
 inline constexpr std::array<double, 5> setts_tolerances{0.5, 1.0, 2.0, 4.0, 8.0};
+
+/// The most a tile takes of the things stage T makes a step at a time along the ground's lines, whose lengths only the
+/// tile's coordinates bound (railcap.md's survey): a sett road's lines across it, the dashes of a big road's lane lines
+/// and a runway's centre line, a lit road's streaks' points. Each feature's are counted before any is made
+/// (turns_upto); a feature whose would pass the bound, and every such feature after it in the tile, is left out whole,
+/// as a bridge's railings past most_tile_railing_pieces are (GroundTile::cut; the pass warns once a tile). Each is
+/// eight times the most a tile holds in the eleven regions (their windows as the phone builds them, the L13 and L12
+/// tiles the windows make, and each region's own cut; 1 Dec 2026), rounded up to a power of two: 38,724 sett lines
+/// (bergen's L12 tile 12/2108/1180), 13,762 lit points (paris's L13 tile 13/4149/2818). The dashes' most is 3,699
+/// (schiphol's L12 tile 12/2102/1346), but their bound is more than a frame draws runs of (passes/Lines.cpp's 2^18),
+/// so that one dense tile can still fill them (line_runs_vk_test's 345,000 lane dashes): some 64 MB a tile at most.
+inline constexpr std::uint32_t most_tile_sett_lines = 1U << 19U;
+inline constexpr std::uint32_t most_tile_dashes = 1U << 19U;
+inline constexpr std::uint32_t most_tile_lit_points = 1U << 17U;
+
+/// What a tile left out past those bounds, in features: sett roads' lines, big roads' lane lines and runways' centre
+/// lines, lit roads' streaks (the road itself and its centreline stay).
+struct GroundCut {
+    std::uint32_t setts = 0;
+    std::uint32_t dashed = 0;
+    std::uint32_t streaks = 0;
+    [[nodiscard]] bool any() const noexcept { return setts + dashed + streaks > 0; }
+};
+
 /// The depth of a sett road's first point under which its courses are drawn: min(500, cfg.get('sett_d', 500)), which no
 /// view sets.
 inline constexpr double setts_depth = 500.0;
@@ -642,6 +667,8 @@ struct GroundTile {
     std::vector<LitRoad> lit_roads;
     std::vector<P2> lit_points;
     std::vector<P2> lit_lines;
+    /// What the tile left out past the ground's bounds (most_tile_sett_lines, most_tile_dashes, most_tile_lit_points).
+    GroundCut cut;
     tiles::StyleRgb quay_colour = 0;
     tiles::StyleRgb quay_coping = 0;
     tiles::DayNight quay_waterline;

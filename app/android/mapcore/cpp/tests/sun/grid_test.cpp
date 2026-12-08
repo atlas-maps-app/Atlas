@@ -1,16 +1,19 @@
 // The shadows' grid and march (sun/Grid.hpp, sun/Shadows.hpp): the port's cell keys and floors, its even-odd rule, the
 // grid's cells against every solid's box, and the march against a march that tests every solid at every step, over
-// scenes drawn from PyRandom; and the sun's check, which holds the march and hull2 to the port's own Shadows on every
-// host (MT/sun/SunParityTest.kt computes the expected hash with the port).
+// scenes drawn from PyRandom, in cells of cell_size and in the coarser cells a grid takes past most_tile_grid_pairs
+// (a solid 2,000 km across among them); and the sun's check, which holds the march and hull2 to the port's own Shadows
+// on every host (MT/sun/SunParityTest.kt computes the expected hash with the port).
 #include "base/pymath/PyMath.hpp"
 #include "base/pymath/PyRandom.hpp"
 #include "sun/Buckets.hpp"
 #include "sun/Grid.hpp"
 #include "sun/Shadows.hpp"
+#include "tests/base/require.hpp"
 
 #include <doctest/doctest.h>
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <string>
@@ -196,4 +199,135 @@ TEST_CASE("sun: the sun's check is the port's") {
     CHECK(h == march_check_expected);
     CHECK(line.ends_with(" ok"));
     CHECK(march_check() == h);
+}
+
+namespace {
+
+/// A solid's box as Index's init writes it: min x, max x, min z, max z.
+std::array<double, 4> box_of(const Drawn& d) {
+    std::array<double, 4> b{d.x[0], d.x[0], d.z[0], d.z[0]};
+    for (std::size_t v = 1; v < d.x.size(); ++v) {
+        b[0] = pm::min(b[0], d.x[v]);
+        b[1] = pm::max(b[1], d.x[v]);
+        b[2] = pm::min(b[2], d.z[v]);
+        b[3] = pm::max(b[3], d.z[v]);
+    }
+    return b;
+}
+
+/// The pairs the solids make in cells of cell_size * 2^s, each in every cell its box covers.
+std::uint64_t pairs_at(const std::vector<Drawn>& solids, unsigned s) {
+    std::uint64_t n = 0;
+    for (const Drawn& d : solids) {
+        const std::array<double, 4> b = box_of(d);
+        n += static_cast<std::uint64_t>(((cell_of(b[1]) >> s) - (cell_of(b[0]) >> s)) + 1) *
+             static_cast<std::uint64_t>(((cell_of(b[3]) >> s) - (cell_of(b[2]) >> s)) + 1);
+    }
+    return n;
+}
+
+/// The march through `g` against the march that tests every solid, from points drawn over [-extent, extent].
+void marches_as_brute(const Grid& g, const std::vector<Drawn>& solids, pm::PyRandom& rnd, double extent) {
+    std::size_t lit_count = 0;
+    std::size_t n = 0;
+    for (const auto& [az, el] : std::array<std::array<double, 2>, 3>{{{140.0, 30.0}, {230.0, 8.0}, {60.0, 60.0}}}) {
+        const Sun sun = sun_vector(az, el);
+        for (int i = 0; i < 800; ++i) {
+            const double x = rnd.uniform(-extent, extent);
+            const double y = rnd.uniform(0.0, 40.0);
+            const double z = rnd.uniform(-extent, extent);
+            const PrismId skip =
+                rnd.random() < 0.3 ? static_cast<PrismId>(rnd.random() * static_cast<double>(solids.size())) : no_prism;
+            const bool a = lit(g, sun, x, y, z, skip);
+            CHECK(a == brute(solids, g.maxh(), sun, x, y, z, skip));
+            lit_count += a ? 1 : 0;
+            ++n;
+        }
+    }
+    CHECK(lit_count > n / 10);
+    CHECK(lit_count < n);
+}
+
+} // namespace
+
+TEST_CASE("sun: a grid whose solids would make more pairs than its bound takes cells of cell_size * 2^s for the least "
+          "s within it, each solid in the cells its box covers there, and the march answers the same") {
+    pm::PyRandom rnd(7);
+    const std::vector<Drawn> solids = draw(rnd, 300, 400.0);
+    constexpr std::uint64_t most = 600;
+    ATLAS_REQUIRE(pairs_at(solids, 0) > most);
+    Grid::Builder b;
+    for (const Drawn& d : solids) (void)b.add(d.x, d.z, d.h);
+    const double maxh = b.maxh();
+    const Grid g = std::move(b).build(maxh, most);
+    const unsigned s = g.shift();
+    CAPTURE(s);
+    ATLAS_REQUIRE(s > 0);
+    CHECK(pairs_at(solids, s) <= most);
+    CHECK(pairs_at(solids, s - 1) > most);
+    CHECK(g.entries() == pairs_at(solids, s));
+    // each cell of the coarser grid lists the solids whose boxes cover it, in their order
+    const std::int64_t far = (cell_of(500.0) >> s) + 1;
+    for (std::int64_t i = -far; i <= far; ++i) {
+        for (std::int64_t j = -far; j <= far; ++j) {
+            std::vector<PrismId> want;
+            for (std::size_t k = 0; k < solids.size(); ++k) {
+                const std::array<double, 4> bx = box_of(solids[k]);
+                if ((cell_of(bx[0]) >> s) <= i && i <= (cell_of(bx[1]) >> s) && (cell_of(bx[2]) >> s) <= j &&
+                    j <= (cell_of(bx[3]) >> s)) {
+                    want.push_back(static_cast<PrismId>(k));
+                }
+            }
+            std::vector<PrismId> got;
+            for (const CellEntry& e : g.cell(cell_key(i, j))) got.push_back(e.id);
+            CHECK(got == want);
+        }
+    }
+    // a point's key is its cell's in the coarser grid
+    CHECK(g.key_of(-0.5, 17.0) == cell_key(std::int64_t{-1} >> s, std::int64_t{1} >> s));
+    marches_as_brute(g, solids, rnd, 420.0);
+}
+
+TEST_CASE("sun: a solid 2,000 km across takes the grid's cells to the least size within most_tile_grid_pairs, and the "
+          "march answers the same") {
+    pm::PyRandom rnd(2026);
+    std::vector<Drawn> solids = draw(rnd, 250, 250.0);
+    // a footprint 2,000 km across, 3 m tall: some 1.6 * 10^10 pairs in cells of cell_size
+    solids.push_back({.x = {-1e6, 1e6, 1e6, -1e6}, .z = {-1e6, -1e6, 1e6, 1e6}, .h = 3.0});
+    ATLAS_REQUIRE(pairs_at(solids, 0) > std::uint64_t{10'000'000'000});
+    Grid::Builder b;
+    for (const Drawn& d : solids) (void)b.add(d.x, d.z, d.h);
+    const double maxh = b.maxh();
+    const Grid g = std::move(b).build(maxh);
+    const unsigned s = g.shift();
+    CAPTURE(s);
+    ATLAS_REQUIRE(s > 0);
+    CHECK(g.entries() == pairs_at(solids, s));
+    CHECK(g.entries() <= most_tile_grid_pairs);
+    CHECK(pairs_at(solids, s - 1) > most_tile_grid_pairs);
+    marches_as_brute(g, solids, rnd, 260.0);
+}
+
+TEST_CASE("sun: each tile's solids make their pairs apart, the grid's cells coarser only where one tile's pass the "
+          "bound") {
+    pm::PyRandom rnd(11);
+    const std::vector<Drawn> solids = draw(rnd, 200, 300.0);
+    const std::uint64_t one = pairs_at(solids, 0);
+    // the same solids twice as two tiles: each within `one`, the grid's cells cell_size
+    Grid::Builder two;
+    for (const Drawn& d : solids) (void)two.add(d.x, d.z, d.h);
+    two.part();
+    for (const Drawn& d : solids) (void)two.add(d.x, d.z, d.h);
+    const double maxh = two.maxh();
+    const Grid apart = std::move(two).build(maxh, one);
+    CHECK(apart.shift() == 0);
+    CHECK(apart.entries() == 2 * one);
+    // as one tile they pass it
+    Grid::Builder whole;
+    for (int k = 0; k < 2; ++k) {
+        for (const Drawn& d : solids) (void)whole.add(d.x, d.z, d.h);
+    }
+    const Grid together = std::move(whole).build(maxh, one);
+    CHECK(together.shift() > 0);
+    CHECK(together.entries() <= one);
 }

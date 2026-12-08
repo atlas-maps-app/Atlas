@@ -5,7 +5,11 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
+#include <cstdint>
 #include <limits>
+#include <span>
+#include <vector>
 
 namespace atlas::geometry {
 
@@ -49,10 +53,24 @@ struct Hit {
     std::uint32_t fill = 0;
 };
 
-/// The banks by the cells of a grid of thin_most a side over the box, each in every cell its own box meets.
+/// The banks by the cells of a grid over the box, each in every cell its own box meets: cells thin_most a side,
+/// doubled until the grid holds at most most_tile_thin_cells cells and most_tile_thin_entries entries, or is one cell
+/// (a box no tile has, or banks no tile holds; a ray then tests more banks, the nearest it meets the same).
 class Banks {
 public:
-    Banks(std::span<const Bank> banks, P2 size) : banks_(banks), nx_(cells(size.x)), nz_(cells(size.z)) {
+    Banks(std::span<const Bank> banks, P2 size) : banks_(banks) {
+        // an extent past what doubles to one cell (none a tile's box has) is one cell
+        const double sx = std::isfinite(size.x) ? size.x : 0.0;
+        const double sz = std::isfinite(size.z) ? size.z : 0.0;
+        for (;;) {
+            nx_ = cells(sx, side_);
+            nz_ = cells(sz, side_);
+            if ((nx_ == 1 && nz_ == 1) || (static_cast<std::uint64_t>(nx_) * nz_ <= most_tile_thin_cells &&
+                                           entries(most_tile_thin_entries) <= most_tile_thin_entries)) {
+                break;
+            }
+            side_ *= 2.0;
+        }
         first_.assign((nx_ * nz_) + 1, 0);
         for (const Bank& b : banks_) {
             each(b.a, b.b, [&](std::size_t c) { ++first_[c + 1]; });
@@ -87,15 +105,37 @@ public:
         return best;
     }
 
+#if defined(ATLAS_TESTS)
+    [[nodiscard]] ThinGrid grid() const noexcept {
+        return {.side = side_, .cells = nx_ * nz_, .entries = items_.size()};
+    }
+#endif
+
 private:
-    [[nodiscard]] static std::size_t cells(double extent) {
-        return extent > 0.0 ? std::max<std::size_t>(1, static_cast<std::size_t>(std::ceil(extent / thin_most))) : 1;
+    /// The cells of `side` across an extent, most_tile_thin_cells and one at most (a grid past it doubles them).
+    [[nodiscard]] static std::size_t cells(double extent, double side) {
+        if (!(extent > 0.0)) return 1;
+        const double c = std::ceil(extent / side);
+        if (!(c <= static_cast<double>(most_tile_thin_cells))) return most_tile_thin_cells + 1;
+        return std::max<std::size_t>(1, static_cast<std::size_t>(c));
     }
 
-    [[nodiscard]] static std::size_t cell(double v, std::size_t n) {
-        const double c = std::floor(v / thin_most);
+    [[nodiscard]] std::size_t cell(double v, std::size_t n) const {
+        const double c = std::floor(v / side_);
         if (!(c > 0.0)) return 0;
-        return std::min(n - 1, static_cast<std::size_t>(c));
+        return c >= static_cast<double>(n - 1) ? n - 1 : static_cast<std::size_t>(c);
+    }
+
+    /// The entries the banks make in the grid: each in every cell its box meets, counted to past `most` at most.
+    [[nodiscard]] std::uint64_t entries(std::uint64_t most) const {
+        std::uint64_t n = 0;
+        for (const Bank& b : banks_) {
+            const std::uint64_t x = cell(pm::max(b.a.x, b.b.x), nx_) - cell(pm::min(b.a.x, b.b.x), nx_) + 1;
+            const std::uint64_t z = cell(pm::max(b.a.z, b.b.z), nz_) - cell(pm::min(b.a.z, b.b.z), nz_) + 1;
+            n += x * z;
+            if (n > most) return n;
+        }
+        return n;
     }
 
     /// Each cell the box of the segment from a to b meets.
@@ -111,6 +151,7 @@ private:
     }
 
     std::span<const Bank> banks_;
+    double side_ = thin_most;
     std::size_t nx_ = 1;
     std::size_t nz_ = 1;
     std::vector<std::uint32_t> first_;
@@ -150,15 +191,12 @@ void stretch(const Banks& banks, P2 a, P2 b, std::uint32_t self, std::uint32_t f
     stretch(banks, m, b, self, fill, halvings - 1, lo, out);
 }
 
-} // namespace
-
-std::vector<ThinEdge> thin_edges(std::span<const P2> points, std::span<const ThinRing> rings, P2 lo, P2 hi) {
-    const P2 size{.x = hi.x - lo.x, .z = hi.z - lo.z};
+/// The edges of a tile's water pieces from the box's lower corner, those along its sides marked.
+std::vector<Bank> banks_of(std::span<const P2> points, std::span<const ThinRing> rings, P2 lo, P2 size) {
     const bool boxed = size.x > 0.0 && size.z > 0.0;
     const auto along = [](double a, double b, double side) {
         return std::abs(a - side) <= side_near && std::abs(b - side) <= side_near;
     };
-    // the pieces' edges from the box's lower corner, those along its sides marked
     std::vector<Bank> banks;
     for (const ThinRing& r : rings) {
         if (r.count < 3) continue;
@@ -173,6 +211,14 @@ std::vector<ThinEdge> thin_edges(std::span<const P2> points, std::span<const Thi
             banks.push_back({.a = a, .b = b, .side = side, .fill = r.fill});
         }
     }
+    return banks;
+}
+
+} // namespace
+
+std::vector<ThinEdge> thin_edges(std::span<const P2> points, std::span<const ThinRing> rings, P2 lo, P2 hi) {
+    const P2 size{.x = hi.x - lo.x, .z = hi.z - lo.z};
+    const std::vector<Bank> banks = banks_of(points, rings, lo, size);
     const Banks grid(banks, size);
     std::vector<ThinEdge> out;
     for (std::uint32_t i = 0; i < banks.size(); ++i) {
@@ -181,5 +227,13 @@ std::vector<ThinEdge> thin_edges(std::span<const P2> points, std::span<const Thi
     }
     return out;
 }
+
+#if defined(ATLAS_TESTS)
+ThinGrid thin_grid(std::span<const P2> points, std::span<const ThinRing> rings, P2 lo, P2 hi) {
+    const P2 size{.x = hi.x - lo.x, .z = hi.z - lo.z};
+    const std::vector<Bank> banks = banks_of(points, rings, lo, size);
+    return Banks(banks, size).grid();
+}
+#endif
 
 } // namespace atlas::geometry

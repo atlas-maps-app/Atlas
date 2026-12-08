@@ -75,6 +75,8 @@ fun NearbyList(
             else -> for (p in s.places) {
                 val sum = PlaceSummary.of(p, centre, lang, now, hours)
                 val open = openLine(sum, now)
+                // a chain with a colour of its own on its sign, as the search's rows ([signOf])
+                val sign = remember(p, hours.country) { signOf(p, hours.country) }
                 PlaceRow(
                     name = sum.name,
                     symbol = sum.symbol,
@@ -82,6 +84,7 @@ fun NearbyList(
                     meta = listOfNotNull(open?.first, sum.kind, sum.distanceM?.let { shortDistance(it) }).joinToString(" · ").ifEmpty { null },
                     metaColour = open?.second ?: Color(0xFF5A5F6C),
                     trailing = sum.walk,
+                    sign = sign,
                     onClick = { services.remember(p); onPlace(p) },
                 )
                 // The Design board's place rows are cards, 8 apart.
