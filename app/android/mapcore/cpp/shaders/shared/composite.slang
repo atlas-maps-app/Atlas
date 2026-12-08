@@ -49,7 +49,9 @@ struct FrameLayers {
     float4 haze_offsets[7]; // the stops' offsets (0 to 1, ascending), four a vector, as the SVG prints them
     float4 haze_alphas[7];  // the stops' opacities, as the SVG prints them
     float4 vignette;        // x: fin's opacity at the corners (.2, .38 at night); y: how much of the moment's weather
-                            // over the screen is gone, 0 to 1 (the style ladder's: 0 up to 600 km, 1 from 2,000); z, w: 0
+                            // over the screen is gone, 0 to 1 (the style ladder's: 0 up to 600 km, 1 from 2,000); z: how
+                            // much of the clouds' shadows on the ground is gone besides, 0 to 1 (the caps': 0 up to
+                            // 18 km, 1 from 75); w: 0
     uint4 steps;            // x: the COMPOSITE_ bits of the steps that run; y: the output's levels (255 or 1023); z, w: 0
 };
 
@@ -449,6 +451,15 @@ inline int composite_weather_kept(FrameLayers l) {
     return 4096 - int(floor(gone * 4096.0f + 0.5f));
 }
 
+/// How much of the clouds' shadows the layers keep, in 1/4096: 4096 less the larger of the weather's share gone
+/// (FrameLayers::vignette.y) and theirs on the ground (vignette.z, the caps'). With z 0, composite_weather_kept's.
+inline int composite_clouds_kept(FrameLayers l) {
+    float weather = l.vignette.y < 0.0f ? 0.0f : (l.vignette.y > 1.0f ? 1.0f : l.vignette.y);
+    float clouds = l.vignette.z < 0.0f ? 0.0f : (l.vignette.z > 1.0f ? 1.0f : l.vignette.z);
+    float gone = clouds > weather ? clouds : weather;
+    return 4096 - int(floor(gone * 4096.0f + 0.5f));
+}
+
 /// A whole level `c` under the wash at `t`: the channel's colour between its two stops' (`c0` to `c1` over the first
 /// part, `c1` after), at `kept` of 4096 of the wash's opacity.
 inline float composite_wash_level(float c, uint c0, uint c1, int t, float n, int kept) {
@@ -468,7 +479,9 @@ inline float composite_wash_level(float c, uint c0, uint c1, int t, float n, int
 /// found: the composite takes them from the frame's tables (gain 2), the twin from composite_steps_fx's own arithmetic.
 /// The moment's weather (the clouds' shadows, the rain, the wash) is drawn at what the ladder keeps of its opacity
 /// (composite_weather_kept: all of it up to a camera 600 km from its target, where each step is as it was to the bit;
-/// thinning with the haze from there, none at 2,000 km, where the steps' bits go), so it ends without a step.
+/// thinning with the haze from there, none at 2,000 km, where the steps' bits go), so it ends without a step. The
+/// clouds' shadows on the ground go sooner, with the caps' weight (composite_clouds_kept: whole up to 18 km, none from
+/// 75 km, where the frame builder takes their step off).
 inline float3 composite_steps_alphas(FrameLayers l, float3 levels, uint cloud, int rain, int haze, int wash,
                                      int vignette, uint3 grain) {
     float n = float(l.steps.y);
@@ -477,7 +490,7 @@ inline float3 composite_steps_alphas(FrameLayers l, float3 levels, uint cloud, i
     int kept = composite_weather_kept(l);
     if ((steps & COMPOSITE_CLOUD_SHADOWS) != 0u && cloud != 0u) {
         uint a8 = cloud >> 24u;
-        uint a12 = uint(composite_kept(int((a8 * 1720u + 127u) / 255u), kept));
+        uint a12 = uint(composite_kept(int((a8 * 1720u + 127u) / 255u), composite_clouds_kept(l)));
         uint r = ((((cloud >> 16u) & 0xFFu) * 255u) + (a8 / 2u)) / a8;
         uint g = ((((cloud >> 8u) & 0xFFu) * 255u) + (a8 / 2u)) / a8;
         uint b = (((cloud & 0xFFu) * 255u) + (a8 / 2u)) / a8;

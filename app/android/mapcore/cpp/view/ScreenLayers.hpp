@@ -63,6 +63,10 @@ struct LayerSettings {
     /// How much of the moment's weather over the screen is gone (the clouds' shadows, the rain, the golden wash: the
     /// style ladder's, with the haze: 0 up to a camera 600 km from its target, 1 from 2,000 km).
     double weather_gone = 0.0;
+    /// How much of the clouds' shadows on the ground is gone besides (the app's map: the style ladder's caps' weight,
+    /// 0 up to a camera 18 km from its target, 1 from 75 km; 0 for the screen's clouds): they are drawn at what neither
+    /// this nor weather_gone takes.
+    double clouds_gone = 0.0;
     double ground_y = 0; ///< the target's height (the ground's under it)
     bool no_fin = false;
 };
@@ -88,6 +92,8 @@ struct Layers {
     /// How much of the weather over the screen is gone (LayerSettings::weather_gone): the wash, the clouds' shadows
     /// and the rain are drawn at the rest of their opacity.
     double weather_gone = 0.0;
+    /// How much of the clouds' shadows on the ground is gone besides (LayerSettings::clouds_gone).
+    double clouds_gone = 0.0;
     double cloud_shadow_cut = std::numeric_limits<double>::quiet_NaN(); ///< NaN: no cloud shadows
     std::optional<std::int64_t> rain_angle;
     bool draws_fin = false;

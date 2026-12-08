@@ -466,7 +466,11 @@ bool FrameBuilder::derive(std::uint64_t number, std::uint32_t slot, const gpu::O
     }
     // the style ladder's haze (ENGINE.md step 5): beyond 18 km its depths go to the camera's distance's (0.85 · D and
     // 2.2 · D by 75 km), and from 600 km it thins, gone by 2,000 km; up to 18 km it is as it was. The moment's weather
-    // over the screen thins with it, so it has gone where its steps end (below)
+    // over the screen thins with it, so it has gone where its steps end (below). The clouds' shadows on the ground
+    // (the app's map) go sooner, with the caps' weight, gone by 75 km: their field is read once a pixel off the flat
+    // ground, so further out it streaks, and the world bends away from it
+    const bool engine = cam.has(style::camera_flag::engine_mode);
+    state_.grounded = options_.grounded && !engine;
     double space = -1.0; // the ladder's weight of space where the world bends (under 0: it does not)
     if (const tiles::Style* world = load::world_style(); world != nullptr && world->ladder) {
         const tiles::WorldLadder& far = *world->ladder;
@@ -476,6 +480,7 @@ bool FrameBuilder::derive(std::uint64_t number, std::uint32_t slot, const gpu::O
             settings.haze1 += ((far.haze_reach * spec.dist) - settings.haze1) * w.caps;
             settings.haze_scale = 1.0 - w.haze;
             settings.weather_gone = w.haze;
+            if (state_.grounded) settings.clouds_gone = w.caps;
             space = w.space;
         }
     }
@@ -488,8 +493,6 @@ bool FrameBuilder::derive(std::uint64_t number, std::uint32_t slot, const gpu::O
             state_.view->camera(), state_.view->drop(), view::sphere_weight(spec.dist),
             state_.theme.haze_max * settings.haze_scale, settings.haze0, settings.haze1, settings.height, space);
     }
-    const bool engine = cam.has(style::camera_flag::engine_mode);
-    state_.grounded = options_.grounded && !engine;
     shaders::FrameBlock& b = state_.block;
     b.camera = state_.view->block(state_.rest, engine, number);
     // the depth attachment's scale, and the painter switch (the owner mode reads painter slots back from the depth)
@@ -506,6 +509,8 @@ bool FrameBuilder::derive(std::uint64_t number, std::uint32_t slot, const gpu::O
     if (settings.haze_scale <= 0.0) {
         steps &= ~(shaders::COMPOSITE_CLOUD_SHADOWS | shaders::COMPOSITE_RAIN | shaders::COMPOSITE_WASH);
     }
+    // and the clouds' shadows on the ground where the caps' weight has taken them whole (from 75 km)
+    if (settings.clouds_gone >= 1.0) steps &= ~shaders::COMPOSITE_CLOUD_SHADOWS;
     if (state_.grounded && (steps & shaders::COMPOSITE_CLOUD_SHADOWS) != 0U) {
         steps |= shaders::COMPOSITE_CLOUD_GROUND;
     }
