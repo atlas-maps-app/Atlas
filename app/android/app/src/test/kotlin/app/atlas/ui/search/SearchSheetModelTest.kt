@@ -23,6 +23,7 @@ import app.atlas.search.Sure
 import app.atlas.search.TellKind
 import app.atlas.testing.Nowhere
 import kotlinx.coroutines.runBlocking
+import java.time.LocalDateTime
 import java.time.ZonedDateTime
 import app.atlas.services.PlaceOrigin
 import app.atlas.testing.testServices
@@ -192,6 +193,41 @@ class SearchSheetModelTest {
         m.keep("wheelchair", "~yes")
         until { m.state.value.prefs.sticky.isEmpty() }
         assertTrue(!m.state.value.selection.has("wheelchair", "~yes"))
+    }
+
+    @Test
+    fun theTimeAskedForGoesWithItsFilter() {
+        // the user, 6 December: "When you clear a "when" time filter it still sits on the time and doesn't revert (to
+        // now) without showing you a filter is active"
+        val m = SearchSheetModel(testServices(places = true), Services.WESTERKERK, "en")
+        m.enter("drinks")
+        until { m.state.value.results != null && !m.state.value.loading }
+        val saturday = LocalDateTime.of(2026, 12, 12, 14, 0)
+        m.openAt(saturday)
+        assertEquals(saturday, m.state.value.at)
+        assertTrue(m.state.value.selection.has(Facets.OPEN, "at:$saturday"))
+        // Clear drops every chosen value, the time's among them: the rows read now again
+        m.clearFilters()
+        assertTrue(!m.state.value.selection.has(Facets.OPEN, "at:$saturday"))
+        assertNull("the time stays on though no filter shows it", m.state.value.at)
+        // so does a tap on the chosen "Open at …" value itself
+        m.openAt(saturday)
+        m.toggle(Facets.OPEN, "at:$saturday")
+        assertNull(m.state.value.at)
+        // and in the next kind the time is on only where its value came along
+        m.openAt(saturday)
+        m.enter("restaurants")
+        assertEquals(m.state.value.selection.has(Facets.OPEN, "at:$saturday"), m.state.value.at != null)
+        until { m.state.value.results?.node?.id == "cat:restaurants" && !m.state.value.loading }
+        // a time kept for every search stays on with it, and goes when it is let go
+        m.openAt(saturday)
+        m.keep(Facets.OPEN, "at:$saturday")
+        until { "${Facets.OPEN}=at:$saturday" in m.state.value.prefs.sticky }
+        assertEquals(saturday, m.state.value.at)
+        m.keep(Facets.OPEN, "at:$saturday")
+        until { m.state.value.prefs.sticky.isEmpty() }
+        assertTrue(!m.state.value.selection.has(Facets.OPEN, "at:$saturday"))
+        assertNull(m.state.value.at)
     }
 
     /** What the field finds for [text] at the Westerkerk, as the sheet's typed words do. */

@@ -1,8 +1,11 @@
 // The map's frame through the phone's frame path on the host (the device survey of 18 October: on about 95 % of phones
 // VK_EXT_swapchain_maintenance1's feature is off, so D5.2's fallback is the main path): the frame builder drawn into a
 // swapchain on a headless surface, presented, remade at another size from the old one (retired by the call, then let go
-// of) and retargeted, with the swapchain maintenance extensions hidden (the main case) and as the device has them,
-// under the validation layer, silent. Where the host's Vulkan cannot present it skips with the reason, as
+// of) and retargeted; then its window gone and another given with the frame kept across them, as the session keeps it
+// (standin/Session.cpp's keep_renderer and make_renderer): its targets, the swapchain and the surface go, and on a new
+// surface a new swapchain takes a resize's path, its frames acquiring through the same semaphores. With the swapchain
+// maintenance extensions hidden (the main case) and as the device has them, under the validation layer, silent. Where
+// the host's Vulkan cannot present it skips with the reason, as
 // tests/gpu/swapchain_vk_test.cpp does (macOS's emulator lavapipe asserts in Mesa's headless WSI; the Linux runners
 // run it).
 #include "frame/FrameBuilder.hpp"
@@ -99,11 +102,30 @@ void present_frames(const std::vector<std::string>& hide, bool maintenance_expec
                 ATLAS_REQUIRE(report.has_value(), report.error().text());
                 CHECK(report->status == gpu::Acquired::ok);
             }
+            // The window gone (a phone's surface at a stop) with the frame kept: its targets first, then the swapchain,
+            // then its surface. Another given (the start): a new surface, a swapchain made from none, the frame's
+            // targets made again for it, no more; its frames present.
+            REQUIRE((*renderer)->keeps());
+            (*renderer)->release_targets();
+            bigger->reset();
+            surface = gpu::fail("the window went");
+            surface = gpu::make_headless_surface(*s.instance);
+            ATLAS_REQUIRE(surface.has_value(), surface.error().text());
+            REQUIRE(s.device->can_present(**surface)); // asked of each window's surface, as the session's attach asks
+            auto given = gpu::Swapchain::create(*s.device, **surface, {.width = 480, .height = 800}, nullptr);
+            ATLAS_REQUIRE(given.has_value(), given.error().text());
+            auto back = (*renderer)->retarget(**given);
+            ATLAS_REQUIRE(back.has_value(), back.error().text());
+            for (int i = 0; i < 6; ++i) {
+                auto report = (*renderer)->draw(0);
+                ATLAS_REQUIRE(report.has_value(), report.error().text());
+                CHECK(report->status == gpu::Acquired::ok);
+            }
             (*renderer)->drain();
             renderer->reset();
-            swapchain = std::move(bigger);
+            swapchain = std::move(given);
             (*builder)->set_inputs({.camera = standin::board_view(480, 800, 1.0)});
-            MESSAGE(gpu::name_of(config) << ": 14 frames presented across a resize");
+            MESSAGE(gpu::name_of(config) << ": 20 frames presented across a resize and a window gone and given");
         }
         const auto messages = s.take_messages();
         CHECK_MESSAGE(messages.empty(), (messages.empty() ? std::string() : messages.front()));
@@ -119,12 +141,14 @@ void present_frames(const std::vector<std::string>& hide, bool maintenance_expec
 
 } // namespace
 
-TEST_CASE("the map's frame presents, resizes and retires its swapchain without swapchain maintenance, the main path") {
+TEST_CASE("the map's frame presents, resizes and retires its swapchain, and keeps its frame across a window gone and "
+          "another given, without swapchain maintenance, the main path") {
     present_frames({"VK_EXT_swapchain_maintenance1", "VK_KHR_swapchain_maintenance1", "VK_EXT_surface_maintenance1",
                     "VK_KHR_surface_maintenance1"},
                    true);
 }
 
-TEST_CASE("the map's frame presents, resizes and retires its swapchain with swapchain maintenance where it has it") {
+TEST_CASE("the map's frame presents, resizes and retires its swapchain, and keeps its frame across a window gone and "
+          "another given, with swapchain maintenance where it has it") {
     present_frames({}, false);
 }

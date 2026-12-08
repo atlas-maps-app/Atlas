@@ -2,7 +2,9 @@
 // the ground alone with the sun up and with it set, which differ only by the woods' and the coaster tracks' shadows.
 // Away from the tracks' shadows the difference is the woods' union (th['shadow'] over the ground at shadow_op), held to
 // a CPU raster of the twin's woods path (each tree's 12-gon as the port projects it) at the standard 4x sample
-// positions; the tracks' shadows darken the ground along their paths.
+// positions; the tracks' shadows darken the ground along their paths. Drawn in runs of 5 segments
+// (Ground::cut_lines_at), the tracks' shadows give the bytes they give whole, in the renders' frame and in the app's
+// map.
 #if !defined(__ANDROID__)
 
 #include "base/pymath/PyMath.hpp"
@@ -12,6 +14,7 @@
 #include "gpu/Offscreen.hpp"
 #include "gpu/PipelineCache.hpp"
 #include "passes/Ground.hpp"
+#include "passes/LinePieces.hpp"
 #include "scene/Cover.hpp"
 #include "scene/World.hpp"
 #include "tests/ground/ground_draw.hpp"
@@ -25,6 +28,9 @@
 #include <array>
 #include <bit>
 #include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <format>
 #include <optional>
 #include <string>
 #include <vector>
@@ -54,26 +60,41 @@ bool inside(const std::vector<std::array<double, 2>>& poly, double x, double y) 
     return w != 0;
 }
 
-/// What a frame of the park drew: its pixels, the ground's decisions, the twin's woods' subpaths and the tracks'
-/// shadows' paths (device px), with their widths.
+/// What a frame of the park drew: its pixels as the image holds them and in RGBA8, the runs of its lines, the ground's
+/// decisions, the twin's woods' subpaths and the tracks' shadows' paths (device px), with their widths.
 struct ParkDraw {
+    gpu::Packed packed;
     gpu::Pixels pixels;
+    std::uint32_t runs = 0;
     passes::GroundFrame decided;
     std::vector<std::vector<std::array<double, 2>>> woods;
     std::vector<std::vector<std::array<double, 2>>> tracks;
     std::vector<double> widths;
 };
 
+/// How the park is drawn besides its camera and theme; by default as its woods' case draws it.
+struct ParkWay {
+    std::uint32_t most = passes::run_segments_most; ///< its lines in runs of at most this many segments (cut_lines_at)
+    bool grounded = false;                          ///< the app's map's frame
+    /// The last frame's moment, with no grain, so that two draws differ by their lines alone; none: the moment the
+    /// tile settled by.
+    std::optional<double> at;
+};
+
 /// The park's window drawn by the ground alone at `camera` with `theme`, until its tile is built and faded in.
 std::optional<ParkDraw> draw_park(const test::Session& session, const std::string& path,
-                                  const style::CameraState& camera, const style::ThemeBlock& theme) {
+                                  const style::CameraState& camera, const style::ThemeBlock& theme,
+                                  const ParkWay& way = {}) {
     const gpu::Device& device = *session.device;
     auto cache = gpu::PipelineCache::open(device.handle(), device.facts(), {}, 0, false);
     if (!cache) return std::nullopt;
     constexpr std::array<std::string_view, 3> ground_only{"composite", "frosted", "ground"};
     std::vector<std::unique_ptr<frame::Pass>> passes = frame::make_passes(ground_only);
     passes::Ground* g = test::ground_of(passes);
-    auto builder = frame::FrameBuilder::create(device, *cache, std::move(passes), {.steps = 0});
+    if (g == nullptr) return std::nullopt;
+    g->cut_lines_at(way.most);
+    auto builder = frame::FrameBuilder::create(device, *cache, std::move(passes),
+                                               {.steps = 0, .grain = !way.at.has_value(), .grounded = way.grounded});
     if (!builder) return std::nullopt;
     double now = 0;
     auto world = scene::World::create(device, (*builder)->passes(),
@@ -103,12 +124,22 @@ std::optional<ParkDraw> draw_park(const test::Session& session, const std::strin
         settled = f > 4 && cover.missing() == 0 && !cover.tiles().empty() &&
                   std::ranges::all_of(cover.tiles(), [](const scene::CoverTile& t) { return t.fade >= 1.0F; });
     }
-    // one more frame, all of it drawn
+    // one more frame, all of it drawn (at the moment asked, the tile settled by then)
+    if (way.at) {
+        if (!settled) return std::nullopt;
+        now = *way.at;
+        (*builder)->set_inputs(
+            {.camera = camera, .theme = theme, .seconds = now, .mode = frame::Mode::structural, .scene = world->get()});
+    }
     if (!(*renderer)->draw(0)) return std::nullopt;
     (*renderer)->drain();
     auto packed = (*output)->read_packed((*output)->latest());
     if (!packed) return std::nullopt;
-    ParkDraw d{.pixels = gpu::to_rgba8(*packed), .decided = g->decided(), .woods = {}, .tracks = {}, .widths = {}};
+    ParkDraw d;
+    d.pixels = gpu::to_rgba8(*packed);
+    d.packed = std::move(*packed);
+    d.runs = g->line_runs();
+    d.decided = g->decided();
     const frame::FrameState& state = (*builder)->state();
     twin::Stream s;
     g->emit(state, s, passes::Ground::phase_opaque);
@@ -287,6 +318,64 @@ TEST_CASE("ground: a park's woods' shadows are the union of the twin's 12-gons, 
     CHECK(off <= told / 20000);
     CHECK(along > 50);
     CHECK(static_cast<double>(darkened) >= 0.95 * static_cast<double>(along));
+}
+
+TEST_CASE("ground: a park's tracks' shadows drawn in runs of 5 segments give the bytes they give whole, in the "
+          "renders' frame and in the app's map") {
+    auto session = test::open_session();
+    if (!session) return;
+    const std::string path = test::park_window("park-shadows-cut");
+    ATLAS_REQUIRE(!path.empty());
+    // the sunny moment's light without a blur or the clouds' shadows, which move with the clock
+    style::ThemeBlock up = test::sunny();
+    up.flags &= ~style::theme_flag::shadow_blur;
+    up.shadow_blur = 0.0;
+    up.flags &= ~style::theme_flag::cloud_shadows;
+    up.cloud_shadows = 0;
+    constexpr std::uint32_t most = 5;
+    for (const bool grounded : {false, true}) {
+        CAPTURE(grounded);
+        // the woods' case's camera; in the app's map each track's shadow is one stretch in its metres (LINE_METRES)
+        style::CameraState camera = test::s1_camera(52.3747, 4.8844, 30.0, 50.0, 300.0);
+        if (grounded) camera.flags &= static_cast<std::uint32_t>(~style::camera_flag::engine_mode);
+        const auto draw = [&](const style::CameraState& c, std::uint32_t runs_of) {
+            return draw_park(*session, path, c, up, {.most = runs_of, .grounded = grounded, .at = 16.0});
+        };
+        const auto whole = draw(camera, passes::run_segments_most);
+        ATLAS_REQUIRE(whole.has_value(), "the park drawn whole");
+        const auto cut = draw(camera, most);
+        ATLAS_REQUIRE(cut.has_value(), "the park drawn in pieces");
+        // the runs the tracks' shadows' stretches take cut (a post's is one either way), past the one each takes whole
+        std::size_t stretches = 0;
+        std::int64_t added = 0;
+        for (const passes::TrackShadow& e : whole->decided.track_shadows) {
+            if (e.post || e.count < 2) continue;
+            ++stretches;
+            added += static_cast<std::int64_t>(passes::line_pieces(e.count - 1, most).size()) - 1;
+        }
+        REQUIRE(stretches > 0);
+        REQUIRE(added > 0); // a stretch longer than a run of 5
+        // the map leaving the park shadows out cuts every other line alike: the tracks' shadows' pieces are the
+        // difference
+        style::CameraState no_parks = camera;
+        no_parks.parts = style::camera_part::park_shadows;
+        const auto whole_without = draw(no_parks, passes::run_segments_most);
+        const auto cut_without = draw(no_parks, most);
+        ATLAS_REQUIRE(whole_without.has_value() && cut_without.has_value(), "the park drawn without its shadows");
+        CHECK(whole_without->decided.track_shadows.empty());
+        const std::int64_t by_day = static_cast<std::int64_t>(cut->runs) - static_cast<std::int64_t>(whole->runs);
+        const std::int64_t others =
+            static_cast<std::int64_t>(cut_without->runs) - static_cast<std::int64_t>(whole_without->runs);
+        CHECK(by_day - others == added);
+        CHECK(whole->packed.format == cut->packed.format);
+        CHECK(whole->packed.words == cut->packed.words);
+        // the park's shadows are on the frame
+        CHECK(whole->pixels != whole_without->pixels);
+        MESSAGE(std::format("{}: {} tracks' shadows' stretches, {} runs whole and {} in runs of {} ({} of them the "
+                            "stretches' pieces past one each)",
+                            grounded ? "the app's map" : "the renders' frame", stretches, whole->runs, cut->runs, most,
+                            added));
+    }
 }
 
 #endif
