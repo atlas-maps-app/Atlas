@@ -235,7 +235,9 @@ void Chosen::update(const frame::FrameState& state) {
                 const double half = listed ? listed_half : chosen_half;
                 const double reach = listed ? listed_reach : chosen_reach;
                 const Colour c = glow ? lifted(o.rgb, 0.35, listed ? 0.45 : 0.7)
-                                      : lifted(o.rgb, listed ? listed_lift : (night ? night_rim_lift : rim_lift),
+                                      : lifted(o.rgb,
+                                               listed ? (night ? night_listed_lift : listed_lift)
+                                                      : (night ? night_rim_lift : rim_lift),
                                                listed ? 0.9 : 1.0);
                 const std::size_t n = ol.ring.size();
                 for (std::size_t k = 0; k < n; ++k) {

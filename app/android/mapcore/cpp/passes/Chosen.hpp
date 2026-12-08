@@ -55,12 +55,14 @@ public:
     static constexpr std::uint32_t max_corners = 98304;
 
     /// The rims' widths (dp), how much lighter than its colour a rim is (toward white: the chosen one by day, at night,
-    /// a listed one), a through rim's share of its colour, a glow's reach (dp: the chosen one's, a listed one's).
+    /// a listed one by day, at night: as far over the chosen one's at night as by day, or the night's lift would make
+    /// them one), a through rim's share of its colour, a glow's reach (dp: the chosen one's, a listed one's).
     static constexpr double rim_dp = 2.5;
     static constexpr double listed_rim_dp = 1.75;
     static constexpr double rim_lift = 0.25;
     static constexpr double night_rim_lift = 0.4;
     static constexpr double listed_lift = 0.55;
+    static constexpr double night_listed_lift = night_rim_lift + (listed_lift - rim_lift);
     static constexpr float through_share = 0.5F;
     static constexpr double glow_dp = 16.0;
     static constexpr double listed_glow_dp = 10.0;
