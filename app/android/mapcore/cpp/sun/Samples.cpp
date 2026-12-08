@@ -1196,6 +1196,9 @@ struct QuayRoom {
     std::uint64_t samples = most_tile_quay_samples;
     std::uint64_t steps = most_tile_quay_steps;
     std::uint32_t cut = 0;
+#if defined(ATLAS_TESTS)
+    std::uint64_t stepped = 0; // the steps taken, each counted in the loop that takes it (SunTile::quay_steps)
+#endif
 };
 
 /// One quay edge's samples: its pieces outside bridge decks, each at half the water's depth, and a tall wall's
@@ -1224,6 +1227,9 @@ void quay_samples(TileSamples& out, const Region& region, std::uint32_t record, 
         room.steps -= static_cast<std::uint64_t>(k);
         std::optional<V2> run;
         for (int j = 0; j < k; ++j) {
+#if defined(ATLAS_TESTS)
+            ++room.stepped;
+#endif
             const double u0 = static_cast<double>(j) / k;
             const double u1 = static_cast<double>(j + 1) / k;
             if (under_deck(a.x + (((b.x - a.x) * (u0 + u1)) / 2), a.z + (((b.z - a.z) * (u0 + u1)) / 2), decks)) {
@@ -1628,6 +1634,9 @@ SunTile finish_tile(TileStart start, const Region& region, std::span<const Deck>
     // a tile whose quay edges were left out carries its pieces, none of them for those edges, though it has none
     if (!pieces.empty() || room.cut > 0) st.quays = std::make_shared<const std::vector<QuayPiece>>(std::move(pieces));
     st.quays_cut = room.cut;
+#if defined(ATLAS_TESTS)
+    st.quay_steps = room.stepped;
+#endif
     if (room.cut > 0) {
         log::warn(
             "vk sun: {}/{}/{} holds quay walls of more samples or deck steps than a tile takes: {} quay edges are "
