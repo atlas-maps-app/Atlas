@@ -6,12 +6,16 @@ import app.atlas.tiles.TerrainList
 import app.atlas.tiles.WorldIndex
 import org.junit.Assert.assertEquals
 import org.junit.Test
+import java.io.File
+import java.io.IOException
 
 /**
  * The terrain's ranges as TerrainReads asks for them (ENGINE.md part 6, step 2): the core's wants of a pack its region's
  * index holds at their block and identity, merged as the world's are (WorldReadsTest), each range with its pack, so a
  * block two regions hold has each region's ranges from its own index; another release's wants, those of a region whose
- * index has not come, and refused tiles left out.
+ * index has not come, and refused tiles left out. A step's packs wait by their id and release, across steps, a range
+ * that failed asked for after its pack's others once the wait is over, and the indexes' requests count against the
+ * step's (TerrainReads.kt's own call of WorldReads.chunks).
  */
 class TerrainReadsTest {
     private val nl = ByteArray(32) { 1 }
@@ -56,5 +60,65 @@ class TerrainReadsTest {
                 refused,
             ),
         )
+    }
+
+    /** The terrain of [packs] on release [tag], whose ranges in [down] (by their region and start) fail. */
+    private inner class Source(var tag: String) : TerrainReads.Source {
+        val down = HashSet<Pair<String, Long>>()
+        val asked = ArrayList<String>()
+        var indexes = 0
+        override val release: String? get() = tag
+        override fun take(blocks: List<Pair<Int, Int>>, said: (String) -> Unit) = List(indexes) { "index $it" }.also { asked += it }
+        override fun packsAt(blocks: List<Pair<Int, Int>>) = packs
+        override fun head(p: TerrainFetch.Pack): List<Pair<Long, ByteArray>> = error("every head is held here")
+        override fun range(p: TerrainFetch.Pack, offset: Long, length: Int): ByteArray {
+            asked += "${p.region.id} $offset"
+            if (p.region.id to offset in down) throw IOException("HTTP 503")
+            return ByteArray(length)
+        }
+        override fun creditsOf(sourceIds: List<String>) = emptyList<String>()
+    }
+
+    /** A core whose drawn tiles reach [block] and want [wants]; it keeps what comes. */
+    private inner class Core(val wants: List<MapCore.WorldWant>) : TerrainReads.Core {
+        override fun worldCache(dir: String, budget: Long) = ""
+        override fun terrainBlocks() = listOf(block)
+        override fun terrainWants() = wants
+        override fun terrainKeep(identity: ByteArray, offset: Long, bytes: ByteArray) = MapCore.WorldKept(1, emptyList())
+        override fun terrainSources() = emptyList<String>()
+        override fun worldHead(dir: String, budget: Long, length: Long, identity: ByteArray, ranges: List<Pair<Long, ByteArray>>) = ""
+    }
+
+    @Test
+    fun aStepsPacksWaitByTheirIdAndReleaseAcrossStepsAndItsIndexesRequestsCount() {
+        var t = 0L
+        val source = Source("terrain-1")
+        // the Netherlands' two ranges (apart), then Germany's; the Netherlands' nearest fails
+        val core = Core(listOf(want(nl, 1, 0, 100), want(nl, 2, 500_000, 100), want(de, 3, 0, 100)))
+        source.down += "netherlands" to 0L
+        val reads = TerrainReads(source, File("world-cache"), { 1L shl 30 }, clock = { t }, held = { ids -> BooleanArray(ids.size) { true } })
+        val owner = Any()
+        reads.step(owner, core)
+        assertEquals(listOf("netherlands 0", "germany 0"), source.asked)
+        source.asked.clear()
+        t = 500
+        reads.step(owner, core)
+        assertEquals(listOf("germany 0"), source.asked)
+        source.asked.clear()
+        t = 2_000
+        reads.step(owner, core)
+        assertEquals(listOf("netherlands 500000", "netherlands 0", "germany 0"), source.asked)
+        // a new release: its pack of the same id waits for nothing
+        source.asked.clear()
+        source.tag = "terrain-2"
+        t = 2_500
+        reads.step(owner, core)
+        assertEquals(listOf("netherlands 0", "germany 0"), source.asked)
+        // eight regions' indexes taken: the step's requests made, no range is asked for
+        source.asked.clear()
+        source.indexes = WorldReads.REQUESTS_PER_STEP
+        t = 10_000
+        reads.step(owner, core)
+        assertEquals((0 until WorldReads.REQUESTS_PER_STEP).map { "index $it" }, source.asked)
     }
 }
