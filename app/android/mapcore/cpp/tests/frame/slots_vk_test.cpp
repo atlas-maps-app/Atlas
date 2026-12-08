@@ -259,8 +259,9 @@ TEST_CASE("a resize with a frame in flight: to another size with the same format
     REQUIRE(buildings != nullptr);
     auto builder = frame::FrameBuilder::create(device, *cache, std::move(passes), {}, &watch);
     ATLAS_REQUIRE(builder.has_value(), builder.error().text());
-    double now = 0;
-    auto world = scene::World::create(device, (*builder)->passes(), {.workers = 3, .clock = [&now] { return now; }});
+    std::atomic<double> now{0}; // the world's clock, read on its workers' threads too (the sun's, at a new moment)
+    auto world =
+        scene::World::create(device, (*builder)->passes(), {.workers = 3, .clock = [&now] { return now.load(); }});
     ATLAS_REQUIRE(world.has_value(), world.error().text());
     ATLAS_REQUIRE((*world)->add_globals(fields).has_value(), "the fields' provider was not added");
     for (const char* name : {"amsterdam", "grachten"}) {
@@ -298,7 +299,7 @@ TEST_CASE("a resize with a frame in flight: to another size with the same format
     CHECK(ground->glow_layer() == nullptr);
 
     const auto draw_in = [&](const style::CameraState& camera, const style::ThemeBlock& theme) {
-        now += 0.05;
+        now = now.load() + 0.05;
         (*builder)->set_inputs(
             {.camera = camera, .theme = theme, .seconds = 0, .mode = frame::Mode::full, .scene = world->get()});
         auto report = (*renderer)->draw(0);
