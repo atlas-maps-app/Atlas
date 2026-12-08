@@ -140,7 +140,9 @@ class ServicesTest {
      * field, read by reflection, is the test's one seam) for as long as the test likes: nothing is told while it is
      * held, and the first value a collector sees finds the store the sync attached. Nothing is asked of the value till
      * the sync's thread is blocked at the lock (batch 8 M5: asked at once, before IO had begun the sync, a version that
-     * told the change as the sync began passed most runs).
+     * told the change as the sync began passed most runs). The collector reads the regions as the change is told, in
+     * the thread that tells it (Unconfined): a change told in the sync before the store is attached finds none, every
+     * run (batch 8c, reader A's 6: read on Default, it found none only where the attach was slower than its waking).
      */
     @Test
     fun theRegionsChangeIsToldOnceTheStoresAreSynced() = runBlocking {
@@ -151,7 +153,7 @@ class ServicesTest {
             val told = s.regionsChanged.value
             // the regions' size as a collector finds it at each change told after [told]
             val found = Collections.synchronizedList(ArrayList<Int>())
-            val collecting = launch(Dispatchers.Default) { s.regionsChanged.collect { if (it > told) found += s.placeStores.size } }
+            val collecting = launch(Dispatchers.Unconfined) { s.regionsChanged.collect { if (it > told) found += s.placeStores.size } }
             // a region's store, as a download leaves it
             val raw = TempFiles.file("golf", ".json").apply {
                 writeText("""{"elements":[{"type":"node","id":1,"lat":52.37,"lon":4.88,"tags":{"leisure":"golf_course","name":"Spaarnwoude"}}]}""")
@@ -183,7 +185,10 @@ class ServicesTest {
      * The national parks a region keeps once the phone is online are told as a change of the regions (the app
      * maintainer, 1 December 2026, batch 8 M4): nothing was told, so Ask, which plans again only at a change told, went
      * on without them. Against an Overpass of the test's own: the first value a collector sees after the keep finds the
-     * parks, by their kind (a store's size is its filing's count, which the keep leaves as it was).
+     * parks, by their kind (a store's size is its filing's count, which the keep leaves as it was). The collector reads
+     * them as the change is told, in the thread that tells it (Unconfined): a change told before the keep finds none,
+     * every run (batch 8c, reader A's 7: read on Default, only the mock's round trip made it so). It does not hold that
+     * a keep that kept nothing, or failed, tells nothing: no wait on the keep's end can see it (it costs a plan more).
      */
     @Test
     fun theParksKeptAreToldAsAChangeOfTheRegions() = runBlocking<Unit> {
@@ -215,7 +220,7 @@ class ServicesTest {
                 val told = s.regionsChanged.value
                 // the parks the regions hold as a collector finds them at each change told after [told]
                 val found = Collections.synchronizedList(ArrayList<Int>())
-                val collecting = launch(Dispatchers.Default) {
+                val collecting = launch(Dispatchers.Unconfined) {
                     s.regionsChanged.collect { if (it > told) found += s.placeStores.byTag("boundary", "national_park").size }
                 }
                 // the store is attached, and its country's parks asked for in the background, the phone being online
