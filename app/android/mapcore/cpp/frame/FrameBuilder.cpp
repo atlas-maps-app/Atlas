@@ -480,7 +480,7 @@ bool FrameBuilder::derive(std::uint64_t number, std::uint32_t slot, const gpu::O
             settings.haze1 += ((far.haze_reach * spec.dist) - settings.haze1) * w.caps;
             settings.haze_scale = 1.0 - w.haze;
             settings.weather_gone = w.haze;
-            if (state_.grounded) settings.clouds_gone = w.caps;
+            settings.clouds_gone = scene::clouds_gone(far, spec.dist, state_.grounded);
             space = w.space;
         }
     }

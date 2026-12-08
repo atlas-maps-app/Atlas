@@ -120,6 +120,27 @@ TEST_CASE("the ladder: its weights are 0 up to their first knot and 1 from their
     CHECK(!typed->ladder.has_value());
 }
 
+TEST_CASE("the clouds' shadows on the app's map: whole to 18 km, none from 75 km, kept in the engine's mode") {
+    const tiles::WorldLadder l = load::world_ladder();
+    // whole up to the ladder's from (the home's 430 m, the board's 2,300 m, 18 km)
+    for (const double d : {430.0, 2'300.0, 10'000.0, 17'999.0, 18'000.0}) {
+        INFO("at " << d << " m");
+        CHECK(scene::clouds_gone(l, d, true) == 0.0);
+    }
+    // thinning between, with the caps' weight
+    const double at30 = scene::clouds_gone(l, 30'000.0, true);
+    CHECK(at30 > 0.0);
+    CHECK(at30 < 1.0);
+    CHECK(at30 == scene::ladder_weights(l, 30'000.0).caps);
+    // none from 75 km, where the frame drops their step
+    for (const double d : {75'000.0, 300'000.0, 600'000.0, 2'000'000.0, 12'000'000.0}) {
+        INFO("at " << d << " m");
+        CHECK(scene::clouds_gone(l, d, true) >= 1.0);
+    }
+    // off the grounded map (the engine's mode, its own clouds) nothing is taken
+    for (const double d : {430.0, 30'000.0, 300'000.0}) CHECK(scene::clouds_gone(l, d, false) == 0.0);
+}
+
 TEST_CASE("the ladder's sun: the point it is overhead of follows from its azimuth and elevation over the moment's "
           "place, by day and under the horizon") {
     for (const scene::GeoPoint sun :

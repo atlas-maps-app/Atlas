@@ -41,6 +41,11 @@ LadderWeights ladder_weights(const tiles::WorldLadder& ladder, double distance) 
             .haze = ladder_weight(distance, ladder.ramps, ladder.ring)};
 }
 
+double clouds_gone(const tiles::WorldLadder& ladder, double distance, bool grounded) noexcept {
+    if (!grounded || distance <= ladder.from) return 0.0;
+    return ladder_weights(ladder, distance).caps;
+}
+
 GeoPoint sub_solar(double azimuth, double elevation, double lat, double lon) noexcept {
     const double az = pymath::radians(azimuth);
     const double el = pymath::radians(elevation);
