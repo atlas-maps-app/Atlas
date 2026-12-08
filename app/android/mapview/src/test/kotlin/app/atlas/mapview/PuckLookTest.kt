@@ -3,6 +3,7 @@ package app.atlas.mapview
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
+import app.atlas.geo.Geo
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -18,6 +19,9 @@ import kotlin.math.sin
  * The canvas's puck in its two looks, as the core draws its own (location_vk_test): one painter draws a live fix and then
  * an old one, each on a clear bitmap. The old one is grey (#6C717B) wherever the live one is blue (#2E5BFF), its ring
  * white, and its cone's colour its look's: the cone's shader, kept between frames, is made again for another colour.
+ * The faint parts too, each read where it alone is drawn over a clear bitmap: the accuracy's circle (13 %, its edge 35 %),
+ * the halo (16 %) and the glow under the dot (55 %, blurred, 2 dp down). A pixel's colour there is its look's, within the
+ * rounding a faint pixel's unpremultiplied colour carries.
  */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -25,8 +29,6 @@ import kotlin.math.sin
 class PuckLookTest {
     @Test
     fun anOldPositionIsGreyWhereALiveOneIsBlue() {
-        val d = 2f
-        val g = GroundView(CameraOps.camera(CameraPosition(Fixtures.westermarkt, 17.0), Viewport(400, 400, d)))
         val painter = OverlayPainter(d)
         val pt = FloatArray(2)
         assertTrue(g.project(Fixtures.westermarkt, pt))
@@ -37,7 +39,7 @@ class PuckLookTest {
         val a = Math.toRadians(90.0 - 25.0)
         val coneX = (x + 30f * d * sin(a)).toInt()
         val coneY = (y + 2f * d - 30f * d * cos(a)).toInt()
-        for ((look, colour) in listOf(UserLocation.Look.LIVE to 0xFF2E5BFF.toInt(), UserLocation.Look.OLD to 0xFF6C717B.toInt())) {
+        for ((look, colour) in looks) {
             val b = Bitmap.createBitmap(400, 400, Bitmap.Config.ARGB_8888)
             painter.drawLocation(Canvas(b), g, UserLocation(Fixtures.westermarkt, 5.0, heading = 90.0, look = look))
             val dot = b.getPixel(x.toInt(), y.toInt())
@@ -46,6 +48,69 @@ class PuckLookTest {
             assertEquals("$look: the dot", hex(colour), hex(dot))
             assertEquals("$look: the ring, 8.5 dp out", hex(Color.WHITE), hex(b.getPixel((x - 8.5f * d).toInt(), y.toInt())))
             assertTrue("$look: the cone's bright side ${hex(cone)}, not 40 % of ${hex(colour)}", near(cone, colour, 3) && Color.alpha(cone) in 90..115)
+        }
+    }
+
+    private val d = 2f
+    private val g = GroundView(CameraOps.camera(CameraPosition(Fixtures.westermarkt, 17.0), Viewport(400, 400, d)))
+    private val looks = listOf(UserLocation.Look.LIVE to 0xFF2E5BFF.toInt(), UserLocation.Look.OLD to 0xFF6C717B.toInt())
+
+    /** The puck at Westermarkt in [look], no heading, on a clear bitmap; the dot's centre in [at]. */
+    private fun drawn(look: UserLocation.Look, accuracyM: Double, at: FloatArray): Bitmap {
+        assertTrue(g.project(Fixtures.westermarkt, at))
+        val b = Bitmap.createBitmap(400, 400, Bitmap.Config.ARGB_8888)
+        OverlayPainter(d).drawLocation(Canvas(b), g, UserLocation(Fixtures.westermarkt, accuracyM, look = look))
+        return b
+    }
+
+    @Test
+    fun anOldPositionsAccuracyCircleIsGrey() {
+        val accuracyM = 30.0
+        val pt = FloatArray(2)
+        val edge = FloatArray(2)
+        for ((look, colour) in looks) {
+            val b = drawn(look, accuracyM, pt)
+            val x = pt[0]
+            val y = pt[1].toInt()
+            assertTrue(g.project(Geo.destination(Fixtures.westermarkt, 270.0, accuracyM), edge))
+            val r = x - edge[0]
+            assertTrue("the circle's radius $r px, past the halo's 20 dp and on the bitmap", r > 30f * d && r < x - 4f)
+            // the fill, between the glow's reach (about 22 dp) and the edge
+            val fill = b.getPixel((x - (24f * d + r) / 2).toInt(), y)
+            // the edge, 1 dp: the most opaque pixel across it
+            val ring = (-4..4).map { b.getPixel((x - r).toInt() + it, y) }.maxBy { Color.alpha(it) }
+            println("puck $look: the circle ${r / d} dp, its fill ${hex(fill)}, its edge ${hex(ring)}")
+            assertTrue("$look: the circle's fill ${hex(fill)}, not 13 % of ${hex(colour)}", near(fill, colour, 8) && Color.alpha(fill) in 28..38)
+            assertTrue("$look: the circle's edge ${hex(ring)}, not 35 % of ${hex(colour)}", near(ring, colour, 4) && Color.alpha(ring) in 60..120)
+        }
+    }
+
+    @Test
+    fun anOldPositionsHaloIsGrey() {
+        val pt = FloatArray(2)
+        for ((look, colour) in looks) {
+            // 5 m: the accuracy within the halo, so no circle
+            val b = drawn(look, 5.0, pt)
+            // 18 dp west of the dot: past the ring (10 dp), in the halo (20 dp), the glow there under 2 %
+            val halo = b.getPixel((pt[0] - 18f * d).toInt(), pt[1].toInt())
+            println("puck $look: the halo ${hex(halo)}")
+            assertTrue("$look: the halo ${hex(halo)}, not 16 % of ${hex(colour)}", near(halo, colour, 6) && Color.alpha(halo) in 38..52)
+        }
+    }
+
+    @Test
+    fun anOldPositionsGlowIsGrey() {
+        val pt = FloatArray(2)
+        for ((look, colour) in looks) {
+            val b = drawn(look, 5.0, pt)
+            val x = pt[0].toInt()
+            // 12 dp under the dot and over it, past the ring: the glow is 2 dp down, so it lies on the halo under the dot
+            val under = b.getPixel(x, (pt[1] + 12f * d).toInt())
+            val over = b.getPixel(x, (pt[1] - 12f * d).toInt())
+            println("puck $look: under the dot ${hex(under)}, over it ${hex(over)}")
+            assertTrue("$look: under the dot ${hex(under)}, not the glow on the halo, ${hex(colour)}", near(under, colour, 4))
+            assertTrue("$look: over the dot ${hex(over)}, not the glow's edge on the halo, ${hex(colour)}", near(over, colour, 5))
+            assertTrue("$look: the glow under the dot ${hex(under)} not over its edge over it ${hex(over)}", Color.alpha(under) > Color.alpha(over) + 15)
         }
     }
 

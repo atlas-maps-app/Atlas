@@ -737,7 +737,7 @@ internal class MapController(initial: MapState, private val scope: CoroutineScop
                 principalXDp = lv.widthDp / 2.0, widthPx = v.width, heightPx = v.height, widthDp = lv.widthDp, heightDp = lv.heightDp,
                 density = v.density.toDouble(), rest = rest, follow = state.follow != Follow.NONE,
                 pack = pack?.number ?: 0L, profile = pack?.profile ?: CameraWriter.PROFILE_NONE, draw = true,
-                location = location?.let { MapCameraSource.Location(it.at.lat, it.at.lon, it.accuracyM.toFloat(), it.heading?.toFloat(), lookOf(it.look)) },
+                location = location?.let(::coreLocation),
                 off = MapParts.cameraBits(off), worldUnder = under, lightCascades = MapParts.lightCascades(off),
             ),
         )
@@ -1903,6 +1903,14 @@ internal class MapController(initial: MapState, private val scope: CoroutineScop
         const val LOOK_AHEAD_MS = 600.0
         const val TAPE_LINGER_MS = 2500L
         const val TAPE_FADE_MS = 300.0
+
+        /**
+         * The location as the core's camera carries it ([publishCamera]), its look with it. A fix that turns old where it
+         * stands is another [UserLocation] (the look is one of its fields), so the camera is published again and the core
+         * draws the puck grey (LookRepublishTest).
+         */
+        fun coreLocation(loc: UserLocation) =
+            MapCameraSource.Location(loc.at.lat, loc.at.lon, loc.accuracyM.toFloat(), loc.heading?.toFloat(), lookOf(loc.look))
 
         /** The look as the camera state writes it, by name: a third look cannot compile unmapped. */
         fun lookOf(look: UserLocation.Look): Int = when (look) {
