@@ -3,14 +3,17 @@
 // pixels at its place, blended over the frame as premultiplied colour, exactly; two dots that meet folded into a
 // cluster of two, drawn as its bubble (the disc of its colour inside the white one, the shadow below it) with its
 // count's sprite centred on it; the draws the lowest priority first; and the labels keeping clear of the markers (a
-// label at a pin's place is not placed while the pin is there, and is once it is gone). With ATLAS_MARKERS_PPM naming
-// a folder, each configuration's frame is written there.
+// label at a pin's place is not placed while the pin is there, and is once it is gone); and a pin giving way to the
+// chosen shape its marker names while the shape is drawn and spans the bound (frame/Chosen.hpp), never neither. With
+// ATLAS_MARKERS_PPM naming a folder, each configuration's frame is written there.
 #include "base/pymath/PyMath.hpp"
+#include "frame/Chosen.hpp"
 #include "frame/FrameBuilder.hpp"
 #include "frame/PassRegistry.hpp"
 #include "gpu/PipelineCache.hpp"
 #include "labels/Sprites.hpp"
 #include "markers/Markers.hpp"
+#include "passes/Chosen.hpp"
 #include "passes/Labels.hpp"
 #include "passes/Markers.hpp"
 #include "standin/View.hpp"
@@ -22,10 +25,12 @@
 #include <doctest/doctest.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdlib>
 #include <format>
 #include <memory>
+#include <thread>
 #include <vector>
 
 #if !defined(__ANDROID__)
@@ -309,6 +314,143 @@ TEST_CASE("the app's markers drawn: their looks on whole pixels, a cluster's bub
         CHECK(labels->drawn()[0].stand.y == pin_y);
         renderer->reset();
     }
+    const auto messages = session->take_messages();
+    for (const auto& m : messages) MESSAGE("validation: " << m);
+    CHECK(messages.empty());
+}
+
+TEST_CASE("a marker's pin gives way to its chosen shape while the shape spans 30 dp, and comes back past the bound "
+          "or when nothing is chosen: never neither") {
+    // frame/Chosen.hpp's pin_gives_way, passes/Markers.cpp: a pin naming a ground shape of 120 m about its place (by
+    // its key), another naming a shape not chosen, the chosen pass before the markers pass as in the registry. Before
+    // the chosen pass's pipelines are made (the first frame something is chosen) the shape is not drawn and both pins
+    // are; once the shape is drawn and spans 30 dp or more, its pin is not and the other is; from far off, the shape a
+    // few dp across (still drawn), its pin again; and with nothing chosen, both pins as today
+    auto session = test::open_session();
+    if (!session) return;
+    const gpu::Device& device = *session->device;
+    auto cache = gpu::PipelineCache::open(device.handle(), device.facts(), {}, 0, false);
+    ATLAS_REQUIRE(cache.has_value(), cache.error().text());
+    const std::array<std::string_view, 1> composite{"composite"};
+    std::vector<std::unique_ptr<frame::Pass>> passes = frame::make_passes(composite);
+    auto owned_chosen = std::make_unique<passes::Chosen>();
+    const passes::Chosen* chosen_pass = owned_chosen.get();
+    passes.push_back(std::move(owned_chosen));
+    auto owned = std::make_unique<passes::Markers>();
+    const passes::Markers* markers = owned.get();
+    passes.push_back(std::move(owned));
+    auto builder = frame::FrameBuilder::create(device, *cache, std::move(passes), {.clear = clear, .steps = 0});
+    ATLAS_REQUIRE(builder.has_value(), builder.error().text());
+    passes::SpriteGlobals globals(device);
+    const double lat0 = standin::origin_latitude;
+    const double lon0 = standin::origin_longitude;
+    const view::GroundFrame ground{
+        .lat0 = lat0, .lon0 = lon0, .kx = 111320.0 * pymath::cos(pymath::radians(lat0)), .kz = 110540.0};
+    Stub world(ground, &globals);
+    const auto lat_of = [&](double z) { return lat0 - (z / ground.kz); };
+    const auto lon_of = [&](double x) { return lon0 + (x / ground.kx); };
+    constexpr std::uint32_t key = 0xC0FF'EE01U;
+    const std::vector<markers::Marker> list{
+        {.latitude = lat0,
+         .longitude = lon0,
+         .priority = 5,
+         .style = markers::Style::pin,
+         .look = 0,
+         .look_left = 0,
+         .shape = key},
+        {.latitude = lat0,
+         .longitude = lon_of(150.0),
+         .priority = 4,
+         .style = markers::Style::pin,
+         .look = 0,
+         .look_left = 0,
+         .shape = key + 1},
+    };
+    auto set = markers::MarkerSet::make(list, {image(24, 20, 12, 10, 1)}, {}, density, 1);
+    ATLAS_REQUIRE(set.has_value(), markers::describe(set.error()));
+    frame::Chosen chosen;
+    chosen.shapes.push_back({.key = key,
+                             .rings = {{{lat_of(-60.0), lon_of(-60.0)},
+                                        {lat_of(-60.0), lon_of(60.0)},
+                                        {lat_of(60.0), lon_of(60.0)},
+                                        {lat_of(60.0), lon_of(-60.0)}}},
+                             .line = false,
+                             .fill = 0x662E'5BFFU,
+                             .stroke = 0xFF2E'5BFFU,
+                             .width_dp = 2.0F});
+    style::CameraState near =
+        standin::board_view(frame_width, frame_height, static_cast<double>(density), 46.0, 18.0, 300.0);
+    near.flags = style::camera_flag::rest;
+    style::CameraState far = near;
+    far.distance = 3000.0;
+    const auto configs = configurations(device);
+    ATLAS_REQUIRE(!configs.empty());
+    auto output = gpu::Offscreen::create(device, {.width = frame_width, .height = frame_height}, 2, gpu::Depth::eight);
+    ATLAS_REQUIRE(output.has_value(), output.error().text());
+    auto renderer = gpu::Renderer::create(device, **output, **builder, configs.front());
+    ATLAS_REQUIRE(renderer.has_value(), renderer.error().text());
+    double seconds = 1.0;
+    // `frames` frames of `camera` with what is chosen (null: nothing)
+    const auto draw = [&](const style::CameraState& camera, const frame::Chosen* c, int frames) {
+        for (int f = 0; f < frames; ++f) {
+            (*builder)->set_inputs(
+                {.camera = camera, .seconds = seconds, .scene = &world, .markers = set->get(), .chosen = c});
+            seconds += 0.016;
+            auto report = (*renderer)->draw(0);
+            ATLAS_REQUIRE_OR_RETURN(false, report.has_value(), report.error().text());
+        }
+        (*renderer)->drain();
+        return true;
+    };
+    const auto placed = [&](std::uint32_t i) {
+        return std::ranges::find(markers->layout().placed(), i) != markers->layout().placed().end();
+    };
+    const auto shown_span = [&]() {
+        const frame::ChosenShown* shown = (*builder)->state().chosen_shown;
+        if (shown == nullptr) return -1.0F;
+        for (const frame::ShownShape& sh : shown->shapes) {
+            if (sh.key == key) return sh.span_px;
+        }
+        return -1.0F;
+    };
+    // nothing chosen: both pins
+    ATLAS_REQUIRE(draw(near, nullptr, 2));
+    CHECK(placed(0));
+    CHECK(placed(1));
+    // the first frame something is chosen: the pass's pipelines not made yet, the shape not drawn, the pins drawn
+    ATLAS_REQUIRE(draw(near, &chosen, 1));
+    CHECK(!chosen_pass->made());
+    CHECK(shown_span() < 0.0F);
+    CHECK(placed(0));
+    CHECK(placed(1));
+    for (int n = 0; n < 300 && !chosen_pass->made(); ++n) {
+        ATLAS_REQUIRE(draw(near, &chosen, 1));
+        if (!chosen_pass->made()) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    ATLAS_REQUIRE(chosen_pass->made());
+    // the shape drawn, spanning the bound: its pin gives way, the other's stays
+    ATLAS_REQUIRE(draw(near, &chosen, 2));
+    const float span = shown_span();
+    const double bound = frame::pin_bound_dp * static_cast<double>(density);
+    MESSAGE(std::format("near: the shape spans {:.0f} px (the bound {:.0f} px)", span, bound));
+    CHECK(static_cast<double>(span) >= bound);
+    CHECK(!placed(0));
+    CHECK(placed(1));
+    // from far off, the shape a few dp across: its pin again
+    ATLAS_REQUIRE(draw(far, &chosen, 2));
+    const float far_span = shown_span();
+    MESSAGE(std::format("far: the shape spans {:.1f} px", far_span));
+    CHECK(far_span >= 0.0F);
+    CHECK(static_cast<double>(far_span) < bound);
+    CHECK(placed(0));
+    // near again, then nothing chosen: both pins as today
+    ATLAS_REQUIRE(draw(near, &chosen, 2));
+    CHECK(!placed(0));
+    ATLAS_REQUIRE(draw(near, nullptr, 2));
+    CHECK(shown_span() < 0.0F);
+    CHECK(placed(0));
+    CHECK(placed(1));
+    renderer->reset();
     const auto messages = session->take_messages();
     for (const auto& m : messages) MESSAGE("validation: " << m);
     CHECK(messages.empty());
