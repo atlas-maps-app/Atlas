@@ -1169,6 +1169,10 @@ card_and_back() {
     /^vk output remade [0-9]+ x [0-9]+ / { m = $4 "x" $6 } END { print m }' "$OUT/map-card.txt")
   echo "map: the quests' card and back five times: $changes surface changes, the last ${last:-none}; the core's output after it ${made:-none made}"
   grep -E '^vk (swapchain|retarget):' "$OUT/map-card.txt" | head -3
+  # the core's window, surface and output lines from the last surface change but two on (D9's finder: whether the
+  # output made at the card's size after the window came back was asked for the card or for the whole window)
+  awk '/^vk window: surface changed / { n++ } { line[NR] = $0; at[NR] = n } END { for (i = 1; i <= NR; i++) if (at[i] >= n - 2) print "map card: " line[i] }' \
+    "$OUT/map-card.txt" | tail -40
   [ -n "$last" ] && [ "$last" = "$made" ] ||
     { echo "MAP FAILED: after the quests' card the core's output is ${made:-none} for a window of ${last:-?} (D9)"; FAIL=1; }
   adb exec-out screencap -p > "$OUT/map-card.png"
