@@ -22,6 +22,8 @@ import app.atlas.search.PlaceRecord
 import app.atlas.search.PlaceSource
 import app.atlas.testing.Fixtures
 import app.atlas.testing.testServices
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -35,10 +37,12 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import java.time.Duration
+import java.util.Collections
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import kotlin.coroutines.CoroutineContext
 
 /**
  * Ask watches the regions on the phone (the app maintainer, 30 November 2026, batch 8 point 1b; 1 December 2026, batch
@@ -76,11 +80,19 @@ class AskWatchesTheRegionsTest {
     /** A plan shown, and none under way. */
     private fun AskState.atRest() = !running && plan != null
 
-    /** Ask's view model alone, kept in [models] as the screen keeps it, asking [here] where the phone is. */
-    private fun alone(models: ViewModelStore, s: Services, here: () -> LatLon = { Services.WESTERKERK }): AskViewModel =
+    /**
+     * Ask's view model alone, kept in [models] as the screen keeps it, asking [here] where the phone is, its plans made
+     * on [plansOn].
+     */
+    private fun alone(
+        models: ViewModelStore,
+        s: Services,
+        here: () -> LatLon = { Services.WESTERKERK },
+        plansOn: CoroutineDispatcher = Dispatchers.Default,
+    ): AskViewModel =
         ViewModelProvider(models, object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
-            override fun <T : ViewModel> create(modelClass: Class<T>): T = AskViewModel(s, sentence, here, "en") as T
+            override fun <T : ViewModel> create(modelClass: Class<T>): T = AskViewModel(s, sentence, here, "en", plansOn) as T
         })[AskViewModel::class.java]
 
     /** A region's store whose searches throw while [failing], as a store closed under them does, [thrown] times. */
@@ -192,7 +204,8 @@ class AskWatchesTheRegionsTest {
     /**
      * One plan as Ask opens (the app maintainer, 1 December 2026, batch 8 M2, Search's word): the watch's first value
      * is the first plan, and the model makes none of its own. The model alone, as the screen keeps it; each plan asks
-     * once where the phone is.
+     * once where the phone is. A plan of the model's own that the watch's first value cancels before its block runs
+     * asks nowhere, so this cannot see it: [onePlanBegunAsAskOpens] does (7 December 2026, batch 8c, reader A's 2).
      */
     @Test
     fun onePlanAsAskOpens() {
@@ -206,6 +219,34 @@ class AskWatchesTheRegionsTest {
             shadowOf(Looper.getMainLooper()).idle()
             assertSame("no other plan", first, m.state.value)
             assertEquals("one plan asked where the phone is", 1, asked.get())
+        } finally {
+            models.clear()
+            s.close()
+        }
+    }
+
+    /**
+     * One plan begun as Ask opens (the app maintainer, 7 December 2026, batch 8c, reader A's 2): the watch's first
+     * value begins the first plan, and the model begins none of its own. Each plan's block is handed to the dispatcher
+     * the model plans on as `run` launches it, before anything can cancel it, so the jobs handed over count every plan
+     * begun: one the model began of its own, cancelled by the watch's first value before its block ran, as well.
+     */
+    @Test
+    fun onePlanBegunAsAskOpens() {
+        val s = testServices()
+        val begun = Collections.synchronizedSet(HashSet<Job>())
+        val plansOn = object : CoroutineDispatcher() {
+            override fun dispatch(context: CoroutineContext, block: Runnable) {
+                context[Job]?.let { begun += it }
+                Dispatchers.Default.dispatch(context, block)
+            }
+        }
+        val models = ViewModelStore()
+        val m = alone(models, s, plansOn = plansOn)
+        try {
+            until("the first plan") { m.state.value.atRest() }
+            shadowOf(Looper.getMainLooper()).idle()
+            assertEquals("one plan begun as Ask opens", 1, begun.size)
         } finally {
             models.clear()
             s.close()

@@ -73,6 +73,7 @@ import app.atlas.ui.kit.rememberSpeechInput
 import app.atlas.ui.kit.shortDistance
 import app.atlas.ui.kit.walkMinutes
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -107,9 +108,17 @@ data class AskState(
 
 /**
  * Ask's brain: the sentence read on the phone into steps ("then"), each step searched around the stop before over the
- * downloaded regions, timed from now with walks and usual stays. Nothing leaves the phone.
+ * downloaded regions, timed from now with walks and usual stays. Nothing leaves the phone. Each plan is made on
+ * [plansOn]: it is there for tests, which count the plans begun, and the screen never hands one in (the app
+ * maintainer, 7 December 2026, batch 8c, reader A's 2).
  */
-class AskViewModel(private val services: Services, initial: String, private val here: () -> LatLon, private val lang: String) : ViewModel() {
+class AskViewModel(
+    private val services: Services,
+    initial: String,
+    private val here: () -> LatLon,
+    private val lang: String,
+    private val plansOn: CoroutineDispatcher = Dispatchers.Default,
+) : ViewModel() {
     private val mutable = MutableStateFlow(AskState(text = initial))
     val state: StateFlow<AskState> = mutable.asStateFlow()
     private var job: Job? = null
@@ -151,7 +160,7 @@ class AskViewModel(private val services: Services, initial: String, private val 
         job = viewModelScope.launch {
             try {
                 val started = System.nanoTime()
-                val r = withContext(Dispatchers.Default) {
+                val r = withContext(plansOn) {
                     // the places and addresses over every store the plan is made with, off the main thread
                     // ([AskState.noRegion]: 0 is no region)
                     val regions = services.placeStores.size
