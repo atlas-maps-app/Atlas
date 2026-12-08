@@ -1,0 +1,295 @@
+// The places shown by their own shapes on the ground (frame/Chosen.hpp's GroundShape; passes/Chosen.cpp), on the
+// host's Vulkan at the Westerkerk home in the app's map over the bundled render packs (ATLAS_TILES_DIR), the ground
+// and the buildings drawn as the registry draws them: a polygon of 240 m about the home's target with a hole of 70 m
+// in it, and a line of two points 200 m beyond it. Where the finger's ray meets the street inside the polygon and out
+// of its hole, its fill is drawn, over the roads it crosses (those the ground's pick names) as over the rest; in its
+// hole, nothing; where a building that stands on it meets the ray first, the building as it was; along the line, the
+// line. With nothing chosen again, the frame as it was.
+#if !defined(__ANDROID__)
+
+#include "base/pymath/PyMath.hpp"
+#include "frame/Chosen.hpp"
+#include "frame/FrameBuilder.hpp"
+#include "frame/PassRegistry.hpp"
+#include "geometry/Ground.hpp"
+#include "gpu/Frames.hpp"
+#include "gpu/Offscreen.hpp"
+#include "gpu/PipelineCache.hpp"
+#include "passes/Chosen.hpp"
+#include "passes/Ground.hpp"
+#include "scene/Pick.hpp"
+#include "scene/World.hpp"
+#include "style/CameraState.hpp"
+#include "tests/base/require.hpp"
+#include "tests/gpu/gpu_fixture.hpp"
+#include "tests/ground/ground_draw.hpp"
+#include "tests/ground/ground_support.hpp"
+#include "tests/tiles/support.hpp"
+
+#include <doctest/doctest.h>
+
+#include <algorithm>
+#include <array>
+#include <chrono>
+#include <cmath>
+#include <cstdint>
+#include <cstdlib>
+#include <filesystem>
+#include <format>
+#include <memory>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <thread>
+#include <vector>
+
+using namespace atlas;
+
+namespace {
+
+/// What the samples of one kind showed: how many, and how many of them the shapes changed.
+struct Tally {
+    std::size_t seen = 0;
+    std::size_t changed = 0;
+
+    void add(bool c) noexcept {
+        ++seen;
+        changed += c ? 1 : 0;
+    }
+    [[nodiscard]] double share() const noexcept {
+        return seen == 0 ? 0.0 : static_cast<double>(changed) / static_cast<double>(seen);
+    }
+};
+
+/// Whether pixel (x, y) of `a` differs from `b`'s by more than 2 levels in a channel.
+[[nodiscard]] bool differs(const gpu::Pixels& a, const gpu::Pixels& b, std::uint32_t x, std::uint32_t y) noexcept {
+    const std::size_t i = 4 * ((static_cast<std::size_t>(y) * a.width) + x);
+    for (std::size_t k = 0; k < 3; ++k) {
+        if (std::abs(static_cast<int>(a.rgba[i + k]) - static_cast<int>(b.rgba[i + k])) > 2) return true;
+    }
+    return false;
+}
+
+} // namespace
+
+TEST_CASE("chosen ground: a shape on the ground lies over the roads it crosses and under the buildings standing on "
+          "it, its hole open; a line of two points drawn") {
+    const std::string dir = test::environment("ATLAS_TILES_DIR");
+    if (dir.empty()) {
+        MESSAGE("ATLAS_TILES_DIR is not set: the chosen shapes are not drawn over the bundled packs here");
+        return;
+    }
+    auto session = test::open_session();
+    if (!session) return;
+    const gpu::Device& device = *session->device;
+    auto cache = gpu::PipelineCache::open(device.handle(), device.facts(), {}, 0, false);
+    ATLAS_REQUIRE(cache.has_value());
+    // the ground, the buildings on it and the chosen shapes, in the registry's order, in the app's map
+    constexpr std::array<std::string_view, 5> names{"composite", "frosted", "ground", "buildings", "chosen"};
+    std::vector<std::unique_ptr<frame::Pass>> passes = frame::make_passes(names);
+    const passes::Ground* ground = test::ground_of(passes);
+    const passes::Chosen* chosen_pass = nullptr;
+    for (const std::unique_ptr<frame::Pass>& p : passes) {
+        // NOLINTNEXTLINE(cppcoreguidelines-pro-type-static-cast-downcast): "chosen" is passes::Chosen
+        if (p->name() == "chosen") chosen_pass = static_cast<const passes::Chosen*>(p.get());
+    }
+    ATLAS_REQUIRE(chosen_pass != nullptr);
+    auto builder = frame::FrameBuilder::create(device, *cache, std::move(passes), {.steps = 0, .grounded = true});
+    ATLAS_REQUIRE(builder.has_value());
+    double now = 0;
+    scene::WorldOptions world_options{.workers = 3, .sun = {.enabled = false}, .clock = [&now] { return now; }};
+    auto world = scene::World::create(device, (*builder)->passes(), world_options);
+    ATLAS_REQUIRE(world.has_value());
+    for (const char* name : {"amsterdam", "grachten"}) {
+        const std::filesystem::path path = std::filesystem::path(dir) / (std::string(name) + ".atlas");
+        // set, the folder must hold the pack (CI sets it only where it does): one missing fails, not skips
+        ATLAS_REQUIRE(std::filesystem::exists(path), "ATLAS_TILES_DIR has no " << path.string());
+        ATLAS_REQUIRE(
+            (*world)->store().add({.id = name, .kind = tiles::PackKind::bundled, .path = path.string()}).has_value());
+    }
+    (*world)->set_active("amsterdam");
+    // the home in the app's map, without what moves or lies over the fills (ground_pick_vk_test's parts)
+    namespace part = style::camera_part;
+    style::CameraState camera = test::home_camera();
+    camera.flags &= ~style::camera_flag::engine_mode;
+    camera.parts = part::ground_lines | part::setts | part::ground_text | part::building_shadows | part::park_shadows |
+                   part::cloud_shadows | part::water_light | part::lit_streets | part::wet_cores | part::lamp_pools |
+                   part::lamp_halos | part::lamp_streaks | part::rain | part::golden_wash | part::canopy |
+                   part::frosted;
+    const style::ThemeBlock theme = test::sunny();
+
+    // the shapes about the home's target: metres east and north of it
+    const double kx = 111320.0 * pymath::cos(pymath::radians(camera.latitude));
+    constexpr double kz = 110540.0;
+    const auto place = [&](double east, double north) {
+        return std::array<double, 2>{camera.latitude + (north / kz), camera.longitude + (east / kx)};
+    };
+    const auto square = [&](double east, double north, double half) {
+        return std::vector<std::array<double, 2>>{place(east - half, north - half), place(east + half, north - half),
+                                                  place(east + half, north + half), place(east - half, north + half)};
+    };
+    constexpr double outer = 120.0;    // the polygon's half-side, about the target
+    constexpr double hole_east = 60.0; // its hole's middle, east of the target
+    constexpr double hole = 35.0;      // the hole's half-side
+    constexpr double line_north = 200.0;
+    constexpr double line_half = 170.0;
+    frame::Chosen chosen;
+    chosen.shapes.push_back({.key = 1,
+                             .rings = {square(0.0, 0.0, outer), square(hole_east, 0.0, hole)},
+                             .line = false,
+                             .fill = 0x992E'5BFFU,
+                             .stroke = 0,
+                             .width_dp = 2.0F});
+    chosen.shapes.push_back({.key = 2,
+                             .rings = {{place(-line_half, line_north), place(line_half, line_north)}},
+                             .line = true,
+                             .fill = 0,
+                             .stroke = 0xFFE0'402BU,
+                             .width_dp = 12.0F});
+
+    const auto inputs = [&](const frame::Chosen* c) {
+        (*builder)->set_inputs({.camera = camera,
+                                .theme = theme,
+                                .seconds = 0,
+                                .mode = frame::Mode::structural,
+                                .scene = world->get(),
+                                .chosen = c});
+    };
+    const vk::Extent2D extent{.width = camera.width_px, .height = camera.height_px};
+    auto output = gpu::Offscreen::create(device, extent, 2);
+    ATLAS_REQUIRE(output.has_value());
+    const gpu::Configuration config{.config = gpu::FrameConfig::c,
+                                    .route = gpu::Route::renderpass,
+                                    .form = gpu::FrameForm::composite,
+                                    .target = gpu::CompositeTarget::resolve};
+    auto renderer = gpu::Renderer::create(device, **output, **builder, config);
+    ATLAS_REQUIRE(renderer.has_value(), renderer.error().text());
+    // `frames` frames; the world's clock moves only while the tiles settle (`settling`), so the frames after are alike
+    int drawn = 0;
+    const auto draw = [&](int frames, bool settling) -> std::optional<gpu::Pixels> {
+        for (int k = 0; k < frames; ++k) {
+            if (settling) now = static_cast<double>(drawn) * 0.05;
+            ++drawn;
+            auto report = (*renderer)->draw(0);
+            if (!report) {
+                MESSAGE("draw: " << report.error().text());
+                return std::nullopt;
+            }
+            (*world)->residency().wait_idle();
+        }
+        (*renderer)->drain();
+        auto packed = (*output)->read_packed((*output)->latest());
+        if (!packed) return std::nullopt;
+        return gpu::to_rgba8(*packed);
+    };
+    // every tile the cover wants built and faded in, nothing chosen
+    inputs(nullptr);
+    ATLAS_REQUIRE(draw(40, true).has_value(), "the home was not drawn");
+    const std::optional<gpu::Pixels> today = draw(2, false);
+    ATLAS_REQUIRE(today.has_value());
+    // the shapes chosen: frames until the pass's pipelines are made, then the two that take and draw them
+    inputs(&chosen);
+    for (int n = 0; n < 300 && !chosen_pass->made(); ++n) {
+        ATLAS_REQUIRE(draw(1, false).has_value());
+        if (!chosen_pass->made()) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    ATLAS_REQUIRE(chosen_pass->made());
+    const std::optional<gpu::Pixels> shown = draw(2, false);
+    ATLAS_REQUIRE(shown.has_value());
+    std::uint32_t pass_draws = 0;
+    for (const frame::PassCounters& c : (*builder)->counters()) {
+        if (c.pass() == "chosen") pass_draws = c.total().draws;
+    }
+    const frame::FrameState& state = (*builder)->state();
+    ATLAS_REQUIRE(state.view.has_value());
+    ATLAS_REQUIRE(state.ground_frame.has_value());
+    const view::View& view = *state.view;
+    const view::GroundFrame& f = *state.ground_frame;
+    const view::Vec3 eye = view.camera().eye();
+    std::vector<scene::PickPack> packs;
+    for (const auto& tile : (*world)->residency().resident()) {
+        if (tile != nullptr) packs.push_back({.id = tile->pack, .z = tile->key.z});
+    }
+
+    // the frame sampled every 6 px: where the ray meets the street, and the building it meets first, if any
+    Tally street;    // the street inside the polygon, 3 m and more from its edges, out of its hole
+    Tally roads;     // of those, the roads (the ground's pick: a road's or a big road's fill)
+    Tally in_hole;   // the street inside the hole, 3 m and more from its edges
+    Tally buildings; // a building first, where it is met inside the polygon, 3 m and more from its edges
+    Tally along;     // the street within 3 m of the line's middle
+    const auto inside = [](double east, double north, double half, double margin) {
+        return std::abs(east) <= half - margin && std::abs(north) <= half - margin;
+    };
+    for (std::uint32_t y = 3; y < today->height; y += 6) {
+        for (std::uint32_t x = 3; x < today->width; x += 6) {
+            const double sx = static_cast<double>(x) + 0.5;
+            const double sy = static_cast<double>(y) + 0.5;
+            const view::Vec3 ray = scene::ray_of(view, sx, sy);
+            if (!(ray.y < 0.0) || !(eye.y > 0.0)) continue;
+            const double t = -eye.y / ray.y;
+            const double lat = f.lat0 - ((eye.z + (t * ray.z)) / f.kz);
+            const double lon = f.lon0 + ((eye.x + (t * ray.x)) / f.kx);
+            const double east = (lon - camera.longitude) * kx;
+            const double north = (lat - camera.latitude) * kz;
+            const bool in_polygon = inside(east, north, outer, 0.0);
+            const bool on_line = std::abs(north - line_north) <= 3.0 && std::abs(east) <= line_half - 3.0;
+            if (!in_polygon && !on_line) continue;
+            const bool changed = differs(*shown, *today, x, y);
+            const auto building = scene::pick_building((*world)->store(), packs, f, eye, ray);
+            if (building) {
+                const double be = (building->longitude - camera.longitude) * kx;
+                const double bn = (building->latitude - camera.latitude) * kz;
+                if (inside(be, bn, outer, 3.0) && !inside(be - hole_east, bn, hole, -3.0)) buildings.add(changed);
+                continue;
+            }
+            if (on_line) {
+                along.add(changed);
+                continue;
+            }
+            if (!inside(east, north, outer, 3.0)) continue;
+            if (inside(east - hole_east, north, hole, 3.0)) {
+                in_hole.add(changed);
+                continue;
+            }
+            if (inside(east - hole_east, north, hole, -3.0)) continue; // about the hole's edge
+            street.add(changed);
+            const auto met = ground->pick(state, sx, sy);
+            if (met && met->what == scene::PickedGround::What::fill &&
+                (met->kind == geometry::FillKind::road || met->kind == geometry::FillKind::big)) {
+                roads.add(changed);
+            }
+        }
+    }
+    // nothing chosen again
+    inputs(nullptr);
+    const std::optional<gpu::Pixels> again = draw(2, false);
+    ATLAS_REQUIRE(again.has_value());
+    std::size_t differ = 0;
+    for (std::uint32_t y = 0; y < today->height; ++y) {
+        for (std::uint32_t x = 0; x < today->width; ++x) differ += differs(*again, *today, x, y) ? 1 : 0;
+    }
+    MESSAGE(std::format("chosen ground, {} draws: the street in the polygon {} of {} changed, its roads {} of {}; its "
+                        "hole {} of {}; the buildings on it {} of {}; along the line {} of {}; nothing chosen again, "
+                        "{} pixels differ",
+                        pass_draws, street.changed, street.seen, roads.changed, roads.seen, in_hole.changed,
+                        in_hole.seen, buildings.changed, buildings.seen, along.changed, along.seen, differ));
+    if (const std::string out = test::environment("ATLAS_CHOSEN_PPM"); !out.empty()) {
+        test::write_ppm(*today, std::filesystem::path(out) / "chosen-ground-before.ppm");
+        test::write_ppm(*shown, std::filesystem::path(out) / "chosen-ground.ppm");
+    }
+    CHECK(pass_draws >= 2);
+    CHECK(street.seen >= 200);
+    CHECK(street.share() >= 0.9);
+    CHECK(roads.seen >= 30);
+    CHECK(roads.share() >= 0.9);
+    CHECK(in_hole.seen >= 20);
+    CHECK(in_hole.share() <= 0.05);
+    CHECK(buildings.seen >= 200);
+    CHECK(buildings.share() <= 0.08);
+    CHECK(along.seen >= 20);
+    CHECK(along.share() >= 0.85);
+    CHECK(differ * 1000 <= static_cast<std::size_t>(today->width) * today->height);
+    renderer->reset();
+}
+
+#endif
