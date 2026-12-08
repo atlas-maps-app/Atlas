@@ -3,6 +3,7 @@ package app.atlas.mapview
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import app.atlas.geo.LatLon
+import app.atlas.mapcore.state.ChosenBlock
 import app.atlas.mapcore.state.MarkerBlock
 import java.nio.ByteBuffer
 import kotlin.math.ceil
@@ -42,7 +43,7 @@ internal class MarkerSprites(val painter: MarkerPainter) {
         val lookList = ArrayList<MarkerBlock.Image>()
         val lookIndex = HashMap<Look, Int>()
         fun lookOf(m: Marker, left: Boolean): Int {
-            val key = Look(m.copy(id = "", at = ORIGIN, priority = 0, place = null), left, night && m.faded)
+            val key = Look(m.copy(id = "", at = ORIGIN, priority = 0, place = null, shape = null), left, night && m.faded)
             return lookIndex.getOrPut(key) {
                 lookList += looks[key] ?: image(key.marker, left).also { keep(looks, key, it) }
                 lookList.size - 1
@@ -55,6 +56,7 @@ internal class MarkerSprites(val painter: MarkerPainter) {
             MarkerBlock.Marker(
                 m.at.lat, m.at.lon, m.priority, m.style.ordinal, m.selected, m.value != null, max(1, m.count ?: 1),
                 painter.chipTextWidth(m), painter.nameWidth(m), MarkerPainter.bodyOf(m, own, night), inkOf(m, night), look, left,
+                m.shape?.let { ChosenBlock.key(it) } ?: 0,
             )
         }
         // the clusters' counts: every count the markers can make, in each ink a dot or a cluster writes it in

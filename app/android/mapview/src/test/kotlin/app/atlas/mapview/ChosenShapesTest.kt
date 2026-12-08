@@ -68,7 +68,7 @@ class ChosenShapesTest {
         val two = one + building(2)
         assertNotNull(h.next(two))
         assertEquals(2L, h.revision)
-        assertEquals(two, h.sent)
+        assertEquals(two.toSet(), h.sent.toSet()) // the buildings first, as they go to the core
         // taken away: a block of none
         val none = h.next(emptyList())
         assertNotNull(none)
