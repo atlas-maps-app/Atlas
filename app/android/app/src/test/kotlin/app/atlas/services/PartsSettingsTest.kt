@@ -58,16 +58,17 @@ class PartsSettingsTest {
     }
 
     @Test
-    fun theScreensHazeVignetteAndGrainAreOnUnsetAndAsSetOtherwise() {
-        // the user, 4 November: "Alpha 22s look by default for now. Haze, vignette and grain on"
-        assertEquals(Triple(true, true, true), screenEffectsOn(preferencesOf()))
-        val p = mutablePreferencesOf(SettingsKeys.MAP_VIGNETTE to false)
-        assertEquals(Triple(true, false, true), screenEffectsOn(p))
-        p[SettingsKeys.MAP_HAZE] = false
-        p[SettingsKeys.MAP_GRAIN] = false
-        assertEquals(Triple(false, false, false), screenEffectsOn(p))
+    fun theScreensHazeVignetteAndGrainAreOffUnsetAndAsSetOtherwise() {
+        // the user, 2 December: "grain, haze, vignette off by default" (from 4 November they were on: "Alpha 22s look
+        // by default for now. Haze, vignette and grain on")
+        assertEquals(Triple(false, false, false), screenEffectsOn(preferencesOf()))
+        val p = mutablePreferencesOf(SettingsKeys.MAP_VIGNETTE to true)
+        assertEquals(Triple(false, true, false), screenEffectsOn(p))
+        p[SettingsKeys.MAP_HAZE] = true
         p[SettingsKeys.MAP_GRAIN] = true
-        assertEquals(Triple(false, false, true), screenEffectsOn(p))
+        assertEquals(Triple(true, true, true), screenEffectsOn(p))
+        p[SettingsKeys.MAP_GRAIN] = false
+        assertEquals(Triple(true, true, false), screenEffectsOn(p))
     }
 
     @Test

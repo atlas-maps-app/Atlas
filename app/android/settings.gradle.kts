@@ -33,3 +33,6 @@ include(":rendertiles")
 include(":mapcore")
 // Tests only, on the JVM: the core's host build through JNI, held to the Kotlin side (the tile reader to the writer).
 include(":mapcorecheck")
+// Android library: public transport, the planner (Rust, behind a C interface) built by CMake and cargo into
+// libatlastransit.so, with its Kotlin façade; its tests run on the JVM against a host build.
+include(":transit")

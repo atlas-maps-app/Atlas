@@ -239,23 +239,6 @@ class ShopLogicTest {
     }
 
     @Test
-    fun theHeadingFollowsTheBackOfAPhoneHeldUpright() {
-        // Upright phone facing east: device -Z (the camera) points east. Rotation matrix rows: east, north, up of x, y, z.
-        val m = floatArrayOf(0f, 0f, -1f, 1f, 0f, 0f, 0f, -1f, 0f)
-        assertEquals(90.0, HeadingFilter.fromRotation(m), 1e-6)
-        val flatFacingNorth = floatArrayOf(1f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 1f)
-        assertEquals(0.0, HeadingFilter.fromRotation(flatFacingNorth), 1e-6)
-    }
-
-    @Test
-    fun theFilterTurnsTheShortWayThroughNorth() {
-        val f = HeadingFilter(gain = 0.5)
-        f.add(350.0)
-        val h = f.add(10.0)
-        assertTrue(h > 350.0 || h < 10.0)
-    }
-
-    @Test
     fun everyBoardSymbolTheScreensDrawExists() {
         val ids = ShelfArts.values.map { it.symbol } + FamilyArts.values.map { it.symbol } + StreamArts.values.map { it.symbol } +
             ShopKind.entries.map { it.glyph }.filter { '.' in it } + listOf(

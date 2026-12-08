@@ -152,7 +152,12 @@ fun SkyScreen(args: Dest.Sky, nav: Navigator) {
             stringResource(R.string.sky_title), onBack = { nav.back() }, colour = Navy,
             trailing = {
                 val cur = app.atlas.ui.kit.CurrentWeather.of(f, now)
-                val wind = f?.now?.let { "${compassName(it.windDirection)} ${it.windSpeed.roundToInt()}" }
+                // A wind speed the forecast does not have (NaN: Open-Meteo's null, a MET Norway step without it) reads
+                // "–", and a direction it does not have is not named: roundToInt() threw on NaN, and "N" was named.
+                val wind = f?.now?.let { w ->
+                    val speed = w.windSpeed.takeIf { it.isFinite() }?.roundToInt()?.toString() ?: "–"
+                    listOfNotNull(w.windDirection.takeIf { it.isFinite() }?.let { compassName(it) }, speed).joinToString(" ")
+                }
                 if (cur != null && wind != null) HeaderPill(stringResource(R.string.sky_pill, cur.temperature.roundToInt(), wind), ink = Navy, size = 12f, lineHeight = 15.5f) { nav.go(Dest.Weather()) }
             },
         )

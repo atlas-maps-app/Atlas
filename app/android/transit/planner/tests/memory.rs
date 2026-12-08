@@ -9,7 +9,7 @@
 
 use atlas_transit::plan::{CELL_BYTES, LABEL_BYTES};
 use atlas_transit::query::{MAX_LABELS, MAX_RIDES, MIN_LABELS};
-use atlas_transit::{Answer, How, IndexTooLarge, Limits, Mode, Place, Planner, Query, Timetable, What, Wish};
+use atlas_transit::{Answer, How, TooLarge, Limits, Mode, Place, Planner, Query, Timetable, What, Wish};
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 use std::sync::{Mutex, MutexGuard};
@@ -129,7 +129,7 @@ fn given_back(f: impl FnOnce()) -> usize {
 
 /// A file's bytes taken, each as (kept, the most at once): to open it, for the planner's index, by eight questions
 /// of two hours on the first day, and by one more on each of up to twenty more days (a planner keeps the lists of
-/// the days asked about lately, sixteen at most).
+/// the days asked about lately, sixteen at most from one plan to the next: tests/weeks.rs counts them).
 struct Taken {
     open: (usize, usize),
     index: (usize, usize),
@@ -308,12 +308,12 @@ fn a_country_takes_what_the_readme_says() {
 }
 
 /// What a planner's index takes is known before it is made, to the byte: of every file here the most held at once
-/// while it is made is what `Planner::index_bytes` said, and what stays is no more. The five files written by
-/// hand take what the packer says of them when it writes them: ../pack/test_ttpack.py holds the same five numbers.
+/// while it is made is what `Planner::index_bytes` said, and what stays is no more. The six files written by
+/// hand take what the packer says of them when it writes them: ../pack/test_ttpack.py holds the same six numbers.
 #[test]
 fn an_index_takes_what_was_said_before_it_was_made() {
     let _one = alone();
-    for (name, packer) in [("tiny.tt", Some(352)), ("edges.tt", Some(1704)), ("autumn.tt", Some(152)), ("waits.tt", Some(160)), ("keten.tt", Some(2660)), ("utrecht-20261117.tt", None)] {
+    for (name, packer) in [("tiny.tt", Some(352)), ("edges.tt", Some(1704)), ("autumn.tt", Some(152)), ("waits.tt", Some(160)), ("keten.tt", Some(2660)), ("weeks.tt", Some(252)), ("utrecht-20261117.tt", None)] {
         let bytes = read(name);
         let tt = Timetable::open(&bytes).unwrap();
         let says = Planner::index_bytes(&tt);
@@ -356,21 +356,21 @@ fn what_would_pass_the_bound_is_refused_before_any_memory_is_asked_for() {
         let (index, work, least) = (Planner::index_bytes(&tt), Planner::work_bytes(&tt), Planner::least_bytes(&tt));
         assert_eq!(least, index + work + MIN_LABELS as u64 * LABEL_BYTES as u64, "{name}");
         for limit in [least - 1, index + work, index, least / 2, 0] {
-            let limits = Limits { index: limit, ..Limits::default() };
+            let limits = Limits { memory: limit, ..Limits::default() };
             let (refused, kept, most) = taken(|| Planner::within(tt, &limits).err());
-            assert_eq!(refused, Some(IndexTooLarge { bytes: least, limit }), "{name}");
+            assert_eq!(refused, Some(TooLarge { bytes: least, limit }), "{name}");
             assert_eq!((kept, most), (0, 0), "{name}: memory was asked for all the same");
         }
-        let mut planner = Planner::within(tt, &Limits { index: least, ..Limits::default() }).unwrap();
+        let mut planner = Planner::within(tt, &Limits { memory: least, ..Limits::default() }).unwrap();
         let mut q = Query::new(Place::Stop(0), Place::Stop(tt.stops() - 1), 0, 8 * 3600);
         for asked in [0, MIN_LABELS, 2_000_000, u32::MAX] {
             q.limits.labels = asked;
             planner.plan(&q);
             assert_eq!(planner.given().0, MIN_LABELS as usize, "{name}: {asked} labels asked for");
         }
-        assert!(least * 100 < Limits::default().index, "{name}");
+        assert!(least * 100 < Limits::default().memory, "{name}");
     }
-    assert_eq!(Limits::default().index, 256 << 20);
+    assert_eq!(Limits::default().memory, 256 << 20);
 }
 
 /// What a plan's search holds that the file sizes is known before any of it is asked for, to the byte
@@ -449,7 +449,7 @@ fn a_plans_labels_are_held_to_what_the_bound_leaves() {
     let fixed = Planner::index_bytes(&tt) + Planner::work_bytes(&tt);
     for (room, asked, given) in [(1024u32, 1_000_000u32, 1024u32), (5000, 1_000_000, 5000), (9000, u32::MAX, 9000), (12_000, 12_001, 12_000), (12_000, 12_000, 12_000), (9000, 6000, 6000), (9000, 0, 1024)] {
         // (31 bytes more than the labels take: not one label more)
-        let limits = Limits { index: fixed + room as u64 * LABEL_BYTES as u64 + LABEL_BYTES as u64 - 1, ..Limits::default() };
+        let limits = Limits { memory: fixed + room as u64 * LABEL_BYTES as u64 + LABEL_BYTES as u64 - 1, ..Limits::default() };
         let mut planner = Planner::within(tt, &limits).unwrap();
         q.limits.labels = asked;
         let (answer, _, _) = taken(|| planner.plan(&q));
@@ -470,7 +470,7 @@ fn a_plans_labels_are_held_to_what_the_bound_leaves() {
     assert!(left > 2_000_000 && left < MAX_LABELS as u64, "{left}");
     assert_eq!(planner.given().0 as u64, left);
     // and a bound with room for them all: the most
-    let mut planner = Planner::within(tt, &Limits { index: 1 << 30, ..Limits::default() }).unwrap();
+    let mut planner = Planner::within(tt, &Limits { memory: 1 << 30, ..Limits::default() }).unwrap();
     planner.plan(&q);
     assert_eq!(planner.given().0, MAX_LABELS as usize);
 }
