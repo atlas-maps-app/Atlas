@@ -384,7 +384,7 @@ class MapData(private val services: Services) {
         MapEngine.windowEdits = {
             services.edits.mapped.map { q -> UserEdit(q.edit.type.api, q.edit.id, q.edit.set, q.edit.seen) }
         }
-        // the screen's haze, vignette and grain as the Look settings have them (on when unset: screenEffectsOn), handed
+        // the screen's haze, vignette and grain as the Look settings have them (off when unset: screenEffectsOn), handed
         // to the maps before the settings are read, so the first frame draws the defaults, and again as they change
         screenEffectsOn(emptyPreferences()).let { (haze, vignette, grain) -> MapEngine.screenEffects(haze, vignette, grain) }
         services.scope.launch {

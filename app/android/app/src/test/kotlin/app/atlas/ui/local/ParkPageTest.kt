@@ -156,7 +156,7 @@ class ParkPageTest {
         waitFor("WESTERPARK")
         // an outline, not the box: its size is on the sign, as the outline from the network has it
         val online = ParkShape.areaOf(drawn.rings, holes)
-        waitFor(Parkland.areaText(online))
+        waitFor(Parkland.areaText(online)!!)
         capture("local_park_store")
         // a store from before paths were kept: still the outline offline, without them
         s.placeStores.detach(store)

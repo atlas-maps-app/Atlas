@@ -13,7 +13,9 @@ import app.atlas.search.PlaceRecord
 import app.atlas.search.PlaceSource
 import app.atlas.ui.kit.WalkTime
 import app.atlas.ui.kit.walkMinutes
+import app.atlas.ui.kit.BrandSigns
 import app.atlas.ui.kit.markOf
+import app.atlas.ui.kit.signOf
 import java.time.LocalDateTime
 
 /**
@@ -121,7 +123,13 @@ object HomeHighlights {
                 priority = h.kind.priority, place = p,
             )
             HighlightKind.SIGHT -> Marker(id, p.location, "maki-star", colour, MarkerStyle.PIN, priority = h.kind.priority, place = p)
-            HighlightKind.BRANCH -> Marker(
+            // a chain with a colour of its own on its sign's colour and id ([signOf], as [signPin]); any other as before
+            HighlightKind.BRANCH -> signOf(p, country)?.let { b ->
+                Marker(
+                    id, p.location, symbol, BrandSigns.argb(b).toLong() and 0xFFFFFFFFL, MarkerStyle.BRAND,
+                    logo = b.id, priority = h.kind.priority, place = p,
+                )
+            } ?: Marker(
                 id, p.location, symbol, colour, MarkerStyle.BRAND,
                 logo = Brands.forTags(p.tags, country)?.id, priority = h.kind.priority, place = p,
             )

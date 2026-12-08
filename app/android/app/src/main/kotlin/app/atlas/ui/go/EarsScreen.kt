@@ -56,7 +56,9 @@ import app.atlas.guide.Nearby
 import app.atlas.nav.Dest
 import app.atlas.nav.LocalServices
 import app.atlas.nav.Navigator
+import app.atlas.services.Compass
 import app.atlas.services.Units
+import app.atlas.ui.search.HereContext
 import app.atlas.ui.kit.AtlasTheme
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
@@ -94,7 +96,7 @@ fun EarsScreen(args: Dest.Ears, nav: Navigator) {
     val running by hub.ears.collectAsStateWithLifecycle()
     val units by hub.unitsFlow.collectAsStateWithLifecycle()
     LaunchedEffect(Unit) {
-        if (hub.ears.value == null) hub.startEars(context, CompassHeadings.flow(context.applicationContext))
+        if (hub.ears.value == null) hub.startEars(context, Compass.flow(context.applicationContext, { HereContext.phoneAt(services) }, services.clock))
     }
     val leave: () -> Unit = {
         hub.stopEars()
