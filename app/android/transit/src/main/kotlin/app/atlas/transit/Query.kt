@@ -15,7 +15,10 @@ sealed interface Place {
     data class Walks(val walks: List<Walk>) : Place
 }
 
-/** A stop and the seconds on foot between it and a place; seconds below 0 are taken as 0. */
+/**
+ * A stop and the seconds on foot between it and a place; seconds below 0 are taken as 0. A walk of
+ * [Wire.MAX_WALK_S] seconds or more, or to a stop the timetable does not have, is left out.
+ */
 data class Walk(val stop: Int, val seconds: Int)
 
 /** How a wish counts. */

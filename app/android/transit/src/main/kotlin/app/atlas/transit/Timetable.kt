@@ -79,12 +79,13 @@ enum class NoAnswer {
      * refuses itself, with the count in [Planned.Refused.said]: more than [Wire.MAX_WISHES] wishes, and an outline
      * of more than [What.Outline.MOST_CORNERS] corners. Every other number outside its bounds is taken as the
      * nearest inside: by the library, and by this side where the library would refuse the query (a wish's or a
-     * walk's seconds below 0, a circle's radius below 0: 0). But for one of a [Query]'s numbers that may be left
-     * as it is ([Query.window] to [Query.stepsK]): below 0 it is the planner's own and not its least (`horizon =
-     * -1` asks for a day; [Query.labels] and [Query.stepsK] below 0 are the planner's own too, not the
-     * timetable's [Bounds.labels] and [Bounds.stepsK], and the labels are held all the same to what
-     * [Bounds.memoryMost] leaves, as every plan's are). `abi/include/atlas_transit.h` lists all the library
-     * refuses under "What is refused"; the rest of it no [Query] can say.
+     * walk's seconds below 0, a circle's radius below 0: 0). But for two. A [Walk] of [Wire.MAX_WALK_S] seconds
+     * or more, or to no stop of the timetable, is left out, not taken as the longest walk or as another stop. And
+     * one of a [Query]'s numbers that may be left as it is ([Query.window] to [Query.stepsK]): below 0 it is the
+     * planner's own and not its least (`horizon = -1` asks for a day; [Query.labels] and [Query.stepsK] below 0
+     * are the planner's own too, not the timetable's [Bounds.labels] and [Bounds.stepsK], and the labels are held
+     * all the same to what [Bounds.memoryMost] leaves, as every plan's are). `abi/include/atlas_transit.h` lists
+     * all the library refuses under "What is refused"; the rest of it no [Query] can say.
      */
     UNREADABLE,
 

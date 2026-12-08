@@ -285,9 +285,11 @@ size_t atlas_transit_answer_most(const int32_t *query, size_t query_len);
  *            none, or an odd count after its first); a "1 or 0" that is neither; a circle's radius below 0; of a
  *            kind's name a number that is no byte, or bytes that are no UTF-8.
  * So three numbers below 0 are refused: a walk's seconds, a wish's seconds, a circle's radius. A caller that
- * wants them taken as 0 writes 0. Every other number outside its bounds is taken as the nearest inside, but for a
- * number of `query` that may be left out: below 0 that one is the planner's own (a horizon of -1 is a day, not
- * the least a horizon may be).
+ * wants them taken as 0 writes 0. Every other number outside its bounds is taken as the nearest inside, but for
+ * two. A number of `query` that may be left out: below 0 that one is the planner's own (a horizon of -1 is a day,
+ * not the least a horizon may be). And a pair of `from_walks` or `to_walks`: one of ATLAS_TRANSIT_MAX_WALK_S
+ * seconds or more, or of no stop of the file, is left out as said above, and not taken as the longest walk or as
+ * another stop.
  *
  * An answer: ATLAS_TRANSIT_A_HEAD numbers, then each journey, by departure. Of the head:
  *   ATLAS_TRANSIT_A_JOURNEYS    how many journeys follow
@@ -402,7 +404,8 @@ int32_t atlas_transit_trim(atlas_transit *t);
 #define ATLAS_TRANSIT_MIN_WALK_MM_S 100     /* _Q_WALK_MM_S, from this */
 #define ATLAS_TRANSIT_MAX_WALK_MM_S 100000  /* to this */
 #define ATLAS_TRANSIT_MAX_CHANGE_S 1048575  /* _Q_CHANGE_S */
-#define ATLAS_TRANSIT_MAX_WALK_S 1048576    /* a walk of `from_walks` or `to_walks` takes fewer seconds than this */
+#define ATLAS_TRANSIT_MAX_WALK_S 1048576    /* a walk of `from_walks` or `to_walks` takes fewer seconds than this:
+                                               one of this many or more is left out, not taken as the nearest */
 #define ATLAS_TRANSIT_MAX_ENDS 4096         /* the stops a place may stand for: of more the nearest, with _CUT_PLACE */
 #define ATLAS_TRANSIT_MAX_PENALTY 86400     /* a wish's seconds: a day */
 #define ATLAS_TRANSIT_MAX_OPTIONS 1024      /* _Q_OPTIONS, from 1 */
