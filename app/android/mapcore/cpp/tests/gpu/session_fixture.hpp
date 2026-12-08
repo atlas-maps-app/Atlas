@@ -53,12 +53,25 @@ public:
             during();
             return gpu::fail("planted: the window went while its swapchain was made");
         }
-        auto made = offscreen_output(device, wanted, depth, refuse_, ten_only_);
+        vk::Extent2D size = wanted;
+        if (pinned_.width != 0) {
+            size = pinned_;
+        } else if (lagging_ && last_wanted_.width != 0) {
+            size = last_wanted_;
+        }
+        last_wanted_ = wanted;
+        auto made = offscreen_output(device, size, depth, refuse_, ten_only_);
         if (made) ++made_;
         return made;
     }
     /// Refuses the next `n` outputs from now on (10-bit ones only where the window was made so).
     void refuse(int n) noexcept { refuse_ = n; }
+    /// From now on each output is made at the size the one before it was asked for, as a phone's surface that still
+    /// reports its last size when the window changes (D9 on the emulator: the swapchain's currentExtent one size
+    /// behind); one asked for at the size the one before was asked for is made at it.
+    void lag() noexcept { lagging_ = true; }
+    /// From now on each output is made at `size`, whatever it is asked for (a surface that never gives the window's).
+    void pin(vk::Extent2D size) noexcept { pinned_ = size; }
     /// The next output's making runs `during` first (a session's leave(), said from the UI thread while the swapchain
     /// is made, as jni/Bridge.cpp's detach says it), then is refused, as a making that gave up once the word was said.
     void during_next(std::function<void()> during) { during_ = std::move(during); }
@@ -81,6 +94,9 @@ public:
 
 private:
     int refuse_ = 0;
+    bool lagging_ = false;
+    vk::Extent2D pinned_{};
+    vk::Extent2D last_wanted_{};
     std::function<void()> during_;
     bool ten_only_ = false;
     int made_ = 0;

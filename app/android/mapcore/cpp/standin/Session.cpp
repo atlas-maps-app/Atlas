@@ -33,6 +33,16 @@ namespace {
 /// The frames the crash guard's frames stage holds (D5.10).
 constexpr std::uint32_t guarded_frames = 120;
 
+/// The outputs made again at a frame for one size of the window while theirs is another (Session::output_misfits).
+constexpr int misfit_remakes = 3;
+
+/// A transform that turns the image a quarter: the swapchain's extent is the window's turned (gpu/Swapchain.cpp).
+[[nodiscard]] bool quarter_turn(vk::SurfaceTransformFlagBitsKHR t) noexcept {
+    using T = vk::SurfaceTransformFlagBitsKHR;
+    return t == T::eRotate90 || t == T::eRotate270 || t == T::eHorizontalMirrorRotate90 ||
+           t == T::eHorizontalMirrorRotate270;
+}
+
 } // namespace
 
 std::string build_lines() {
@@ -76,6 +86,7 @@ bool Session::attach(std::unique_ptr<SessionWindow> window, vk::Extent2D size, s
     }
     window_ = std::move(window);
     wanted_ = size;
+    misfit_remakes_ = 0;
     // The surface and its queries, at 8 bits: whether the queue presents to it, its capabilities, formats and present
     // modes, and the frame's colour on it.
     why = behind(gpu::Stage::surface, [&]() -> std::string {
@@ -128,6 +139,7 @@ bool Session::attach(std::unique_ptr<SessionWindow> window, vk::Extent2D size, s
 
 void Session::resize(vk::Extent2D size) {
     wanted_ = size;
+    misfit_remakes_ = 0;
     remake_output();
 }
 
@@ -359,6 +371,17 @@ void Session::log_remade() const {
     // currentExtent; ci/smoke.sh's card pass compares them).
     log::info("vk output remade {} x {} for a window of {} x {}", output_->extent().width, output_->extent().height,
               wanted_.width, wanted_.height);
+}
+
+bool Session::output_misfits() {
+    vk::Extent2D made = output_->extent();
+    if (quarter_turn(output_->transform())) std::swap(made.width, made.height);
+    if (made == wanted_ || misfit_remakes_ >= misfit_remakes) return false;
+    ++misfit_remakes_;
+    log::warn("vk output {} x {} for a window of {} x {}: made again at the frame ({} of {}{})", made.width,
+              made.height, wanted_.width, wanted_.height, misfit_remakes_, misfit_remakes,
+              misfit_remakes_ == misfit_remakes ? ", the last for this size" : "");
+    return true;
 }
 
 void Session::new_frame() noexcept {
@@ -714,6 +737,15 @@ Drawn Session::draw(const style::CameraState& camera, const FrameTimes& times) {
     if (!drawing() || leaving_.load(std::memory_order_relaxed)) {
         note_not_drawing();
         return {};
+    }
+    // An output made at another size than the window's (the surface's last, D9): made again before the frame, which
+    // then draws into it, or, refused, has none to draw into (remake_output), as after a resize refused.
+    if (output_misfits()) {
+        remake_output();
+        if (!drawing()) {
+            note_not_drawing();
+            return {};
+        }
     }
     // health's stuck frame: how long this one has run, until it returns
     frame_since_ns_.store(now_ns(), std::memory_order_relaxed);

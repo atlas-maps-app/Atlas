@@ -1114,12 +1114,13 @@ TEST_CASE("a window going while its swapchain is made again, and the making refu
     }
 }
 
-TEST_CASE("the app's map after a run of resizes to a card and back, the last one refused: within a few frames its "
-          "output is the window's size again, and the map draws") {
+TEST_CASE("the app's map after a run of resizes to a card and back, each output made at the window's size before it: "
+          "at the next frame its output is made again at the window's size, once, and the map draws into it") {
     // The quests page lays the one map out in a card of 380 x 230 dp and back (mapview/MapStage.kt), each change of the
     // surface a resize (VkSurface.surfaceChanged, jni/Bridge.cpp's resize). The user, 2 December: "sometimes the whole
-    // map is a lower resolution not native anymore and trees vanish until you restart". One refused remake in that run
-    // must not leave the map without its window's size.
+    // map is a lower resolution not native anymore and trees vanish until you restart". On the emulator (D9, Android
+    // run 47998198337) each swapchain made at a resize took the window's size before it: the surface still reported its
+    // last size (the swapchain's currentExtent), nothing came back out of date, and the card's output stayed.
     if (!test::open_session()) return;
     const Folder folder("card-and-back");
     const fs::path& dir = folder.path();
@@ -1128,6 +1129,7 @@ TEST_CASE("the app's map after a run of resizes to a card and back, the last one
     ATLAS_REQUIRE(started.has_value(), started.error().reason);
     {
         constexpr vk::Extent2D card{.width = 64, .height = 40};
+        constexpr vk::Extent2D between{.width = 80, .height = 100};
         ClearMap map;
         standin::Session session(*started, session_in(dir));
         CHECK(session.map(&map).empty());
@@ -1136,26 +1138,63 @@ TEST_CASE("the app's map after a run of resizes to a card and back, the last one
         std::string why;
         ATLAS_REQUIRE(session.attach(std::move(made), size, why), why);
         CHECK(draw(session, 2) == 2);
-        session.resize(card);
-        CHECK(draw(session, 1) == 1);
-        // back in steps, as the card's bounds grow each frame of the way back, the last one refused
-        session.resize({.width = 80, .height = 100});
-        CHECK(draw(session, 1) == 1);
-        window.refuse(1);
-        session.resize(size);
-        const int drawn = draw(session, 3);
-        const gpu::Output* output = session.output();
-        CHECK(output != nullptr);
-        if (output != nullptr) {
-            CHECK(output->extent().width == size.width);
-            CHECK(output->extent().height == size.height);
+        window.lag();
+        const auto extent = [&session] {
+            const gpu::Output* output = session.output();
+            return output != nullptr ? output->extent() : vk::Extent2D{};
+        };
+        const auto shown = [](vk::Extent2D e) { return std::format("{}x{}", e.width, e.height); };
+        // to the card, and back in steps, as the card's bounds grow each frame of the way back
+        for (const vk::Extent2D to : {card, between, size}) {
+            session.resize(to);
+            const vk::Extent2D after_resize = extent();
+            const int before = window.made();
+            const int drawn = draw(session, 3);
+            CHECK(extent() == to);
+            CHECK(window.made() - before == 1); // made again at the first frame, and not after
+            CHECK(drawn == 3);
+            MESSAGE("resized to " << shown(to) << ": the output " << shown(after_resize) << " at the resize, "
+                                  << shown(extent()) << " after 3 frames (" << window.made() - before
+                                  << " made at them), " << drawn << " drawn");
         }
-        CHECK(drawn > 0);
         CHECK(session.off_reason().empty());
-        MESSAGE("after the refused resize back: "
-                << drawn << " of 3 frames drawn, the output "
-                << (output != nullptr ? std::format("{}x{}", output->extent().width, output->extent().height)
-                                      : std::string("none")));
+        const std::vector<std::string> messages = started->instance->messages().take();
+        CHECK_MESSAGE(messages.empty(), (messages.empty() ? std::string() : messages.front()));
+        session.close();
+    }
+}
+
+TEST_CASE("an output that never comes at the window's size is made again a few times at most for a size, not at every "
+          "frame, and the map draws into it meanwhile; the next size may have it made again as many") {
+    // A surface whose size is never the window's (a clamp, or the quarter turn of a phone's display misread): the frame
+    // makes its output again at most 3 times for one size of the window (Session::output_misfits), then draws into the
+    // one it has.
+    if (!test::open_session()) return;
+    const Folder folder("misfit-bound");
+    const fs::path& dir = folder.path();
+    if (!can_start(dir)) return;
+    auto started = gpu::start_guarded(start_in(dir));
+    ATLAS_REQUIRE(started.has_value(), started.error().reason);
+    {
+        ClearMap map;
+        standin::Session session(*started, session_in(dir));
+        CHECK(session.map(&map).empty());
+        auto made = std::make_unique<test::OffscreenWindow>();
+        test::OffscreenWindow& window = *made;
+        std::string why;
+        ATLAS_REQUIRE(session.attach(std::move(made), size, why), why);
+        CHECK(draw(session, 2) == 2);
+        window.pin({.width = 72, .height = 120});
+        for (const vk::Extent2D to : {wider, size}) {
+            session.resize(to);
+            const int before = window.made();
+            const int drawn = draw(session, 10);
+            CHECK(window.made() - before == 3);
+            CHECK(drawn == 10);
+            MESSAGE("a window of " << to.width << "x" << to.height << " whose outputs are 72x120: "
+                                   << window.made() - before << " made again in 10 frames, " << drawn << " drawn");
+        }
+        CHECK(session.off_reason().empty());
         const std::vector<std::string> messages = started->instance->messages().take();
         CHECK_MESSAGE(messages.empty(), (messages.empty() ? std::string() : messages.front()));
         session.close();

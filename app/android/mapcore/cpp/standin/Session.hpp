@@ -352,6 +352,11 @@ private:
     void remake_output();
     /// Logs the output made again and the size the window was last given (`vk output remade …`).
     void log_remade() const;
+    /// Whether the output is to be made again before this frame: its size, the quarter turn of its transform undone, is
+    /// not the window's (`wanted_`), as where a phone's surface still reported its last size when the window changed
+    /// (D9, the emulator's quests card: a swapchain takes the surface's currentExtent), and fewer than
+    /// `misfit_remakes` were made for this size. Counts the one it allows, and logs it and the last.
+    [[nodiscard]] bool output_misfits();
     /// The frame drawn is about to change (another configuration, its output made again, a new renderer): the frames
     /// stage ends with the old frame (its marker taken by the stage entered next, which behind does not leave for the
     /// frames stage again), and the next draw opens it under the new frame's name, its first 120 frames guarded.
@@ -425,6 +430,10 @@ private:
     std::unique_ptr<gpu::PipelineCache> colour_cache_; // the colour stage's, while it is open
     std::vector<gpu::PresentedTiming> timings_;
     vk::Extent2D wanted_{};
+    /// The outputs made again for `wanted_` at a frame because theirs was another size (output_misfits): none at each
+    /// new size (resize, attach), so a surface whose size never comes right (a clamp) costs a few remakes, not one a
+    /// frame.
+    int misfit_remakes_ = 0;
     gpu::Configuration config_{};
     /// The output's colour: the frame's 8 bits, or in VK bench's colour stage as deep as the surface allows.
     gpu::Depth depth_ = gpu::default_depth;
