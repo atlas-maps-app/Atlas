@@ -185,11 +185,13 @@ TEST_CASE("ground: a frame of more lines than an instance word's runs draws the 
         ATLAS_REQUIRE((*world)->store().add(
             {.id = id, .kind = tiles::PackKind::window, .path = paths[static_cast<std::size_t>(i)]}));
     }
-    // the app's map, pitched 45 degrees, looking north over the ten from beyond their south side
+    // the app's map, pitched 45 degrees, looking north over the ten from beyond their south side; its target in the
+    // east column's railways, 4 insets east of the two columns' seam: the seam itself lies between the windows' data,
+    // where no chunk's reach holds it, so World::choose drew no pack (CI, 8 Dec: none of the ten drawn)
     const std::array<std::int32_t, 4> nw = tiles::tile_box(window_of(0));
     const std::array<std::int32_t, 4> se = tiles::tile_box(window_of(windows - 1));
     const double mid_lat = ((nw[2] + se[0]) / 2.0) / 1e7;
-    const double mid_lon = ((nw[1] + se[3]) / 2.0) / 1e7;
+    const double mid_lon = (((nw[1] + se[3]) / 2.0) / 1e7) + (4.0 * inset);
     style::CameraState camera = test::s1_camera(mid_lat, mid_lon, 0.0, 45.0, 9'000.0);
     camera.flags &= static_cast<std::uint32_t>(~style::camera_flag::engine_mode);
     auto output = gpu::Offscreen::create(device, {.width = camera.width_px, .height = camera.height_px}, 2);
@@ -216,6 +218,10 @@ TEST_CASE("ground: a frame of more lines than an instance word's runs draws the 
         settled = f > 4 && cover.missing() == 0 && !cover.tiles().empty() &&
                   std::ranges::all_of(cover.tiles(), [](const scene::CoverTile& t) { return t.fade >= 1.0F; });
     }
+    const scene::Cover& cover = *(*world)->cover();
+    MESSAGE(std::format("the pack drawn: {}; {} tiles in the cover, {} missing",
+                        (*world)->active_pack() != nullptr ? "the cell's windows" : "none", cover.tiles().size(),
+                        cover.missing()));
     REQUIRE(settled);
     auto last = (*renderer)->draw(0);
     ATLAS_REQUIRE(last.has_value(), last.error().text());
