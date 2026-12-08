@@ -361,7 +361,11 @@ struct Records {
 PoolShape open_pool_of(const view::Camera& cam, double x, double z) noexcept {
     const view::Vec3 g0 = cam.cam({x, 0.05, z});
     const view::Vec2 pg = cam.pc(g0);
-    const std::optional<view::Vec2> qg = cam.proj({x, 0.05, z + 11});
+    // 11 m from the foot toward the eye along the ground, as the lamps' pools (passes/Pools.cpp's pool_of): north up
+    // it is +z to the bit, the port's 11 m along z (the forward's x is 0 and its length on the ground its z's size)
+    const view::Vec3& ahead = cam.forward();
+    const double flat = std::sqrt((ahead.x * ahead.x) + (ahead.z * ahead.z));
+    const std::optional<view::Vec2> qg = cam.proj({x + (11 * -(ahead.x / flat)), 0.05, z + (11 * -(ahead.z / flat))});
     return PoolShape{.cx = pg.x,
                      .cy = pg.y,
                      .rx = 11 * cam.focal() / g0.z,
