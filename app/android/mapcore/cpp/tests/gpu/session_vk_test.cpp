@@ -1069,6 +1069,54 @@ TEST_CASE("the app's map after a resize refused (its frame's targets at the new 
     }
 }
 
+TEST_CASE("the app's map's return to a window is the first renderer made into it: the frame kept from the last window "
+          "retargeted, or made afresh where none was kept; a resize is none, nor a map switched on again") {
+    // MapBench's table of hides (Engine's hidetable, 8 December): whether the frame kept while the app is hidden is
+    // worth keeping, from what each return took, measured where it is made (Session::last_return, Native.lastReturn).
+    if (!test::open_session()) return;
+    const Folder folder("returns");
+    const fs::path& dir = folder.path();
+    if (!can_start(dir)) return;
+    auto started = gpu::start_guarded(start_in(dir));
+    ATLAS_REQUIRE(started.has_value(), started.error().reason);
+    {
+        ClearMap map;
+        standin::Session session(*started, session_in(dir));
+        CHECK(session.map(&map).empty());
+        CHECK(session.last_return().count == 0);
+        std::string why;
+        ATLAS_REQUIRE(session.attach(std::make_unique<test::OffscreenWindow>(), size, why), why);
+        CHECK(session.last_return().count == 0); // the renderer comes at the first frame
+        CHECK(draw(session, 2) == 2);
+        const standin::Session::Return first = session.last_return();
+        CHECK(first.count == 1);
+        CHECK_FALSE(first.kept);
+        CHECK(first.ms >= 0);
+        session.resize(wider);
+        CHECK(draw(session, 2) == 2);
+        CHECK(session.last_return().count == 1);
+        // the window goes (the app hidden) and comes back: the frame kept, its targets made again
+        session.detach();
+        ATLAS_REQUIRE(session.attach(std::make_unique<test::OffscreenWindow>(), size, why), why);
+        CHECK(session.last_return().count == 1);
+        CHECK(draw(session, 2) == 2);
+        const standin::Session::Return back = session.last_return();
+        CHECK(back.count == 2);
+        CHECK(back.kept);
+        CHECK(back.pipelines == 0);
+        CHECK(back.ms >= 0);
+        // the map off and on again while attached: its first renderer is not a return to a window
+        CHECK(session.map(nullptr).empty());
+        CHECK(session.map(&map).empty());
+        CHECK(draw(session, 2) == 2);
+        CHECK(session.last_return().count == 2);
+        MESSAGE("the first window: made afresh in " << first.ms << " ms; back: kept, in " << back.ms << " ms");
+        const std::vector<std::string> messages = started->instance->messages().take();
+        CHECK_MESSAGE(messages.empty(), (messages.empty() ? std::string() : messages.front()));
+        session.close();
+    }
+}
+
 TEST_CASE("the window is told 120 frames a second while the map moves and 60 at rest, once a change, and a window "
           "come back as it stands") {
     // ENGINE.md gain 11: the frame loop says the map moves from its second new camera since it last rested, and that

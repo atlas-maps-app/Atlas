@@ -277,6 +277,17 @@ public:
 
     /// The output drawn into now, if any.
     [[nodiscard]] const gpu::Output* output() const noexcept { return output_.get(); }
+    /// The app's map's return to a window (MapBench's table of hides, through jni/Bridge.cpp's Native.lastReturn): the
+    /// first renderer made into a window attached, the frame the map kept from the last window retargeted, or made
+    /// afresh. Measured where it is made, never read from the log.
+    struct Return {
+        std::uint32_t count = 0;     // the returns so far: the rest is the last one's, and says nothing before it
+        bool kept = false;           // the kept frame, its targets made again for the window; else made afresh
+        double ms = 0;               // the retarget's time, or the make's
+        std::uint32_t pipelines = 0; // the pipelines the make made (none for a kept frame)
+    };
+    /// The last return. Any thread.
+    [[nodiscard]] Return last_return() const;
     /// Whether the guard's colour stage is open (VK bench's 10-bit work may reach the driver).
     [[nodiscard]] bool colour_open() const noexcept { return colour_cache_ != nullptr; }
     /// Why the map is off for this session (the device lost losses_off times in a row, or not made again after a loss,

@@ -1,6 +1,7 @@
 package app.atlas.mapview.vk
 
 import app.atlas.mapcore.CameraState
+import app.atlas.mapcore.HideSpans
 import app.atlas.mapcore.state.CameraWriter
 import app.atlas.mapview.HomeView
 import app.atlas.mapview.MapPart
@@ -18,7 +19,8 @@ import kotlin.math.ln
 /**
  * VK bench's real map ([MapBench]): the lap (fixed, from the home's look through the Westerkerk, the Dam and 120 km out
  * and back, flat at pitch 0), the setups (the core's passes by its registry's names, the sun and effects as the Look
- * settings' parts), the battery's power, the split by pass, the camera source at rest, and the table with its budgets.
+ * settings' parts), the battery's power, the split by pass, the camera source at rest, and the table with its budgets
+ * and the core's last hides.
  */
 class MapBenchTest {
     private fun at(t: Double, setup: MapBench.Setup = MapBench.Setup.FULL) = VkBench.Camera().also { MapBench.cameraAt(t, setup, it) }
@@ -309,6 +311,47 @@ class MapBenchTest {
         assertTrue(lines.all { it.length < 400 })
         assertEquals(lines.size, MapBench.tableLines(text).size)
         assertTrue(MapBench.tableLines(text).all { it.startsWith("vkbench table: ") })
+    }
+
+    private fun span(seconds: Double, back: HideSpans.Back?) =
+        HideSpans.Span(seconds, cpuMsPerS = 150.0, coreMsPerS = 20.0, memory = HideSpans.Memory(412.0, 96.0, 140.0), back = back)
+
+    @Test
+    fun theTablesHidesAreTheLastFiveSpansOldestFirstOrALineSayingThereWasNone() {
+        assertEquals(listOf("Hides: none in this process yet."), MapBench.hideLines(emptyList()))
+        // one span: the frame kept, its targets made again in 3.5 ms, the first frame 41 ms after the core was shown
+        val kept = HideSpans.Back(kept = true, ms = 3.5, pipelines = 0, begunMs = 41.0, frameMs = 12.0)
+        val one = MapBench.hideLines(listOf(span(20.0, kept)))
+        assertEquals(
+            listOf(
+                "Hides, the last 1 of 1 (oldest first; the CPU over each, the memory at its start, the core's return):",
+                "hidden 20 s: CPU 150.00 ms/s (core 20.00) · PSS 412 MB, graphics 96, native 140 · " +
+                    "back: kept, resized 3.50 ms, first frame 41.00 ms (its own 12.00)",
+            ),
+            one,
+        )
+        // six: the last five shown, the first left out; one made afresh, one with nothing back yet, one the same window
+        val afresh = HideSpans.Back(kept = false, ms = 820.0, pipelines = 64, begunMs = 900.0, frameMs = 30.0)
+        val same = HideSpans.Back(kept = null, ms = Double.NaN, pipelines = 0, begunMs = 16.0, frameMs = 9.0)
+        val backs = listOf(kept, kept, same, kept, null, afresh)
+        val six = MapBench.hideLines(backs.mapIndexed { k, b -> span(k + 1.0, b) })
+        assertEquals(6, six.size)
+        assertTrue(six[0], six[0].startsWith("Hides, the last 5 of 6 "))
+        assertEquals(listOf("2", "3", "4", "5", "6"), six.drop(1).map { it.substringAfter("hidden ").substringBefore(" s:") })
+        assertTrue(six[2], six[2].endsWith("back: the same window, first frame 16.00 ms (its own 9.00)"))
+        assertTrue(six[4], six[4].endsWith("back: —"))
+        assertTrue(six[5], six[5].endsWith("back: afresh, prepared 64 pipelines in 820.00 ms, first frame 900.00 ms (its own 30.00)"))
+        // a memory not answered yet
+        assertTrue(MapBench.hideLines(listOf(HideSpans.Span(3.0, 1.0, 0.5, null, null)))[1].contains("PSS — MB, graphics —, native — "))
+        // in the table, last
+        val head = MapBench.Head(
+            date = "2026-12-08 09:00 CET", device = "Google Pixel 10", android = "17 (API 37)", gpu = "PowerVR", build = "build 0.1.0",
+            timing = MapBench.timing(VkBench.Length.MAP), tiles = "212 windows and packs", battery = "78 %", thermal = "0.42", look = "The sunny moment",
+            refresh = "on",
+        )
+        val results = listOf(result(MapBench.Setup.FULL, 16.6, 9.1, 0))
+        assertTrue(MapBench.table(head, results, listOf(span(20.0, kept))).endsWith(one.joinToString("\n")))
+        assertTrue(MapBench.table(head, results).endsWith("\nHides: none in this process yet."))
     }
 
     @Test

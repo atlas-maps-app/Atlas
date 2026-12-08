@@ -463,6 +463,8 @@ std::string Session::make_renderer() {
     return {};
 }
 
+Session::Return Session::last_return() const { return {}; }
+
 std::string Session::bench(int mode, const gpu::Configuration& config, std::uint32_t flags) {
     if (closed_) return "the core is closed";
     if (!session_off_.empty()) return session_off_;

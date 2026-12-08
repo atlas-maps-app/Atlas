@@ -1,5 +1,6 @@
 package app.atlas.mapview.vk
 
+import app.atlas.mapcore.HideSpans
 import app.atlas.mapcore.state.CameraWriter
 import app.atlas.mapview.HomeView
 import app.atlas.mapview.MapPartGroup
@@ -475,9 +476,10 @@ object MapBench {
      * The one table the phone sends back (Share or Copy), the budgets beside it: the head (when, what phone, what
      * build, the lap and how its tiles came, the battery and the heat), a setup a row (p50, p95, drops, the GPU's p50
      * and p95, the render thread's p50, power, the native heap, the core's GPU memory, complete frames, the verdict),
-     * the map at rest, each part of the lap's p50 and p95, and the GPU's time by pass at each stop.
+     * the map at rest, each part of the lap's p50 and p95, the GPU's time by pass at each stop, and the core's last
+     * [hides] in this process ([hideLines]).
      */
-    fun table(head: Head, results: List<Result>): String = buildString {
+    fun table(head: Head, results: List<Result>, hides: List<HideSpans.Span> = emptyList()): String = buildString {
         val t = head.timing
         appendLine("Atlas real-map bench · ${head.date} · ${head.device} · Android ${head.android} · ${head.gpu} · ${head.build}")
         appendLine(
@@ -546,7 +548,27 @@ object MapBench {
                 appendLine(pad(r.setup.key, 7) + cells.joinToString("; "))
             }
         }
+        appendLine()
+        for (l in hideLines(hides)) appendLine(l)
     }.trimEnd()
+
+    /** The hides the table shows: the last of those [HideSpans] keeps. */
+    const val HIDES_SHOWN = 5
+
+    /**
+     * The table's lines of the core's hides in this process ([HideSpans]: the last [HIDES_SHOWN], oldest first, under
+     * a line saying how many of how many), or one line saying there was none. Each says how long the core was hidden,
+     * the CPU over it (the process's, its core's threads'), the memory at its start (total PSS, Graphics, Native
+     * Heap) and the core's return ([backWords]).
+     */
+    fun hideLines(spans: List<HideSpans.Span>): List<String> = emptyList()
+
+    /**
+     * The core's return after a hide in words: the frame kept (its targets made again for the window come back) or made
+     * afresh (its pipelines), or the same window, then its first frame's delay after the core was shown and its own
+     * time; `—` where nothing came back yet.
+     */
+    fun backWords(back: HideSpans.Back?): String = ""
 
     /**
      * The table's words for what the map still wanted after the lap's views were waited for ([missing]: windows, levels
