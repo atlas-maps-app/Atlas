@@ -89,7 +89,7 @@ class NavSession(
     private var tachoSavedAt = 0L
     private var fixCount = 0
 
-    /** True once [stop] was called or the destination reached and the feed ended. */
+    /** True once [stop] was called: only it sets this, not the destination reached nor the feed's end. */
     @Volatile
     var finished = false
         private set

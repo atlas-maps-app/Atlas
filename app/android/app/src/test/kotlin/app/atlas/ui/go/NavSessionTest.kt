@@ -272,11 +272,12 @@ class NavSessionTest {
      * (the app maintainer, 23 November 2026, batch 7 point 5): neither asked whether it was, so the old instruction was
      * spoken after Stop, once the fix let go. On 9b2df0a3 Stop could not come between, the main thread waiting. Stop
      * comes once both wait to enter the session (30 November 2026, batch 8 point 2: it could come before either had
-     * asked, so a question asked before the lock passed most runs). Since point 2 what holds here is the question
-     * [NavSession] asks in its speaking lock as each hands its cues on: the repeat's and the summary's own questions in
-     * the session's lock are a shortcut, and either may go and this still passes (1 December 2026, batch 8 M6, reader
-     * Q's F2: harmless). [aSummaryWaitingToSpeakAsStopComesSaysNothing] holds the speaking lock's question where Stop
-     * comes while a summary waits for that lock.
+     * asked, so a question asked before the lock passed most runs). What holds here is that a question comes after the
+     * cues are made: the repeat's and the summary's own in the session's lock while they are there, else [NavSession]'s
+     * as each hands its cues on, asked before the speaking lock or in it; not that it is asked in the speaking lock (1
+     * December 2026, batch 8 M6, reader Q's F2; 7 December 2026, batch 8c, reader A's 10).
+     * [aSummaryWaitingToSpeakAsStopComesSaysNothing] holds the speaking lock's question where Stop comes while a
+     * summary waits for that lock.
      */
     @Test
     fun aRepeatAndASummaryThatWaitedForAFixSayNothingAfterStop() {
