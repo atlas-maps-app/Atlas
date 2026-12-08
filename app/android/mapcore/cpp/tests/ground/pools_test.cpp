@@ -2,6 +2,7 @@
 // is seen alike from every side, so its pool is as high at every bearing; and with north up the pool is the port's
 // (amsterdam.py's ry 10 m along z) to the bit.
 #include "passes/Ground.hpp"
+#include "tests/base/require.hpp"
 #include "view/Camera.hpp"
 
 #include <doctest/doctest.h>
@@ -32,19 +33,19 @@ TEST_CASE("ground: a lamp's pool is as high at every bearing, and with north up 
     const view::Vec3 target{at.x, 0.0, at.z};
     const view::Camera up = turned(target, 0.0);
     const std::optional<passes::LampPool> north = passes::pool_of(up, at);
-    REQUIRE(north.has_value());
+    ATLAS_REQUIRE(north.has_value());
     // north up: the port's pool, its height that of the point 10 m along z
     const view::Vec3 c = up.cam(target);
     const view::Vec2 p = up.pc(c);
     const std::optional<view::Vec2> q = up.proj({at.x, 0.0, at.z + 10.0});
-    REQUIRE(q.has_value());
+    ATLAS_REQUIRE(q.has_value());
     CHECK(bits(north->cx) == bits(p.x));
     CHECK(bits(north->cy) == bits(p.y));
     CHECK(bits(north->rx) == bits((10.0 * up.focal()) / c.z));
     CHECK(bits(north->ry) == bits(std::max(0.6, std::abs(q->y - p.y))));
     for (const double bearing : {90.0, 180.0, 37.0}) {
         const std::optional<passes::LampPool> pool = passes::pool_of(turned(target, bearing), at);
-        REQUIRE(pool.has_value());
+        ATLAS_REQUIRE(pool.has_value());
         INFO("at bearing " << bearing << " the pool is " << pool->ry << " px high, north up " << north->ry);
         CHECK(std::abs(pool->ry - north->ry) <= 0.01);
     }
