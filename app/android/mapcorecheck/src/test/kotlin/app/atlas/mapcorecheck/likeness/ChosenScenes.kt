@@ -18,8 +18,8 @@ import kotlin.math.roundToInt
  * (`canal`) or at Wertheimpark (`park`):
  *
  * - `pin`: today's pins and nothing chosen: at the canal, the chosen pin on a building on the Leliegracht's corner and
- *   a listed pin on its neighbour and on a house hidden behind a taller building from the view; at the park, the
- *   chosen pin on the park;
+ *   a listed pin on its neighbour and on a building across the Leliegracht that another hides in part from the view;
+ *   at the park, the chosen pin on the park;
  * - `rim`, `tint`, `glow`: the same buildings chosen and listed, with no pins: the rim alone; the rim and the tint; and
  *   these with a soft glow at night (frame/Chosen.hpp's chosen_look);
  * - `run` (canal): the Prinsengracht's quay in front of the buildings, from the Leliegracht's corner south, as a line
@@ -44,8 +44,8 @@ internal object ChosenScenes {
     // ---- The canal ring: three buildings by the Leliegracht's corner on the Prinsengracht (OSM ways).
     private const val CHOSEN = 266616341L // commercial, 16.1 m
     private const val BESIDE = 266616300L // commercial, 15.6 m, its neighbour
-    private const val BEHIND = 266616401L // a house, 15.9 m, 9 m behind a building of 28.9 m from the view (bearing 52)
-    private val canalPins = listOf(Pin(52.375647, 4.884586, true), Pin(52.375669, 4.884450, false), Pin(52.374832, 4.884931, false))
+    private const val BEHIND = 266604745L // apartments, 18.6 m, across the Leliegracht: half its walls' top hidden behind 266604888 from the view
+    private val canalPins = listOf(Pin(52.375647, 4.884586, true), Pin(52.375669, 4.884450, false), Pin(52.375982, 4.884943, false))
 
     /** The Prinsengracht's quay (way 7372636), south to the Leliegracht's corner. */
     private val quay = listOf(
