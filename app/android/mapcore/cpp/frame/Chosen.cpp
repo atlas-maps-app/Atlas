@@ -75,8 +75,8 @@ std::expected<ChosenRead, std::string> read_chosen_block(std::span<const std::by
         out.chosen.buildings.push_back(b);
     }
     if (past_bound > 0) {
-        out.left_out.push_back(std::format("{} buildings past the bound of {}: left out", past_bound,
-                                           Chosen::max_buildings));
+        out.left_out.push_back(
+            std::format("{} buildings past the bound of {}: left out", past_bound, Chosen::max_buildings));
     }
     if (shapes > left() / shape_head_bytes)
         return std::unexpected(std::format("{} shapes are more than the block holds", shapes));
@@ -104,8 +104,8 @@ std::expected<ChosenRead, std::string> read_chosen_block(std::span<const std::by
             std::uint32_t n = 0;
             if (!take(&n, 4)) return std::unexpected(std::format("the block ends in shape {}'s ring {}", i, r));
             if (n > left() / point_bytes) {
-                return std::unexpected(std::format("shape {}'s ring {} of {} points is more than the block holds", i,
-                                                   r, n));
+                return std::unexpected(
+                    std::format("shape {}'s ring {} of {} points is more than the block holds", i, r, n));
             }
             if (!why.empty() || points + own + n > Chosen::max_points) {
                 if (why.empty()) {
@@ -126,8 +126,8 @@ std::expected<ChosenRead, std::string> read_chosen_block(std::span<const std::by
             if (g.line ? ring.size() < 2 : drawn < 3) {
                 // a polygon's hole too small is left out alone; its outer ring, or a line's run, with the shape
                 if (!g.line && r > 0 && !g.rings.empty()) {
-                    out.left_out.push_back(std::format("shape {} (key {}): its ring {} of {} points left out", i,
-                                                       g.key, r, n));
+                    out.left_out.push_back(
+                        std::format("shape {} (key {}): its ring {} of {} points left out", i, g.key, r, n));
                     continue;
                 }
                 why = std::format("its ring {} has {} points", r, n);

@@ -1,10 +1,10 @@
 // What the app has chosen, shown by its own shape (passes/Chosen.hpp).
 #include "passes/Chosen.hpp"
 
+#include "base/log.hpp"
 #include "frame/FrameBuilder.hpp"
 #include "frame/FrameLayout.hpp"
 #include "gen/spirv/overlay/chosen.hpp"
-#include "base/log.hpp"
 #include "gpu/Descriptors.hpp"
 #include "passes/PlacePoint.hpp"
 #include "scene/House.hpp"

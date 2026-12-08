@@ -26,8 +26,8 @@
 // slots, its light copied in and none of it lit on the render thread. With the user's palette's guesses off, a guessed
 // roof's shape is drawn as the plain box in its place, held to the twin alike. At night the shop floors' glazing is
 // lit where one of its building's places is open and dark where none is (the Westerkerk home at 21:30), held to the
-// twin alike. The chosen pass (frame/Chosen.hpp) in the frame with nothing chosen leaves the frame today's, bit for bit,
-// and makes no pipeline. The validation layer stays silent.
+// twin alike. The chosen pass (frame/Chosen.hpp) in the frame with nothing chosen leaves the frame today's, bit for
+// bit, and makes no pipeline. The validation layer stays silent.
 #if !defined(__ANDROID__)
 
 #include "base/pymath/PyMath.hpp"
@@ -2718,8 +2718,8 @@ TEST_CASE("buildings: the building the app asks about as the board's house under
 
 namespace {
 
-/// Two frames of `cam` at moment `th` at `seconds` (both frame slots), with what is chosen (`chosen`; null: nothing) and
-/// its buildings' `outlines`, then the last one's pixels.
+/// Two frames of `cam` at moment `th` at `seconds` (both frame slots), with what is chosen (`chosen`; null: nothing)
+/// and its buildings' `outlines`, then the last one's pixels.
 [[nodiscard]] std::optional<gpu::Pixels> still(Scene& s, const style::CameraState& cam, const style::ThemeBlock& th,
                                                double seconds, const frame::Chosen* chosen = nullptr,
                                                std::span<const std::shared_ptr<const scene::Outline>> outlines = {}) {

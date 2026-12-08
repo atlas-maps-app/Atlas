@@ -272,7 +272,7 @@ TEST_CASE("chosen block: a million points, and points and buildings past the bou
 
 TEST_CASE("chosen block: the pin's rule: a shape under the bound or not drawn shows its pin, over it none") {
     const std::vector<ShownShape> shown{{.key = 7, .span_px = 200.0F}, {.key = 8, .span_px = 40.0F}};
-    constexpr double bound = 78.0; // 30 dp at 2.6
+    constexpr double bound = 78.0;          // 30 dp at 2.6
     CHECK(pin_gives_way(shown, 7, bound));  // drawn, over the bound: no pin
     CHECK(!pin_gives_way(shown, 8, bound)); // drawn, under it: the pin
     CHECK(!pin_gives_way(shown, 9, bound)); // not drawn: the pin
