@@ -92,12 +92,13 @@ internal object LookHost {
  * phone draws it. Each step is the app's own code or the same calls with the same inputs:
  *
  * - the map: the app's map frame driven as the Bridge drives it ([LookHost]), at true depth as the phone draws it, the
- *   screen's haze, vignette and grain on (MapData.wire with the Look settings unset: MapCore.screenEffects);
+ *   screen's haze, vignette and grain as the app has them where the Look settings are unset, off since 2 December
+ *   (MapData.wire: screenEffectsOn), or those `-Datlas.phonelook.screen` names ([Spec.screen]);
  * - the moment: the theme block [CoreMoment] writes for the core (the map's live moment, the clock in five-minute steps,
  *   lit by the forecast's hours: the same Moment today's map draws), for the drawn pack's zone;
  * - each frame's camera state as MapCameraSource writes it at rest: the view, the frame, the pack PackList names, and
- *   the parts the map leaves out by default ([MapParts.byDefault]: the plinths, the quays and the water's light but
- *   its reflections);
+ *   the parts the map leaves out by default ([MapParts.byDefault]: the plinths, the quays, the water's light but its
+ *   reflections, and since 6 December the lit streets' glow);
  * - the packs, on alpha 22's path (`-Datlas.phonelook.path=22`, the default): the windows alone, each taken from its
  *   country's tiles as the phone's Windows takes them ([WindowTiles]: the published list, the index, a range of the
  *   tiles held to its SHA-256), the ones the map's world wants (MapCore.wantedWindows), nearest first, until it wants
@@ -126,6 +127,8 @@ internal object LookHost {
  * places a user has looked at from near, each naming the part of its box its pack holds; with
  * `-Datlas.phonelook.part=false` none names it, as until 12 November). Also
  * `-Datlas.phonelook.parts=default|all` (the parts the app leaves out by default, or none),
+ * `-Datlas.phonelook.screen=haze,vignette,grain` (any of the screen's effects on, as the Look settings can switch them;
+ * none by default, the app's where they are unset),
  * `-Datlas.phonelook.path=22|21`, `-Datlas.phonelook.list=<packs.json>` (the published list the windows
  * are taken by, else packs-latest's) and `-Datlas.phonelook.work=<folder>` (the windows and indexes, kept between runs;
  * `<out>/core-work` by default). It writes `<name>-core<path>.png` and `.txt` (what was drawn and how it settled, the
@@ -164,7 +167,8 @@ class PhoneLook {
         val world = System.getProperty("atlas.phonelook.world")?.takeIf { it.isNotBlank() }?.let(::File)
         val under = System.getProperty("atlas.phonelook.under")?.toBoolean() == true
         val elements = System.getProperty("atlas.phonelook.elements")?.split(',')?.filter { it.isNotBlank() }?.map { File(it.trim()) }.orEmpty()
-        val phone = PhoneCore(work, list, canal, off, world, under, elements)
+        val screen = Spec.screen(System.getProperty("atlas.phonelook.screen"))
+        val phone = PhoneCore(work, list, canal, off, world, under, elements, screen)
         val side = if (under) "under" else ""
         // the views whose frame never became final (LookHost.draw's line: final no), each written all the same
         val notFinal = ArrayList<String>()
@@ -196,6 +200,19 @@ class PhoneLook {
         const val DEFAULT_VIEWS = "home=52.37483,4.88385,430,52,52;trees=52.3736,4.8833,320,15,56;park=52.3662,4.9150,650,40,50;" +
             "edge=52.3770,4.8790,700,0,50;ring=52.3735,4.8745,900,0,50;far=52.3745,4.8840,9200,52,40"
         const val DEFAULT_MOMENT = "2026-10-02T12:00"
+
+        /** The screen's effects, by name. */
+        private val EFFECTS = listOf("haze", "vignette", "grain")
+
+        /**
+         * The screen's haze, vignette and grain the frames are drawn with: those [said] names (`haze,vignette,grain`, any
+         * of them), none where it names none or `none`, as the app draws where the Look settings are unset (off since 2
+         * December: screenEffectsOn).
+         */
+        fun screen(said: String?): Triple<Boolean, Boolean, Boolean> = Triple(true, true, true)
+
+        /** [screen]'s effects in words, for a view's notes: those on, or `none`. */
+        fun screenWords(on: Triple<Boolean, Boolean, Boolean>): String = "haze, vignette and grain"
 
         class View(val lat: Double, val lon: Double, val distance: Double, val bearing: Double, val pitch: Double) {
             fun view(widthDp: Int, heightDp: Int) = LiveView(lat, lon, LiveCamera.zoom(lat, distance, heightDp.toDouble()), bearing, pitch, widthDp, heightDp, heightDp * 0.48)
@@ -260,6 +277,8 @@ internal class PhoneCore(
     private val world: File? = null,
     private val under: Boolean = false,
     elements: List<File> = emptyList(),
+    /** The screen's haze, vignette and grain ([PhoneLook.Spec.screen]): the app's where the Look settings are unset. */
+    private val screen: Triple<Boolean, Boolean, Boolean> = PhoneLook.Spec.screen(null),
 ) {
     /** A view drawn: its pixels, its notes (LookHost.draw's line first), and whether its frame was final. */
     class Frame(val argb: IntArray, val notes: String, val final: Boolean)
@@ -309,8 +328,8 @@ internal class PhoneCore(
         check(handle != 0L) { "the host map: ${LookHost.lastError()}" }
         val notes = StringBuilder()
         try {
-            // MapData.wire with the Look settings unset: the haze, vignette and grain on
-            LookHost.screen(handle, haze = true, vignette = true, grain = true)
+            // MapData.wire: the screen's effects as the Look settings have them (none where they are unset)
+            LookHost.screen(handle, haze = screen.first, vignette = screen.second, grain = screen.third)
             // CoreMap.moment's palette, the colours the theme does not carry, then its theme
             if (!palette.isToday) {
                 val block = PaletteBlock.allocate()
@@ -367,7 +386,7 @@ internal class PhoneCore(
             }
             notes.appendLine("the camera's flags: rest${if (under) ", world_under (no country's levels at its place)" else ""}")
             val leftOut = MapPart.entries.filter { it.bit and off != 0L }.joinToString(" ") { it.name.lowercase() }.ifEmpty { "none" }
-            notes.appendLine("parts left out: $leftOut; screen: haze, vignette and grain; true depth")
+            notes.appendLine("parts left out: $leftOut; screen: ${PhoneLook.Spec.screenWords(screen)}; true depth")
             notes.appendLine("window version $version")
             notes.appendLine("light " + light(moment))
             notes.appendLine("view lat ${view.lat} lon ${view.lon} zoom ${view.zoom} bearing ${view.bearing} pitch ${view.pitch} ${view.widthDp}x${view.heightDp}dp cy ${view.cyDp} distance ${view.distance}")

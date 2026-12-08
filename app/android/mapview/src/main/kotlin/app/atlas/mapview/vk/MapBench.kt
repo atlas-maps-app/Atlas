@@ -2,6 +2,7 @@ package app.atlas.mapview.vk
 
 import app.atlas.mapcore.state.CameraWriter
 import app.atlas.mapview.HomeView
+import app.atlas.mapview.MapPart
 import app.atlas.mapview.MapPartGroup
 import app.atlas.mapview.MapParts
 import app.atlas.render.live.RegionFrame
@@ -448,6 +449,14 @@ object MapBench {
         /** The text's glyph atlas at the end ([glyphs]), or `—`. */
         val glyphs: String = "—",
     )
+
+    /**
+     * The head's words for the Look settings a lap ran with (Engine's phonelook-defaults): the screen's haze, vignette and
+     * grain each on or off, and each part left out by name (the camera's parts of [off], [MapParts.cameraBits]), so that
+     * two alphas' tables can be told apart where the app's defaults changed between them (the lit streets' glow, 6
+     * December; the screen's effects off when unset, 2 December).
+     */
+    fun lookWords(haze: Boolean, vignette: Boolean, grain: Boolean, off: Long): String = ""
 
     /** A setup's line of a lap's numbers, as CI keeps it: `vkbench real <key> lap: <VkBench.line's numbers> …`. */
     fun lapLabel(setup: Setup): String = "real ${setup.key} lap"
