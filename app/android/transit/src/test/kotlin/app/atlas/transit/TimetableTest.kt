@@ -954,6 +954,141 @@ class TimetableTest {
     }
 
     /**
+     * A stop goes on where there is no memory for its waits, and throws nothing. A wait makes a place for its
+     * thread; the hook stands for a machine that has none for it, every time. A plan of some hundred milliseconds
+     * is held on its way into the library, where a word is lost. The stop says five words meanwhile and has not
+     * returned, and it keeps its pace: the four pauses between them take what two take at the least. Let go, the
+     * plan is stopped by a later word, the stop returns, and the next plan is whole. (The OutOfMemoryError came
+     * out of the stop at its first wait: its word was counted and said to a library with no call, and the plan
+     * ran whole behind it.)
+     */
+    @Test
+    fun aStopThatFindsNoMemoryForItsWaitsSaysItsWordStill() {
+        Host.open(Host.data("utrecht-20261117")).use { t ->
+            val q = Host.aLongQuestion(t)
+            val whole = t.plan(q).answered!!
+            val long = Host.aVeryLongQuestion(t)
+            val wholeLong = t.plan(long).answered!!
+            assertTrue(
+                "the very long question: ${wholeLong.stepsK},000 steps, where the long one takes ${whole.stepsK},000",
+                wholeLong.cutBy == 0 && !wholeLong.stopped && wholeLong.stepsK > 20 * whole.stepsK,
+            )
+            val said = t.wordsSaid.get()
+            val waits = AtomicInteger()
+            t.atAWait = {
+                waits.incrementAndGet()
+                throw OutOfMemoryError("no place to wait")
+            }
+            val go = CountDownLatch(1)
+            t.beforeTheCall = {
+                t.beforeTheCall = null
+                go.await(90, TimeUnit.SECONDS)
+            }
+            val at = ConcurrentLinkedQueue<Long>()
+            t.afterAWord = { at += System.nanoTime() }
+            var first: Planned? = null
+            val a = thread { first = t.plan(long) }
+            val held = came { t.beforeTheCall == null }
+            val thrown = AtomicReference<Throwable?>()
+            val stopper = thread {
+                try {
+                    t.stop()
+                } catch (e: Throwable) {
+                    thrown.set(e)
+                }
+            }
+            came(60) { t.wordsSaid.get() >= said + 5 || !stopper.isAlive }
+            val five = t.wordsSaid.get() >= said + 5
+            val still = stopper.isAlive && a.isAlive
+            go.countDown()
+            stopper.join()
+            a.join()
+            t.afterAWord = null
+            t.atAWait = null
+            assertNull("a stop that found no memory for a wait threw", thrown.get())
+            assertTrue(
+                "the plan was held on its way ($held), five words were said meanwhile ($five) with the stop still waiting ($still), " +
+                    "and no wait had memory (${waits.get()} asked for)",
+                held && five && still && waits.get() >= 5,
+            )
+            val times = at.toList()
+            val fourPauses = times[4] - times[0]
+            assertTrue("the four pauses between five words took ${fourPauses / 1000} µs", fourPauses >= 2 * Timetable.SAID_AGAIN_AFTER_NS)
+            val one = first!!.answered!!
+            assertTrue(
+                "the plan that was held was stopped by a later word: ${one.stepsK},000 of ${wholeLong.stepsK},000 steps",
+                one.stopped && one.cutBy == 0 && one.stepsK < wholeLong.stepsK,
+            )
+            assertEquals(whole.journeys, t.plan(q).answered!!.journeys)
+        }
+    }
+
+    /**
+     * A close goes on where there is no memory for its waits, and throws nothing: it asks for the timetable
+     * without a place in its line. A plan of some hundred milliseconds is held on its way into the library, where
+     * it keeps the timetable, and another waits its turn. Three rounds of the close find no memory, and it has
+     * not returned; and it keeps its pace (no more rounds than its pauses allow in the time it took, twice over).
+     * Let go, the plan has its answer, the close returns, the plan that waited says closed, and the timetable is
+     * closed. (The OutOfMemoryError came out of the close at its first wait, with the timetable marked as
+     * closing, so that no plan began any more, and its file still mapped.)
+     */
+    @Test
+    fun aCloseThatFindsNoMemoryForItsWaitsClosesStill() {
+        val t = Host.open(Host.data("utrecht-20261117"))
+        val q = Host.aLongQuestion(t)
+        val long = Host.aVeryLongQuestion(t)
+        val go = CountDownLatch(1)
+        t.beforeTheCall = {
+            t.beforeTheCall = null
+            go.await(90, TimeUnit.SECONDS)
+        }
+        var first: Planned? = null
+        var second: Planned? = null
+        val a = thread { first = t.plan(long) }
+        val held = came { t.beforeTheCall == null }
+        val b = thread { second = t.plan(q) }
+        val waited = came { t.waiting }
+        val waits = AtomicInteger()
+        t.atAWait = {
+            waits.incrementAndGet()
+            throw OutOfMemoryError("no place to wait")
+        }
+        val thrown = AtomicReference<Throwable?>()
+        val began = System.nanoTime()
+        val closer = thread {
+            try {
+                t.close()
+            } catch (e: Throwable) {
+                thrown.set(e)
+            }
+        }
+        came(30) { waits.get() >= 3 || !closer.isAlive }
+        val three = waits.get() >= 3
+        val still = closer.isAlive
+        go.countDown()
+        val closed = came(30) { !closer.isAlive }
+        val tookMs = (System.nanoTime() - began) / 1_000_000
+        val rounds = waits.get()
+        // (a close that did not end, or threw: the hook is taken away and the timetable closed, so that the two
+        // plans end and the file is let go, before anything is said)
+        t.atAWait = null
+        closer.join()
+        if (thrown.get() != null) t.close()
+        a.join()
+        b.join()
+        assertNull("a close that found no memory for a wait threw", thrown.get())
+        assertTrue(
+            "the plan was held on its way ($held), a second waited its turn ($waited), three rounds of the close found no memory ($three) " +
+                "with the close still waiting ($still), and it returned once the plan was let go ($closed): $rounds rounds in $tookMs ms",
+            held && waited && three && still && closed && rounds <= tookMs / 10 + 2,
+        )
+        assertTrue("the plan under way has its answer: ${(first as? Planned.Refused)?.said}", first is Planned.Answered)
+        assertEquals(NoAnswer.CLOSED, (second as? Planned.Refused)?.why)
+        assertEquals(Wire.NONE, t.number(Wire.N_STOPS))
+        assertEquals(NoAnswer.CLOSED, (t.plan(q) as? Planned.Refused)?.why)
+    }
+
+    /**
      * One plan at a time, and here a second waits: threads that plan the same question with nothing between them
      * each get the whole answer, never "busy"; numbers and names are read meanwhile, and are right; and the
      * working memory, asked back while a plan runs, is not given back and the plan is not harmed.

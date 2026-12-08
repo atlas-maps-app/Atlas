@@ -2,6 +2,7 @@ package app.atlas.transit
 
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.locks.LockSupport
 import java.util.concurrent.locks.ReentrantLock
 import java.util.concurrent.locks.ReentrantReadWriteLock
 import kotlin.concurrent.read
@@ -230,6 +231,13 @@ class Timetable private constructor(private var handle: Long, val bounds: Bounds
     internal var atTheGate: (() -> Unit)? = null
 
     /**
+     * For this module's tests, which hold that a stop and a close go on where there is no memory for a wait: run
+     * before each of their waits (a stop's between two words, a close's for the timetable).
+     */
+    @Volatile
+    internal var atAWait: (() -> Unit)? = null
+
+    /**
      * For this module's tests, which hold that no call meets a close: run by every call that reads the timetable
      * once it has it (open, and kept from closing), before it enters the library.
      */
@@ -400,6 +408,12 @@ class Timetable private constructor(private var handle: Long, val bounds: Bounds
      * [Answer.stopped] (unless it had ended already), and nobody is shown it. This waits: it returns once the plan
      * that was under way has returned, those milliseconds, and so it is not for the thread that draws. A plan
      * whose call is made afterwards runs whole, and with no plan's call made this does nothing.
+     *
+     * Where memory is short: a word that is counted is said to its end. The wait between two words makes a place
+     * for its thread, and where there is no memory for one the pause is kept without it. Before the word is
+     * counted there are two places that can need memory, taking the timetable for the call and taking the gate
+     * (each can make a place for its thread too): an OutOfMemoryError from there reaches the caller, and then
+     * nothing was said and no plan was stopped. "Never lost" is of a stop that returns.
      */
     fun stop() {
         read(Unit) { open ->
@@ -414,6 +428,7 @@ class Timetable private constructor(private var handle: Long, val bounds: Bounds
                     wordsSaid.incrementAndGet()
                     afterAWord?.invoke()
                     try {
+                        atAWait?.invoke()
                         returned.awaitNanos(SAID_AGAIN_AFTER_NS)
                     } catch (e: InterruptedException) {
                         // The word is said to its end whoever interrupts; passed on after. (A wait that finds its
@@ -421,6 +436,14 @@ class Timetable private constructor(private var handle: Long, val bounds: Bounds
                         // waits, this says its word without a pause, the gate held, and ends at its next look
                         // after the plan is back. See `gate`.)
                         interrupted = true
+                    } catch (e: OutOfMemoryError) {
+                        // A wait makes a place for its thread, and there was no memory for one: the pause is
+                        // kept without a wait, the gate held as by a stop that is interrupted. (A wait finds
+                        // that out before it lets the gate go, or as it takes the gate again with others before
+                        // it: then the gate is taken first as a free one is, with no place before it, so that
+                        // the next word too is said with the gate held.)
+                        while (!gate.isHeldByCurrentThread && !gate.tryLock()) LockSupport.parkNanos(SAID_AGAIN_AFTER_NS)
+                        LockSupport.parkNanos(SAID_AGAIN_AFTER_NS)
                     }
                 }
             }
@@ -450,6 +473,12 @@ class Timetable private constructor(private var handle: Long, val bounds: Bounds
      * stop is said again every 20 ms until the plan has ended. Said once it would miss a plan that had just begun,
      * which would then run whole with this close waiting for it: that costs time alone, the close is the same
      * close, and no test sees the difference.)
+     *
+     * Where memory is short: a close that has begun ends. Its wait for the timetable makes a place for its thread
+     * in the timetable's line, and where there is no memory for one it asks without a place, every 20 ms, until
+     * nobody reads. Before it has begun there is one place that can need memory, reading whether the timetable
+     * is open: an OutOfMemoryError from there reaches the caller, and then nothing is closed, no plan was told to
+     * stop and the timetable is as it was; a later close closes it.
      */
     override fun close() {
         synchronized(closing) {
@@ -464,9 +493,17 @@ class Timetable private constructor(private var handle: Long, val bounds: Bounds
             while (true) {
                 Native.stop(open)
                 try {
-                    if (alone.tryLock(20, TimeUnit.MILLISECONDS)) break
+                    atAWait?.invoke()
+                    if (alone.tryLock(SAID_AGAIN_BY_A_CLOSE_MS, TimeUnit.MILLISECONDS)) break
                 } catch (e: InterruptedException) {
                     interrupted = true // a close is finished whoever interrupts it; the word is passed on after
+                } catch (e: OutOfMemoryError) {
+                    // A wait makes a place for its thread in the timetable's line, and there was no memory for
+                    // one: the timetable is asked for as a free one is, with no place, and the pause is kept.
+                    // (With no place nothing holds back those who come to read meanwhile: this takes a moment
+                    // when nobody reads, and every round asks for its place first.)
+                    if (alone.tryLock()) break
+                    LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(SAID_AGAIN_BY_A_CLOSE_MS))
                 }
             }
             try {
@@ -504,6 +541,9 @@ class Timetable private constructor(private var handle: Long, val bounds: Bounds
          * read it: they keep a plan from the library for a second of these and one more, and the stop goes on.)
          */
         internal const val SAID_AGAIN_AFTER_NS = 1_000_000L
+
+        /** How long [close] waits for the timetable before it says its word to stop again: 20 ms. */
+        private const val SAID_AGAIN_BY_A_CLOSE_MS = 20L
 
         private fun ByteArray?.decoded(): String = if (this == null) "" else String(this, Charsets.UTF_8)
     }
