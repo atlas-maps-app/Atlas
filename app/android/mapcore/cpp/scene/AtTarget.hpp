@@ -15,7 +15,8 @@ namespace atlas::scene {
 enum class TargetDrawn : std::uint8_t { nothing = 0, world = 1, level = 2, window = 3 };
 
 /// What the frame wants at the target and lacks, finer than what it draws there: the place's window (World::
-/// wanted_windows holds it), a frame cell's level's tile holding it (World::wanted_levels), or nothing.
+/// wanted_windows holds it), a frame cell's level's tile holding it (World::wanted_levels: wherever no pack on the
+/// phone holds one, so whether one can come, a country's tiles holding it, is Kotlin's: MapPlace.at), or nothing.
 enum class TargetWants : std::uint8_t { nothing = 0, level = 1, window = 2 };
 
 /// The reach the target's depth falls in: the windows' (a window is wanted where no pack has the place), the cover's

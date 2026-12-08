@@ -2690,7 +2690,7 @@ TEST_CASE("every cell in view is drawn: where four frame cells meet, the three a
 }
 
 TEST_CASE("the fact at the target: a window drawn 10 km deep without levels is drawn and nothing is wanted there; a "
-          "place 6 km deep with no window has none wanted; from 1.6 km its window is") {
+          "place 6 km deep with no window wants its frame cell's level, not its window; from 1.6 km its window") {
     // loadfacts part 4: the world says what it drew and wanted at the camera's target (scene/AtTarget.hpp), so the
     // map's place is the core's (Kotlin's MapPlace.of), not a reach guessed from the camera's distance (9 km for the
     // windows: from 9 to 12 km over a window without levels the map said "Zoom in" while it drew). The corner's
@@ -2754,8 +2754,10 @@ TEST_CASE("the fact at the target: a window drawn 10 km deep without levels is d
         const std::vector<tiles::TileKey> wanted = w.wanted_windows();
         CHECK(std::ranges::find(wanted, place_of(c)) == wanted.end());
     }
-    // 20 km east, 6 km away, no pack named: nothing holds the place, no world on the phone, and beyond the windows'
-    // 4.7 km none is wanted there (a nearer view would want it: Kotlin's NEAR).
+    // 20 km east, 6 km away, no pack named: nothing holds the place, no world on the phone. Beyond the windows' 4.7 km
+    // its window is not wanted (a nearer view would want it); its frame cell's level is, as wherever no pack on the
+    // phone holds one (World::want_levels). Whether a country's tiles hold it is Kotlin's (MapPlace.at: the map
+    // nearer where none does).
     style::CameraState away = c;
     away.longitude += 20'000.0 / m.kx;
     away.distance = 6'000.0;
@@ -2765,12 +2767,19 @@ TEST_CASE("the fact at the target: a window drawn 10 km deep without levels is d
     const scene::AtTarget six = w.at_target();
     MESSAGE("6 km over no pack: depth " << six.depth << " m, int " << six.packed());
     CHECK(six.drawn == scene::TargetDrawn::nothing);
-    CHECK(six.wants == scene::TargetWants::nothing);
+    CHECK(six.wants == scene::TargetWants::level);
     CHECK(six.reach == scene::TargetReach::levels);
     CHECK(six.depth > 4'700.0);
     {
         const std::vector<tiles::TileKey> wanted = w.wanted_windows();
         CHECK(std::ranges::find(wanted, place_of(away)) == wanted.end());
+        const tiles::TileKey place = place_of(away);
+        const std::vector<tiles::TileKey> levels = w.wanted_levels();
+        CHECK(std::ranges::any_of(levels, [&place](const tiles::TileKey& k) {
+            if (k.z > place.z) return false;
+            const auto shift = static_cast<std::uint32_t>(place.z - k.z);
+            return (place.x >> shift) == k.x && (place.y >> shift) == k.y;
+        }));
     }
     // From 1.6 km the place is within the windows' reach: its window is wanted, nothing drawn meanwhile.
     away.distance = 1'600.0;

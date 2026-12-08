@@ -359,10 +359,12 @@ internal class MapController(initial: MapState, private val scope: CoroutineScop
 
     /**
      * Takes the place the core's last frame said ([CoreMap.atTarget], loadfacts part 4: what it drew and wanted at the
-     * camera's target) and, where it changed, has the canvas and the status look again; whether it changed.
+     * camera's target; a level wanted counts where a country's tiles hold it, [MapPlace.at]) and, where it changed, has
+     * the canvas and the status look again; whether it changed.
      */
     private fun notePlace(c: CoreMap): Boolean {
-        val at = MapPlace.of(c.atTarget)
+        val target = state.camera.target
+        val at = MapPlace.at(c.atTarget, target.lat, target.lon)
         if (at == place) return false
         place = at
         canvasTick.intValue++

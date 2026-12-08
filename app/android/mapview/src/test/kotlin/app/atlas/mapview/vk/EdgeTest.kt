@@ -102,39 +102,39 @@ class EdgeTest {
         for (drawn in AtTarget.Drawn.entries) {
             for (standIn in listOf(false, true)) {
                 val at = AtTarget.of(drawn, AtTarget.Wants.WINDOW, AtTarget.Reach.WINDOWS, standIn)
-                assertEquals("$at", WINDOWS, MapPlace.of(at))
+                assertEquals("$at", WINDOWS, MapPlace.of(at, levels = true))
             }
         }
         // the camera names the window nearest the place, which the core draws with its frame cell's pack: its own cover
         assertEquals("window/14/8415/5383", list.named(lat, lon)?.id)
         // on a window, as before: its own, drawn, nothing wanted
         assertEquals("window/14/8414/5383", list.named(52.37, 4.88)?.id)
-        assertEquals(DRAWN, MapPlace.of(AtTarget.of(AtTarget.Drawn.WINDOW, AtTarget.Wants.NOTHING, AtTarget.Reach.WINDOWS)))
+        assertEquals(DRAWN, MapPlace.of(AtTarget.of(AtTarget.Drawn.WINDOW, AtTarget.Wants.NOTHING, AtTarget.Reach.WINDOWS), levels = true))
     }
 
     @Test
     fun beyondTheReachOfWhatIsOnThePhoneTheMapSaysWhyItIsEmpty() {
         // within a country the core draws its frame cells' levels beyond the windows' reach (ENGINE.md one pack per
         // country, step 7): one not on the phone yet is wanted, and comes as windows do
-        assertEquals(WINDOWS, MapPlace.of(AtTarget.of(AtTarget.Drawn.NOTHING, AtTarget.Wants.LEVEL, AtTarget.Reach.LEVELS)))
-        assertEquals(WINDOWS, MapPlace.of(AtTarget.of(AtTarget.Drawn.WORLD, AtTarget.Wants.LEVEL, AtTarget.Reach.LEVELS)))
+        assertEquals(WINDOWS, MapPlace.of(AtTarget.of(AtTarget.Drawn.NOTHING, AtTarget.Wants.LEVEL, AtTarget.Reach.LEVELS), levels = true))
+        assertEquals(WINDOWS, MapPlace.of(AtTarget.of(AtTarget.Drawn.WORLD, AtTarget.Wants.LEVEL, AtTarget.Reach.LEVELS), levels = true))
         // the place's level drawn: drawn, however far (the L13 that holds the target from 10 km, the core's cover)
-        assertEquals(DRAWN, MapPlace.of(AtTarget.of(AtTarget.Drawn.LEVEL, AtTarget.Wants.NOTHING, AtTarget.Reach.LEVELS)))
+        assertEquals(DRAWN, MapPlace.of(AtTarget.of(AtTarget.Drawn.LEVEL, AtTarget.Wants.NOTHING, AtTarget.Reach.LEVELS), levels = true))
         // 10 km over window 8414 with levels off (a country's tiles of another core): the core draws the window's own
         // tile to its cover's 12 km, nothing wanted, so the place is drawn (it was NEAR, "Zoom in", from 9 km on)
-        assertEquals(DRAWN, MapPlace.of(AtTarget.of(AtTarget.Drawn.WINDOW, AtTarget.Wants.NOTHING, AtTarget.Reach.LEVELS)))
+        assertEquals(DRAWN, MapPlace.of(AtTarget.of(AtTarget.Drawn.WINDOW, AtTarget.Wants.NOTHING, AtTarget.Reach.LEVELS), levels = true))
         // a place still coming from the phone's own tiles (its tile not resident, another standing in): drawn, the
         // picture's status says it is loading
-        assertEquals(DRAWN, MapPlace.of(AtTarget.of(AtTarget.Drawn.WINDOW, AtTarget.Wants.NOTHING, AtTarget.Reach.WINDOWS, standIn = true)))
+        assertEquals(DRAWN, MapPlace.of(AtTarget.of(AtTarget.Drawn.WINDOW, AtTarget.Wants.NOTHING, AtTarget.Reach.WINDOWS, standIn = true), levels = true))
         // Lille, south of the Netherlands' box (CI's away script): from 430 m its window is wanted; from 6 km nothing is
         // drawn and none wanted, beyond the windows' 4.7 km, so a nearer view shows the map (it was WINDOWS to 9 km,
         // with no line while nothing came)
-        assertEquals(WINDOWS, MapPlace.of(AtTarget.of(AtTarget.Drawn.NOTHING, AtTarget.Wants.WINDOW, AtTarget.Reach.WINDOWS)))
-        assertEquals(NEAR, MapPlace.of(AtTarget.of(AtTarget.Drawn.NOTHING, AtTarget.Wants.NOTHING, AtTarget.Reach.LEVELS)))
+        assertEquals(WINDOWS, MapPlace.of(AtTarget.of(AtTarget.Drawn.NOTHING, AtTarget.Wants.WINDOW, AtTarget.Reach.WINDOWS), levels = true))
+        assertEquals(NEAR, MapPlace.of(AtTarget.of(AtTarget.Drawn.NOTHING, AtTarget.Wants.NOTHING, AtTarget.Reach.LEVELS), levels = true))
         // beyond the cover's reach, nothing drawn: the world's place
-        assertEquals(WORLD, MapPlace.of(AtTarget.of(AtTarget.Drawn.NOTHING, AtTarget.Wants.NOTHING, AtTarget.Reach.WORLD)))
+        assertEquals(WORLD, MapPlace.of(AtTarget.of(AtTarget.Drawn.NOTHING, AtTarget.Wants.NOTHING, AtTarget.Reach.WORLD), levels = true))
         // before any frame said a place: drawn, the picture's status (the start's paper)
-        assertEquals(DRAWN, MapPlace.of(AtTarget.NONE))
+        assertEquals(DRAWN, MapPlace.of(AtTarget.NONE, levels = true))
         // with nothing listed, the camera names no pack
         assertNull(PackList(windows = { File(dir, "none") }).also { it.load() }.named(52.37, 4.88))
     }
@@ -146,7 +146,7 @@ class EdgeTest {
         // wanted were looked at again; it reads WINDOWS, and the windows' status says what comes
         val odd = AtTarget.of(AtTarget.Drawn.NOTHING, AtTarget.Wants.NOTHING, AtTarget.Reach.WINDOWS)
         assertEquals(1, odd.packed)
-        assertEquals(WINDOWS, MapPlace.of(odd))
+        assertEquals(WINDOWS, MapPlace.of(odd, levels = true))
         // no windows in this process: no map data comes
         val none = MapStatusRule.place(WINDOWS, online = { true }, windowsOn = { false }, windows = { null })
         assertEquals(MapStatus.NoData(MapController.NO_DATA, NoDataWhy.NO_DATA), none)
@@ -218,14 +218,14 @@ class EdgeTest {
         // beyond the world's start the core draws every camera from it, in a country or not, over land or the open sea:
         // the world drawn at the target, the place drawn (the core's fact; the world is no pack a camera names)
         assertNull(list.named(50.6292, 3.0573))
-        assertEquals(DRAWN, MapPlace.of(AtTarget.of(AtTarget.Drawn.WORLD, AtTarget.Wants.NOTHING, AtTarget.Reach.WORLD)))
+        assertEquals(DRAWN, MapPlace.of(AtTarget.of(AtTarget.Drawn.WORLD, AtTarget.Wants.NOTHING, AtTarget.Reach.WORLD), levels = true))
         // where no country's levels are (the camera's flag: MapEngine.worldUnder) the world lies under the cover from
         // every distance, so beyond the windows' reach the world draws the camera where it has the place's fine pack
-        assertEquals(DRAWN, MapPlace.of(AtTarget.of(AtTarget.Drawn.WORLD, AtTarget.Wants.NOTHING, AtTarget.Reach.LEVELS)))
+        assertEquals(DRAWN, MapPlace.of(AtTarget.of(AtTarget.Drawn.WORLD, AtTarget.Wants.NOTHING, AtTarget.Reach.LEVELS), levels = true))
         // and within the windows' reach the window is wanted over it
-        assertEquals(WINDOWS, MapPlace.of(AtTarget.of(AtTarget.Drawn.WORLD, AtTarget.Wants.WINDOW, AtTarget.Reach.WINDOWS)))
+        assertEquals(WINDOWS, MapPlace.of(AtTarget.of(AtTarget.Drawn.WORLD, AtTarget.Wants.WINDOW, AtTarget.Reach.WINDOWS), levels = true))
         // where the world has no fine pack of the place, nothing drawn there: a nearer view shows the map
-        assertEquals(NEAR, MapPlace.of(AtTarget.of(AtTarget.Drawn.NOTHING, AtTarget.Wants.NOTHING, AtTarget.Reach.LEVELS)))
+        assertEquals(NEAR, MapPlace.of(AtTarget.of(AtTarget.Drawn.NOTHING, AtTarget.Wants.NOTHING, AtTarget.Reach.LEVELS), levels = true))
         // a new version's index names the pack by another SHA-256: listed anew once that head is on the phone
         val again = WorldIndex.Entry(6, 33, 21, 9, 11, 0, 20, 80, 1, IntArray(4), ByteArray(WorldIndex.HASH_BYTES) { 7 })
         File(world, "world.idx").outputStream().use { WorldIndex(Instant.EPOCH, listOf(WorldIndex.Part("world-mid.000", 100)), listOf(again)).write(it) }
@@ -239,7 +239,7 @@ class EdgeTest {
         list.load()
         assertFalse(list.hasWorld)
         // so nothing draws beyond the world's start: the world's place, on its way or with the first connection
-        assertEquals(WORLD, MapPlace.of(AtTarget.of(AtTarget.Drawn.NOTHING, AtTarget.Wants.NOTHING, AtTarget.Reach.WORLD)))
+        assertEquals(WORLD, MapPlace.of(AtTarget.of(AtTarget.Drawn.NOTHING, AtTarget.Wants.NOTHING, AtTarget.Reach.WORLD), levels = true))
     }
 
     @Test
@@ -284,6 +284,33 @@ class EdgeTest {
         list.load()
         assertTrue(list.revision > same)
         assertEquals(listOf("terrain/netherlands-terrain/9/262/168"), list.terrainRefs.map { it.id })
+    }
+
+    @Test
+    fun aLevelWantedWhereNoCountrysTilesHoldItIsNotOnItsWay() {
+        // the core wants a frame cell's level wherever no pack on the phone holds the place (World::want_levels),
+        // Lille's and Antwerp's too, but only a country's tiles hold one (MapEngine.levelsAt): elsewhere none comes.
+        // CI's world script read "No map data here" under the cover and beyond the border at 12 km, and never rested
+        val lille = doubleArrayOf(50.6292, 3.0573)
+        val antwerp = doubleArrayOf(51.2194, 4.4025)
+        val westerkerk = doubleArrayOf(52.3747, 4.8838)
+        MapEngine.countries = listOf(netherlands)
+        MapEngine.countryHolds = MapEngine.CountryHolds { c, lat, _ -> c.id == "netherlands" && lat > 51.3 }
+        val nothing = AtTarget.of(AtTarget.Drawn.NOTHING, AtTarget.Wants.LEVEL, AtTarget.Reach.LEVELS)
+        val world = AtTarget.of(AtTarget.Drawn.WORLD, AtTarget.Wants.LEVEL, AtTarget.Reach.LEVELS)
+        // within the country's tiles: on its way, as a window
+        assertEquals(WINDOWS, MapPlace.at(nothing, westerkerk[0], westerkerk[1]))
+        assertEquals(WINDOWS, MapPlace.at(world, westerkerk[0], westerkerk[1]))
+        // beyond them: nothing drawn, the map nearer (6 km over Lille); the world drawn, drawn, the picture's status
+        assertEquals(NEAR, MapPlace.at(nothing, lille[0], lille[1]))
+        assertEquals(NEAR, MapPlace.at(nothing, antwerp[0], antwerp[1]))
+        assertEquals(DRAWN, MapPlace.at(world, antwerp[0], antwerp[1]))
+        assertEquals(WORLD, MapPlace.at(AtTarget.of(AtTarget.Drawn.NOTHING, AtTarget.Wants.LEVEL, AtTarget.Reach.WORLD), lille[0], lille[1]))
+        // a window wanted is on its way anywhere: the phone builds it
+        assertEquals(WINDOWS, MapPlace.at(AtTarget.of(AtTarget.Drawn.NOTHING, AtTarget.Wants.WINDOW, AtTarget.Reach.WINDOWS), lille[0], lille[1]))
+        // before the published list is read no country's tiles are known to hold anything: no level comes yet
+        MapEngine.countries = emptyList()
+        assertEquals(NEAR, MapPlace.at(nothing, westerkerk[0], westerkerk[1]))
     }
 
     @Test

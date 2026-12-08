@@ -12,7 +12,10 @@ value class AtTarget(val packed: Int) {
     /** What the frame drew over the target, the finest first. */
     enum class Drawn { NOTHING, WORLD, LEVEL, WINDOW }
 
-    /** What it wanted there and lacked: the place's window, a frame cell's level's tile holding it, or nothing. */
+    /**
+     * What it wanted there and lacked: the place's window, a frame cell's level's tile holding it (wanted wherever no
+     * pack on the phone holds one: it comes only where a country's tiles hold it), or nothing.
+     */
     enum class Wants { NOTHING, LEVEL, WINDOW }
 
     /**
