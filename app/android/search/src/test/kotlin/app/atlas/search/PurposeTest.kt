@@ -221,6 +221,20 @@ class PurposeTest {
         assertEquals(listOf(1L, 7L, 2L, 3L, 4L, 5L, 6L, 8L), hits.inOrder(Order.RATING, now).map { it.record.id!!.id })
     }
 
+    /** The warmest hour ahead is one the forecast gives a temperature for (Search's G6): an hour of none (NaN) is not it. */
+    @Test
+    fun theWarmestHourAheadHasATemperature() {
+        val start = Fixtures.saturday.withMinute(0)
+        fun hour(h: Int, t: Double) = WeatherHour(
+            start.plusHours(h.toLong()).toInstant(), t, t, 5.0, 0.0, Sky.PARTLY_CLOUDY, null, 40.0, 10.0, 180.0, 20.0, 3.0, true, 1015.0, 20_000.0,
+        )
+        val day = WeatherDay(start.toLocalDate(), Sky.PARTLY_CLOUDY, null, 23.0, 14.0, 6.0, 80.0, 2.0, 20.0, 80.0, 180.0, 4.0, null, start.withHour(19).withMinute(5).toInstant(), 40_000.0)
+        val f = Forecast(here, 0.0, "Europe/Amsterdam", 7200, null, emptyList(), listOf(hour(0, 18.0), hour(1, Double.NaN), hour(2, 22.0), hour(3, 20.0)), listOf(day), start.toInstant())
+        val o = Outlook.of(f, Fixtures.saturday)!!
+        assertTrue(o.hours[1].tempC.isNaN())
+        assertEquals(22.0, o.warmest!!.tempC, 0.0)
+    }
+
     @Test
     fun theOutlookWarnsOfTheStormThisAfternoon() {
         val start = Fixtures.saturday.withMinute(0)

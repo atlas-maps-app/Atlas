@@ -377,6 +377,22 @@ class BrowseTest {
     }
 
     /**
+     * A temperature that is no number is unknown (Search's G6): an intent that wants a warm day or a cold one fits as on
+     * a day of no known temperature, not as no number, nor as the warmest or the coldest day there is.
+     */
+    @Test
+    fun aTemperatureThatIsNoNumberIsUnknown() {
+        val july = Moment(ZonedDateTime.of(2026, 7, 18, 15, 0, 0, 0, Fixtures.amsterdam), WeatherNow(), hours = Nowhere)
+        for (id in listOf("ice_cream", "sauna")) {
+            val intent = Intents.byId(id)!!
+            assertEquals(id, 0.4 to FitReason.TIME, intent.fit(july))
+            for (t in listOf(Double.NaN, Double.POSITIVE_INFINITY, Double.NEGATIVE_INFINITY)) {
+                assertEquals("$id at $t", 0.4 to FitReason.TIME, intent.fit(july.copy(weather = WeatherNow(tempC = t))))
+            }
+        }
+    }
+
+    /**
      * A narrower kind calls up only the intents that are its own (Search's G1): one that names it or a kind above it,
      * or whose filter holds its tags, not one that names only its family; a category keeps every intent naming it.
      */
