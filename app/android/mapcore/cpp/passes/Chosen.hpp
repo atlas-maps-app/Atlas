@@ -102,6 +102,7 @@ public:
 
 private:
     std::vector<Gathered> gathered_; // the last update's: the ground shapes' (by index), then the chosen outlines'
+    std::vector<bool> fits_;         // the last update's: whether each chosen outline's segments went in whole
     static constexpr std::uint32_t ground_phase = 0;
     static constexpr std::uint32_t rim_phase = 1;
     /// The ground shapes after the ground's marks (600) and before the canal names (650); the rims after the roofs'

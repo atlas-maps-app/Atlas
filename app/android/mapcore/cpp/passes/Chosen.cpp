@@ -164,14 +164,16 @@ void Chosen::update(const frame::FrameState& state) {
     const view::View& view = *state.view;
     const double density = view.device().density;
     const bool night = shaders::theme_has(state.block.theme, shaders::THEME_NIGHT);
-    // what each shape's look asks of the buffers, and what of it they hold: the ground shapes', then the chosen
-    // outlines'
+    const bool rim_on = (chosen->look & frame::chosen_look::rim) != 0;
+    const bool glow_on = night && (chosen->look & frame::chosen_look::glow) != 0;
+    // What each shape's look asks of the buffers, and what of it they hold: the ground shapes', then the chosen
+    // outlines'. A shape goes into them whole or not at all, and counts as shown (its pin gives way) only when whole:
+    // never neither, whatever the app sends.
     for (const frame::GroundShape& g : chosen->shapes) gathered_.push_back({.key = g.key});
     const std::size_t outlines_at = gathered_.size();
     for (const frame::FrameState::ChosenOutline& o : state.chosen_outlines) gathered_.push_back({.key = o.key});
     const auto segment = [&s](Gathered& t, const std::array<float, 3>& a, const std::array<float, 3>& b, double half,
                               double reach, const Colour& colour) {
-        ++t.wanted;
         if (s.segments.size() >= max_segments) return;
         s.segments.push_back({.a = {a[0], a[1], a[2], static_cast<float>(half)},
                               .b = {b[0], b[1], b[2], static_cast<float>(reach)},
@@ -179,64 +181,22 @@ void Chosen::update(const frame::FrameState& state) {
         ++t.put;
     };
 
-    // The ground shapes: the polygons' fills, then their strokes and the lines' casings and strokes.
-    if (ground_slots(state) != 0) {
-        if (filled_for_ != chosen) make_fills(*chosen);
-        const view::GroundFrame& ground = *place_frame(state);
-        const view::Vec3& eye = view.camera().eye();
-        const auto at = [&](const std::array<double, 2>& p) {
-            return std::array<float, 3>{static_cast<float>(ground.x(p[0], p[1]) - eye.x), static_cast<float>(-eye.y),
-                                        static_cast<float>(ground.z(p[0], p[1]) - eye.z)};
-        };
-        bool corners_full = false;
-        for (const Fill& f : fills_) {
-            Gathered& t = gathered_.at(f.shape);
-            t.wanted += static_cast<std::uint32_t>(f.corners.size());
-            if (corners_full || s.corners.size() + f.corners.size() > max_corners) {
-                corners_full = true;
-                continue;
-            }
-            const Colour c = premultiplied(chosen->shapes[f.shape].fill);
-            for (const std::array<double, 2>& p : f.corners) {
-                const std::array<float, 3> e = at(p);
-                s.corners.push_back({.at = {e[0], e[1], e[2], 1.0F}, .colour = {c[0], c[1], c[2], c[3]}});
-            }
-            t.put += static_cast<std::uint32_t>(f.corners.size());
-        }
-        s.fills.count = static_cast<std::uint32_t>(s.corners.size());
-        s.strokes.first = static_cast<std::uint32_t>(s.segments.size());
-        const auto run = [&](Gathered& t, const std::vector<std::array<double, 2>>& ring, bool closed, double half,
-                             const Colour& colour) {
-            const std::size_t n = ring.size();
-            const std::size_t pieces = closed ? n : (n > 0 ? n - 1 : 0);
-            for (std::size_t k = 0; k < pieces; ++k) segment(t, at(ring[k]), at(ring[(k + 1) % n]), half, 0.0, colour);
-        };
-        for (std::size_t i = 0; i < chosen->shapes.size(); ++i) {
-            const frame::GroundShape& g = chosen->shapes[i];
-            Gathered& t = gathered_.at(i);
-            const double half = static_cast<double>(g.width_dp) * density / 2.0;
-            if (g.line) {
-                // a white casing a dp wider each side, then the line's colour
-                for (const auto& ring : g.rings) run(t, ring, false, half + density, premultiplied(0xE6FFFFFFU));
-                for (const auto& ring : g.rings) run(t, ring, false, half, premultiplied(g.stroke));
-            } else if (((g.stroke >> 24U) & 0xFFU) != 0) {
-                for (const auto& ring : g.rings) run(t, ring, true, half, premultiplied(g.stroke));
-            }
-        }
-        s.strokes.count = static_cast<std::uint32_t>(s.segments.size()) - s.strokes.first;
-        // each shape drawn, and how far it spans, for the markers pass (frame/Chosen.hpp's pin_gives_way)
-        if (state.chosen_shown != nullptr) {
-            for (const frame::GroundShape& g : chosen->shapes) {
-                if (g.key == 0) continue;
-                Span box;
-                for (const auto& ring : g.rings) {
-                    for (const std::array<double, 2>& p : ring) box.add(place_point(state, view, ground, p[0], p[1]));
-                }
-                if (!box.empty()) state.chosen_shown->shapes.push_back({.key = g.key, .span_px = box.px()});
-            }
+    // The buildings first: a building's rim is a few segments, and at the core's bounds the strokes of one long street
+    // must not take every rim. Each one whole or not at all, the chosen one before the listed: its glow's (at night)
+    // and its rim's segments, the top of its walls and its base and corners, three a corner each.
+    fits_.assign(state.chosen_outlines.size(), false);
+    std::size_t room = max_segments;
+    for (const bool listed : {false, true}) {
+        for (std::size_t j = 0; j < state.chosen_outlines.size(); ++j) {
+            const frame::FrameState::ChosenOutline& o = state.chosen_outlines[j];
+            if (o.listed != listed || o.outline == nullptr) continue;
+            const std::size_t need = 3 * o.outline->ring.size() * ((rim_on ? 1U : 0U) + (glow_on ? 1U : 0U));
+            gathered_.at(outlines_at + j).wanted = static_cast<std::uint32_t>(need);
+            if (need > room) continue; // left out whole: its pin stays
+            fits_[j] = true;
+            room -= need;
         }
     }
-
     // The rims (and their glows at night) of the chosen buildings the cover draws: listed ones first, the chosen one
     // over them. Each the top of its walls (`top`), else its base and its corners.
     const auto rims = [&](double chosen_half, double listed_half, double chosen_reach, double listed_reach, bool glow,
@@ -244,7 +204,7 @@ void Chosen::update(const frame::FrameState& state) {
         for (const bool listed : {true, false}) {
             for (std::size_t j = 0; j < state.chosen_outlines.size(); ++j) {
                 const frame::FrameState::ChosenOutline& o = state.chosen_outlines[j];
-                if (o.listed != listed || o.outline == nullptr) continue;
+                if (o.listed != listed || o.outline == nullptr || !fits_[j]) continue;
                 const scene::Outline& ol = *o.outline;
                 const shaders::TilePlace& t = o.place;
                 Gathered& g = gathered_.at(outlines_at + j);
@@ -272,7 +232,7 @@ void Chosen::update(const frame::FrameState& state) {
             }
         }
     };
-    if (night && (chosen->look & frame::chosen_look::glow) != 0) {
+    if (glow_on) {
         s.glows.first = static_cast<std::uint32_t>(s.segments.size());
         for (const bool top : {true, false}) {
             rims(rim_dp * density / 2.0, listed_rim_dp * density / 2.0, glow_dp * density, listed_glow_dp * density,
@@ -280,7 +240,7 @@ void Chosen::update(const frame::FrameState& state) {
         }
         s.glows.count = static_cast<std::uint32_t>(s.segments.size()) - s.glows.first;
     }
-    if ((chosen->look & frame::chosen_look::rim) != 0) {
+    if (rim_on) {
         // the tops of the walls first: they alone show through what stands in front (a building's own walls hide its
         // back corners and base, which would read as a wire frame)
         s.rims.first = static_cast<std::uint32_t>(s.segments.size());
@@ -289,11 +249,14 @@ void Chosen::update(const frame::FrameState& state) {
         rims(rim_dp * density / 2.0, listed_rim_dp * density / 2.0, 0.0, 0.0, false, false);
         s.rims.count = static_cast<std::uint32_t>(s.segments.size()) - s.rims.first;
     }
-    // each building drawn as chosen (its rim, or its tint), and how far it spans: its base and the top of its walls
+    // each building drawn as chosen (its rim whole, or its tint), and how far it spans: its base and the top of its
+    // walls
     if (state.chosen_shown != nullptr && (chosen->look & (frame::chosen_look::rim | frame::chosen_look::tint)) != 0) {
         const view::Vec3& eye = view.camera().eye();
-        for (const frame::FrameState::ChosenOutline& o : state.chosen_outlines) {
-            if (o.outline == nullptr || o.key == 0) continue;
+        for (std::size_t j = 0; j < state.chosen_outlines.size(); ++j) {
+            const frame::FrameState::ChosenOutline& o = state.chosen_outlines[j];
+            const Gathered& g = gathered_.at(outlines_at + j);
+            if (o.outline == nullptr || o.key == 0 || g.put != g.wanted) continue;
             const scene::Outline& ol = *o.outline;
             const shaders::TilePlace& t = o.place;
             Span box;
@@ -305,6 +268,74 @@ void Chosen::update(const frame::FrameState& state) {
                 }
             }
             if (!box.empty()) state.chosen_shown->shapes.push_back({.key = o.key, .span_px = box.px()});
+        }
+    }
+
+    // The ground shapes, in the room the buildings leave: the polygons' fills, then their strokes and the lines'
+    // casings and strokes; each whole or not at all.
+    if (ground_slots(state) != 0) {
+        if (filled_for_ != chosen) make_fills(*chosen);
+        const view::GroundFrame& ground = *place_frame(state);
+        const view::Vec3& eye = view.camera().eye();
+        const auto at = [&](const std::array<double, 2>& p) {
+            return std::array<float, 3>{static_cast<float>(ground.x(p[0], p[1]) - eye.x), static_cast<float>(-eye.y),
+                                        static_cast<float>(ground.z(p[0], p[1]) - eye.z)};
+        };
+        for (const Fill& f : fills_) {
+            Gathered& t = gathered_.at(f.shape);
+            t.wanted += static_cast<std::uint32_t>(f.corners.size());
+            if (s.corners.size() + f.corners.size() > max_corners) continue;
+            const Colour c = premultiplied(chosen->shapes[f.shape].fill);
+            for (const std::array<double, 2>& p : f.corners) {
+                const std::array<float, 3> e = at(p);
+                s.corners.push_back({.at = {e[0], e[1], e[2], 1.0F}, .colour = {c[0], c[1], c[2], c[3]}});
+            }
+            t.put += static_cast<std::uint32_t>(f.corners.size());
+        }
+        s.fills.count = static_cast<std::uint32_t>(s.corners.size());
+        s.strokes.first = static_cast<std::uint32_t>(s.segments.size());
+        const auto pieces = [](const std::vector<std::array<double, 2>>& ring, bool closed) {
+            const std::size_t n = ring.size();
+            return closed ? n : (n > 0 ? n - 1 : 0);
+        };
+        const auto run = [&](Gathered& t, const std::vector<std::array<double, 2>>& ring, bool closed, double half,
+                             const Colour& colour) {
+            const std::size_t n = ring.size();
+            for (std::size_t k = 0; k < pieces(ring, closed); ++k) {
+                segment(t, at(ring[k]), at(ring[(k + 1) % n]), half, 0.0, colour);
+            }
+        };
+        for (std::size_t i = 0; i < chosen->shapes.size(); ++i) {
+            const frame::GroundShape& g = chosen->shapes[i];
+            Gathered& t = gathered_.at(i);
+            const bool stroked = g.line || ((g.stroke >> 24U) & 0xFFU) != 0;
+            if (!stroked) continue;
+            std::size_t need = 0;
+            for (const auto& ring : g.rings) need += pieces(ring, !g.line) * (g.line ? 2U : 1U);
+            t.wanted += static_cast<std::uint32_t>(need);
+            if (s.segments.size() + need > max_segments) continue; // left out whole: its pin stays
+            const double half = static_cast<double>(g.width_dp) * density / 2.0;
+            if (g.line) {
+                // a white casing a dp wider each side, then the line's colour
+                for (const auto& ring : g.rings) run(t, ring, false, half + density, premultiplied(0xE6FFFFFFU));
+                for (const auto& ring : g.rings) run(t, ring, false, half, premultiplied(g.stroke));
+            } else {
+                for (const auto& ring : g.rings) run(t, ring, true, half, premultiplied(g.stroke));
+            }
+        }
+        s.strokes.count = static_cast<std::uint32_t>(s.segments.size()) - s.strokes.first;
+        // each shape drawn whole, and how far it spans, for the markers pass (frame/Chosen.hpp's pin_gives_way)
+        if (state.chosen_shown != nullptr) {
+            for (std::size_t i = 0; i < chosen->shapes.size(); ++i) {
+                const frame::GroundShape& g = chosen->shapes[i];
+                const Gathered& t = gathered_.at(i);
+                if (g.key == 0 || t.wanted == 0 || t.put != t.wanted) continue;
+                Span box;
+                for (const auto& ring : g.rings) {
+                    for (const std::array<double, 2>& p : ring) box.add(place_point(state, view, ground, p[0], p[1]));
+                }
+                if (!box.empty()) state.chosen_shown->shapes.push_back({.key = g.key, .span_px = box.px()});
+            }
         }
     }
 
