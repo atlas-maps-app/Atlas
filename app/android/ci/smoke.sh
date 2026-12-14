@@ -1136,20 +1136,47 @@ hidden_once() {
   return 0
 }
 
-# The hidden phase with the surface kept (the review of hidden, part 2b's point 4). On the emulator the home key's stop
-# destroys the surface before the core hears `vk hidden: on`, so the pass above draws no frame whatever the core's
-# hiding does. Here the map hides the core itself while the activity stays resumed (atlas.vk.script hidden: mapview's
-# HiddenScript, once the home's first picture is final, for 20 s), and the phase swipes it meanwhile, which asks for
-# frames: none may come between `vk hidden: on` and `off`. Shown again, the core's first frame (its `vk hidden: back`
-# line) is at the camera the swipe left (the script's `shown again` line) and begins within a frame's time of `off`: the
-# home's own (the median of its last three before the hide) and a refresh, on the core's clock.
+# The `vk window: surface changed` lines since marker $1.
+surface_changes() { since_marker "$1" | grep -c 'AtlasMap: vk window: surface changed '; }
+
+# After a step of the card's way, since marker $1, where it had $2 surface changes: waits up to 15 s for one more, then
+# until none has come for 2 s (the card's bounds change each frame of the way back). 1 where none came at all.
+card_settled() {
+  local m=$1 before=$2 now quiet=0 i
+  for i in $(seq 1 15); do
+    now=$(surface_changes "$m")
+    [ "$now" -gt "$before" ] && break
+    sleep 1
+  done
+  [ "$now" -gt "$before" ] || return 1
+  while [ "$quiet" -lt 2 ] && [ "$i" -lt 30 ]; do
+    sleep 1
+    i=$((i + 1))
+    if [ "$(surface_changes "$m")" -gt "$now" ]; then now=$(surface_changes "$m"); quiet=0; else quiet=$((quiet + 1)); fi
+  done
+  return 0
+}
+
+# The card pass's lines since marker $1 into $OUT/map-card.txt, and from them the last size the window gave (`last`) and
+# the core's last output after it (`made`), each as WxH as the window sees it: an attach's `vk surface` line gives the
+# swapchain's own extent and its transform, turned back here where that turns a quarter (Rotate90 or 270).
+card_lines() {
+  since_marker "$1" | grep -E 'AtlasMap: vk (window|surface|output|swapchain|retarget|passes)' | sed 's/.*AtlasMap: //' | tr -d '\r' > "$OUT/map-card.txt"
+  last=$(grep -o '^vk window: surface changed [0-9]* x [0-9]*' "$OUT/map-card.txt" | tail -1 | sed 's/.*changed //; s/ x /x/')
+  made=$(awk '/^vk window: surface changed / { m = "" }
+    /^vk surface [0-9]+ x [0-9]+ / { m = ($7 ~ /Rotate(90|270)$/) ? $5 "x" $3 : $3 "x" $5 }
+    /^vk output remade [0-9]+ x [0-9]+ / { m = $4 "x" $6 } END { print m }' "$OUT/map-card.txt")
+}
+
 # The map laid out in the quests' card and back (D9; the user, 2 December: "sometimes the whole map is a lower
 # resolution not native anymore and trees vanish until you restart"): the quests page shows the one map in its card of
 # 380 x 230 dp (mapview/MapStage.kt), so the surface changes size there and back, each change a resize. Five times on
-# the warm home, then the last size the window gave (`vk window: surface changed W x H`) must be the one the core's
-# output was last made at after it (`vk surface W x H` at an attach, `vk output remade W x H …` at a resize).
+# the warm home, each step waiting for its surface changes where they come (card_settled); then, for up to 60 s (a frame
+# and its remake come late on CI's emulator), the last size the window gave (`vk window: surface changed W x H`) must
+# become the one the core's output was last made at after it (`vk surface W x H` at an attach, `vk output remade W x H
+# …` at a resize or a frame's try, both as the window sees them), and only a wait that ends without it fails.
 card_and_back() {
-  local i last made changes
+  local i n last made changes waited
   vk_launch mapcard --es atlas.screen home --ez atlas.ci true --ez atlas.vk.ci true
   if ! wait_line mapcard 300 "vk first frame"; then
     echo "MAP FAILED: no first picture within 300 s before the quests' card ($(since_marker mapcard | grep -o 'vk window: .*' | tail -1))"
@@ -1157,28 +1184,39 @@ card_and_back() {
     return
   fi
   for i in 1 2 3 4 5; do
+    n=$(surface_changes mapcard)
     adb shell am start -W -n $PKG/.MainActivity --es atlas.screen quests --ez atlas.ci true > /dev/null
-    sleep 5
+    card_settled mapcard "$n" || echo "map card: no surface change within 15 s of the quests' page ($i of 5)"
+    n=$(surface_changes mapcard)
     adb shell input keyevent KEYCODE_BACK
-    sleep 5
+    card_settled mapcard "$n" || echo "map card: no surface change within 15 s of Back ($i of 5)"
   done
-  since_marker mapcard | grep -E 'AtlasMap: vk (window|surface|output|swapchain|retarget|passes)' | sed 's/.*AtlasMap: //' | tr -d '\r' > "$OUT/map-card.txt"
+  # the result: the core's output after the last change at the window's size, its frame and remake perhaps late
+  for waited in $(seq 0 60); do
+    card_lines mapcard
+    [ -n "$last" ] && [ "$last" = "$made" ] && break
+    [ "$waited" -lt 60 ] && sleep 1
+  done
   changes=$(grep -c '^vk window: surface changed ' "$OUT/map-card.txt")
-  last=$(grep -o '^vk window: surface changed [0-9]* x [0-9]*' "$OUT/map-card.txt" | tail -1 | sed 's/.*changed //; s/ x /x/')
-  made=$(awk '/^vk window: surface changed / { m = "" } /^vk surface [0-9]+ x [0-9]+ / { m = $3 "x" $5 }
-    /^vk output remade [0-9]+ x [0-9]+ / { m = $4 "x" $6 } END { print m }' "$OUT/map-card.txt")
-  echo "map: the quests' card and back five times: $changes surface changes, the last ${last:-none}; the core's output after it ${made:-none made}"
+  echo "map: the quests' card and back five times: $changes surface changes, the last ${last:-none}; the core's output after it ${made:-none made} (read $waited s after the last step)"
   grep -E '^vk (swapchain|retarget):' "$OUT/map-card.txt" | head -3
   # the core's window, surface and output lines from the last surface change but two on (D9's finder: whether the
   # output made at the card's size after the window came back was asked for the card or for the whole window)
   awk '/^vk window: surface changed / { n++ } { line[NR] = $0; at[NR] = n } END { for (i = 1; i <= NR; i++) if (at[i] >= n - 2) print "map card: " line[i] }' \
     "$OUT/map-card.txt" | tail -40
   [ -n "$last" ] && [ "$last" = "$made" ] ||
-    { echo "MAP FAILED: after the quests' card the core's output is ${made:-none} for a window of ${last:-?} (D9)"; FAIL=1; }
+    { echo "MAP FAILED: after the quests' card the core's output is ${made:-none} for a window of ${last:-?} after 60 s (D9)"; FAIL=1; }
   adb exec-out screencap -p > "$OUT/map-card.png"
   vk_crashes mapcard; vk_anr mapcard
 }
 
+# The hidden phase with the surface kept (the review of hidden, part 2b's point 4). On the emulator the home key's stop
+# destroys the surface before the core hears `vk hidden: on`, so the pass above draws no frame whatever the core's
+# hiding does. Here the map hides the core itself while the activity stays resumed (atlas.vk.script hidden: mapview's
+# HiddenScript, once the home's first picture is final, for 20 s), and the phase swipes it meanwhile, which asks for
+# frames: none may come between `vk hidden: on` and `off`. Shown again, the core's first frame (its `vk hidden: back`
+# line) is at the camera the swipe left (the script's `shown again` line) and begins within a frame's time of `off`: the
+# home's own (the median of its last three before the hide) and a refresh, on the core's clock.
 hidden_kept() {
   local frames frame_ms bound back begun own from left drew pid off i
   vk_launch mapkept --es atlas.screen home --ez atlas.ci true --ez atlas.vk.ci true --es atlas.vk.script hidden
