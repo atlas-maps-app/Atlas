@@ -66,10 +66,19 @@ It needs JDK 17 and the Android SDK (platform 37); the Gradle wrapper fetches th
 
 ## Licence
 
-The code and the notes are under the MIT licence (`LICENSE`): use them, change them, fork them.
+Atlas is free software, under the GNU General Public License, version 3 only. `LICENSE` is the licence's text, as the Free Software Foundation publishes it. Anyone may use Atlas, change it and share it, changed or not, under that licence.
 
-Data keeps the terms of its sources:
+Copyright (c) 2026 atlas-maps-app
+
+Atlas comes with no warranty, as far as the law allows (sections 15 and 16 of the licence).
+
+Up to the commit that put the GNU General Public License in `LICENSE`, Atlas was published under the MIT License: the repository's history before that commit, and every release tagged before it, stay under the MIT License.
+
+Bundled libraries, fonts and data keep their own licences. Each module's `LICENSES.md` lists them, and the app shows them under About & licences. Data keeps the terms of its sources:
 - Map data © OpenStreetMap contributors, under the ODbL.
 - Routing data is BRouter's, from OpenStreetMap.
 - The other open datasets carry their own open licences: PDOK, Open-Meteo, Wikidata, NDW, OVapi and Open Food Facts.
-- Bundled libraries and data keep their own licences, listed in each module's `LICENSES.md`.
+
+One file has a licence of its own: `app/android/packer/src/main/kotlin/app/atlas/packer/windows/OverpassBox.kt` is ported from Overpass API and is under the GNU Affero General Public License, version 3 or any later version, as Overpass API is. It is part of the packer, the tool that makes the map packs, and not of the app.
+
+Earlier versions held code that was never Atlas's to put under the MIT License, and held it without its authors' notices: the packer's port of Overpass API's code (GNU Affero GPL) from 28 Oct 2026, and from 14 Oct to 16 Nov 2026 files derived from WebKit's filters (GNU LGPL) and a copy of the W3C's reference code for feTurbulence; all of it was under its authors' licences, not under the MIT License.

@@ -5,7 +5,7 @@
 | VT323 | Copyright 2011, The VT323 Project Authors (peter.hull@oikoi.com) | SIL Open Font License 1.1 | `app/src/main/res/font/mine_vt323.ttf` | Peter Hull's face, from github.com/google/fonts `ofl/vt323`: the amber digits of the fuel pump |
 | Bricolage Grotesque | Copyright 2022 The Bricolage Grotesque Project Authors (https://github.com/ateliertriay/bricolage) | SIL Open Font License 1.1 | `app/src/main/res/font/mine_bricolage.ttf` | variable, by Mathieu Triay, from github.com/google/fonts `ofl/bricolagegrotesque`: the title of the Mine desk |
 
-The paper map of the Mine board (`app/src/main/res/raw/mine_art.json`, taken from the Atlas boards by `art/mine_art.py`) is Atlas's own work, under the repository's MIT licence.
+The paper map of the Mine board (`app/src/main/res/raw/mine_art.json`, taken from the Atlas boards by `art/mine_art.py`) is Atlas's own work, under the repository's licence (`LICENSE`; the README's Licence section).
 
 Caveat and Courier Prime, which draw the handwriting and the ticket stubs on the Mine desk, are the eat package's copies (see `ui/eat/LICENSES.md`).
 The licence texts of the Open Font License fonts are in `app/LICENSES.md`.
@@ -27,6 +27,7 @@ blank; a line ending in … is matched by its start). Paths are from `app/androi
 |---|---|---|---|---|---|---|
 | ofl-1.1 | SIL Open Font License 1.1 | SIL Open Font License 1.1 | `mapview/src/main/assets/svgfonts/OFL.txt` | `-----------------------------------------------------------` | | the copy the engine's fonts ship (the same as the fonts' copies in `app/LICENSES.md`, `ui/eat/LICENSES.md`) |
 | apache-2.0 | Apache License 2.0 | Apache License 2.0 | `mapcore/cpp/third_party/vulkan-headers/LICENSES/Apache-2.0.txt` | | | the Apache Software Foundation's text as Vulkan-Headers ships it (the same as `core/src/test/resources/olc/LICENSE`) |
+| gpl-3.0 | GNU General Public License v3.0 | GNU General Public License v3.0 | `../../LICENSE` | | | the repository's own `LICENSE`, Atlas's licence: the Free Software Foundation's text, https://www.gnu.org/licenses/gpl-3.0.txt, taken 14 Dec 2026; `art/mine_licences.py` checks it by its SHA-256 |
 | mit | MIT License | MIT License | `mapcore/cpp/third_party/vulkan-headers/LICENSES/MIT.txt` | `Permission is hereby granted…` | | as Vulkan-Headers ships it (BRouter's and the Vulkan Memory Allocator's copies have the same words) |
 | isc | ISC License | ISC License | `mapcore/cpp/third_party/earcut/LICENSE` | `Permission to use…` | | as earcut.hpp ships it (the same words as `core/src/test/resources/earcut/LICENSE`) |
 | bsd-2-clause | BSD 2-Clause License | BSD 2-Clause License | `guide/src/main/resources/app/atlas/guide/osrm/LICENSE.txt` | `Redistribution and use…` | | as OSRM Text Instructions ships it |

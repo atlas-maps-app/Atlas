@@ -214,7 +214,7 @@
     <string name="mine_data_save">Bewaar</string>
     <string name="mine_data_remove">Verwijder</string>
     <string name="mine_data_key_note">Alleen op deze telefoon bewaard.</string>
-    <string name="mine_about_tag">Een native kaartenapp op OpenStreetMap en open data. Alles werkt offline. Open source, MIT-licentie.</string>
+    <string name="mine_about_tag">Een native kaartenapp op OpenStreetMap en open data. Alles werkt offline. Open source, GPL 3.0-licentie.</string>
     <string name="mine_about_map_data">Kaartgegevens</string>
     <string name="mine_about_osm">© OpenStreetMap-bijdragers</string>
     <string name="mine_about_osm_text">De kaart, de plekken, de routes en de adressen zijn OpenStreetMap-gegevens onder de Open Database Licence (ODbL 1.0). openstreetmap.org/copyright</string>
@@ -223,7 +223,7 @@
     <string name="mine_about_s_places">Symbolen, voorinstellingen en merken</string>
     <string name="mine_about_s_code">Lettertypen, overgenomen code en gegevens</string>
     <string name="mine_about_s_libs">Bibliotheken</string>
-    <string name="mine_about_own_licence">Atlas zelf valt onder de MIT-licentie.</string>
+    <string name="mine_about_own_licence">Atlas is vrije software onder de GNU General Public License: iedereen mag het gebruiken, veranderen en delen onder die licentie. Het komt zonder enige garantie.</string>
     <string name="mine_about_licence">Licentie</string>
     <string name="mine_about_read">Lees de licentie</string>
     <string name="mine_phone_title">Nieuwe telefoon</string>

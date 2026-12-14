@@ -214,7 +214,7 @@
     <string name="mine_data_save">Save</string>
     <string name="mine_data_remove">Remove</string>
     <string name="mine_data_key_note">Kept on this phone only.</string>
-    <string name="mine_about_tag">A native maps app on OpenStreetMap and open data. Everything works offline. Open source, MIT licence.</string>
+    <string name="mine_about_tag">A native maps app on OpenStreetMap and open data. Everything works offline. Open source, GPL 3.0 licence.</string>
     <string name="mine_about_map_data">Map data</string>
     <string name="mine_about_osm">© OpenStreetMap contributors</string>
     <string name="mine_about_osm_text">The map, the places, the routes and the addresses are OpenStreetMap data, available under the Open Database Licence (ODbL 1.0). openstreetmap.org/copyright</string>
@@ -223,7 +223,7 @@
     <string name="mine_about_s_places">Symbols, presets and brands</string>
     <string name="mine_about_s_code">Fonts, ported code and data</string>
     <string name="mine_about_s_libs">Libraries</string>
-    <string name="mine_about_own_licence">Atlas itself is under the MIT licence.</string>
+    <string name="mine_about_own_licence">Atlas is free software under the GNU General Public License: anyone may use it, change it and share it under that licence. It comes with no warranty.</string>
     <string name="mine_about_licence">Licence</string>
     <string name="mine_about_read">Read the licence</string>
     <string name="mine_phone_title">New phone</string>
