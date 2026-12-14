@@ -360,10 +360,11 @@ void Session::remake_output() {
 
 void Session::log_remade() const {
     // Not `vk surface` (an attach's line, whose ranges ci/smoke.sh reads) nor a `vk frame` line: the size the window
-    // was last given against the one the output was made at (a phone's swapchain takes the window's own, its
-    // currentExtent; ci/smoke.sh's card pass compares them).
-    log::info("vk output remade {} x {} for a window of {} x {}", output_->extent().width, output_->extent().height,
-              wanted_.width, wanted_.height);
+    // was last given against the one the output was made at, as the window sees it (a phone's swapchain takes the
+    // window's own, its currentExtent, turned where the phone is held sideways; ci/smoke.sh's card pass compares them).
+    const vk::Extent2D made = gpu::window_extent(*output_);
+    log::info("vk output remade {} x {} for a window of {} x {}", made.width, made.height, wanted_.width,
+              wanted_.height);
 }
 
 bool Session::misfits() const noexcept {
@@ -374,10 +375,13 @@ bool Session::remake_misfit() {
     if (!misfits()) return false;
     const vk::Extent2D made = gpu::window_extent(*output_);
     ++misfit_remakes_;
-    log::warn("vk output {} x {} for a window of {} x {}: made again at the frame ({} of {}{})", made.width,
-              made.height, wanted_.width, wanted_.height, misfit_remakes_, misfit_remakes,
-              misfit_remakes_ == misfit_remakes ? ", the last for this size" : "");
+    const std::int64_t since = now_ns();
     remake_output();
+    // after the remake, with its time: the frame's record starts after it, so the bench's figures do not show it
+    log::warn("vk output {} x {} for a window of {} x {}: made again at the frame ({} of {}{}) in {:.1f} ms",
+              made.width, made.height, wanted_.width, wanted_.height, misfit_remakes_, misfit_remakes,
+              misfit_remakes_ == misfit_remakes ? ", the last for this size" : "",
+              static_cast<double>(now_ns() - since) / 1e6);
     return true;
 }
 
@@ -746,6 +750,10 @@ Drawn Session::draw(const style::CameraState& camera, const FrameTimes& times) {
     frame_since_ns_.store(now_ns(), std::memory_order_relaxed);
     Drawn d = draw_frame(camera, times);
     frame_since_ns_.store(0, std::memory_order_relaxed);
+    // A try that left the output at another size still, with tries left (a surface more than one make behind): the
+    // next frame is asked for (jni/Bridge.cpp takes it as a skipped frame's), so that the next try comes then and not
+    // at the next touch.
+    d.again = tried && misfits();
     return d;
 }
 
