@@ -42,6 +42,7 @@
 #include <memory>
 #include <numbers>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -312,13 +313,16 @@ TEST_CASE("chosen ground: a shape on the ground lies over the roads it crosses a
 }
 
 TEST_CASE("chosen ground: the measured frame the bounds come from: the chosen pass's draws and triangles at the app's "
-          "bounds and at the core's, against today's frame and the budget") {
+          "bounds and at the core's, against today's frame and the budget; at the core's, under each look, every shape "
+          "counted as shown drawn whole") {
     // MapController's bounds (ShapeBounds: 16 buildings, 4096 points of ground shapes) from a measured frame: the
     // Westerkerk home in the app's map with every pass of the registry, the buildings the view shows chosen (the first
     // one chosen, the rest listed) and ground shapes of that many points (a park's ring and a street's run of 96); and
     // at the core's own bounds (frame::Chosen's 64 and 16384). The counts are said for the report; at the app's bounds
     // the pass draws a few draws and a tenth of a moving frame's budget of triangles at most, and the frame stays
-    // within the budget where today's does
+    // within the budget where today's does. At the core's bounds, where the buffers cannot hold it all, under each of
+    // the three looks (the rim; the rim and the tint; with the glow, at night), a shape counts as shown (its pin gives
+    // way) only where all the corners and segments its look asks for are in the pass's buffers: never neither
     const std::string dir = test::environment("ATLAS_TILES_DIR");
     if (dir.empty()) {
         MESSAGE("ATLAS_TILES_DIR is not set: the chosen shapes are not measured over the bundled packs here");
@@ -351,7 +355,7 @@ TEST_CASE("chosen ground: the measured frame the bounds come from: the chosen pa
     (*world)->set_active("amsterdam");
     style::CameraState camera = test::home_camera();
     camera.flags &= ~style::camera_flag::engine_mode;
-    const style::ThemeBlock theme = test::sunny();
+    style::ThemeBlock theme = test::sunny();
     const double kx = 111320.0 * pymath::cos(pymath::radians(camera.latitude));
     constexpr double kz = 110540.0;
     const auto place = [&](double east, double north) {
@@ -466,12 +470,27 @@ TEST_CASE("chosen ground: the measured frame the bounds come from: the chosen pa
         frame::Count frame;
         std::size_t shown = 0;
     };
+    struct Case {
+        std::size_t buildings = 0;
+        std::size_t points = 0;
+        std::uint32_t look = 0;
+        bool night = false;
+    };
+    constexpr std::uint32_t rim = frame::chosen_look::rim;
+    constexpr std::uint32_t tint = frame::chosen_look::tint;
+    constexpr std::uint32_t glow = frame::chosen_look::glow;
+    constexpr std::size_t most = frame::Chosen::max_buildings;
+    constexpr std::size_t most_points = frame::Chosen::max_points;
     std::vector<Measured> measured;
-    for (const auto& [buildings, points] :
-         {std::pair<std::size_t, std::size_t>{16, 4096},
-          std::pair<std::size_t, std::size_t>{frame::Chosen::max_buildings, frame::Chosen::max_points}}) {
-        const frame::Chosen c = chosen_of(buildings, points);
-        drawn_outlines = std::span(outlines).first(std::min(buildings, outlines.size()));
+    for (const Case& k : {Case{.buildings = 16, .points = 4096, .look = rim | tint, .night = false},
+                          Case{.buildings = most, .points = most_points, .look = rim | tint, .night = false},
+                          Case{.buildings = most, .points = most_points, .look = rim, .night = false},
+                          Case{.buildings = most, .points = most_points, .look = rim | tint | glow, .night = true}}) {
+        frame::Chosen c = chosen_of(k.buildings, k.points);
+        c.look = k.look;
+        theme = test::sunny();
+        if (k.night) theme.flags |= style::theme_flag::night;
+        drawn_outlines = std::span(outlines).first(std::min(k.buildings, outlines.size()));
         inputs(&c);
         for (int n = 0; n < 300 && !chosen_pass->made(); ++n) {
             ATLAS_REQUIRE(draw(1, false));
@@ -480,26 +499,49 @@ TEST_CASE("chosen ground: the measured frame the bounds come from: the chosen pa
         ATLAS_REQUIRE(chosen_pass->made());
         ATLAS_REQUIRE(draw(2, false));
         const frame::ChosenShown* shown = (*builder)->state().chosen_shown;
+        ATLAS_REQUIRE(shown != nullptr);
+        // each shape counted as shown, drawn whole: all its look asked of the buffers is in them
+        const std::span<const passes::Chosen::Gathered> gathered = chosen_pass->gathered();
+        std::size_t whole = 0;
+        std::vector<std::string> not_whole;
+        for (const frame::ShownShape& sh : shown->shapes) {
+            const auto g = std::ranges::find(gathered, sh.key, &passes::Chosen::Gathered::key);
+            if (g != gathered.end() && g->wanted > 0 && g->put == g->wanted) {
+                ++whole;
+            } else if (g != gathered.end()) {
+                not_whole.push_back(std::format("{} ({} of {})", sh.key, g->put, g->wanted));
+            } else {
+                not_whole.push_back(std::format("{} (not gathered)", sh.key));
+            }
+        }
+        std::size_t left_out = 0;
+        for (const passes::Chosen::Gathered& g : gathered) left_out += g.put < g.wanted ? 1 : 0;
         measured.push_back({.buildings = c.buildings.size(),
-                            .points = points,
+                            .points = k.points,
                             .pass = pass_count(),
                             .frame = (*builder)->total(),
-                            .shown = shown == nullptr ? 0 : shown->shapes.size()});
+                            .shown = shown->shapes.size()});
         const Measured& m = measured.back();
         MESSAGE(std::format(
-            "{} buildings and {} points chosen: the chosen pass {}; {} shapes shown; the frame {} "
-            "(today's {}){}",
-            m.buildings, m.points, frame::text_of(m.pass), m.shown, frame::text_of(m.frame), frame::text_of(today),
+            "{} buildings and {} points chosen, look {}{}: the chosen pass {}; {} shapes shown, {} of them drawn "
+            "whole{}; {} shapes not whole in the buffers; the frame {} (today's {}){}",
+            m.buildings, m.points, k.look, k.night ? " at night" : "", frame::text_of(m.pass), m.shown, whole,
+            not_whole.empty() ? std::string() : std::format(", shown but not whole: {}", not_whole.size()), left_out,
+            frame::text_of(m.frame), frame::text_of(today),
             frame::over_budget(m.frame).empty() ? std::string() : "; over the budget: " + frame::over_budget(m.frame)));
+        for (const std::string& n : not_whole) MESSAGE("shown but not whole: shape " << n);
+        CHECK(not_whole.empty());
+        CHECK(whole >= 1);
     }
     inputs(nullptr);
     drawn_outlines = {};
     ATLAS_REQUIRE(draw(2, false));
-    ATLAS_REQUIRE(measured.size() == 2);
+    ATLAS_REQUIRE(measured.size() == 4);
     const Measured& app = measured.front();
     CHECK(app.buildings == 16);
-    CHECK(app.pass.draws >= 1);
-    CHECK(app.pass.draws <= 10);
+    // the app's bounds drawn as the branch first measured them (CI's run 47973558186, every shard alike)
+    CHECK(app.pass.draws == 4);
+    CHECK(app.pass.triangles == 14186);
     CHECK(app.pass.triangles <= frame::Budget{}.triangles / 10);
     CHECK(app.shown >= 2);
     if (today_over.empty()) CHECK(frame::over_budget(app.frame).empty());

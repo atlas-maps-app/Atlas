@@ -124,6 +124,7 @@ void Chosen::update(const frame::FrameState& state) {
     s.rims = {};
     s.through = {};
     s.ground_slot = first_ground_slot();
+    gathered_.clear();
     just_made_ = false;
     const frame::Chosen* chosen = state.chosen;
     // The pipelines: their making started with the first frame something is chosen; once done, the frame after this
@@ -163,12 +164,19 @@ void Chosen::update(const frame::FrameState& state) {
     const view::View& view = *state.view;
     const double density = view.device().density;
     const bool night = shaders::theme_has(state.block.theme, shaders::THEME_NIGHT);
-    const auto segment = [&s](const std::array<float, 3>& a, const std::array<float, 3>& b, double half, double reach,
-                              const Colour& colour) {
+    // what each shape's look asks of the buffers, and what of it they hold: the ground shapes', then the chosen
+    // outlines'
+    for (const frame::GroundShape& g : chosen->shapes) gathered_.push_back({.key = g.key});
+    const std::size_t outlines_at = gathered_.size();
+    for (const frame::FrameState::ChosenOutline& o : state.chosen_outlines) gathered_.push_back({.key = o.key});
+    const auto segment = [&s](Gathered& t, const std::array<float, 3>& a, const std::array<float, 3>& b, double half,
+                              double reach, const Colour& colour) {
+        ++t.wanted;
         if (s.segments.size() >= max_segments) return;
         s.segments.push_back({.a = {a[0], a[1], a[2], static_cast<float>(half)},
                               .b = {b[0], b[1], b[2], static_cast<float>(reach)},
                               .colour = {colour[0], colour[1], colour[2], colour[3]}});
+        ++t.put;
     };
 
     // The ground shapes: the polygons' fills, then their strokes and the lines' casings and strokes.
@@ -180,30 +188,39 @@ void Chosen::update(const frame::FrameState& state) {
             return std::array<float, 3>{static_cast<float>(ground.x(p[0], p[1]) - eye.x), static_cast<float>(-eye.y),
                                         static_cast<float>(ground.z(p[0], p[1]) - eye.z)};
         };
+        bool corners_full = false;
         for (const Fill& f : fills_) {
-            if (s.corners.size() + f.corners.size() > max_corners) break;
+            Gathered& t = gathered_.at(f.shape);
+            t.wanted += static_cast<std::uint32_t>(f.corners.size());
+            if (corners_full || s.corners.size() + f.corners.size() > max_corners) {
+                corners_full = true;
+                continue;
+            }
             const Colour c = premultiplied(chosen->shapes[f.shape].fill);
             for (const std::array<double, 2>& p : f.corners) {
                 const std::array<float, 3> e = at(p);
                 s.corners.push_back({.at = {e[0], e[1], e[2], 1.0F}, .colour = {c[0], c[1], c[2], c[3]}});
             }
+            t.put += static_cast<std::uint32_t>(f.corners.size());
         }
         s.fills.count = static_cast<std::uint32_t>(s.corners.size());
         s.strokes.first = static_cast<std::uint32_t>(s.segments.size());
-        const auto run = [&](const std::vector<std::array<double, 2>>& ring, bool closed, double half,
+        const auto run = [&](Gathered& t, const std::vector<std::array<double, 2>>& ring, bool closed, double half,
                              const Colour& colour) {
             const std::size_t n = ring.size();
             const std::size_t pieces = closed ? n : (n > 0 ? n - 1 : 0);
-            for (std::size_t k = 0; k < pieces; ++k) segment(at(ring[k]), at(ring[(k + 1) % n]), half, 0.0, colour);
+            for (std::size_t k = 0; k < pieces; ++k) segment(t, at(ring[k]), at(ring[(k + 1) % n]), half, 0.0, colour);
         };
-        for (const frame::GroundShape& g : chosen->shapes) {
+        for (std::size_t i = 0; i < chosen->shapes.size(); ++i) {
+            const frame::GroundShape& g = chosen->shapes[i];
+            Gathered& t = gathered_.at(i);
             const double half = static_cast<double>(g.width_dp) * density / 2.0;
             if (g.line) {
                 // a white casing a dp wider each side, then the line's colour
-                for (const auto& ring : g.rings) run(ring, false, half + density, premultiplied(0xE6FFFFFFU));
-                for (const auto& ring : g.rings) run(ring, false, half, premultiplied(g.stroke));
+                for (const auto& ring : g.rings) run(t, ring, false, half + density, premultiplied(0xE6FFFFFFU));
+                for (const auto& ring : g.rings) run(t, ring, false, half, premultiplied(g.stroke));
             } else if (((g.stroke >> 24U) & 0xFFU) != 0) {
-                for (const auto& ring : g.rings) run(ring, true, half, premultiplied(g.stroke));
+                for (const auto& ring : g.rings) run(t, ring, true, half, premultiplied(g.stroke));
             }
         }
         s.strokes.count = static_cast<std::uint32_t>(s.segments.size()) - s.strokes.first;
@@ -225,10 +242,12 @@ void Chosen::update(const frame::FrameState& state) {
     const auto rims = [&](double chosen_half, double listed_half, double chosen_reach, double listed_reach, bool glow,
                           bool top) {
         for (const bool listed : {true, false}) {
-            for (const frame::FrameState::ChosenOutline& o : state.chosen_outlines) {
+            for (std::size_t j = 0; j < state.chosen_outlines.size(); ++j) {
+                const frame::FrameState::ChosenOutline& o = state.chosen_outlines[j];
                 if (o.listed != listed || o.outline == nullptr) continue;
                 const scene::Outline& ol = *o.outline;
                 const shaders::TilePlace& t = o.place;
+                Gathered& g = gathered_.at(outlines_at + j);
                 const auto placed = [&t](const std::array<float, 2>& p, float y) {
                     return std::array<float, 3>{(p[0] * t.scale.x) + t.offset.x, y + t.offset.y, p[1] + t.offset.z};
                 };
@@ -244,10 +263,10 @@ void Chosen::update(const frame::FrameState& state) {
                     const std::array<float, 2>& a = ol.ring[k];
                     const std::array<float, 2>& b = ol.ring[(k + 1) % n];
                     if (top) {
-                        segment(placed(a, ol.eaves), placed(b, ol.eaves), half, reach, c);
+                        segment(g, placed(a, ol.eaves), placed(b, ol.eaves), half, reach, c);
                     } else {
-                        segment(placed(a, ol.base), placed(b, ol.base), half, reach, c);
-                        segment(placed(a, ol.base), placed(a, ol.eaves), half, reach, c);
+                        segment(g, placed(a, ol.base), placed(b, ol.base), half, reach, c);
+                        segment(g, placed(a, ol.base), placed(a, ol.eaves), half, reach, c);
                     }
                 }
             }

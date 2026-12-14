@@ -88,7 +88,20 @@ public:
     /// Whether its pipelines are made (the first frame something was chosen started their making, and it is done).
     [[nodiscard]] bool made() const noexcept { return made_ != nullptr; }
 
+    /// What one shape's look asked of the buffers in the last update, and what of it is in them: a ground shape's
+    /// corners and segments, a building's segments; by the shape's key.
+    struct Gathered {
+        std::uint32_t key = 0;
+        std::uint32_t wanted = 0;
+        std::uint32_t put = 0;
+    };
+#if defined(ATLAS_TESTS)
+    /// The last update's, the ground shapes' then the buildings' (tests/ground/chosen_ground_vk_test's measured frame).
+    [[nodiscard]] std::span<const Gathered> gathered() const noexcept { return gathered_; }
+#endif
+
 private:
+    std::vector<Gathered> gathered_; // the last update's: the ground shapes' (by index), then the chosen outlines'
     static constexpr std::uint32_t ground_phase = 0;
     static constexpr std::uint32_t rim_phase = 1;
     /// The ground shapes after the ground's marks (600) and before the canal names (650); the rims after the roofs'
