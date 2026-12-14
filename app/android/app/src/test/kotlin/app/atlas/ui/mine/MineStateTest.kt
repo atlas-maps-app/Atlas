@@ -330,6 +330,9 @@ class MineStateTest {
         "Tripadvisor" to "Tripadvisor terms",
         "NDW (Netherlands)" to "Open data, licence not stated by NDW",
         "OpenAddresses" to "Each source's own: CC0, CC BY, Licence Ouverte…", // each address carries its source's
+        "Point in polygon, in BRouter" to "softSurfer License", // its credit on the list is its notice and licence whole
+        // its credit says where the list's source form is and where the licence is (MPL 2.0 section 3.2); no MPL text
+        "Public Suffix List, in OkHttp and Guava" to "Mozilla Public License 2.0",
     )
 
     @Test
@@ -410,6 +413,7 @@ class MineStateTest {
             "bsd-3-clause-mt" to ("Redistribution and use" to "POSSIBILITY OF SUCH DAMAGE."),
             "copernicus-worlddem-30" to ("Licence for Copernicus DEM instance COP-DEM-GLO-30-F" to "Commission Delegated Regulation (EU) No 1159/2013."),
             "copernicus-worlddem-90" to ("Licence for COP-DEM-GLO-90-F Global 90m Full, Free & Open" to "Commission Delegated Regulation (EU) No 1159/2013."),
+            "llvm-exceptions" to ("---- LLVM Exceptions to the Apache 2.0 License ----" to "only with respect to the Combined Software."),
             "mit-attribution" to ("MIT License with Attribution Requirement" to "OTHER DEALINGS IN THE SOFTWARE."),
             "cdla-permissive-2.0" to ("# Community Data License Agreement - Permissive - Version 2.0" to "machine learning models and models' insights."),
         )

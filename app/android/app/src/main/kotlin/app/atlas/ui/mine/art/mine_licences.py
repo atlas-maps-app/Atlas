@@ -65,6 +65,21 @@ LIBRARIES = [
     ('SQLite', 'The SQLite developers', 'Public domain'),
     ('BRouter', 'BRouter contributors', 'MIT License'),
     ('QR Code generator library', 'Project Nayuki', 'MIT License'),
+    # The libraries the catalogue's own bring into the APK (reader B, 14 Dec 2026), each credited as its POM names
+    # its holder; a notice of their own is in ui/mine/LICENSES.md's notices table where their jar carries one.
+    ('Guava, with failureaccess and listenablefuture', 'Google', 'Apache License 2.0'),
+    ('Checker Framework qualifiers', 'The Checker Framework developers', 'MIT License'),
+    ('FindBugs JSR-305 annotations', 'FindBugs (findbugs.sourceforge.net)', 'Apache License 2.0'),
+    ('Error Prone annotations', 'Google LLC', 'Apache License 2.0'),
+    ('J2ObjC annotations', 'Google', 'Apache License 2.0'),
+    ('JSpecify annotations', 'JSpecify (jspecify.org)', 'Apache License 2.0'),
+    ('JetBrains Java Annotations', 'JetBrains', 'Apache License 2.0'),
+    ('Protocol Buffers, as DataStore carries them', 'The Android Open Source Project', 'BSD 3-Clause License'),
+    # MPL 2.0, section 3.2: where the list's source form is, and the licence's address (no MPL text is carried)
+    ('Public Suffix List, in OkHttp and Guava', 'Mozilla and the list\'s contributors. Its source form: https://publicsuffix.org. The Mozilla Public License 2.0: https://mozilla.org/MPL/2.0/', 'Mozilla Public License 2.0'),
+    ('Rust core and alloc', 'The Rust Project Developers (https://thanks.rust-lang.org)', 'Apache License 2.0 or MIT License'),
+    # BRouter's point-in-polygon code (btools/router/OsmNogoPolygon.java): its credit is its notice whole
+    ('Point in polygon, in BRouter', 'Copyright 2001 softSurfer, 2012 Dan Sunday, 2018 Norbert Truchsess This code may be freely used and modified for any purpose providing that this copyright notice is included with it. SoftSurfer makes no warranty for this code, and cannot be held liable for any real or imagined damage resulting from its use. Users of this code must verify correctness for their application.', 'softSurfer License'),
 ]
 
 MARK = re.compile(r'<!--\s*not on About\b')
