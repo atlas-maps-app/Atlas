@@ -839,6 +839,12 @@ TEST_CASE("the colour stage closes as soon as nothing of 10 bits is left: refuse
             has(session.facts(), "vulkan.session: off (the swapchain could not be made again after the device's loss"));
         CHECK_FALSE(session.bench(0, c, 0).empty()); // the session is off
         CHECK(marked(dir).empty());
+        // An off for anything but losses alone stays: the next window is refused with it, and nothing is tried.
+        CHECK_FALSE(session.off_by_losses());
+        session.detach();
+        CHECK_FALSE(session.attach(std::make_unique<test::OffscreenWindow>(), size, why));
+        CHECK(why.starts_with("the swapchain could not be made again after the device's loss"));
+        CHECK(marked(dir).empty());
         session.close();
         CHECK_FALSE(fs::exists(dir / "guard"));
     }

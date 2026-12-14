@@ -2033,6 +2033,120 @@ TEST_CASE("a loss of the device found while the one before is torn down or made 
     session.close();
 }
 
+TEST_CASE("the map or its frame not made again on the device made after a loss is a loss of its own, at once: the "
+          "third in a row turns the map off, of losses alone, saying what was not made") {
+    if (!test::open_session()) return; // no Vulkan here
+    const Folder folder("not-made");
+    const fs::path& dir = folder.path();
+    if (!can_start(dir)) return;
+    auto started = gpu::start_guarded(start_in(dir));
+    ATLAS_REQUIRE(started.has_value(), started.error().reason);
+    frame::MapFrame map(2, nullptr, {.cache_dir = dir});
+    standin::Session session(*started, {.cache_file = dir / "pipelines.bin", .spirv = 42});
+    CHECK(session.map(&map).empty());
+    std::string why;
+    ATLAS_REQUIRE(session.attach(std::make_unique<test::OffscreenWindow>(), size, why), why);
+    map.set_theme(sunny());
+    const style::CameraState camera = home(0); // no pack: the frame alone
+    const auto health_has = [&](std::string_view part) {
+        const std::string health = session.health();
+        CHECK_MESSAGE(health.find(part) != std::string::npos, health);
+    };
+    CHECK(session.draw(camera, {}).drawn);
+
+    // The frame not made again once after a loss (as a renderer that refused): a second loss, made again at once, and
+    // the map draws.
+    session.fail_remakes(standin::Session::Remake::frame, 1);
+    session.lose_device();
+    CHECK(session.off_reason().empty());
+    CHECK(session.drawing());
+    CHECK(map.made());
+    CHECK(session.draw(camera, {}).drawn);
+    health_has(" lost 2 (1 not made again) undrawn ");
+
+    // A loss after a longer rest (a test's span of 0, which any rest passes) is the first again; the map not made again
+    // after it, twice, is two losses more, in a row whatever the span (they come at once): the third turns the map off,
+    // of losses alone, its words saying what was not made, the world's heaps and the device let go of. The frame loop
+    // tells the app the off it reads here (FrameSource.off).
+    session.set_loss_span(0);
+    session.fail_remakes(standin::Session::Remake::map, 2);
+    session.lose_device();
+    session.set_loss_span(standin::Session::loss_span_ns);
+    CHECK(session.off_reason() == "device lost 3 times, each within 5 minutes of the one before (the last: the map not "
+                                  "made again: planted): the map is off for this session");
+    CHECK(session.off_by_losses());
+    CHECK_FALSE(session.drawing());
+    CHECK_FALSE(map.made());
+    CHECK(started->device == nullptr);
+    health_has(" lost 5 (3 not made again) undrawn ");
+    CHECK_FALSE(session.draw(camera, {}).drawn);
+    health_has("(the map is off: device lost 3 times");
+    const std::vector<std::string> messages = started->instance->messages().take();
+    CHECK_MESSAGE(messages.empty(), (messages.empty() ? std::string() : messages.front()));
+    session.close();
+}
+
+TEST_CASE("an off of losses alone tries once more at the next attach: the device, the map and its frame made again, "
+          "the count one short of the off, so one loss more within five minutes turns it off again; each showing after "
+          "has its own try, and a try whose map is not made again is the off at once") {
+    if (!test::open_session()) return; // no Vulkan here
+    const Folder folder("try-again");
+    const fs::path& dir = folder.path();
+    if (!can_start(dir)) return;
+    auto started = gpu::start_guarded(start_in(dir));
+    ATLAS_REQUIRE(started.has_value(), started.error().reason);
+    frame::MapFrame map(2, nullptr, {.cache_dir = dir});
+    standin::Session session(*started, {.cache_file = dir / "pipelines.bin", .spirv = 42});
+    CHECK(session.map(&map).empty());
+    std::string why;
+    ATLAS_REQUIRE(session.attach(std::make_unique<test::OffscreenWindow>(), size, why), why);
+    map.set_theme(sunny());
+    const style::CameraState camera = home(0); // no pack: the frame alone
+    const std::string off =
+        "device lost 3 times, each within 5 minutes of the one before: the map is off for this session";
+    CHECK(session.draw(camera, {}).drawn);
+    for (int i = 0; i < standin::Session::losses_off; ++i) session.lose_device();
+    CHECK(session.off_reason() == off);
+    CHECK(session.off_by_losses());
+    CHECK_FALSE(map.made());
+
+    // The window goes (the app stopped) and one comes back: the new try, and the map draws again.
+    session.detach();
+    ATLAS_REQUIRE(session.attach(std::make_unique<test::OffscreenWindow>(), size, why), why);
+    CHECK(session.off_reason().empty());
+    CHECK_FALSE(session.off_by_losses());
+    CHECK(started->device != nullptr);
+    CHECK(map.made());
+    CHECK(session.draw(camera, {}).drawn);
+    const std::string facts = session.facts();
+    CHECK_MESSAGE(facts.find("vulkan: off for this session") == std::string::npos, facts);
+
+    // One loss more within five minutes of the try: off again at once, of losses alone.
+    session.lose_device();
+    CHECK(session.off_reason() == off);
+    CHECK(session.off_by_losses());
+    CHECK_FALSE(session.drawing());
+    CHECK_FALSE(map.made());
+
+    // The next showing tries again; its map not made again is a loss of its own, the third: refused, off again.
+    session.detach();
+    session.fail_remakes(standin::Session::Remake::map, 1);
+    CHECK_FALSE(session.attach(std::make_unique<test::OffscreenWindow>(), size, why));
+    CHECK(why == "device lost 3 times, each within 5 minutes of the one before (the last: the map not made again: "
+                 "planted): the map is off for this session");
+    CHECK(session.off_by_losses());
+    CHECK(started->device == nullptr);
+
+    // And the showing after that tries again, and draws.
+    ATLAS_REQUIRE(session.attach(std::make_unique<test::OffscreenWindow>(), size, why), why);
+    CHECK(session.draw(camera, {}).drawn);
+    const std::string health = session.health();
+    CHECK_MESSAGE(health.find(" lost 5 (1 not made again) undrawn ") != std::string::npos, health);
+    const std::vector<std::string> messages = started->instance->messages().take();
+    CHECK_MESSAGE(messages.empty(), (messages.empty() ? std::string() : messages.front()));
+    session.close();
+}
+
 namespace {
 
 /// The other size of the windows below: wider than it is tall (a phone turned).

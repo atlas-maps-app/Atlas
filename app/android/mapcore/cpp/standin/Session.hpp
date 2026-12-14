@@ -282,6 +282,11 @@ public:
     /// Why the map is off for this session (the device lost losses_off times in a row, or not made again after a loss,
     /// or the map's frame not made); "" while it is on.
     [[nodiscard]] const std::string& off_reason() const noexcept { return session_off_; }
+    /// Whether the map is off for losses alone (the losses_off-th in a row, each a lost device, a frame recorded and
+    /// not submitted, or what draws not made again on the device made after one): such an off gets one new try at the
+    /// next attach, where any other stays for the session. Any thread (the app's card says which: the frame loop's off
+    /// and a map refused while off ask it).
+    [[nodiscard]] bool off_by_losses() const noexcept { return off_losses_.load(std::memory_order_relaxed); }
 
     /// The device's losses in a row that turn the map off for the session: each found within loss_span_minutes of the
     /// one before, on the session's clock (now_ns, CLOCK_MONOTONIC: it stops while the phone sleeps, and a rest asleep
@@ -313,6 +318,14 @@ public:
     /// output are let go of (the device not yet) and "rebuild" once the device is made again; a loss found there is
     /// the one under way, and counts once.
     void during_loss(std::function<void(std::string_view)> step) { during_loss_ = std::move(step); }
+    /// What a test's planted remake fails: the map's make, or its frame (the renderer).
+    enum class Remake : std::uint8_t { map, frame };
+    /// A test's: the next `times` rebuilds after a loss (or at a new try) find `what` not made again, as a make or a
+    /// renderer that refused would ("planted"; what it stands for is not asked).
+    void fail_remakes(Remake what, int times) noexcept {
+        fail_what_ = what;
+        fail_remakes_ = times;
+    }
 #endif
 
 private:
@@ -398,6 +411,10 @@ private:
     /// device_lost's work: the loss counted, what the lost device made let go of, then the device and what draws made
     /// again, or on the losses_off-th loss in a row the map off.
     void lose(bool unsubmitted);
+#if defined(ATLAS_TESTS)
+    /// fail_remakes' failure for `what`, once each of its times: "" where none is planted.
+    [[nodiscard]] std::string planted(Remake what);
+#endif
     [[nodiscard]] std::string time_pipelines();
 
     gpu::Started& started_;
@@ -447,7 +464,11 @@ private:
 #if defined(ATLAS_TESTS)
     std::int64_t loss_span_ns_ = loss_span_ns;          // set_loss_span's
     std::function<void(std::string_view)> during_loss_; // during_loss's
+    Remake fail_what_ = Remake::map;                    // fail_remakes'
+    int fail_remakes_ = 0;
 #endif
+    /// The map is off for losses alone (off_by_losses): the next attach tries once more.
+    std::atomic<bool> off_losses_{false};
     /// The frames the renderer drew since it was made or remade (a configuration, a size): the frames stage guards its
     /// first 120.
     std::uint32_t presented_ = 0;

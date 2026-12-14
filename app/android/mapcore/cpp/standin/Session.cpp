@@ -1044,8 +1044,14 @@ void Session::lose(bool unsubmitted) {
     }
     if (mode_ == 2 && map_ != nullptr) {
         map_->set_gpu_noise(noise_off().empty());
-        const std::string why = behind(
-            gpu::Stage::pipelines, [&] { return map_->make(*started_.device, *started_.cache, started_.guard.get()); });
+        std::string why;
+#if defined(ATLAS_TESTS)
+        why = planted(Remake::map);
+#endif
+        if (why.empty()) {
+            why = behind(gpu::Stage::pipelines,
+                         [&] { return map_->make(*started_.device, *started_.cache, started_.guard.get()); });
+        }
         if (!why.empty()) log::error("vk rebuild: {}", why);
     }
     if (window_) {
@@ -1055,9 +1061,22 @@ void Session::lose(bool unsubmitted) {
         }
     }
     if (mode_ != 0) {
-        if (const std::string why = make_renderer(); !why.empty()) log::error("vk rebuild: {}", why);
+        std::string why;
+#if defined(ATLAS_TESTS)
+        why = planted(Remake::frame);
+#endif
+        if (why.empty()) why = make_renderer();
+        if (!why.empty()) log::error("vk rebuild: {}", why);
     }
 }
+
+#if defined(ATLAS_TESTS)
+std::string Session::planted(Remake what) {
+    if (fail_remakes_ <= 0 || fail_what_ != what) return {};
+    --fail_remakes_;
+    return "planted";
+}
+#endif
 
 // ---- Facts, the cache, the close.
 
