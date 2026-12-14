@@ -752,6 +752,14 @@ struct StrokeSeg {
     std::array<std::array<float, 2>, 4> quad{};
     std::array<float, 4> depth{};
     std::uint32_t slot = 0;
+    /// Whose it is, for a wrong pixel's diagnosis: its element's place in the document, which of the element's pieces
+    /// (0 of an element without them), the piece's corner it starts at, the piece's corners and its stroked edges'
+    /// bits.
+    std::uint32_t element = 0;
+    std::uint32_t piece = 0;
+    std::uint32_t corner = 0;
+    std::uint32_t count = 0;
+    std::uint32_t bits = 0;
 
     /// Its depth at device point (x, y), as the rasteriser interpolates it over the quad's two triangles (stroke_quad's
     /// corners 0, 1, 2 and 2, 1, 3).
@@ -789,7 +797,8 @@ struct StrokeSeg {
     std::vector<StrokeSeg> out;
     // output px from normalised coordinates (strokes.slang's stroke_output_scale: the tests' outputs are not turned)
     const hlsl::float2 scale = {cam.device.x, cam.device.y};
-    const auto add = [&](const sh::BuildingShape& s, float width, std::uint32_t colour) {
+    const auto add = [&](const sh::BuildingShape& s, float width, std::uint32_t colour, std::uint32_t element,
+                         std::uint32_t piece) {
         for (std::uint32_t k = 0; k < s.count; ++k) {
             if ((s.strokes & (1U << k)) == 0U) continue;
             const hlsl::float3 a = sh::building_corner_vertex(s, k);
@@ -813,6 +822,11 @@ struct StrokeSeg {
                         .hw = 0.5F * width * cam.frame.z,
                         .colour = colour,
                         .slot = s.slot};
+            g.element = element;
+            g.piece = piece;
+            g.corner = k;
+            g.count = s.count;
+            g.bits = s.strokes;
             const hlsl::float3 oa = {pa.x, pa.y, a.z};
             const hlsl::float3 ob = {pb.x, pb.y, b.z};
             const hlsl::float3 oc = {((cc.x / cc.w) + 1.0F) / scale.x, ((cc.y / cc.w) + 1.0F) / scale.y, c.z};
@@ -854,10 +868,14 @@ struct StrokeSeg {
         for (const twin::Element* e : by_tile[t]) {
             const twin::ElementDepth& ed = depths[e->sequence];
             const std::uint32_t colour = e->style.stroke.argb & 0xFF'FFFFU;
+            const auto element = static_cast<std::uint32_t>(e->sequence);
             if (ed.pieces.empty()) {
-                add(ed.shape, e->style.stroke_width, colour);
+                add(ed.shape, e->style.stroke_width, colour, element, 0);
             } else {
-                for (const sh::BuildingShape& piece : ed.pieces) add(piece, e->style.stroke_width, colour);
+                std::uint32_t at = 0;
+                for (const sh::BuildingShape& piece : ed.pieces) {
+                    add(piece, e->style.stroke_width, colour, element, at++);
+                }
             }
         }
     }
@@ -1667,6 +1685,22 @@ struct Compared {
                                 "after {} blends",
                                 q, exact[at], grown[at], shrunk[at], exact_stroked.colour[at][0],
                                 exact_stroked.colour[at][1], exact_stroked.colour[at][2], exact_stroked.blends[at]);
+            }
+            // the strokes that reach the pixel: whose each is, its ends, half width, colour and area there, then a
+            // sample its depth over the depth of the shape under it (it blends where the first is no less)
+            for (const StrokeSeg& g : segs) {
+                const float a = test::stroke_area(g.ax, g.ay, g.bx, g.by, g.hw, static_cast<std::uint32_t>(column),
+                                                  static_cast<std::uint32_t>(row));
+                if (!(a > 0.0F)) continue;
+                covering += std::format("\n  stroke of element {} piece {} corner {} of {} (edges {:#x}) slot {}: "
+                                        "({:.3f}, {:.3f}) to ({:.3f}, {:.3f}) half {:.4f} colour {:06x} area {:.4f};",
+                                        g.element, g.piece, g.corner, g.count, g.bits, g.slot, g.ax, g.ay, g.bx, g.by,
+                                        g.hw, g.colour, a);
+                for (std::size_t q = 0; q < n; ++q) {
+                    const float z =
+                        g.depth_at(static_cast<double>(column) + samples[q].x, static_cast<double>(row) + samples[q].y);
+                    covering += std::format(" {:.9g} over {:.9g}", z, exact_raster.depth[(i * n) + q]);
+                }
             }
             MESSAGE(std::format("pixel ({}, {}): gpu {:02x}{:02x}{:02x} exact {:02x}{:02x}{:02x}{}", i % w, i / w,
                                 have[0], have[1], have[2], want[0], want[1], want[2], covering));
