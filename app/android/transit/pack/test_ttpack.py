@@ -13,7 +13,12 @@
   rules are not read as GTFS has them: a bar over a change that a rule allows, a change recommended where no walk
   leads, type 1 with the stops alone, type 5, and a vehicle that waits over a more specific rule that only allows
   the change;
-- two stops of one station further apart than the most get no walk, and the summary names the station;
+- two stops of one station further apart than the most get no walk, and the summary names the station; a walk
+  that a rule of the feed's gives two such stops is in the file, and is not counted as left out;
+- a file is held to a phone's bound, the app's own number (Query.kt's Bounds.PHONE, read here), unless the run
+  says another, and the summary says the bound beside what a planner takes at the least;
+- a feed whose days pass what the planner reads rightly (a day more than two hours off, or more than two hours
+  together within 32 days) is refused, the days named;
 - ttlist.py writes the list of published files, and says when only a changed feed is wanted.
 
 Python 3's standard library only.
