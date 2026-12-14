@@ -30,6 +30,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -77,7 +78,8 @@ import app.atlas.ui.kit.SerifFamily
 import app.atlas.ui.kit.StateMessage
 import app.atlas.ui.kit.appClock
 import app.atlas.ui.kit.rememberHere
-import app.atlas.ui.go.CompassHeadings
+import app.atlas.services.Compass
+import app.atlas.ui.search.HereContext
 import app.atlas.ui.kit.rememberHoursAt
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
@@ -112,7 +114,9 @@ fun LookScreen(args: Dest.Look, nav: Navigator) {
     val start = args.at ?: rememberHere()
     var at by remember(start) { mutableStateOf(start) }
     val context = LocalContext.current
-    val sensor by produceState<Double?>(null) { CompassHeadings.flow(context).collect { value = it } }
+    // The one compass, true north, listening only while the screen is on show.
+    val compass = remember(context, services) { Compass.flow(context.applicationContext, { HereContext.phoneAt(services) }, services.clock) }
+    val sensor by compass.collectAsStateWithLifecycle(initialValue = null)
     var turned by remember(args.heading) { mutableStateOf(args.heading) }
     val heading = Geo.normalize(turned ?: sensor ?: 0.0)
     val lang = remember { Locale.getDefault().language }

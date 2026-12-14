@@ -274,6 +274,26 @@ class LocalModelsTest {
         assertNull(TideNow.of(flat, now))
     }
 
+    /**
+     * A sea level moving in even hourly steps (0.1, 0.2, 0.3 m: Open-Meteo gives it in centimetres) has no turning
+     * point there, and the clock finds its high and low as before. Each hour's time was refined, turning point or not,
+     * and in floating point a - 2b + c for 0.1, 0.2, 0.3 is -5.6e-17, not 0: the time lay 2e11 years off, past what an
+     * Instant holds, and the throw came while Swim was composed (found on the list for App's brief of 7 December 2026).
+     */
+    @Test
+    fun aSeaLevelMovingInEvenStepsKeepsItsHighAndLow() {
+        val now = Instant.parse("2026-10-13T17:30:00Z")
+        val start = now.minusSeconds(3_600)
+        val levels = listOf(0.0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.5, 0.4, 0.3, 0.2, 0.1, 0.0, 0.1)
+        val base = LocalFixtures.tideAt(now)
+        val hours = levels.mapIndexed { h, level -> base.hours[0].copy(time = start.plusSeconds(h * 3_600L), seaLevel = level) }
+        val tide = TideNow.of(app.atlas.providers.MarineForecast(base.location, hours[1], hours, now), now)!!
+        assertEquals(start.plusSeconds(6 * 3_600L), tide.nextHigh)
+        assertEquals(start.plusSeconds(12 * 3_600L), tide.nextLow)
+        assertTrue(tide.rising)
+        assertEquals(0.6, tide.rangeM, 1e-9)
+    }
+
     @Test
     fun theSoundLevelIsDecibelsFromTheMicrophonesSamples() {
         assertNull(MicSoundMeter.level(0.0, 0))
@@ -303,7 +323,39 @@ class LocalModelsTest {
     fun theBestDayIsDryAndMild() {
         val days = listOf(day(Sky.RAIN, 14.0, 90.0, 9.0), day(Sky.CLEAR, 21.0, 0.0, 0.0), day(Sky.CLEAR, 30.0, 0.0, 0.0), day(Sky.CLEAR, 3.0, 0.0, 0.0))
         assertEquals(1, Moments.bestDay(days))
-        assertEquals(0, Moments.bestDay(emptyList()))
+        assertNull(Moments.bestDay(emptyList()))
+    }
+
+    /**
+     * A day whose chance of rain is unknown (NaN: Open-Meteo's null, a MET Norway day without it) is not called dry:
+     * the notes past rain say so, and an unknown chance does not tell it. The sky and the day's rain still say what
+     * they say, and with only the high unknown the rain does (App's brief of 7 December 2026, decided 2).
+     */
+    @Test
+    fun aDayWhoseChanceOfRainIsUnknownIsNotCalledDry() {
+        val nan = Double.NaN
+        assertNull("not dry", Moments.note(day(Sky.OVERCAST, 12.0, nan, 0.0)))
+        assertNull("not dry and warm", Moments.note(day(Sky.CLEAR, 22.0, nan, 0.0)))
+        assertNull("not cold, but dry", Moments.note(day(Sky.CLEAR, 3.0, nan, 0.0)))
+        assertEquals(Moments.DayNote.STORM, Moments.note(day(Sky.THUNDERSTORM, 20.0, nan, 0.0)))
+        assertEquals(Moments.DayNote.SNOW, Moments.note(day(Sky.SNOW, 0.0, nan, 0.0)))
+        assertEquals(Moments.DayNote.WET, Moments.note(day(Sky.RAIN, 12.0, nan, 8.0)))
+        assertEquals(Moments.DayNote.SHOWERS, Moments.note(day(Sky.SHOWERS, nan, 50.0, 1.0)))
+        assertEquals(Moments.DayNote.DRY, Moments.note(day(Sky.CLEAR, nan, 0.0, 0.0)))
+    }
+
+    /**
+     * A day with a number unknown is never the best: its score is NaN, which sorts above every number, so the first
+     * such day was always the one the board circles, however wet. The best is the best of the days whose numbers are
+     * known, and with none there is none (App's brief of 7 December 2026, decided 2).
+     */
+    @Test
+    fun aDayWithAnUnknownNumberIsNeverTheBest() {
+        val nan = Double.NaN
+        val days = listOf(day(Sky.RAIN, 14.0, 90.0, 9.0), day(Sky.CLEAR, 18.0, 10.0, 0.0), day(Sky.CLEAR, 21.0, nan, 0.0), day(Sky.CLEAR, nan, 0.0, 0.0))
+        assertEquals("the best of the days whose numbers are known", 1, Moments.bestDay(days))
+        assertEquals("nor for an unknown wind", 0, Moments.bestDay(listOf(day(Sky.CLEAR, 18.0, 10.0, 0.0), day(Sky.CLEAR, 21.0, 0.0, 0.0, wind = nan))))
+        assertNull("no day known, no best day", Moments.bestDay(listOf(day(Sky.CLEAR, 21.0, nan, 0.0))))
     }
 
     // ---- parks ----------------------------------------------------------------------------------------------------------
@@ -415,6 +467,26 @@ class LocalModelsTest {
         assertEquals(listOf("place.national-park", "pinhead-leaf", "nature.peak", "nature.tree"), notes.map { it.art })
     }
 
+    /**
+     * A number a tag does not hold ("NaN", "Infinity": `toDoubleOrNull` reads both) gives no fact, never a figure: an
+     * elevation of NaN read "0 m up" (`NaN.toInt()` is 0), and an infinite elevation, height or girth 2147483647 (App's
+     * brief of 7 December 2026, point 3). A number the tag holds gives its fact as before.
+     */
+    @Test
+    fun aTagsNumberThatIsNoNumberGivesNoFact() {
+        fun found(vararg tags: Pair<String, String>) = Found(Place(OsmId(OsmType.NODE, 1), LatLon(52.4, 4.9), tags.toMap()), 0.0)
+        fun elevation(ele: String) = NatureNotes.placeNotes(NatureKind.WILD, listOf(found("natural" to "peak", "name" to "Top", "ele" to ele)))
+            .single().facts.filterIsInstance<NoteFact.Elevation>().map { it.metres }
+        assertEquals(listOf(322), elevation("322.5"))
+        for (bad in listOf("NaN", "Infinity", "-Infinity")) assertEquals(bad, emptyList<Int>(), elevation(bad))
+        val today = LocalDate.of(2026, 10, 13)
+        fun sizes(height: String, girth: String) = NatureNotes.treeNotes(
+            listOf(found("natural" to "tree", "name" to "Old Elm", "denotation" to "natural_monument", "height" to height, "circumference" to girth)), today,
+        ).single { it.title == "Old Elm" }.facts.filter { it is NoteFact.Height || it is NoteFact.Girth }
+        assertEquals(listOf(NoteFact.Height(25.0), NoteFact.Girth(300)), sizes("25", "300"))
+        for (bad in listOf("NaN", "Infinity")) assertEquals(bad, emptyList<NoteFact>(), sizes(bad, bad))
+    }
+
     @Test
     fun aNationalParksSignSaysItsOwnName() {
         val n = GreenKind.NATIONAL
@@ -443,6 +515,19 @@ class LocalModelsTest {
         assertEquals("3.1 km²", Parkland.areaText(3_140_000.0, Locale.ENGLISH))
         assertEquals("3,1 km²", Parkland.areaText(3_140_000.0, Locale.forLanguageTag("nl")))
         assertEquals("55 km²", Parkland.areaText(54_600_000.0, Locale.ENGLISH))
+    }
+
+    /**
+     * A park whose area is not a number has no size: an outline with a coordinate read as infinite (a malformed
+     * answer's `1e999`) measures NaN, every comparison fails on it, and it read "0 km²" (App's brief of 7 December
+     * 2026, point 3).
+     */
+    @Test
+    fun aParkWhoseAreaIsNoNumberHasNoSize() {
+        val broken = ParkShape.areaOf(listOf(square(52.40, 4.90, 0.01) + LatLon(Double.POSITIVE_INFINITY, 4.90)), listOf(false))
+        assertTrue("$broken", broken.isNaN())
+        assertNull(Parkland.areaText(broken, Locale.ENGLISH))
+        assertNull(Parkland.areaText(Double.POSITIVE_INFINITY, Locale.ENGLISH))
     }
 
     private fun square(south: Double, west: Double, side: Double) =

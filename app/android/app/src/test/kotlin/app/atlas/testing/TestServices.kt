@@ -41,6 +41,8 @@ fun testServices(
      * one the app is offline. The guard still holds every name but this machine's.
      */
     network: app.atlas.services.Connectivity? = null,
+    /** A weather of the test's own (Open-Meteo's and MET Norway's mocks), in place of the public services'. */
+    weather: app.atlas.providers.Weather? = null,
 ): Services = Services(
     context,
     ServicesConfig(
@@ -53,6 +55,7 @@ fun testServices(
         clock = clock,
         router = router,
         overpassEndpoints = overpass,
+        weather = weather,
     ),
 )
 

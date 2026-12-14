@@ -103,8 +103,9 @@ fun SoonScreen(args: Dest.Soon, nav: Navigator) {
     val today = remember(now) { LocalDate.ofInstant(now, zone) }
     val days = snap?.forecast?.days.orEmpty().filter { !it.date.isBefore(today) }.take(7)
     var picked by rememberSaveable { mutableIntStateOf(-1) }
-    val best = remember(days) { if (days.isEmpty()) 0 else Moments.bestDay(days) }
-    val selected = if (picked in days.indices) picked else best
+    // where no day's numbers are all known there is no best day: the first is ringed, and not called the one
+    val best = remember(days) { Moments.bestDay(days) }
+    val selected = if (picked in days.indices) picked else best ?: 0
 
     Box(Modifier.fillMaxSize().background(Color(0xFFF5EFE2)).dotGrid()) {
         Column(Modifier.fillMaxSize().padding(top = boardShift()).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp)) {
@@ -207,7 +208,7 @@ private fun ToolCard(t: Tool, modifier: Modifier, onClick: () -> Unit) {
  * the letter, the date, the 24 px sky, the high and the chance of rain; the chosen day ringed by the board's hand.
  */
 @Composable
-private fun WeekCard(days: List<WeatherDay>, selected: Int, best: Int, noForecast: Boolean, zone: ZoneId, now: Instant, onPick: (Int) -> Unit, onOpen: () -> Unit) {
+private fun WeekCard(days: List<WeatherDay>, selected: Int, best: Int?, noForecast: Boolean, zone: ZoneId, now: Instant, onPick: (Int) -> Unit, onOpen: () -> Unit) {
     Column(
         Modifier.fillMaxWidth().height(142.dp)
             .boardBox(PaperCard.css(), corners(18f), listOf(CssShadow(0f, 1f, 0f, 0f, 0xCCFFFFFF, inset = true), CssShadow(0f, 8f, 20f, 0f, 0x1A503C14), CssShadow(0f, 0f, 0f, 1f, 0x14503C14)), clip = false)
@@ -254,7 +255,12 @@ private fun daySymbol(sky: Sky): String = when (sky) {
 private fun DayColumn(d: WeatherDay, on: Boolean, modifier: Modifier, zone: ZoneId, onClick: () -> Unit) {
     val name = d.date.dayOfWeek.getDisplayName(DateStyle.FULL, Locale.getDefault())
     val letter = d.date.dayOfWeek.getDisplayName(DateStyle.NARROW, Locale.getDefault()).uppercase()
-    val rain = d.precipitationProbabilityMax.roundToInt()
+    // A number the forecast does not have (NaN: Open-Meteo's null, a MET Norway day without it) reads "–", never a
+    // figure: roundToInt() throws on NaN, and a throw while the week is composed takes the app down. The description
+    // names what is known.
+    val high = d.temperatureMax.takeIf { it.isFinite() }?.roundToInt()
+    val rain = d.precipitationProbabilityMax.takeIf { it.isFinite() }?.roundToInt()
+    val known = listOfNotNull(high?.let { "$it°" }, rain?.let { "$it%" })
     val tint = when {
         d.sky.wet -> 0xFF2E7BC4
         d.sky == Sky.CLEAR || d.sky == Sky.MAINLY_CLEAR -> 0xFFE89A0C
@@ -262,14 +268,17 @@ private fun DayColumn(d: WeatherDay, on: Boolean, modifier: Modifier, zone: Zone
         else -> 0xFF6F7686
     }
     Column(
-        modifier.clickable(onClick = onClick).semantics { contentDescription = "$name ${d.date.dayOfMonth}: ${d.temperatureMax.roundToInt()}°, $rain%"; selected = on },
+        modifier.clickable(onClick = onClick).semantics {
+            contentDescription = "$name ${d.date.dayOfMonth}" + (if (known.isEmpty()) "" else ": " + known.joinToString(", "))
+            selected = on
+        },
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(3.dp),
     ) {
         BoardLine(letter, boardStyle(12f, 800, if (on) Violet.css() else Ink.css(), 15.5f, tnum = true))
         BoardLine(d.date.dayOfMonth.toString(), boardStyle(11f, 400, Soft.css(), 14f, tnum = true))
         Box(Modifier.height(24.dp), contentAlignment = Alignment.Center) { Symbol(daySymbol(d.sky), tint = argb(tint), size = 22.dp) }
-        BoardLine("${d.temperatureMax.roundToInt()}°", boardStyle(14f, 700, Ink.css(), 18f, tnum = true))
-        BoardLine("$rain%", boardStyle(11f, 400, if (rain >= 20) 0xFF2E7BC4 else 0xFF8A8170, 14f, tnum = true))
+        BoardLine(high?.let { "$it°" } ?: "–", boardStyle(14f, 700, Ink.css(), 18f, tnum = true))
+        BoardLine(rain?.let { "$it%" } ?: "–", boardStyle(11f, 400, if (rain != null && rain >= 20) 0xFF2E7BC4 else 0xFF8A8170, 14f, tnum = true))
     }
 }
 
@@ -279,6 +288,7 @@ private fun dayNoteText(d: WeatherDay, best: Boolean): String {
     if (best) return stringResource(R.string.soon_note_best, name)
     val short = d.date.dayOfWeek.getDisplayName(DateStyle.SHORT, Locale.getDefault()).trimEnd('.')
     val phrase = when (Moments.note(d)) {
+        null -> return ""
         Moments.DayNote.DRY_WARM -> R.string.soon_note_dry_warm
         Moments.DayNote.DRY -> R.string.soon_note_dry
         Moments.DayNote.SHOWERS -> R.string.soon_note_showers
