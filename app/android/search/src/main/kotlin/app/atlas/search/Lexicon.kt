@@ -400,8 +400,8 @@ P|independent|brand!~.|ui-store|en:independent,local,non chain,family run|nl:zel
 W|live_music|live_music=yes|ui-music|en:live music,live band,live bands,live gig|nl:livemuziek,live muziek,live band|de:livemusik,live musik|fr:musique live,concert live,musique en direct
 W|bulk|bulk_purchase~^(yes|only)$|ui-recycle|en:zero waste,bulk,refill shop,package free,plastic free|nl:verpakkingsvrij,zero waste,bulk,onverpakt|de:unverpackt,zero waste|fr:vrac,en vrac,zero dechet
 O|late|shop~^(convenience|kiosk|supermarket)$|ui-moon-star|en:late shop,late night shop,night shop,late night store|nl:avondwinkel,avondwinkels,nachtwinkel,nachtwinkels|de:spati,spatis,spatkauf,spatverkauf,nachtkiosk|fr:epicerie de nuit,epicerie ouverte tard
-O|late|amenity=pharmacy|maki-pharmacy|en:night pharmacy,late night pharmacy|nl:nachtapotheek,nachtapotheken|de:nachtapotheke,notapotheke|fr:pharmacie de nuit
-O|now|amenity=pharmacy|maki-pharmacy|de:notdienstapotheke,notdienstapotheken
+O|late|amenity=pharmacy|maki-pharmacy|en:night pharmacy,late night pharmacy|nl:nachtapotheek,nachtapotheken|de:nachtapotheke|fr:pharmacie de nuit
+O|now|amenity=pharmacy|maki-pharmacy|de:notdienstapotheke,notdienstapotheken,notapotheke,notapotheken
 O|Th 20:00|shop|ui-store|nl:koopavond,koopavonden|de:langer einkaufsabend|en:late shopping night,late night shopping|fr:nocturne commerciale
 O|12:00||ui-sun|en:for lunch,at lunch,lunchtime,at lunchtime,lunch time,over lunch|nl:voor de lunch,tussen de middag,lunchtijd,in de lunchpauze|de:zum mittagessen,mittags,mittagszeit,in der mittagspause|fr:pour le dejeuner,le midi,a l heure du dejeuner
 O|13:00||ui-sun|fr:entre midi et deux

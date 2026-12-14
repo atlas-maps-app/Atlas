@@ -522,12 +522,13 @@ class OfflineEvaluatorTest {
             listOf("om 11 uur nachtapotheek", "nl", pharmacy, "open at 23:00"),
             listOf("om 10 uur avondwinkel", "nl", shop, "open at 22:00"),
             listOf("um 11 Uhr Spätkauf", "de", shop, "open at 23:00"),
-            listOf("um 11 Uhr Notapotheke", "de", pharmacy, "open at 23:00"),
+            listOf("um 11 Uhr Nachtapotheke", "de", pharmacy, "open at 23:00"),
             listOf("à 11 h pharmacie de nuit", "fr", pharmacy, "open at 23:00"),
             // the other order reads alike
             listOf("night pharmacy at 11", "en", pharmacy, "open at 23:00"),
             listOf("nachtapotheek om 11 uur", "nl", pharmacy, "open at 23:00"),
             listOf("Spätkauf um 11 Uhr", "de", shop, "open at 23:00"),
+            listOf("Nachtapotheke um 11 Uhr", "de", pharmacy, "open at 23:00"),
             listOf("pharmacie de nuit à 11 h", "fr", pharmacy, "open at 23:00"),
             // as before: an hour that says its half of the day, and a name with no hour
             listOf("om 23 uur nachtapotheek", "nl", pharmacy, "open at 23:00"),
@@ -537,6 +538,28 @@ class OfflineEvaluatorTest {
             val q = QueryParser.parse(line, lang, now = Fixtures.saturday.withHour(10)).query
             assertTrue("$lang: $line: $q", kind in "$q")
             assertEquals("$lang: $line", setOf(want), hours(line, lang))
+        }
+    }
+
+    /**
+     * A "Notapotheke" is the pharmacy on duty, by day too (a Sunday at 11), not a night's name (Search's H2): beside an
+     * hour it is the pharmacies open at that hour as typed; alone, the pharmacies open now, as "Notdienstapotheke" is,
+     * also where the hours are asked. A "Nachtapotheke" keeps the night's hour (G8, above).
+     */
+    @Test
+    fun aNotapothekeIsThePharmacyOnDutyNotANightsName() {
+        for ((line, want) in listOf(
+            "um 11 Uhr Notapotheke" to "open at 11:00", "Notapotheke um 11 Uhr" to "open at 11:00",
+            "Notapotheke" to "open now", "Notapotheken" to "open now",
+            "Notapotheke Öffnungszeiten" to "open now", "Notapotheken Öffnungszeiten" to "open now",
+        )) {
+            val p = QueryParser.parse(line, "de", now = Fixtures.saturday.withHour(10))
+            assertTrue("$line: the pharmacy: ${p.query}", "value=pharmacy" in "${p.query}")
+            assertEquals(line, setOf(want), hours(line, "de"))
+            assertEquals(line, if ("Öffnungszeiten" in line) Ask.HOURS else Ask.LIST, p.ask)
+            var area = false
+            p.query.walk { if (it is Query.InArea) area = true }
+            assertFalse("$line: no area: ${p.query}", area)
         }
     }
 

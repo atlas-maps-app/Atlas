@@ -2223,7 +2223,7 @@ internal class NaturalParser(
 
     /**
      * A late shop's or a night pharmacy's name, whatever its words: an open word of the night with a kind of its own
-     * (the lexicon's late shops and night pharmacies: "night shop", "avondwinkel", "Spätkauf", "Notapotheke",
+     * (the lexicon's late shops and night pharmacies: "night shop", "avondwinkel", "Spätkauf", "Nachtapotheke",
      * "pharmacie de nuit"). An hour beside it that may be either half of the day is the night's (Search's G8).
      */
     private fun nightName(item: Item): Boolean =
@@ -2452,13 +2452,13 @@ internal class NaturalParser(
         /**
          * The words of the moment and of duty, folded, with which an "open now" is asked for, not only said by the bare
          * verb or state: where the hours are asked it stays (Search's F2). English now, right now, currently, still; Dutch
-         * nu, nog, dienstdoende; German jetzt, noch, (im) Notdienst, Notdienstapotheke(n); French maintenant, actuellement,
-         * encore, de garde, de service.
+         * nu, nog, dienstdoende; German jetzt, noch, (im) Notdienst, Notdienstapotheke(n), Notapotheke(n); French maintenant,
+         * actuellement, encore, de garde, de service.
          */
         val NOW_ASKED = setOf(
             "now", "right now", "currently", "still",
             "nu", "nog", "dienstdoende", "dienstdoend",
-            "jetzt", "noch", "notdienst", "im notdienst", "notdienstapotheke", "notdienstapotheken",
+            "jetzt", "noch", "notdienst", "im notdienst", "notdienstapotheke", "notdienstapotheken", "notapotheke", "notapotheken",
             "maintenant", "actuellement", "encore", "de garde", "de service",
         )
         val OUTDOOR_KEYS = setOf("leisure", "landuse", "natural", "boundary")
