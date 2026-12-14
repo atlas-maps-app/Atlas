@@ -624,9 +624,10 @@ class Packer(unittest.TestCase):
     def test_a_feed_whose_days_pass_the_planners_two_hours_is_refused(self):
         # The planner reads a day the clock changes on where it is two hours off its 86,400 s at the most, and takes
         # a day further off for a day like any other: every change over that night is then off by the whole
-        # difference. And it allows a search two hours for the days it reads, 32 at the most: where their changes
-        # sum to more, either way, a search can leave out a day that matters (plan.rs, `offsets`: the sentence and
-        # its test). Either file would open as any other and answer with nothing said, so neither is written,
+        # difference. And it allows a search two hours for the days it reads, 32 at the most: where they are more
+        # than that short together a search can leave out a day that matters, and where they are that long, in one
+        # case only (plan.rs, `offsets`: the sentence and its two tests); the packer refuses either way. Either
+        # file would open as any other and answer with nothing said, so neither is written,
         # and the refusal names the days. (Of the tz database's 598 timezones, none has had the second since 1970,
         # and twelve the first, three of them since 2000.)
         day = datetime.date

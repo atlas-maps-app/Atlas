@@ -334,7 +334,8 @@ class Timetable private constructor(private var handle: Long, val bounds: Bounds
      * memory is short neither: [NoAnswer.NO_MEMORY] then, and the timetable goes on. An OutOfMemoryError inside the
      * JDK's own locks is beyond what this class holds: a read hold that the lock counted and had no memory to record
      * is never given back, and no [close] ends after it; and a waiting [stop] that the condition took off its list
-     * and had no memory to queue for the gate, as this plan told it that it is back, waits for good.
+     * and had no memory to queue for the gate, as this plan told it that it is back, never returns: it waits out
+     * its millisecond and then goes round without sleeping, a core held with its thread, for good.
      *
      * It keeps its thread until it returns, while it waits its turn (in no promised order) and while it plans.
      * [stop] and [close] end both; an interrupt of the thread ends neither and is kept for the caller, and a
@@ -441,7 +442,9 @@ class Timetable private constructor(private var handle: Long, val bounds: Bounds
      * the JDK's own locks is beyond what this class holds: where taking the timetable failed after the lock had
      * counted the hold and before it recorded whose it is, the hold is never given back and no [close] ends after
      * it; and where the plan that is back found no memory inside its telling, with this stop taken off the
-     * condition and not yet queued for the gate, the stop neither wakes nor times out, and waits for good.
+     * condition and not yet queued for the gate, the stop neither wakes nor times out: once its millisecond is
+     * over it goes round `awaitNanos`'s loop without sleeping, and holds a core as well as its thread, for good
+     * (JDK 17.0.21's code, read; Android's copy was not read for this).
      */
     fun stop() {
         read(Unit) { open ->

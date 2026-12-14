@@ -336,11 +336,14 @@ def days_refused(odd):
     """Why no file is written for a feed with these days the clock changes on (as odd_days gives them), or None.
     The planner reads such a day where it is two hours off its 86,400 s at the most, and takes one further off for
     a day like any other: every change over that night would be off by the whole difference. And it allows a search
-    two hours for the days it reads: where the changes of the days in 32 in a row (the most a search reads; the
-    sums it makes are of fewer) come to more than that together, either way, a search could leave out the day
-    before the first it reads or the day after the last, and the trips of that day that matter. A file of either
-    kind opens as any other and answers with nothing said (plan.rs, `offsets`), so the packer writes neither, and
-    names the days: those further off, or the first that pass two hours together."""
+    two hours for the days it reads: where the days in 32 in a row (the most a search reads; the sums it makes are
+    of fewer) are more than that short together, a search could leave out the day before the first it reads or
+    the day after the last, and the trips of that day that matter. Where they are that long together a search
+    reads a day for nothing and leaves none out, but for two such days in a row in a file whose trips are all over
+    before 22:00, asked more than two days on (the planner's plan/tests.rs holds which). The packer holds both
+    ways to the one rule all the same, the simpler, which no timezone has met. A file of either kind opens as any
+    other and answers with nothing said (plan.rs, `offsets`), so the packer writes neither, and names the days:
+    those further off, or the first that pass two hours together."""
     said = lambda days: ", ".join("%s (%d s)" % d for d in days)  # noqa: E731
     far = [d for d in odd if abs(d[1] - 86400) > SHIFT_MOST_S]
     if far:

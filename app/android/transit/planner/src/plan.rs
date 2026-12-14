@@ -1133,11 +1133,13 @@ impl<'a> Planner<'a> {
     /// either end wherever the two hours reach it. The two hours cover a net shift of up to two hours between
     /// the asked day and any day read ([`Planner::zero`] sums the changes between the two, and the two ends
     /// here are right to the second at 7,200): any number of changes that go one way and back, as a clock's
-    /// do through a year, and two of an hour the same way. They do not cover a net shift of more than two
-    /// hours, which the format allows, each odd day being read at up to two hours either way. A file that says
-    /// one opens as any other, a search may leave out the day before the first it reads or the day after the
-    /// last, and trips of that day that matter are then not found, with nothing said. So the packer writes no
-    /// such file: it refuses a feed whose days come to more than two hours together within 32 in a row
+    /// do through a year, and two of an hour the same way. They do not cover days more than two hours short
+    /// together, which the format allows, each odd day being read at up to two hours either way. A file that
+    /// says so opens as any other, a search may leave out the day before the first it reads or the day after
+    /// the last, and trips of that day that matter are then not found, with nothing said. Days more than two
+    /// hours long together lose a search no day, but for two in a row in a file whose trips are all over before
+    /// 22:00, asked more than two days on (`plan/tests.rs` holds both). So the packer writes no such file,
+    /// either way: it refuses a feed whose days come to more than two hours together within 32 in a row
     /// (`days_refused` in ../pack/ttpack.py), as none of the 598 zones of the tz database (2026f) has from
     /// 1970 to 2037, where the largest sum is of two hours. (Twelve of them have had a day more
     /// than two hours off, a station in Antarctica by three and islands that left a day out among them: such

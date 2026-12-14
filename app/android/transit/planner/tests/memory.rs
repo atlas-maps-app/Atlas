@@ -310,7 +310,8 @@ fn a_country_takes_what_the_readme_says() {
 /// What a planner's index takes is known before it is made, to the byte: of every file here the most held at once
 /// while it is made is what `Planner::index_bytes` said, and what stays is no more. The six files written by
 /// hand take what the packer says of them when it writes them, and so does a planner at the least (its index, a
-/// search's lists and the fewest labels, which the packer holds to the planner's bound before it writes a file):
+/// search's lists and the fewest labels, which the packer holds to a phone's bound before it writes a file, or to
+/// the bound its run says):
 /// ../pack/test_ttpack.py holds the same twelve numbers.
 #[test]
 fn an_index_takes_what_was_said_before_it_was_made() {
