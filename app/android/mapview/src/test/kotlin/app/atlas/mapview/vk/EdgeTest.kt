@@ -424,8 +424,13 @@ class EdgeTest {
         )
         assertEquals(
             MapWait(
-                MapWait.Phase.WAITING, cause = WaitCause.LOST, sinceMs = 1_000L, host = "c.example", turn = 3, others = others,
-                failures = 2, nextTryMs = 601_000L,
+                MapWait.Phase.WAITING, cause = WaitCause.LOST, sinceMs = 1_000L, host = "c.example", turn = 3, failures = 2,
+                nextTryMs = 601_000L,
+                // the servers' ends with no words: their messages stay in the log
+                others = listOf(
+                    MapWait.HostEnd("a.example", WaitCause.BUSY, 502),
+                    MapWait.HostEnd("b.example", WaitCause.NO_ANSWER),
+                ),
             ),
             wait(
                 Windows.Status.Waiting(

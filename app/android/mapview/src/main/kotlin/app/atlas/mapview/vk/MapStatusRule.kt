@@ -114,7 +114,8 @@ internal object MapStatusRule {
                 MapWait.Phase.BUILDING, sinceMs = s.waitSince, stepSinceMs = s.since, failures = s.failures,
             )
             is Windows.Status.Waiting -> MapWait(
-                MapWait.Phase.WAITING, cause = if (!s.refused && overpassOff()) WaitCause.SWITCHED_OFF else s.cause, sinceMs = s.waitSince, host = s.host, turn = s.turn, others = s.others,
+                MapWait.Phase.WAITING, cause = if (!s.refused && overpassOff()) WaitCause.SWITCHED_OFF else s.cause, sinceMs = s.waitSince, host = s.host, turn = s.turn,
+                others = s.others.map(MapWait.HostEnd::of),
                 code = s.code, failures = s.failures, nextTryMs = s.until,
             )
             is Windows.Status.InLine -> MapWait(MapWait.Phase.IN_LINE, sinceMs = s.waitSince, failures = s.failures)

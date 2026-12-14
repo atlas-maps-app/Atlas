@@ -4,7 +4,6 @@ import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.staticCompositionLocalOf
-import app.atlas.render.data.HostEnd
 import app.atlas.render.data.OverpassEnd
 
 /**
@@ -39,7 +38,7 @@ data class MapWait(
     val host: String? = null,
     /** [host]'s turn among the servers of its round, 1 the first; 0 where none was asked. */
     val turn: Int = 0,
-    /** The other servers' ends in that round, in their turn; the cause is the last one's, [host]'s. */
+    /** The other servers' ends in that round, in their turn ([HostEnd], no words); the cause is the last one's. */
     val others: List<HostEnd> = emptyList(),
     /** The HTTP code of the last end, where one came. */
     val code: Int? = null,
@@ -52,6 +51,17 @@ data class MapWait(
     /** When the next try comes ([Phase.WAITING]). */
     val nextTryMs: Long = -1L,
 ) {
+    /**
+     * How one server of a round ended, as facts with no words in them (decision 4): its name, why ([end]) and the HTTP
+     * code where one came. What the server said stays in the log.
+     */
+    data class HostEnd(val host: String, val end: WaitCause, val code: Int? = null) {
+        companion object {
+            /** A round's end as the wait's: [app.atlas.render.data.HostEnd]'s message stays in the log. */
+            fun of(e: app.atlas.render.data.HostEnd): HostEnd = HostEnd(e.host, WaitCause.of(e.end), e.code)
+        }
+    }
+
     /** What the map does while the place is not drawn whole. */
     enum class Phase {
         /** The core draws what it has and makes the rest of the picture (the start, a place's tiles on their way). */
