@@ -3559,4 +3559,110 @@ TEST_CASE("the bend's pixel: from 4,605,208 m over Amsterdam, the world held as 
     fs::remove_all(guard, ec);
 }
 
+TEST_CASE("the bend with the loads a step behind: the sweep from 1 km to 60,000 km in 120 steps at Amsterdam, Tokyo, "
+          "the open sea and 85 degrees south, each step's frame drawn before any tile it wants is resident (they come "
+          "once it is drawn, at 0 in the next frame and whole in the one after), leaves no pixel of the bent ground "
+          "blank") {
+    const std::string world_dir = environment("ATLAS_WORLD_DIR");
+    if (world_dir.empty()) {
+        MESSAGE("ATLAS_WORLD_DIR is not set: the sweep a step behind is not drawn here");
+        return;
+    }
+    if (!test::open_session()) return;
+    std::vector<frame::MapPack> packs = world_packs(world_dir);
+    ATLAS_REQUIRE(packs.size() > 1);
+    const fs::path guard = fs::temp_directory_path() / std::format("atlas-behind-{}", ::getpid());
+    auto started = start_world(guard);
+    if (!started) {
+        // a Vulkan without a window system (CI's arm64 lavapipe) skips, as the map's other sessions do
+        if (auto instance = test::open_instance({}); instance) test::cannot_present(*instance, started.error().reason);
+        return;
+    }
+    {
+        frame::MapFrame map(2, [] {}, {.cache_dir = guard, .clear = green_clear});
+        standin::Session session(*started, {.cache_file = guard / "pipelines.bin", .spirv = 42});
+        CHECK(map.set_packs(std::move(packs)).find("world-globe listed") != std::string::npos);
+        CHECK(session.map(&map).empty());
+        auto window = std::make_unique<KeptWindow>();
+        KeptWindow* kept = window.get();
+        std::string why;
+        ATLAS_REQUIRE(session.attach(std::move(window), size, why), why);
+        // the tiles' cover alone: without the ladder a pixel no tile draws is the sky's, magenta
+        const NoLadder cover_alone;
+        map.set_theme(magenta_sky());
+        struct Place {
+            const char* name;
+            double lat;
+            double lon;
+        };
+        constexpr int steps = 120;
+        // the map is made with the session's (Session::map): its world's fades on the test's clock from the first
+        // frame on, a second a frame, so a tile is at 0 in the first frame that draws it and whole in the next
+        scene::WorldTiles* world = map.world() != nullptr ? map.world()->world_tiles() : nullptr;
+        ATLAS_REQUIRE(world != nullptr);
+        double clock = 0.0;
+        std::size_t red = 0;
+        std::string reds;
+        for (const Place place :
+             {Place{.name = "amsterdam", .lat = 52.37, .lon = 4.89},
+              Place{.name = "tokyo", .lat = 35.68, .lon = 139.69}, Place{.name = "sea", .lat = 35.0, .lon = -40.0},
+              Place{.name = "south", .lat = -85.0, .lon = 0.0}}) {
+            // the globe resident and the place's tiles in at 20 km first, as the sweep has them
+            style::CameraState cam = camera(place.lat, place.lon, 0.0, 0.0, 20'000.0);
+            cam.pack_id = 0;
+            draw_world_complete_on(session, map, cam, *world, clock);
+            cam.flags = 0;
+            std::size_t clear = 0;
+            std::size_t disc = 0;
+            for (int i = 0; i <= steps; ++i) {
+                cam.distance = 1'000.0 * pymath::pow(60'000.0, static_cast<double>(i) / steps);
+                // nothing comes while the frame is drawn: what it takes in came for the frame before
+                world->hold_for_tests([](const tiles::TileKey& /*key*/) { return false; });
+                clock += 1.0;
+                world->clock_for_tests(clock);
+                const standin::Drawn s = session.draw(cam, {});
+                if (s.stale) session.remake();
+                if (cam.distance > scene::world_from) {
+                    ATLAS_REQUIRE(kept->kept != nullptr);
+                    auto pixels = kept->kept->read(kept->kept->latest());
+                    ATLAS_REQUIRE(pixels.has_value(), pixels.error().text());
+                    const view::View v = view_of(cam);
+                    std::vector<std::array<std::uint32_t, 2>> where;
+                    const DiscCount n = blank_in_disc(*pixels, v, &where);
+                    clear += n.clear;
+                    disc += n.disc;
+                    const scene::WorldFrame* f = world->frame();
+                    if (n.clear > 0) {
+                        ++red;
+                        reds += std::format("\n{} step {} ({:.0f} m): {} of {} px blank", place.name, i, cam.distance,
+                                            n.clear, n.disc);
+                        // the first ten red frames whole: what they drew, and their first two blank pixels
+                        if (red <= 10 && f != nullptr) {
+                            std::string drawn;
+                            for (const std::string& name : draw_names(*f)) drawn += " " + name;
+                            reds += std::format(", drawing{} (wanted {}, bare {})", drawn, f->wanted, f->bare);
+                            for (std::size_t k = 0; k < where.size() && k < 2; ++k) {
+                                reds += "\n  pixel " +
+                                        pixel_around(*pixels, v, *f, place.lat, place.lon, where[k][0], where[k][1]);
+                            }
+                        }
+                    }
+                }
+                // then what the frame wanted comes, before the next step's
+                world->hold_for_tests(nullptr);
+                world->wait_idle();
+            }
+            MESSAGE(std::format("{}: {} px of the bent ground's disc in the sweep's frames a step behind, {} of them "
+                                "blank",
+                                place.name, disc, clear));
+            CHECK(disc > 0);
+            CHECK(clear == 0);
+        }
+        MESSAGE(std::format("{} frames of the sweep a step behind with a blank pixel{}", red, reds));
+        world->clock_for_tests(std::nullopt);
+    }
+    std::error_code ec;
+    fs::remove_all(guard, ec);
+}
+
 } // namespace atlas
