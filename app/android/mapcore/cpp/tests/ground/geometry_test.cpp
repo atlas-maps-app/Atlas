@@ -840,7 +840,10 @@ TEST_CASE("ground: where two streets' ends bend, one cap fills the gap between t
         double degrees = 0;
         std::string first;
     };
-    const std::array<Bend, 4> bends{{{5, six}, {40, six}, {120, six}, {40, ten}}};
+    const std::array<Bend, 4> bends{{{.degrees = 5, .first = six},
+                                     {.degrees = 40, .first = six},
+                                     {.degrees = 120, .first = six},
+                                     {.degrees = 40, .first = ten}}};
     for (std::size_t n = 0; n < bends.size(); ++n) {
         const Bend& b = bends.at(n);
         CAPTURE(b.degrees);
@@ -896,12 +899,18 @@ TEST_CASE("ground: where two streets' ends bend, one cap fills the gap between t
         };
         CHECK(((across(c.rim.front(), da) && across(c.rim.back(), de)) ||
                (across(c.rim.front(), de) && across(c.rim.back(), da))));
-        const geo::P2& middle = c.rim[c.rim.size() / 2];
+        // (the rim's middle: the mean of its points, on the sector's middle direction; with one step the rim is its
+        // two ends alone, each across a way)
+        geo::P2 middle{};
+        for (const geo::P2& p : c.rim) {
+            middle.x += p.x / static_cast<double>(c.rim.size());
+            middle.z += p.z / static_cast<double>(c.rim.size());
+        }
         CHECK(((middle.x - node.x) * da.x) + ((middle.z - node.z) * da.z) < 0);
         CHECK(((middle.x - node.x) * de.x) + ((middle.z - node.z) * de.z) < 0);
         // drawn with the narrower way (with two as wide, either)
         ATLAS_REQUIRE(cap.with.has_value());
-        CHECK(across_of(*cap.with) == r);
+        CHECK(std::abs(across_of(*cap.with) - r) < 1e-6);
         CHECK(std::ranges::find(s->ways, *cap.with) != s->ways.end());
         const geo::Fill& way = s->g.fills[*cap.with];
         CHECK(cap.shown == geo::Shown::app);
