@@ -76,16 +76,33 @@ class HideSpans(
         if (hidden) {
             records.lastOrNull()?.let { settle(it, said) }
             val record = Record(now)
-            record.from = Reading(now, ticks()) // red: read at the edge, as today
             records.addLast(record)
             while (records.size > KEPT) records.removeFirst()
-            worker.run { val m = memory(); synchronized(this) { record.memory = m } } // red: at once, kept whenever
+            worker.run { read(record, start = true) }
+            worker.after(MEMORY_MS) { remember(record) }
             return
         }
         val record = records.lastOrNull()?.takeIf { it.open } ?: return
-        record.to = Reading(now, ticks())
         record.seconds = (now - record.startNs) / 1e9
         record.backsAtEnd = said?.getOrNull(BACKS) ?: Double.NaN
+        worker.run { read(record, start = false) }
+    }
+
+    /** On the worker: the ticks at [record]'s start or end, with the clock of the reading. */
+    private fun read(record: Record, start: Boolean) {
+        val reading = Reading(nowNs(), ticks())
+        synchronized(this) {
+            if (start) record.from = reading else record.to = reading
+        }
+    }
+
+    /** On the worker: the memory in [record], read only while it is open and kept only where it still is. */
+    private fun remember(record: Record) {
+        if (!synchronized(this) { record.open }) return
+        val m = memory()
+        synchronized(this) {
+            if (record.open) record.memory = m
+        }
     }
 
     /** The spans ended, the last [KEPT] at most, oldest first, each with its return where it came. */
@@ -96,7 +113,11 @@ class HideSpans(
     }
 
     /** The core's last frame made afresh, or null before any. */
-    fun afresh(): Afresh? = null // red
+    fun afresh(): Afresh? {
+        val said = lastBack()?.takeIf { it.size >= SLOTS } ?: return null
+        if (said[AFRESH_MS].isNaN()) return null
+        return Afresh(said[AFRESH_PIPELINES].toInt(), said[AFRESH_MS])
+    }
 
     /**
      * [record]'s CPU, ms a second: [of] the ticks' difference over its two readings' own interval; NaN without both.

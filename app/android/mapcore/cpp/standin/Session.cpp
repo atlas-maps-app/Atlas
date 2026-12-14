@@ -458,7 +458,10 @@ std::string Session::make_renderer() {
         return {};
     });
     if (!why.empty()) return why;
-    if (map && returning_) note_return(false, making, map_->pipeline_count());
+    if (map) {
+        note_afresh(making, map_->pipeline_count());
+        if (returning_) note_return(false, making, map_->pipeline_count());
+    }
     if (!map && first_pipelines_ms_ < 0) {
         // This launch's first pipelines, from the cache file as the start found it (a first launch has none).
         first_pipelines_ms_ = standin_->pipelines_ms();

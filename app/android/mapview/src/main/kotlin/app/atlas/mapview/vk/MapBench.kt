@@ -476,11 +476,11 @@ object MapBench {
      * The one table the phone sends back (Share or Copy), the budgets beside it: the head (when, what phone, what
      * build, the lap and how its tiles came, the battery and the heat), a setup a row (p50, p95, drops, the GPU's p50
      * and p95, the render thread's p50, power, the native heap, the core's GPU memory, complete frames, the verdict),
-     * the map at rest, each part of the lap's p50 and p95, the GPU's time by pass at each stop, and the core's last
-     * [hides] in this process ([hideLines]).
+     * the map at rest, each part of the lap's p50 and p95, the GPU's time by pass at each stop, what the core's last
+     * frame made [afresh] cost ([afreshLine]) and its last [hides] in this process ([hideLines]).
      */
     fun table(
-        head: Head, results: List<Result>, hides: List<HideSpans.Span> = emptyList(), @Suppress("UNUSED_PARAMETER") afresh: HideSpans.Afresh? = null,
+        head: Head, results: List<Result>, hides: List<HideSpans.Span> = emptyList(), afresh: HideSpans.Afresh? = null,
     ): String = buildString {
         val t = head.timing
         appendLine("Atlas real-map bench · ${head.date} · ${head.device} · Android ${head.android} · ${head.gpu} · ${head.build}")
@@ -551,11 +551,17 @@ object MapBench {
             }
         }
         appendLine()
+        appendLine(afreshLine(afresh))
         for (l in hideLines(hides)) appendLine(l)
     }.trimEnd()
 
-    /** Red: no line yet. */
-    fun afreshLine(@Suppress("UNUSED_PARAMETER") afresh: HideSpans.Afresh?): String = ""
+    /**
+     * The other side of the hides' scale: what the core's last frame made afresh cost (this start, or a return without
+     * the kept frame), its pipelines and ms, or that there was none yet.
+     */
+    fun afreshLine(afresh: HideSpans.Afresh?): String =
+        "Made afresh last (this start, or a return without the kept frame): " +
+            (afresh?.let { "${it.pipelines} pipelines in ${VkBench.ms(it.ms)} ms" } ?: "none yet")
 
     /** The hides the table shows: the last of those [HideSpans] keeps. */
     const val HIDES_SHOWN = 5
@@ -563,19 +569,19 @@ object MapBench {
     /**
      * The table's lines of the core's hides in this process ([HideSpans]: the last [HIDES_SHOWN], oldest first, under
      * a line saying how many of how many), or one line saying there was none. Each says how long the core was hidden,
-     * the CPU over it (the process's, its core's threads'), the memory at its start (total PSS, Graphics, Native
-     * Heap) and the core's return ([backWords]).
+     * the CPU over it (the process's, its core's threads'), the memory 3 s into it (total PSS, Graphics, Native Heap,
+     * the core's own GPU memory; `—` for a hide under 3 s) and the core's return ([backWords]).
      */
     fun hideLines(spans: List<HideSpans.Span>): List<String> {
         if (spans.isEmpty()) return listOf("Hides: none in this process yet.")
         val shown = spans.takeLast(HIDES_SHOWN)
         return listOf(
-            "Hides, the last ${shown.size} of ${spans.size} (oldest first; the CPU over each, the memory at its start, the core's return):",
+            "Hides, the last ${shown.size} of ${spans.size} (oldest first; the CPU over each, the memory 3 s into it, the core's return):",
         ) + shown.map { s ->
             val m = s.memory
+            val memory = if (m == null) "memory —" else "PSS ${mb(m.pssMb)} MB, graphics ${mb(m.graphicsMb)}, native ${mb(m.nativeMb)}, core ${mb(m.coreMb)}"
             "hidden ${"%.0f".format(Locale.ROOT, s.seconds)} s: CPU ${VkBench.ms(s.cpuMsPerS)} ms/s (core ${VkBench.ms(s.coreMsPerS)}) · " +
-                "PSS ${mb(m?.pssMb ?: Double.NaN)} MB, graphics ${mb(m?.graphicsMb ?: Double.NaN)}, native ${mb(m?.nativeMb ?: Double.NaN)} · " +
-                "back: " + backWords(s.back)
+                "$memory · back: " + backWords(s.back)
         }
     }
 
@@ -620,7 +626,7 @@ object MapBench {
             (if (lightCascades) CameraWriter.LIGHT_CASCADES else 0)
 
     /** The core's GPU memory in its stats line (`… graphics <MB> MB`), MB; NaN where it says none. */
-    fun gpuMemory(stats: String): Double = Regex("""graphics ([0-9.]+) MB""").find(stats)?.groupValues?.get(1)?.toDoubleOrNull() ?: Double.NaN
+    fun gpuMemory(stats: String): Double = HideSpans.graphicsMb(stats)
 
     /** The text's glyph atlas in the core's stats line (`… vk glyphs <n> in <c> of 20 curve rows and <b> of 96 band rows[, full]`), `—` where it says none. */
     fun glyphs(stats: String): String = Regex("""vk glyphs ([^;]+)""").find(stats)?.groupValues?.get(1)?.trim() ?: "—"

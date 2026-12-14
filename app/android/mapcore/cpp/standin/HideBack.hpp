@@ -39,10 +39,15 @@ public:
 
     /// The first frame since the core was shown again: the session's last return then (`last`), that frame's delay
     /// after the core was shown and its own time, ms.
-    void back(const Session::Return& /*last*/, double begun_ms, double frame_ms) noexcept {
-        // red: the back's count and times alone, as the bridge keeps them today; its return is read later, live
+    void back(const Session::Return& last, double begun_ms, double frame_ms) noexcept {
         Back b;
         b.count = back_.count + 1;
+        b.returned = last.count > returns_at_hide_;
+        if (b.returned) {
+            b.kept = last.kept;
+            b.ms = last.ms;
+            b.pipelines = last.pipelines;
+        }
         b.begun_ms = begun_ms;
         b.frame_ms = frame_ms;
         back_ = b;
