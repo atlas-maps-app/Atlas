@@ -37,6 +37,7 @@
 #include <limits>
 #include <map>
 #include <optional>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -579,7 +580,7 @@ TEST_CASE("buildings: a tile's kit walls take at most most_tile_boards boards, t
 }
 
 TEST_CASE("buildings: a tile's kit roofs take at most most_tile_courses courses, the slopes past it none") {
-    // three gabled kit roofs of tiles some 242 km high (a slope's courses some 0.175 of the most, a roof's 0.35), then
+    // three gabled kit roofs of tiles some 61 km high (a slope's courses some 0.175 of the most, a roof's 0.35), then
     // a small one: the third roof's first slope fits, its second does not, and from it every slope still to come has
     // none, its record left out
     const double roof_h = 0.175 * gm::most_tile_courses * 0.33;
@@ -594,4 +595,108 @@ TEST_CASE("buildings: a tile's kit roofs take at most most_tile_courses courses,
     CHECK(g.courses_cut == 3);
     // the slopes are alike: the next would have passed the most
     CHECK(kept + g.courses.front().k > gm::most_tile_courses);
+}
+
+namespace {
+
+/// A kit wall of `boards` boards with its eaves' shadow (bound_kit reads its boards alone).
+[[nodiscard]] gm::KitWall boarded(std::uint32_t item, std::uint32_t boards) {
+    return {.item = item, .boards = boards, .spacing = 0.2, .shadow = true};
+}
+
+/// A kit roof's slope of `k` courses' places (k - 1 lines; bound_kit reads its k alone).
+[[nodiscard]] gm::RoofCourses coursed(std::uint32_t item, std::uint32_t k) {
+    return {.item = item, .k = k, .rstep = 0.33};
+}
+
+/// What the buildings' pass logs for the tile `boards_cut` and `courses_cut` come from (bergen's window, where the most
+/// were measured).
+[[nodiscard]] std::string warning_of(std::uint32_t boards_cut, std::uint32_t courses_cut) {
+    gm::TileBuildings g;
+    g.boards_cut = boards_cut;
+    g.courses_cut = courses_cut;
+    return gm::kit_cut_warning(14, 8434, 4721, g);
+}
+
+/// A board's line and a course's: a record each the frame lays where the view resolves them, six uint4
+/// (passes/Windows.cpp's kit lines).
+constexpr std::uint64_t kit_line_bytes = 6 * 16;
+
+} // namespace
+
+TEST_CASE("buildings: a tile's kit lines at both bounds take 192 MiB of the frame's records, within 256 MiB, and the "
+          "bounds stay past the most a tile holds") {
+    // 2^20 each (the engine maintainer, 14 Dec): not eight times the most, rounded up (2^21 and 2^22), whose 576 MiB is
+    // past what a phone gives one tile; 256 MiB is the most scene::heap_budget gives the map's heaps on any device
+    const std::uint64_t bytes = (std::uint64_t{gm::most_tile_boards} + gm::most_tile_courses) * kit_line_bytes;
+    MESSAGE(std::format("{} boards and {} courses at most: {} MiB of lines", gm::most_tile_boards,
+                        gm::most_tile_courses, bytes >> 20U));
+    CHECK(bytes <= (std::uint64_t{256} << 20U));
+    // the most a tile holds in the eleven regions, both in bergen's 14/8434/4721 (1 Dec): 6.3 and 3.9 times it
+    CHECK(gm::most_tile_boards > 6 * 167'487);
+    CHECK(gm::most_tile_courses > 3 * 267'794);
+}
+
+TEST_CASE("buildings: kit walls of most_tile_boards boards keep them all; one board past it, the wall that passes and "
+          "every one after keep their records and eaves' shadows without their lines, and the pass warns once") {
+    constexpr std::uint32_t quarter = gm::most_tile_boards / 4;
+    std::vector<gm::RoofCourses> slopes;
+    // at the bound: four walls of a quarter each, and one without boards between them (its eaves alone)
+    std::vector<gm::KitWall> at = {boarded(0, quarter), boarded(1, 0), boarded(2, quarter), boarded(3, quarter),
+                                   boarded(4, quarter)};
+    std::uint32_t boards_cut = 0;
+    std::uint32_t courses_cut = 0;
+    gm::bound_kit(at, slopes, boards_cut, courses_cut);
+    std::uint64_t kept = 0;
+    for (const gm::KitWall& w : at) kept += w.boards;
+    CHECK(kept == gm::most_tile_boards);
+    CHECK(boards_cut == 0);
+    CHECK(warning_of(boards_cut, courses_cut).empty());
+    // one past: the fourth wall's last board would pass the bound, so it and the wall after it go without their boards
+    // (the frame lays no lines where a wall has fewer than 2), each keeping its record for its eaves' shadow
+    std::vector<gm::KitWall> past = {boarded(0, quarter), boarded(1, quarter), boarded(2, quarter),
+                                     boarded(3, quarter + 1), boarded(4, 2)};
+    gm::bound_kit(past, slopes, boards_cut, courses_cut);
+    ATLAS_REQUIRE(past.size() == 5);
+    for (std::size_t i = 0; i < 3; ++i) CHECK(past[i].boards == quarter);
+    CHECK(past[3].boards == 0);
+    CHECK(past[4].boards == 0);
+    CHECK((past[3].shadow && past[4].shadow));
+    CHECK(boards_cut == 2);
+    CHECK(courses_cut == 0);
+    const std::string logged = warning_of(boards_cut, courses_cut);
+    MESSAGE(logged);
+    CHECK(logged == "vk buildings: 14/8434/4721 holds more kit boards (1048576) or roof courses (1048576) than a tile "
+                    "takes: 2 walls go without their boards' lines and 0 slopes without their courses");
+}
+
+TEST_CASE("buildings: kit slopes of most_tile_courses courses keep them all; one course past it, the slope that passes "
+          "and every one after are left out, and the pass warns once") {
+    constexpr std::uint32_t quarter = gm::most_tile_courses / 4;
+    std::vector<gm::KitWall> walls;
+    // at the bound: four slopes of a quarter each
+    std::vector<gm::RoofCourses> at = {coursed(0, quarter), coursed(0, quarter), coursed(1, quarter),
+                                       coursed(1, quarter)};
+    std::uint32_t boards_cut = 0;
+    std::uint32_t courses_cut = 0;
+    gm::bound_kit(walls, at, boards_cut, courses_cut);
+    std::uint64_t kept = 0;
+    for (const gm::RoofCourses& c : at) kept += c.k;
+    CHECK(at.size() == 4);
+    CHECK(kept == gm::most_tile_courses);
+    CHECK(courses_cut == 0);
+    CHECK(warning_of(boards_cut, courses_cut).empty());
+    // one past: the fourth slope's last course would pass the bound, so its record and the next roof's slope are left
+    // out (no courses drawn on them; their roofs' tiles stay)
+    std::vector<gm::RoofCourses> past = {coursed(0, quarter), coursed(0, quarter), coursed(1, quarter),
+                                         coursed(1, quarter + 1), coursed(2, 2)};
+    gm::bound_kit(walls, past, boards_cut, courses_cut);
+    ATLAS_REQUIRE(past.size() == 3);
+    for (const gm::RoofCourses& c : past) CHECK(c.k == quarter);
+    CHECK(courses_cut == 2);
+    CHECK(boards_cut == 0);
+    const std::string logged = warning_of(boards_cut, courses_cut);
+    MESSAGE(logged);
+    CHECK(logged == "vk buildings: 14/8434/4721 holds more kit boards (1048576) or roof courses (1048576) than a tile "
+                    "takes: 0 walls go without their boards' lines and 2 slopes without their courses");
 }
