@@ -287,16 +287,29 @@ std::optional<gpu::Pixels> draw(const test::Session& session, const std::string&
 }
 
 /// A tile's runs the app's map draws as wide as their ways (passes/Ground.cpp's record_streets): the streets' and the
-/// big roads' asphalt's triangles, and of them their caps' (geometry/Ground.cpp's Builder::cap).
+/// big roads' asphalt's triangles, and of them their caps' (geometry/Ground.cpp's Builder::caps); and their triangles'
+/// corners whose vertex stage T marks for the shader's mitre (geo::vertex_mitre), each a vertex the stage runs.
 struct WideRuns {
     std::uint64_t streets = 0;
     std::uint64_t bigs = 0;
     std::uint64_t street_caps = 0;
     std::uint64_t big_caps = 0;
+    std::uint64_t street_marked = 0;
+    std::uint64_t big_marked = 0;
 };
 
 [[nodiscard]] WideRuns wide_runs(const geo::GroundTile& g, const geo::GroundGpu& gpu) {
     WideRuns r{.streets = gpu.streets.count / 3, .bigs = gpu.bigs.count / 3};
+    const auto marked = [&](geo::Words run) {
+        std::uint64_t n = 0;
+        for (std::uint32_t t = 0; t < run.count; ++t) {
+            const std::uint32_t a = gpu.ground[run.first + t];
+            if ((gpu.ground[gpu.vertices.first + (3 * a) + 2] & geo::vertex_mitre) != 0) ++n;
+        }
+        return n;
+    };
+    r.street_marked = marked(gpu.streets);
+    r.big_marked = marked(gpu.bigs);
     for (std::uint32_t t = 0; t < gpu.above.count; t += 3) {
         const std::uint32_t a = gpu.ground[gpu.above.first + t];
         const geo::Fill& f = g.fills[gpu.ground[gpu.vertices.first + (3 * a) + 2] & geo::vertex_fill];
@@ -441,22 +454,29 @@ TEST_CASE("roadjoins: the street vertices a frame at the Westerkerk home draws i
         sum.bigs += r.bigs;
         sum.street_caps += r.street_caps;
         sum.big_caps += r.big_caps;
+        sum.street_marked += r.street_marked;
+        sum.big_marked += r.big_marked;
     }
     // record_streets draws each tile's streets four times (off a bridge and on one, each its colour and its depth) and
     // its big roads' asphalt twice, every vertex through fill_of's wide branch; a wide vertex reads 13 words of the
     // ground heap (its index; its x, z and fill; its fill's height, groups, order and colour; its triangle's three, for
-    // its mirror; its mirror's x and z), and the mitre 9 more (its place's first word, and the x and z of the two
-    // vertices and their mirrors at the places before and after it)
+    // its mirror; its mirror's x and z), and a vertex stage T marks for the mitre (mitre.slangh's mitres) 9 more (its
+    // place's first word, and the x and z of the two vertices and their mirrors at the places before and after it)
     const std::uint64_t after = 3 * ((4 * sum.streets) + (2 * sum.bigs));
     const std::uint64_t before = 3 * ((4 * (sum.streets - sum.street_caps)) + (2 * (sum.bigs - sum.big_caps)));
+    const std::uint64_t marked = (4 * sum.street_marked) + (2 * sum.big_marked);
     MESSAGE(std::format("roadjoins at the Westerkerk home: {} tiles in view, their streets' triangles {} (caps {}) and "
-                        "big roads' {} (caps {}); street vertices a frame {} before the caps, {} after (+{:.1f} %); "
-                        "the vertex stage's words of the ground heap {} before, {} after (13 and 22 a vertex)",
+                        "big roads' {} (caps {}); street vertices a frame {} before the caps, {} after (+{:.1f} %), of "
+                        "them marked for the mitre {} ({:.1f} %); the vertex stage's words of the ground heap {} "
+                        "before, {} after (13 a vertex, 22 a marked one)",
                         visible.size(), sum.streets, sum.street_caps, sum.bigs, sum.big_caps, before, after,
                         before == 0 ? 0.0 : 100.0 * static_cast<double>(after - before) / static_cast<double>(before),
-                        13 * before, 22 * after));
+                        marked, after == 0 ? 0.0 : 100.0 * static_cast<double>(marked) / static_cast<double>(after),
+                        13 * before, (13 * after) + (9 * marked)));
     CHECK(!visible.empty());
     CHECK(sum.streets > sum.street_caps);
+    // the engine maintainer's bound (14 Dec): the caps add at most 10 % to the street vertices a frame at the home
+    CHECK(after * 10 <= before * 11);
 }
 
 #endif // !defined(__ANDROID__)

@@ -310,7 +310,8 @@ namespace {
 
 namespace sh = atlas::shaders;
 
-static_assert(sh::VERTEX_FIRST == geo::vertex_first && sh::VERTEX_FILL == geo::vertex_fill);
+static_assert(sh::VERTEX_FIRST == geo::vertex_first && sh::VERTEX_FILL == geo::vertex_fill &&
+              sh::VERTEX_MITRE == geo::vertex_mitre);
 
 /// A ribbon as the app's map draws it: geometry::ribbon(pts, w / 2)'s points (the stored chord ribbon) each moved out
 /// as ground.slang's wide_point moves it, `grow` times as far again (least_point's widening where the least width
@@ -448,13 +449,15 @@ std::vector<geo::P2> centreline_of(const geo::GroundTile& g, const geo::Fill& f)
 /// roadjoins' cost in a tile: the triangles of the fills and the points of the strokes each map draws (the renders',
 /// today's, and the app's map's), and the words of what the app's map alone draws, in the ground heap (a fill's
 /// vertices, its triangles' indices and its record) and the lines heap (a stroke's polylines' words): its caps, and its
-/// narrow lines' mitred copies ((C)), these also by kind.
+/// narrow lines' mitred copies ((C)), these also by kind; and the vertices of the ribbons the app's map draws as wide
+/// as their ways (geo::wide_group), and of them those stage T marks for the shader's mitre (geo::vertex_mitre).
 struct TileCost {
     std::array<std::size_t, 2> triangles{}; // the renders', the app's map's
     std::array<std::size_t, 2> points{};
     std::size_t cap_words = 0;
     std::size_t copy_words = 0;
     std::array<std::size_t, 6> copies{}; // ballast, marine works, rails, a big road's edges, its lanes, trams' rails
+    std::array<std::size_t, 2> wide{};   // the app's map's wide vertices, those marked
 };
 
 constexpr std::array<std::string_view, 6> copy_kinds = {"ballast", "marine works", "rails", "edges", "lanes", "trams"};
@@ -468,8 +471,16 @@ TileCost cost_of(const geo::GroundTile& g, const geo::GroundGpu& gpu) {
         }
     }
     TileCost c;
+    std::uint32_t first = 0; // each fill's first vertex, as pack lays them fill by fill
     for (std::size_t f = 0; f < g.fills.size(); ++f) {
         const geo::Fill& fill = g.fills[f];
+        if (fill.shown != geo::Shown::renders && geo::wide_group(fill.group, fill.sub)) {
+            for (std::uint32_t v = first; v < first + fill.count; ++v) {
+                ++c.wide[0];
+                if ((gpu.ground[gpu.vertices.first + (3 * v) + 2] & geo::vertex_mitre) != 0) ++c.wide[1];
+            }
+        }
+        first += fill.count;
         if (fill.shown != geo::Shown::app) c.triangles[0] += triangles[f];
         if (fill.shown != geo::Shown::renders) c.triangles[1] += triangles[f];
         if (fill.shown != geo::Shown::app) continue;
@@ -621,6 +632,56 @@ TEST_CASE("ground: the shader's mitre reads no vertex but its ribbon's own, firs
     for (const geo::P2& q : got) CHECK((std::isfinite(q.x) && std::isfinite(q.z)));
 }
 
+TEST_CASE("ground: a wide vertex reads its neighbours only where stage T marks its mitre, none at a straight point") {
+    // a street of four points in line and one bending 40° at its middle point, 6 m wide, packed as stage T packs them:
+    // fill_of reads a wide vertex's own words and its mirror's, and only where its third word carries VERTEX_MITRE
+    // (mitre.slangh's mitres) its place's first word and the places beside it with their mirrors, counted as the
+    // read-range case counts them. Stage T marks a vertex where the mitre moves it more than half a pixel at the
+    // nearest view, so the straight street's vertices read no neighbour, nor do the bent one's ends, and its bend's
+    // two do
+    const std::string six = R"("highway": "residential", "width": "6")";
+    const double c40 = 24 * atlas::pymath::cos(40 * std::numbers::pi / 180);
+    const double s40 = 24 * atlas::pymath::sin(40 * std::numbers::pi / 180);
+    const std::optional<geo::GroundTile> g =
+        window_ground("roadjoins-marks", {window_way(401, six, {{-36, 20}, {-12, 20}, {12, 20}, {36, 20}}),
+                                          window_way(402, six, {{-36, -20}, {-12, -20}, {-12 + c40, -20 + s40}})});
+    ATLAS_REQUIRE(g.has_value());
+    const geo::GroundGpu gpu = geo::pack(*g);
+    std::array<std::size_t, 2> reads{}; // the straight street's, the bent one's
+    std::array<std::size_t, 2> marked{};
+    std::array<std::size_t, 2> streets{};
+    std::uint32_t first = 0; // each fill's first vertex, as pack lays them fill by fill
+    for (const geo::Fill& f : g->fills) {
+        if (f.kind == geo::FillKind::road && f.shown == geo::Shown::both && (f.count == 8 || f.count == 6)) {
+            const std::size_t which = f.count == 8 ? 0 : 1;
+            ++streets.at(which);
+            const std::uint32_t s = (2 * first) + f.count - 1;
+            const auto word = [&](std::uint32_t v) { return gpu.ground[gpu.vertices.first + (3 * v) + 2]; };
+            for (std::uint32_t v = first; v < first + f.count; ++v) {
+                reads.at(which) += 2; // its own words and its mirror's
+                if (!sh::mitres(word(v))) continue;
+                ++marked.at(which);
+                const std::uint32_t vl = sh::place_of_vertex(v, s);
+                const sh::uint2 beside = sh::places_beside(vl, s, (word(vl) & sh::VERTEX_FIRST) != 0);
+                for (const std::uint32_t r : {vl, beside.x, s - beside.x, beside.y, s - beside.y}) {
+                    ++reads.at(which);
+                    CHECK((r >= first && r < first + f.count));
+                }
+                // a bend's place: neither end
+                CHECK((vl != first && vl != first + (f.count / 2) - 1));
+            }
+        }
+        first += f.count;
+    }
+    MESSAGE(std::format("the straight street's vertices read {} times, {} of them marked; the bent one's {}, {} marked",
+                        reads[0], marked[0], reads[1], marked[1]));
+    CHECK(streets == std::array<std::size_t, 2>{1, 1});
+    CHECK(marked[0] == 0);
+    CHECK(reads[0] == 2 * 8);
+    CHECK(marked[1] == 2);
+    CHECK(reads[1] == (2 * 6) + (5 * 2));
+}
+
 TEST_CASE("ground: a street mitred at the width drawn folds no more than today's where the least width widens it") {
     // the inside's limit taken at the width drawn (fill_of: least_point's widening, soft_point's): a bend of 1 m
     // segments turning 15° each, half a roundabout of 2.6 m segments, a corner beside a segment of 1 m and a
@@ -662,69 +723,218 @@ TEST_CASE("ground: a street mitred at the width drawn folds no more than today's
     CHECK(mitred < today);
 }
 
-TEST_CASE("ground: where streets meet, each way's end there has a cap the app's map alone draws, as wide as its way") {
-    // two streets 6 m wide leaving one node 60° apart; one mapped as two ways turning 60° where they meet; a roundabout
-    // (a closed way); a bridge on from a street's free end: a cap at each of the four ends where two ways meet and at
-    // the roundabout's closing point; none at a free end, nor where the bridge (another level) meets the street
+/// A street's cap in a window as the app's map draws it (geometry/Ground.cpp's Builder::caps): its points as
+/// ground.slang's wide_point widens a street's (2p - (p + m) / 2, m the point's mirror); its first place, one point
+/// (its left and right alike), apart as its apex, and every other place's points once each, in turn about the apex.
+struct CapSeen {
+    std::uint32_t fill = 0;
+    geo::P2 apex;
+    std::vector<geo::P2> rim;
+};
+
+/// A window's streets: each way's fill (Shown::both) and each cap (Shown::app), in fill order.
+struct StreetsSeen {
+    geo::GroundTile g;
+    std::vector<std::uint32_t> ways;
+    std::vector<CapSeen> caps;
+};
+
+std::optional<StreetsSeen> streets_seen(std::string_view name, const std::vector<std::string>& ways) {
+    std::optional<geo::GroundTile> g = window_ground(name, ways);
+    if (!g) return std::nullopt;
+    StreetsSeen out{.g = std::move(*g)};
+    for (std::uint32_t i = 0; i < out.g.fills.size(); ++i) {
+        const geo::Fill& f = out.g.fills[i];
+        if (f.kind != geo::FillKind::road) continue;
+        if (f.shown == geo::Shown::both) out.ways.push_back(i);
+        if (f.shown != geo::Shown::app || f.count < 4) continue;
+        const std::span<const geo::P2> pts(out.g.points.data() + f.first, f.count);
+        const auto wide = [&](std::size_t k) {
+            const geo::P2& q = pts[k];
+            const geo::P2& m = pts[pts.size() - 1 - k];
+            return geo::P2{.x = (2 * q.x) - ((q.x + m.x) / 2), .z = (2 * q.z) - ((q.z + m.z) / 2)};
+        };
+        CapSeen c{.fill = i, .apex = wide(0)};
+        for (std::size_t k = 1; k + 1 < pts.size(); ++k) {
+            const geo::P2 p = wide(k);
+            if (std::ranges::none_of(c.rim, [&](const geo::P2& r) { return length_of(r, p) < 1e-9; })) {
+                c.rim.push_back(p);
+            }
+        }
+        // in turn about the apex, from one end of the rim to the other: by their angles from their mean's direction
+        geo::P2 mean{};
+        for (const geo::P2& p : c.rim) mean = {.x = mean.x + p.x - c.apex.x, .z = mean.z + p.z - c.apex.z};
+        const auto turn = [&](const geo::P2& p) {
+            const double dx = p.x - c.apex.x;
+            const double dz = p.z - c.apex.z;
+            return atlas::pymath::strict::atan2((mean.x * dz) - (mean.z * dx), (mean.x * dx) + (mean.z * dz));
+        };
+        std::ranges::sort(c.rim, [&](const geo::P2& a, const geo::P2& b) { return turn(a) < turn(b); });
+        out.caps.push_back(std::move(c));
+    }
+    return out;
+}
+
+/// A way's direction from `at`, an end of its centreline `line` (a unit vector): toward its first point apart from it.
+geo::P2 away_from(const std::vector<geo::P2>& line, const geo::P2& at) {
+    const bool front = length_of(line.front(), at) <= length_of(line.back(), at);
+    for (std::size_t k = 1; k < line.size(); ++k) {
+        const geo::P2& p = front ? line[k] : line[line.size() - 1 - k];
+        const double l = length_of(at, p);
+        if (l > 1e-9) return {.x = (p.x - at.x) / l, .z = (p.z - at.z) / l};
+    }
+    return {};
+}
+
+/// The angle between two unit vectors, degrees.
+double degrees_between(const geo::P2& a, const geo::P2& b) {
+    return atlas::pymath::strict::acos(std::clamp((a.x * b.x) + (a.z * b.z), -1.0, 1.0)) * 180 / std::numbers::pi;
+}
+
+/// A point `l` metres from the target at a bearing of `degrees` counterclockwise from east, as window_way takes it.
+std::array<double, 2> toward(double degrees, double l = 24) {
+    const double a = degrees * std::numbers::pi / 180;
+    return {l * atlas::pymath::cos(a), l * atlas::pymath::sin(a)};
+}
+
+TEST_CASE("ground: where streets meet, no cap where their square ends or a way running through cover the node") {
+    // at a node, each way of the family and level there gives its directions (an end one, a way running through two):
+    // no cap where a way runs through at least as wide as the widest that ends there, nor where the widest gap between
+    // neighbouring directions is 180° or less (the square ends cover the node), nor where its excess over 180° leaves a
+    // notch under half a pixel at the nearest view (geo::nearest_half_pixel). A way mapped as two ways in line; a way
+    // running through, bending 40°, a street as wide ending inside its bend (the widest gap 220°); a T onto a wider way
+    // and one onto a narrower way; a cross of four ends: none
+    const std::string six = R"("highway": "residential", "width": "6")";
+    const std::string ten = R"("highway": "residential", "width": "10")";
+    const std::array<std::pair<std::string_view, std::vector<std::string>>, 5> nodes{{
+        {"in line", {window_way(501, six, {toward(180), {0, 0}}), window_way(502, six, {{0, 0}, toward(0)})}},
+        {"a way through",
+         {window_way(511, six, {toward(180), {0, 0}, toward(40)}), window_way(512, six, {{0, 0}, toward(110)})}},
+        {"a T onto a wider way",
+         {window_way(521, ten, {toward(180), {0, 0}, toward(0)}), window_way(522, six, {{0, 0}, toward(90)})}},
+        {"a T onto a narrower way",
+         {window_way(531, six, {toward(180), {0, 0}, toward(0)}), window_way(532, ten, {{0, 0}, toward(90)})}},
+        {"a cross of four ends",
+         {window_way(541, six, {{0, 0}, toward(0)}), window_way(542, six, {{0, 0}, toward(90)}),
+          window_way(543, six, {{0, 0}, toward(180)}), window_way(544, six, {{0, 0}, toward(270)})}},
+    }};
+    for (std::size_t n = 0; n < nodes.size(); ++n) {
+        const auto& [what, ways] = nodes.at(n);
+        CAPTURE(what);
+        const std::optional<StreetsSeen> s = streets_seen(std::format("roadjoins-none-{}", n), ways);
+        ATLAS_REQUIRE(s.has_value());
+        CHECK(s->ways.size() == ways.size());
+        CHECK(s->caps.empty());
+    }
+}
+
+TEST_CASE("ground: where two streets' ends bend, one cap fills the gap between their square ends in steps of 30°") {
+    // two ends 6 m wide bending 5°, 40° and 120°, and 40° where the first is 10 m wide: one cap at their node, the
+    // sector of the disc about it as wide as the narrower way from the one square end's corner to the other's, its rim
+    // in m steps (the bend over 30°, rounded up: 1, 2 and 4) laid as a ribbon along the gap's middle (its apex, then
+    // the rim's points in pairs: 2 (1 + (m + 2) / 2) vertices), drawn with the narrower way, in its batch, colour,
+    // painter slot and height
+    const std::string six = R"("highway": "residential", "width": "6")";
+    const std::string ten = R"("highway": "residential", "width": "10")";
+    struct Bend {
+        double degrees = 0;
+        std::string first;
+    };
+    const std::array<Bend, 4> bends{{{5, six}, {40, six}, {120, six}, {40, ten}}};
+    for (std::size_t n = 0; n < bends.size(); ++n) {
+        const Bend& b = bends.at(n);
+        CAPTURE(b.degrees);
+        CAPTURE(b.first);
+        const std::optional<StreetsSeen> s =
+            streets_seen(std::format("roadjoins-bend-{}", n), {window_way(601, b.first, {toward(180), {0, 0}}),
+                                                               window_way(602, six, {{0, 0}, toward(b.degrees)})});
+        ATLAS_REQUIRE(s.has_value());
+        ATLAS_REQUIRE(s->ways.size() == 2);
+        CHECK(s->caps.size() == 1);
+        if (s->caps.size() != 1) continue;
+        const CapSeen& c = s->caps.front();
+        const geo::Fill& cap = s->g.fills[c.fill];
+        const std::vector<geo::P2> a = centreline_of(s->g, s->g.fills[s->ways[0]]);
+        const std::vector<geo::P2> e = centreline_of(s->g, s->g.fills[s->ways[1]]);
+        // the node: the ends the two ways share
+        geo::P2 node = a.front();
+        for (const geo::P2& p : {a.front(), a.back()}) {
+            if (std::min(length_of(p, e.front()), length_of(p, e.back())) < 1e-9) node = p;
+        }
+        CHECK(std::min(length_of(node, e.front()), length_of(node, e.back())) < 1e-9);
+        CHECK(length_of(c.apex, node) < 1e-9);
+        const geo::P2 da = away_from(a, node);
+        const geo::P2 de = away_from(e, node);
+        const double bend = 180 - degrees_between(da, de);
+        CHECK(std::abs(bend - b.degrees) < 0.1);
+        const auto m = static_cast<std::size_t>(std::ceil(bend / 30));
+        CHECK(c.rim.size() == m + 1);
+        CHECK(cap.count == 2 * (1 + ((m + 2) / 2)));
+        // its rim as far out as the narrower way's half width (each way's stored ribbon is half its width across)
+        const auto across_of = [&](std::uint32_t way) {
+            const geo::Fill& f = s->g.fills[way];
+            return length_of(s->g.points[f.first], s->g.points[f.first + f.count - 1]);
+        };
+        const double r = std::min(across_of(s->ways[0]), across_of(s->ways[1]));
+        CHECK(std::abs(r - 3) < 1e-6);
+        for (const geo::P2& p : c.rim) CHECK(std::abs(length_of(p, node) - r) < 1e-6);
+        // each step 30° at most, the rim's whole the bend
+        double whole = 0;
+        for (std::size_t k = 0; k + 1 < c.rim.size(); ++k) {
+            const auto unit = [&](const geo::P2& p) {
+                const double l = length_of(node, p);
+                return geo::P2{.x = (p.x - node.x) / l, .z = (p.z - node.z) / l};
+            };
+            const double step = degrees_between(unit(c.rim[k]), unit(c.rim[k + 1]));
+            CHECK(step <= 30 + 1e-9);
+            whole += step;
+        }
+        CHECK(std::abs(whole - bend) < 1e-6);
+        // its rim's ends at the square ends' corners (each across one way), and its middle away from both ways
+        const auto across = [&](const geo::P2& p, const geo::P2& d) {
+            return std::abs(((p.x - node.x) * d.x) + ((p.z - node.z) * d.z)) < 1e-6;
+        };
+        CHECK(((across(c.rim.front(), da) && across(c.rim.back(), de)) ||
+               (across(c.rim.front(), de) && across(c.rim.back(), da))));
+        const geo::P2& middle = c.rim[c.rim.size() / 2];
+        CHECK(((middle.x - node.x) * da.x) + ((middle.z - node.z) * da.z) < 0);
+        CHECK(((middle.x - node.x) * de.x) + ((middle.z - node.z) * de.z) < 0);
+        // drawn with the narrower way (with two as wide, either)
+        ATLAS_REQUIRE(cap.with.has_value());
+        CHECK(across_of(*cap.with) == r);
+        CHECK(std::ranges::find(s->ways, *cap.with) != s->ways.end());
+        const geo::Fill& way = s->g.fills[*cap.with];
+        CHECK(cap.shown == geo::Shown::app);
+        CHECK((cap.group == way.group && cap.sub == way.sub && cap.order == way.order && cap.y == way.y));
+        CHECK((cap.paint.day == way.paint.day && cap.paint.night == way.paint.night));
+    }
+}
+
+TEST_CASE("ground: a roundabout's closing point has one cap; a free end none, nor a bridge's on another level") {
+    // a closed way of ten points (its ends bending 36° where it closes: two steps), a street with a free end, and a
+    // bridge (layer 1) on from the street's other end: one cap, at the roundabout's closing point, drawn with it
     const std::string street = R"("highway": "residential", "width": "6")";
-    const double s60 = 12 * atlas::pymath::sin(std::numbers::pi / 3);
-    const double c60 = 12 * atlas::pymath::cos(std::numbers::pi / 3);
     std::vector<std::array<double, 2>> ring;
-    for (int k = 0; k < 12; ++k) {
-        const double t = 2 * std::numbers::pi * k / 12;
+    for (int k = 0; k < 10; ++k) {
+        const double t = 2 * std::numbers::pi * k / 10;
         ring.push_back({40 + (10 * atlas::pymath::sin(t)), 10 * atlas::pymath::cos(t)});
     }
     ring.push_back(ring.front());
-    const std::optional<geo::GroundTile> g = window_ground(
-        "roadjoins-caps",
-        {window_way(101, street, {{0, 13}, {0, 25}}), window_way(102, street, {{0, 13}, {s60, 13 + c60}}),
-         window_way(103, street, {{0, -25}, {0, -13}}), window_way(104, street, {{0, -13}, {s60, -13 + c60}}),
-         window_way(105, street + R"(, "junction": "roundabout")", ring),
-         window_way(106, street + R"(, "bridge": "yes", "layer": "1")", {{0, 25}, {0, 45}})});
-    ATLAS_REQUIRE(g.has_value());
-    std::size_t ways = 0;
-    std::vector<std::uint32_t> caps;
-    for (std::uint32_t i = 0; i < g->fills.size(); ++i) {
-        const geo::Fill& f = g->fills[i];
-        if (f.kind != geo::FillKind::road) continue;
-        if (f.shown == geo::Shown::both) ++ways;
-        if (f.shown == geo::Shown::app) caps.push_back(i);
-        CHECK(f.shown != geo::Shown::renders);
-    }
-    CHECK(ways == 6);
-    CHECK(caps.size() == 5);
-    for (const std::uint32_t i : caps) {
-        const geo::Fill& cap = g->fills[i];
-        CAPTURE(i);
-        ATLAS_REQUIRE((cap.with.has_value() && *cap.with < i));
-        const geo::Fill& way = g->fills[*cap.with];
-        // with its way: its batch, colour, painter slot and height
-        CHECK(way.kind == geo::FillKind::road);
-        CHECK(way.shown == geo::Shown::both);
-        CHECK((cap.group == way.group && cap.sub == way.sub && cap.order == way.order && cap.y == way.y));
-        CHECK((cap.paint.day == way.paint.day && cap.paint.night == way.paint.night));
-        CHECK(cap.count == 2 * (static_cast<std::size_t>(geo::cap_steps) + 1));
-        // a regular polygon about a disc 3 m across from an end of its way once widened as ground.slang's wide_point
-        // widens a street, every place along it of a width
-        const std::span<const geo::P2> pts(g->points.data() + cap.first, cap.count);
-        geo::P2 at{};
-        for (const geo::P2& q : pts)
-            at = {.x = at.x + (q.x / static_cast<double>(cap.count)),
-                  .z = at.z + (q.z / static_cast<double>(cap.count))};
-        const std::vector<geo::P2> line = centreline_of(*g, way);
-        CHECK(std::min(length_of(at, line.front()), length_of(at, line.back())) < 1e-9);
-        double off = 0;
-        double narrowest = 3.0;
-        for (std::size_t k = 0; k < pts.size(); ++k) {
-            const geo::P2& q = pts[k];
-            const geo::P2& m = pts[pts.size() - 1 - k];
-            const geo::P2 wide{.x = (2 * q.x) - ((q.x + m.x) / 2), .z = (2 * q.z) - ((q.z + m.z) / 2)};
-            off = std::max(off, std::abs(length_of(wide, at) - 3.0));
-            narrowest = std::min(narrowest, length_of(q, m));
-        }
-        CHECK(off < 1e-9);
-        CHECK(narrowest > 0.25);
-    }
+    const std::optional<StreetsSeen> s = streets_seen(
+        "roadjoins-ring",
+        {window_way(701, street + R"(, "junction": "roundabout")", ring), window_way(702, street, {{0, 13}, {0, 25}}),
+         window_way(703, street + R"(, "bridge": "yes", "layer": "1")", {{0, 25}, {0, 45}})});
+    ATLAS_REQUIRE(s.has_value());
+    CHECK(s->ways.size() == 3);
+    ATLAS_REQUIRE(s->caps.size() == 1);
+    const CapSeen& c = s->caps.front();
+    const geo::Fill& cap = s->g.fills[c.fill];
+    ATLAS_REQUIRE(cap.with.has_value());
+    const std::vector<geo::P2> line = centreline_of(s->g, s->g.fills[*cap.with]);
+    CHECK(line.size() == 11);
+    CHECK(length_of(c.apex, line.front()) < 1e-9);
+    CHECK(c.rim.size() == 3);
+    for (const geo::P2& p : c.rim) CHECK(std::abs(length_of(p, c.apex) - 3) < 1e-6);
 }
 
 TEST_CASE(
@@ -807,12 +1017,24 @@ TEST_CASE("ground: what the app's map alone draws on the canal ring's tile and a
             kinds += std::format("{} {:.1f}{}", copy_kinds.at(k), kib(c.copies.at(k)),
                                  k + 1 < copy_kinds.size() ? ", " : "");
         }
-        MESSAGE(std::format("roadjoins on {} ({}, west {} south {}): stage T {:.1f} ms; triangles {} in the renders' "
-                            "map, {} in the app's; strokes' points {} and {}; the app's map's own: caps {:.1f} KiB, "
-                            "narrow lines' mitred copies {:.1f} KiB ({})",
-                            what, name, tile->header.west, tile->header.south, ms, c.triangles[0], c.triangles[1],
-                            c.points[0], c.points[1], kib(c.cap_words), kib(c.copy_words), kinds));
+        MESSAGE(std::format(
+            "roadjoins on {} ({}, west {} south {}): stage T {:.1f} ms; triangles {} in the renders' "
+            "map, {} in the app's (+{:.1f} %); strokes' points {} and {}; the app's map's own: caps "
+            "{:.1f} KiB, narrow lines' mitred copies {:.1f} KiB ({}); wide vertices {}, of them marked "
+            "for the mitre {} ({:.1f} %)",
+            what, name, tile->header.west, tile->header.south, ms, c.triangles[0], c.triangles[1],
+            c.triangles[0] == 0
+                ? 0.0
+                : 100.0 * static_cast<double>(c.triangles[1] - c.triangles[0]) / static_cast<double>(c.triangles[0]),
+            c.points[0], c.points[1], kib(c.cap_words), kib(c.copy_words), kinds, c.wide[0], c.wide[1],
+            c.wide[0] == 0 ? 0.0 : 100.0 * static_cast<double>(c.wide[1]) / static_cast<double>(c.wide[0])));
         CHECK(c.triangles[1] >= c.triangles[0]);
+        if (name == "grachten") {
+            // the engine maintainer's bound (14 Dec): on the canal ring's tile the caps add at most 10 % to the app's
+            // map's triangles, and at most 64 KiB
+            CHECK(c.triangles[1] * 10 <= c.triangles[0] * 11);
+            CHECK(kib(c.cap_words) <= 64.0);
+        }
     }
 }
 

@@ -579,6 +579,21 @@ inline constexpr int cap_steps = 8;
 inline constexpr std::uint32_t vertex_first = 0x8000'0000U;
 inline constexpr std::uint32_t vertex_fill = 0x7FFF'FFFFU;
 
+/// vertex_mitre on a vertex of a ribbon the app's map draws as wide as its way (wide_group) where its bend's mitre
+/// (mitre.slangh's mitre_of) moves it from its chord place by more than half a pixel at the nearest view: only there
+/// does fill_of read its place's first word and the places beside it (ground.slang's VERTEX_MITRE, mitres), every
+/// other vertex its own words and its mirror's alone, as before roadjoins. Bit 30, which no fill's index reaches: a
+/// fill's record is 5 words of a heap whose words a uint counts, so a tile holds fewer than 2^30 fills.
+inline constexpr std::uint32_t vertex_mitre = 0x4000'0000U;
+
+/// Whether a fill of painter group `group` and sub-element `sub` is a ribbon the app's map draws as wide as its way:
+/// S['roads'] (group::road up to group::over), draw_over's big roads' asphalt (over + 1) and its runways' and
+/// taxiways' pavements (over + 2, sub 0): ground.slang's wide_group.
+[[nodiscard]] constexpr bool wide_group(std::uint16_t group, std::uint8_t sub) noexcept {
+    return (group >= group::road && group < group::over) || group == group::over + 1 ||
+           (group == group::over + 2 && sub == 0);
+}
+
 /// A tile's ground as the GPU reads it: the ground heap's words (vertices: x, z as f32 from the tile's origin and the
 /// fill's index, vertex_first on each fill's first; triangles by draw, top first; the fills' records) and the lines
 /// heap's (points, polylines).

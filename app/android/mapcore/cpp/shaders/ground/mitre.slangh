@@ -10,6 +10,16 @@
 /// fill_of's mitre stops looking back along a ribbon (geometry::pack's vertex_first and vertex_fill).
 static const uint VERTEX_FIRST = 0x80000000u;
 static const uint VERTEX_FILL = 0x7FFFFFFFu;
+/// Stage T's mark on a vertex whose bend's mitre (mitre_of) moves it from its chord place by more than half a pixel at
+/// the nearest view (geometry::pack's vertex_mitre): only a marked vertex reads the places beside it (mitres).
+static const uint VERTEX_MITRE = 0x40000000u;
+
+/// Whether fill_of mitres the wide vertex whose third word is `word`, reading its place's first word and the places
+/// beside it with their mirrors (places_beside): where stage T marks it (VERTEX_MITRE). Every other vertex keeps its
+/// chord place (wide_point's) and reads its own words and its mirror's alone.
+inline bool mitres(uint word) {
+    return (word & VERTEX_MITRE) != 0u;
+}
 
 /// A mitred point's offset at most, in its line's half widths: the mitre of a turn of 120° (geometry::mitre_limit).
 static const float MITRE_LIMIT = 2.0f;
