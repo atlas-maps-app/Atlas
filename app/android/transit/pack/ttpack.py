@@ -737,12 +737,12 @@ def main():
     # Stations whose parts lie further apart than the radius still connect, but not two parts further apart than
     # the most: a feed's stations are sometimes two places under one name (FORMAT.md, "Walks"), and a walk of hours
     # "inside the station" would beat the real journey for having fewer rides. Each walk left out is counted, and
-    # the summary names its station with how far apart the stops are, so that a feed's error shows every week.
+    # the summary names its station with how far apart the stops are, so that a feed's error shows every week:
+    # after the rules below, since a rule of the feed's for everyone gives two such stops their walk all the same.
     # (The most is asked here alone: the cells above reach further than the radius, to some of those pairs only.
     # And of a pair once: the distance rounds down, so from the one end it can be a millimetre more than from the
     # other, and two stops further apart than the most from either end have no walk either way.)
-    too_far = {}             # station -> its walks left out, and the nearest and the furthest of them in mm
-    counted(STATION_TOO_FAR, 0)
+    cut = {}                 # (from, to) -> the station and how far apart in mm, of each walk not given for the distance
     parts = {}
     for i, st in enumerate(station_of):
         if st != NONE and stops[stop_list[i]].get("location_type", "0").strip() in ("", "0"):
@@ -758,9 +758,7 @@ def main():
                     mm = metres_mm(s["lat"], s["lon"], o["lat"], o["lon"])
                     apart = max(mm, metres_mm(o["lat"], o["lon"], s["lat"], s["lon"]))
                     if apart > WALK_STATION_MOST_M * 1000:
-                        counted(STATION_TOO_FAR)
-                        far = too_far.setdefault(st, [0, apart, apart])
-                        far[:] = far[0] + 1, min(far[1], apart), max(far[2], apart)
+                        cut[(i, j)] = (st, apart)
                     else:
                         walks[i][j] = max(walk_s(mm), WALK_SAME_STATION_MIN_S)
 
@@ -795,6 +793,15 @@ def main():
                 if s["place"] != 2 and o["place"] != 2:
                     walks[i][j] = walk_s(metres_mm(s["lat"], s["lon"], o["lat"], o["lon"]))
     rules.sort()
+    # What the most left out, as the file has it: a walk that a rule for everyone has given all the same (the
+    # feed's word beats a distance) is in the file, so it is not counted and its station is not named for it.
+    too_far = {}             # station -> its walks left out, and the nearest and the furthest of them in mm
+    counted(STATION_TOO_FAR, 0)
+    for (i, j), (st, apart) in cut.items():
+        if j not in walks[i]:
+            counted(STATION_TOO_FAR)
+            far = too_far.setdefault(st, [0, apart, apart])
+            far[:] = far[0] + 1, min(far[1], apart), max(far[2], apart)
     # A rule that names a trip or a line and gives a least time (type 2) only ever asks for more time than holds
     # without it: the stop's own time to change, or the walk between the two stops. In GTFS the more specific rule
     # counts, so a shorter time would make a change possible that is not possible otherwise; the planner holds to

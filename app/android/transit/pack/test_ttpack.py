@@ -470,6 +470,76 @@ class Packer(unittest.TestCase):
         self.assertIn(ttpack.STATION_TOO_FAR + ": 0\n", r.stdout)
         self.assertNotIn("left out in the station", r.stdout)
 
+    def test_a_walk_the_feeds_own_rule_gives_is_not_counted_as_left_out(self):
+        # A rule of the feed's for everyone between two stops gives them their walk, also where the two are stops
+        # of one station further apart than the most: the feed's word beats a distance. Such a walk is in the
+        # file, so the summary does not count it as left out, nor name its station for it. (It did both: the
+        # count was taken at the cut, before the rules were read.) The station of the test above, with its three
+        # stops more and its eighteen walks left out, and six rules between stops too far apart:
+        #   N to S, recommended (type 0): the walk, in the line's seconds (2,764);
+        #   S to N, a least time (type 2) of 2,400 s: the walk, in those seconds;
+        #   X to O, timed (type 1): the walk (1,579 s);
+        #   C1 to S, not possible (type 3): none, as without the rule;
+        #   O to S, type 2 with no time: none;
+        #   C2 to S, recommended between two trips: none, a rule that names a trip changes no walk.
+        # Fifteen walks are left out, and the furthest of them is O to S (2,585 m; N to S was, 2,600 m).
+        import shutil
+        import struct
+
+        def packed(more_stops, rules):
+            with tempfile.TemporaryDirectory() as tmp:
+                feed, out = os.path.join(tmp, "tiny"), os.path.join(tmp, "out.tt")
+                shutil.copytree(os.path.join(DATA, "tiny"), feed)
+                with open(os.path.join(feed, "stops.txt"), "a") as f:
+                    f.write(more_stops)
+                with open(os.path.join(feed, "transfers.txt"), "a") as f:
+                    f.write(rules)
+                r = subprocess.run([sys.executable, "-I", os.path.join(HERE, "ttpack.py"), feed, out], check=True, capture_output=True, text=True)
+                with open(out, "rb") as f:
+                    b = f.read()
+            # the walks between the station's stops, by the stops' places (X stands at its station's)
+            sections = {b[o:o + 4]: struct.unpack_from("<III", b, o + 4) for o in range(16, 16 + 16 * struct.unpack_from("<I", b, 12)[0], 16)}
+            words = lambda tag: struct.unpack_from("<%dI" % (sections[tag][1] // 4), b, sections[tag][0])  # noqa: E731
+            first, walk = words(b"XFRI"), words(b"XFER")
+            named = {}
+            for i in range(sections[b"STOP"][1] // 48):
+                lat, lon, _, flags = struct.unpack_from("<iiII", b, sections[b"STOP"][0] + 48 * i)
+                if flags & 7 == 0:
+                    named.update({i: k for k, v in places.items() if v == (lat, lon)})
+            return r.stdout, {(named[i], named[walk[2 * k]]): walk[2 * k + 1] for i in named for k in range(first[i], first[i + 1]) if walk[2 * k] in named}
+
+        places = {"C1": (520000000, 40999000), "C2": (520001000, 41001000), "X": (520000000, 41000000),
+                  "N": (520116911, 41000660), "S": (519883089, 41000700), "O": (520099002, 41140080)}
+        mm = lambda a, b: ttpack.metres_mm(*places[a], *places[b])  # noqa: E731
+        near = {(a, b) for a in places for b in places if a != b and max(mm(a, b), mm(b, a)) <= 1300 * 1000}
+        three = ("N,,Centrum noord,52.0116911,4.1000660,0,ST,,,,\nS,,Centrum zuid,51.9883089,4.1000700,0,ST,,,,\n"
+                 "O,,Centrum oost,52.0099002,4.1140080,0,ST,,,,\n")
+        said, walks = packed(three, "N,S,,,,,0,\nS,N,,,,,2,2400\nX,O,,,,,1,\nC1,S,,,,,3,\nO,S,,,,,2,\nC2,S,,,T1,U1,0,\n")
+        self.assertEqual(len(near), 12)
+        self.assertEqual(set(walks), near | {("N", "S"), ("S", "N"), ("X", "O")})
+        self.assertEqual((walks[("N", "S")], walks[("S", "N")], walks[("X", "O")]), (2764, 2400, 1579))
+        self.assertEqual((ttpack.walk_s(mm("N", "S")), ttpack.walk_s(mm("X", "O"))), (2764, 1579))
+        self.assertIn("17 walks, 8 transfer rules", said)
+        self.assertIn(ttpack.STATION_TOO_FAR + ": 15\n", said)
+        self.assertIn('  left out in the station ST "Centrum": 15 walks, between stops 1301 to 2585 m apart\n', said)
+        self.assertEqual(said.count("left out in the station"), 1)
+        # (and the change that rule recommends between the two trips is one no walk leads to: counted as that)
+        self.assertIn(ttpack.RECOMMENDED_NOT_OFFERED + ": 1\n", said)
+        # Where the feed's rules give every such walk, none is left out and no station is named: the southern stop
+        # alone, further than the most from each of the station's three, and a rule each way for each.
+        said, walks = packed("S,,Centrum zuid,51.9883089,4.1000700,0,ST,,,,\n",
+                             "C1,S,,,,,0,\nS,C1,,,,,0,\nC2,S,,,,,2,1500\nS,C2,,,,,2,1500\nX,S,,,,,1,\nS,X,,,,,1,\n")
+        self.assertEqual({k: v for k, v in walks.items() if "S" in k},
+                         {("C1", "S"): 1413, ("S", "C1"): 1413, ("C2", "S"): 1500, ("S", "C2"): 1500, ("X", "S"): 1413, ("S", "X"): 1412})
+        self.assertIn("14 walks, 8 transfer rules", said)
+        self.assertIn(ttpack.STATION_TOO_FAR + ": 0\n", said)
+        self.assertNotIn("left out in the station", said)
+        # and without those rules the six are left out, and the station named
+        said, walks = packed("S,,Centrum zuid,51.9883089,4.1000700,0,ST,,,,\n", "")
+        self.assertEqual([k for k in walks if "S" in k], [])
+        self.assertIn(ttpack.STATION_TOO_FAR + ": 6\n", said)
+        self.assertIn('  left out in the station ST "Centrum": 6 walks, between stops 1301 to 1312 m apart\n', said)
+
     def test_the_days_the_clock_changes(self):
         day = datetime.date
         self.assertEqual(ttpack.odd_days("Europe/Amsterdam", day(2027, 3, 26), 4), [(day(2027, 3, 27), 82800)])
