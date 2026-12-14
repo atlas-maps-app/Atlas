@@ -21,6 +21,7 @@
 #include <array>
 #include <cstdint>
 #include <memory>
+#include <numbers>
 #include <optional>
 #include <span>
 #include <string>
@@ -568,16 +569,24 @@ struct Words {
     std::uint32_t count = 0;
 };
 
-/// A way's cap (geometry/Ground.cpp's Builder::cap, the app's map's where two ways meet) has cap_steps + 1 corners a
-/// side: a regular polygon of 18 about its disc, its sides 1.5 % of the disc's radius inside it at most.
-inline constexpr int cap_steps = 8;
+/// A cap's steps round its node at most (geometry/Ground.cpp's Builder::cap, the app's map's alone, where ways meet and
+/// their square ends leave ground uncovered): 30°, so that a bend of 40° is two steps.
+inline constexpr double cap_most_step = std::numbers::pi / 6;
 
-/// A vertex's third word in the ground heap: its fill's index (vertex_fill), with vertex_first on each fill's first
-/// vertex (a ribbon's left side's first point), so that the app's map's shader, which mitres a widened ribbon's bends
-/// from a vertex's neighbours along it, reads none before the fill's own (ground.slang's VERTEX_FIRST and VERTEX_FILL,
-/// fill_of; its last left vertex it knows by its mirror, the vertex after it).
+/// Half a pixel at the nearest view the app's map allows, in metres of ground at latitude `lat` (degrees): zoom 20.5
+/// (mapview's CameraOps.MAX_ZOOM), 4 px a dp (the densest screens), at the near edge of a view pitched 72° (MapCamera's
+/// MAX_PITCH, its field of view 36°: half the metres a pixel of its target), so 156,543.03 m cos(lat) / 2^20.5 / 4 / 2
+/// / 2, 4.0 mm at the canal ring (52.37° N). A cap's notch narrower than this, or a mitre's move shorter, is not seen
+/// (geometry/Ground.cpp's Builder::node_cap, pack's vertex_mitre).
+[[nodiscard]] double nearest_half_pixel(double lat) noexcept;
+
+/// A vertex's third word in the ground heap: its fill's index (vertex_fill, 30 bits), with vertex_first on each fill's
+/// first vertex (a ribbon's left side's first point), so that the app's map's shader, which mitres a widened ribbon's
+/// bends from a vertex's neighbours along it, reads none before the fill's own (ground.slang's VERTEX_FIRST and
+/// VERTEX_FILL, fill_of; its last left vertex it knows by its mirror, the vertex after it), and vertex_mitre where it
+/// mitres the vertex at all.
 inline constexpr std::uint32_t vertex_first = 0x8000'0000U;
-inline constexpr std::uint32_t vertex_fill = 0x7FFF'FFFFU;
+inline constexpr std::uint32_t vertex_fill = 0x3FFF'FFFFU;
 
 /// vertex_mitre on a vertex of a ribbon the app's map draws as wide as its way (wide_group) where its bend's mitre
 /// (mitre.slangh's mitre_of) moves it from its chord place by more than half a pixel at the nearest view: only there
@@ -663,6 +672,10 @@ struct GroundTile {
     P2 origin;
     /// Its north-east corner: with `origin` its box, along whose sides the water's pieces are cut (thin_edges).
     P2 far_corner;
+    /// Half a pixel at the nearest view the app's map allows, at its poleward edge (nearest_half_pixel), in metres:
+    /// the least notch its caps fill and the least move of a vertex by the shader's mitre that pack marks
+    /// (vertex_mitre); 0 for a tile build_ground did not make (every vertex the mitre moves at all marked).
+    double half_pixel = 0;
     /// Where its words lie in its heap ranges (the pass's, once packed).
     GroundLayout layout;
     /// Its thin edges by thin_chunk (GroundGpu::thin_chunks), which the frame culls on the CPU.
@@ -756,7 +769,7 @@ void build_shadows(const sun::TileCasters& casters, GroundTile& out);
 [[nodiscard]] tiles::Result<std::uint64_t> ground_check(const tiles::Pack& pack);
 
 /// The host build's hash of the ground's check.
-inline constexpr std::uint64_t ground_check_expected = 0x685B'D972'CB9D'7FF2ULL;
+inline constexpr std::uint64_t ground_check_expected = 0x01E3'573D'0BC8'0F5FULL;
 
 /// `ground <hash> ok`, or `ground <hash> FAIL expected <hash>`, or `ground unavailable: <why>`, for the bundled pack in
 /// `pack`.

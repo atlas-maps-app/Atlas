@@ -6,10 +6,10 @@
 #pragma once
 
 /// A vertex's third word in the ground heap (its tile's vertices: x, z as f32 from the tile's origin, then this): its
-/// fill's index (VERTEX_FILL), with VERTEX_FIRST on each fill's first vertex, a ribbon's left side's first point, where
-/// fill_of's mitre stops looking back along a ribbon (geometry::pack's vertex_first and vertex_fill).
+/// fill's index (VERTEX_FILL, 30 bits), with VERTEX_FIRST on each fill's first vertex, a ribbon's left side's first
+/// point, where fill_of's mitre stops looking back along a ribbon (geometry::pack's vertex_first and vertex_fill).
 static const uint VERTEX_FIRST = 0x80000000u;
-static const uint VERTEX_FILL = 0x7FFFFFFFu;
+static const uint VERTEX_FILL = 0x3FFFFFFFu;
 /// Stage T's mark on a vertex whose bend's mitre (mitre_of) moves it from its chord place by more than half a pixel at
 /// the nearest view (geometry::pack's vertex_mitre): only a marked vertex reads the places beside it (mitres).
 static const uint VERTEX_MITRE = 0x40000000u;

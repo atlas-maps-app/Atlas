@@ -7,6 +7,7 @@
 #include "base/pymath/PyMath.hpp"
 #include "geometry/BigRoad.hpp"
 #include "geometry/Items.hpp"
+#include "geometry/MitreShader.hpp"
 #include "geometry/RoofShapes.hpp"
 #include "geometry/Water.hpp"
 #include "style/Palette.hpp"
@@ -30,6 +31,7 @@
 #include <cstdint>
 #include <limits>
 #include <numbers>
+#include <ranges>
 #include <span>
 #include <string>
 #include <string_view>
@@ -128,14 +130,30 @@ private:
     return (bits >> 63U) != 0 ? ~bits : bits | (std::uint64_t{1} << 63U);
 }
 
-/// The points of one family's drawn lines in a tile by level, and which of them more than one line passes through:
-/// where a way ends on a point another line of its family and level passes through, its cap closes the wedge between
-/// them (the points equal, since node ids do not reach a tile; Builder::caps_at).
+/// The points of one family's drawn lines in a tile by level, which of them more than one line passes through, and at
+/// each such point, a node (the points equal, since node ids do not reach a tile), the lines' ways out of it as they
+/// are laid: a line's end gives one, a line running through two, and a closed line's closing point two ends, where its
+/// ribbon's ends meet. Builder::caps judges each node's ways out for the one cap it may need (Builder::node_cap).
 class Meets {
 public:
-    void clear() noexcept { seen_.clear(); }
+    /// A line's way out of a node: its direction (a unit vector), its half width as the app's map draws it, its fill,
+    /// whether the line ends there (else it runs through), and the node's index.
+    struct Out {
+        P2 along;
+        double r = 0;
+        std::uint32_t fill = 0;
+        bool end = false;
+        std::uint32_t node = 0;
+    };
 
-    /// Line `line`'s points at `level`.
+    void clear() noexcept {
+        seen_.clear();
+        nodes_.clear();
+        at_.clear();
+        outs_.clear();
+    }
+
+    /// Line `line`'s points at `level` (every line's, before any is laid).
     void add(std::int64_t level, std::uint32_t line, std::span<const P2> pts) {
         for (const P2& p : pts) {
             const auto [it, fresh] = seen_.try_emplace(key(level, p), line);
@@ -147,6 +165,49 @@ public:
     [[nodiscard]] bool shared_at(std::int64_t level, const P2& p) const {
         const auto it = seen_.find(key(level, p));
         return it != seen_.end() && it->second == shared;
+    }
+
+    /// A laid line's ways out of the nodes it passes through at `level`: its centreline `c` (its points as add took
+    /// them), drawn `r` out from its middle, its fill `fill`. A closed line's closing point is a node of its own.
+    void meet(std::int64_t level, std::span<const P2> c, double r, std::uint32_t fill) {
+        const std::size_t n = c.size();
+        if (n < 2 || !(r > 0.0) || !std::isfinite(r)) return;
+        const bool closed = n >= 3 && c.front() == c.back();
+        for (std::size_t k = 0; k < n; ++k) {
+            const bool closing = closed && (k == 0 || k + 1 == n);
+            if (!closing && !shared_at(level, c[k])) continue;
+            const auto [it, fresh] = nodes_.try_emplace(key(level, c[k]), static_cast<std::uint32_t>(at_.size()));
+            if (fresh) at_.push_back(c[k]);
+            // toward the first point apart from it each way along the line: an end's one way, an inner point's two
+            for (const bool forward : {false, true}) {
+                std::optional<P2> along;
+                for (std::size_t j = k; forward ? j + 1 < n : j > 0;) {
+                    j = forward ? j + 1 : j - 1;
+                    const double dx = c[j].x - c[k].x;
+                    const double dz = c[j].z - c[k].z;
+                    const double l = std::sqrt((dx * dx) + (dz * dz));
+                    if (l > 0.0) {
+                        along = P2{.x = dx / l, .z = dz / l};
+                        break;
+                    }
+                }
+                if (!along) continue;
+                const bool end = forward ? k == 0 : k + 1 == n;
+                outs_.push_back({.along = *along, .r = r, .fill = fill, .end = end, .node = it->second});
+            }
+        }
+    }
+
+    /// Each node's ways out, the nodes in the order the lines first met them: f(its point, its ways out).
+    template <typename F>
+    void each(const F& f) {
+        std::ranges::stable_sort(outs_, {}, &Out::node);
+        for (std::size_t i = 0; i < outs_.size();) {
+            std::size_t j = i + 1;
+            while (j < outs_.size() && outs_[j].node == outs_[i].node) ++j;
+            f(at_[outs_[i].node], std::span<const Out>(outs_).subspan(i, j - i));
+            i = j;
+        }
     }
 
     /// A line's level among its family's: on a bridge or not, and its layer (hundredths).
@@ -178,6 +239,9 @@ private:
             .level = level, .x = std::bit_cast<std::uint64_t>(p.x + 0.0), .z = std::bit_cast<std::uint64_t>(p.z + 0.0)};
     }
     std::unordered_map<Key, std::uint32_t, Hash> seen_;
+    std::unordered_map<Key, std::uint32_t, Hash> nodes_;
+    std::vector<P2> at_;
+    std::vector<Out> outs_;
 };
 
 /// Builds one tile's ground.
@@ -188,6 +252,11 @@ public:
         : tile_(tile), head_(head), style_(style), level_(level), out_(out) {}
 
     void build() {
+        // half a pixel at the nearest view at the tile's poleward edge: the least notch its caps fill, the least move
+        // of a vertex by the shader's mitre that pack marks
+        const std::int64_t poleward =
+            std::max(std::abs(std::int64_t{tile_.header.south}), std::abs(std::int64_t{tile_.header.north}));
+        out_.half_pixel = nearest_half_pixel(1e-7 * static_cast<double>(poleward));
         ground();
         roads();
         lines();
@@ -279,30 +348,91 @@ private:
         for (std::size_t k = 0; k < r.size(); ++k) meet_points_.push_back({f.x(r.lon[k]), f.z(r.lat[k])});
     }
 
-    /// A way's cap at p, an end of its fill `way` (the app's map's alone, drawn only with its way: Fill::shown,
-    /// Fill::with; the user, 2 Dec 2026: "streets the roads and paths have gaps and are not bounded together"): a
-    /// regular polygon about the disc `r` across from p, built as a ribbon along the way's direction there (`along`,
-    /// a unit vector) whose sides are the polygon's corners, cap_steps + 1 a side at equal angles half a step off its
-    /// axis (so every place along it has a width, as a street's has), each vertex's mirror across a straight
-    /// centreline: the app's map lays it as it lays its way, in its batch, colour and painter slot, its edges by their
-    /// coverage, and mitres none of its places (its centreline turns nowhere). Where the app's map lays the way as
-    /// wide as it is mapped (`widened`: ground.slang's wide_point doubles each side's offset from the centreline), the
-    /// sides lie half as far out, so the polygon is regular once drawn. Its quads cover its ring once.
-    void cap(std::uint32_t way, const P2& p, const P2& along, double r, bool widened) {
+    /// The cap a node needs, if any (the engine maintainer's rule, 14 Dec 2026: a cap only where ground is left
+    /// uncovered, one a node), from its ways out `outs` (Meets): none without an end there; none where a way runs
+    /// through at least as wide as the widest end (its ribbon covers the node, and the ends' square corners beside it);
+    /// none where the widest gap between neighbouring directions is 180° or less (the ways' square ends cover the node
+    /// between them); none where the gap's excess over 180°, the sweep, leaves a notch narrower than half a pixel at
+    /// the nearest view (out_.half_pixel) at its rim, r times the sweep wide, r the narrower half width of the two ways
+    /// bounding the gap. Else the gap's sector between their square ends: from the first way's normal into the gap the
+    /// sweep round (both a unit counterclockwise, x toward z), r out, with the narrower way's fill (the first's where
+    /// the two are as wide).
+    struct NodeCap {
+        P2 from;
+        double sweep = 0;
+        double r = 0;
+        std::uint32_t fill = 0;
+    };
+    [[nodiscard]] std::optional<NodeCap> node_cap(std::span<const Meets::Out> outs) {
+        double widest_end = -1.0;
+        for (const Meets::Out& o : outs) {
+            if (o.end) widest_end = pm::max(widest_end, o.r);
+        }
+        if (widest_end < 0.0 || outs.size() < 2) return std::nullopt;
+        for (const Meets::Out& o : outs) {
+            if (!o.end && o.r >= widest_end) return std::nullopt;
+        }
+        // the directions in turn, by their angles, and the widest gap from one to the next
+        angles_.clear();
+        for (std::size_t k = 0; k < outs.size(); ++k) {
+            angles_.emplace_back(pm::strict::atan2(outs[k].along.z, outs[k].along.x), k);
+        }
+        std::ranges::sort(angles_);
+        double widest = -1.0;
+        std::size_t a = 0;
+        std::size_t b = 0;
+        for (std::size_t k = 0; k < angles_.size(); ++k) {
+            const std::size_t next = (k + 1) % angles_.size();
+            const double gap = angles_[next].first - angles_[k].first + (next == 0 ? 2 * std::numbers::pi : 0.0);
+            if (gap > widest) {
+                widest = gap;
+                a = angles_[k].second;
+                b = angles_[next].second;
+            }
+        }
+        const double sweep = widest - std::numbers::pi;
+        if (!(sweep > 0.0)) return std::nullopt;
+        const double r = pm::min(outs[a].r, outs[b].r);
+        if (r * sweep < out_.half_pixel) return std::nullopt;
+        return NodeCap{.from = {.x = -outs[a].along.z, .z = outs[a].along.x},
+                       .sweep = sweep,
+                       .r = r,
+                       .fill = outs[b].r < outs[a].r ? outs[b].fill : outs[a].fill};
+    }
+
+    /// The cap at node `at` (node_cap's `c`), the app's map's alone and drawn only with its way `way` (Fill::shown,
+    /// Fill::with; the user, 2 Dec 2026: "streets the roads and paths have gaps and are not bounded together"), in its
+    /// batch, colour and painter slot: the sector of the disc c.r about the node from c.from c.sweep round, its rim in
+    /// steps of at most cap_most_step. It is laid as a ribbon along the sector's middle, so that its vertices mirror
+    /// one another across a straight centreline as wide_point's mirroring needs (and the app's map's mitre moves none):
+    /// its first place the apex, both its points the node, then the rim's points in pairs across the middle, the
+    /// outermost first; where the app's map lays the way as wide as it is mapped (`widened`: ground.slang's wide_point
+    /// doubles each side's offset from the centreline), each pair's offsets halved, so that the rim is round once
+    /// drawn.
+    void cap(std::uint32_t way, const P2& at, const NodeCap& c, bool widened) {
         const Fill w = out_.fills[way];
         const double across = widened ? 0.5 : 1.0;
+        const auto steps = static_cast<int>(pm::max(1.0, std::ceil(c.sweep / cap_most_step)));
+        // the middle's direction, and its left normal (-z, x)
+        const double half = c.sweep / 2;
+        const P2 mid{.x = (c.from.x * pm::cos(half)) - (c.from.z * pm::sin(half)),
+                     .z = (c.from.x * pm::sin(half)) + (c.from.z * pm::cos(half))};
+        const P2 left{.x = -mid.z, .z = mid.x};
+        // each place's distance along the middle and its offset across it: the apex, then the rim's points j and
+        // steps - j steps round, j up to half the steps
+        cap_places_.clear();
+        cap_places_.push_back({0.0, 0.0});
+        for (int j = 0; 2 * j <= steps; ++j) {
+            const double off = half - (c.sweep * static_cast<double>(j) / static_cast<double>(steps));
+            cap_places_.push_back({c.r * pm::cos(off), c.r * pm::sin(off) * across});
+        }
+        // the left side from the apex out, then the right side back, as ribbon orders a ribbon's points
         cap_.clear();
-        // the left side from the back to the front, then the right side from the front back, as ribbon orders a
-        // ribbon's points (its left side each point plus its unit normal (-along.z, along.x))
-        for (int side = 0; side < 2; ++side) {
-            for (int k = 0; k <= cap_steps; ++k) {
-                const int j = side == 0 ? k : cap_steps - k;
-                const double a =
-                    std::numbers::pi * (static_cast<double>(j) + 0.5) / (static_cast<double>(cap_steps) + 1.0);
-                const double t = -r * pm::cos(a);
-                const double h = r * pm::sin(a) * across * (side == 0 ? 1.0 : -1.0);
-                cap_.push_back({.x = p.x + (along.x * t) - (along.z * h), .z = p.z + (along.z * t) + (along.x * h)});
-            }
+        for (const auto& [t, h] : cap_places_) {
+            cap_.push_back({.x = at.x + (mid.x * t) + (left.x * h), .z = at.z + (mid.z * t) + (left.z * h)});
+        }
+        for (const auto& [t, h] : std::ranges::reverse_view(cap_places_)) {
+            cap_.push_back({.x = at.x + (mid.x * t) - (left.x * h), .z = at.z + (mid.z * t) - (left.z * h)});
         }
         const std::uint32_t first = put(cap_);
         Fill& f = fill(w.kind, w.group, w.order, w.cell, first, static_cast<std::uint32_t>(cap_.size()), w.y, w.margin,
@@ -314,23 +444,15 @@ private:
         f.key = w.key;
     }
 
-    /// The caps of a way whose fill is `way` and whose centreline is `c` (not in the tile's points: a cap appends to
-    /// them), each `r` across from its middle: at each end on a point another drawn line of its family passes through
-    /// at its level (meets_, `level`), and where it closes on itself (a roundabout). A free end stays square, as
-    /// mapped.
-    void caps_at(std::uint32_t way, std::span<const P2> c, std::int64_t level, double r, bool widened) {
-        if (c.size() < 2 || !(r > 0.0) || !std::isfinite(r)) return;
-        const bool closed = c.size() >= 3 && c.front() == c.back();
-        const auto unit = [](const P2& from, const P2& to) {
-            const double dx = to.x - from.x;
-            const double dz = to.z - from.z;
-            const double l = std::sqrt((dx * dx) + (dz * dz));
-            return l > 0.0 ? P2{.x = dx / l, .z = dz / l} : P2{.x = 1.0, .z = 0.0};
-        };
-        if (closed || meets_.shared_at(level, c.front())) cap(way, c.front(), unit(c[0], c[1]), r, widened);
-        if (!closed && meets_.shared_at(level, c.back())) {
-            cap(way, c.back(), unit(c[c.size() - 2], c.back()), r, widened);
-        }
+    /// The caps of the family whose laid lines meets_ holds: one at each node that needs one (node_cap), drawn with
+    /// the narrower way bounding its gap, as wide as it is mapped where the app's map lays that way so (wide_group).
+    void caps() {
+        meets_.each([&](const P2& at, std::span<const Meets::Out> outs) {
+            const std::optional<NodeCap> c = node_cap(outs);
+            if (!c) return;
+            const bool widened = wide_group(out_.fills[c->fill].group, out_.fills[c->fill].sub);
+            cap(c->fill, at, *c, widened);
+        });
     }
 
     // ---- render's areas and regions.py's land cover (the ground layer)
@@ -438,8 +560,8 @@ private:
             const Paint paint{.day = c, .night = c.a == 0 ? c : darken(c, 0.2)};
             fill(FillKind::road, *g, static_cast<std::uint32_t>(tl::ground_key::order(key)), cell, first,
                  static_cast<std::uint32_t>(ribbon_.size()), y, 900, 0.2, paint);
-            // its caps where it meets another street at its level, as wide as its way (the app's map's alone)
-            caps_at(static_cast<std::uint32_t>(out_.fills.size() - 1), centre_, level_of(i), w / 2, true);
+            // its ways out of the nodes where it meets another street at its level, for their caps (caps)
+            meets_.meet(level_of(i), centre_, w / 2, static_cast<std::uint32_t>(out_.fills.size() - 1));
             // the road loop's marks, the roads class by class, data order within a class: a bridge's lines (by day
             // without weather: the sides of ribbon(pts, w / 2 + 0.3) at 1.1, each a path), then a sett road's courses
             const bool sett = sf && *sf == "sett";
@@ -450,6 +572,7 @@ private:
                 if (marks != 0 && sett) setts_of(cell, marks, w, y, centre_);
             }
         }
+        caps();
     }
 
     void bridge_lines_of(std::uint8_t cell, std::uint64_t marks, double w, std::span<const P2> centre) {
@@ -637,6 +760,7 @@ private:
             default: break; // power lines, gantries, conveyors and a park's coaster tracks stand up (the region items)
             }
         }
+        caps();
     }
 
     /// groundMarks' tram tracks: for off in (-0.72, 0.72), the side of ribbon(rl, 0.72) at 0.08, each its own path;
@@ -688,8 +812,8 @@ private:
             // the renders' ballast: where the app's map draws its mitred one, the twin's alone (for the parity cut)
             ballast(cell, g, order, c0, n, ribbon_, apart ? Shown::renders : Shown::both);
             if (apart) ballast(cell, g, order, c0, n, app_ribbon_, Shown::app);
-            caps_at(static_cast<std::uint32_t>(out_.fills.size() - 1), centre_, level, style_.ballast_half_width / 2,
-                    false);
+            meets_.meet(level, centre_, style_.ballast_half_width / 2,
+                        static_cast<std::uint32_t>(out_.fills.size() - 1));
         }
         bool apart = false;
         for (const double off : {0.72, -0.72}) {
@@ -760,7 +884,7 @@ private:
                        {.day = rgba(style_.asphalt.day), .night = rgba(style_.asphalt.night)});
         f.line = c0;
         f.line_count = n;
-        caps_at(asphalt, centre_, level, w / 2, true);
+        meets_.meet(level, centre_, w / 2, asphalt);
         const Width sw{.css = 0, .metres = style_.road_lines_width, .at = out_.points[c0 + (n / 2)]};
         const Paint line_paint{.day = rgba(style_.road_lines.day), .night = rgba(style_.road_lines.night)};
         // the edge lines: lineD(offset(w / 2 - 0.5)) + lineD(offset(-(w / 2 - 0.5))), at y + 0.01
@@ -882,8 +1006,8 @@ private:
                            600, 0.3, paint_of(style_.taxiway_pavement));
             f.line = c0;
             f.line_count = n;
-            // its caps where it meets another taxiway at its level, as wide as its way (the app's map's alone)
-            caps_at(static_cast<std::uint32_t>(out_.fills.size() - 1), centre_, level, w / 2, true);
+            // its ways out of the nodes where it meets another taxiway at its level, for their caps (caps)
+            meets_.meet(level, centre_, w / 2, static_cast<std::uint32_t>(out_.fills.size() - 1));
             // its line, whether or not its pavement is drawn
             aero_line(StrokeKind::taxi, cell, g, order, aero_sub::centre, c0, n, style_.taxiway_lines_width,
                       centre_[n / 2]);
@@ -1175,6 +1299,8 @@ private:
     std::vector<P2> app_ribbon_;
     std::vector<P2> app_side_;
     std::vector<P2> cap_;
+    std::vector<std::array<double, 2>> cap_places_;
+    std::vector<std::pair<double, std::size_t>> angles_;
     std::vector<P2> meet_points_;
     Meets meets_;
     // the things made a step at a time so far, and whether a feature's passed the tile's bound (then later ones make
@@ -1337,7 +1463,48 @@ namespace {
 
 [[nodiscard]] std::uint32_t bits(float v) noexcept { return std::bit_cast<std::uint32_t>(v); }
 
+/// Which of a fill's vertices the app's map's shader mitres (vertex_mitre), by their place in it, into `out`: in a
+/// ribbon the app's map draws as wide as its way (wide_group) and draws at all (not the renders' alone), each vertex
+/// whose bend's mitre moves it from its chord place (wide_point's) more than half a pixel at the nearest view
+/// (GroundTile::half_pixel). The mitre is mitre.slangh's own, run as fill_of runs it, on the points as the GPU reads
+/// them (f32 from the tile's origin) and at the width as mapped: the nearest view's, where a pixel is the least ground
+/// (least_point and soft_point widen a street only far off, where a pixel is wider).
+void mitred_vertices(const GroundTile& g, const Fill& fill, std::vector<std::uint8_t>& out) {
+    namespace sh = mitre_shader;
+    out.assign(fill.count, 0);
+    if (fill.shown == Shown::renders || !wide_group(fill.group, fill.sub) || !is_ribbon(fill) || fill.count < 6) return;
+    const auto at = [&](std::uint32_t k) {
+        const P2& p = g.points[fill.first + k];
+        const sh::float2 q = {static_cast<float>(p.x - g.origin.x), static_cast<float>(p.z - g.origin.z)};
+        return q;
+    };
+    // the fill's vertices from 0: a vertex and its mirror sum to s
+    const std::uint32_t s = fill.count - 1;
+    const auto centre = [&](std::uint32_t vl) { return 0.5F * (at(vl) + at(s - vl)); };
+    for (std::uint32_t v = 0; v < fill.count; ++v) {
+        const sh::float2 q = at(v);
+        const sh::float2 m = at(s - v);
+        const sh::float2 mid = 0.5F * (q + m);
+        const sh::float2 w = (2.0F * q) - (0.5F * (q + m));
+        const float reach = sh::length(w - mid);
+        const std::uint32_t vl = sh::place_of_vertex(v, s);
+        const sh::uint2 beside = sh::places_beside(vl, s, vl == 0);
+        const sh::Mitre mitre = sh::mitre_of(centre(beside.x), mid, centre(beside.y), 2 * v < s ? 1.0F : -1.0F, reach);
+        if (!(mitre.scale > 0.0F)) continue;
+        const sh::float2 to = mid + (mitre.along * reach);
+        if (static_cast<double>(sh::length(to - w)) > g.half_pixel) out[v] = 1;
+    }
+}
+
 } // namespace
+
+double nearest_half_pixel(double lat) noexcept {
+    // Web Mercator's ground a dp at zoom 0 at the equator (256 dp tiles), at zoom 20.5 (2^20 sqrt 2 times less)
+    constexpr double equator = 2 * std::numbers::pi * 6'378'137.0 / 256;
+    const double dp = equator * pm::cos(lat * std::numbers::pi / 180) / (std::sqrt(2.0) * 1'048'576.0);
+    // 4 px a dp, the near edge of a view pitched 72° half its target's ground a pixel, and half a pixel
+    return dp / 4 / 2 / 2;
+}
 
 GroundGpu pack(const GroundTile& g) {
     GroundGpu out;
@@ -1351,15 +1518,19 @@ GroundGpu pack(const GroundTile& g) {
     auto& w = out.ground;
     out.vertices = {.first = 0, .count = n};
     w.reserve(std::size_t{n} * 3);
+    std::vector<std::uint8_t> mitred;
     for (std::size_t f = 0; f < g.fills.size(); ++f) {
         const Fill& fill = g.fills[f];
         ATLAS_ASSERT(f <= vertex_fill);
+        mitred_vertices(g, fill, mitred);
         for (std::uint32_t k = 0; k < fill.count; ++k) {
             const P2& p = g.points[fill.first + k];
             w.push_back(bits(static_cast<float>(p.x - g.origin.x)));
             w.push_back(bits(static_cast<float>(p.z - g.origin.z)));
-            // its first vertex marked, the end the app's map's shader keeps a vertex's neighbours from (vertex_first)
-            w.push_back(static_cast<std::uint32_t>(f) | (k == 0 ? vertex_first : 0U));
+            // its first vertex marked, the end the app's map's shader keeps a vertex's neighbours from (vertex_first),
+            // and a vertex its mitre moves (vertex_mitre), the only ones whose neighbours it reads
+            w.push_back(static_cast<std::uint32_t>(f) | (k == 0 ? vertex_first : 0U) |
+                        (mitred[k] != 0 ? vertex_mitre : 0U));
         }
     }
     // the triangles, by draw

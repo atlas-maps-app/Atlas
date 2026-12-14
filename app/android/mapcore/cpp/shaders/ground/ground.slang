@@ -429,17 +429,19 @@ float2 centre_point(uint tile, uint v, uint s) {
 /// draw's least width wide and `cover` its share of it (least_point); where `least` and the draw's GROUND_SOFT say, a
 /// street's or a big road's edges by their coverage, `soft` what its fragments read (soft_point). A ribbon laid as
 /// wide as its way (GROUND_WIDE) has its bends mitred at the width it is drawn (mitre_of: the stored ribbon keeps the
-/// renders' chord bends, which the twin draws), from its centreline's points before and after the vertex's place,
+/// renders' chord bends, which the twin draws) where stage T marks the vertex (VERTEX_MITRE, mitres: the mitre moves
+/// it more than half a pixel at the nearest view), from its centreline's points before and after the vertex's place,
 /// each read only where it is the ribbon's own: none before its first place (the vertex VERTEX_FIRST marks) or past
-/// its last (whose left vertex is followed by its mirror); at an end, or where the mitre has no direction, the vertex
-/// is the chord one wide_point gives.
+/// its last (whose left vertex is followed by its mirror); unmarked, at an end, or where the mitre has no direction,
+/// the vertex is the chord one wide_point gives, and an unmarked one reads no neighbour.
 FillOut fill_of(uint index, uint tile, bool least, inout float cover, inout float3 soft) {
     uint base = tile_word(tile, 8u);
     uint v = ground_word(index);
     uint at = base + tile_word(tile, 9u) + 3u * v;
     float x = asfloat(ground_word(at));
     float z = asfloat(ground_word(at + 1u));
-    uint f = ground_word(at + 2u) & VERTEX_FILL;
+    uint word = ground_word(at + 2u);
+    uint f = word & VERTEX_FILL;
     uint r = base + tile_word(tile, 10u) + 5u * f;
     FillOut o;
     set_mat(o, false);
@@ -475,17 +477,22 @@ FillOut fill_of(uint index, uint tile, bool least, inout float cover, inout floa
         } else if (least && (push.mode.x & GROUND_LEAST) != 0u && street_group(gs & 0xFFFFu)) {
             w = least_point(tile, y, w, wide_point(m, q), cover);
         }
-        // its bend mitred: its place's left vertex vl, and the places before and after it where they are the ribbon's
-        // (each index held to the ribbon before its words are read)
-        float2 mid = 0.5f * (q + m);
-        float reach = length(w - mid);
-        uint vl = place_of_vertex(v, s);
-        uint2 beside = places_beside(vl, s, (ground_word(base + tile_word(tile, 9u) + 3u * vl + 2u) & VERTEX_FIRST) != 0u);
-        Mitre mitre = mitre_of(centre_point(tile, beside.x, s), mid, centre_point(tile, beside.y, s), left ? 1.0f : -1.0f,
-                               reach * grow);
-        if (mitre.scale > 0.0f) {
-            w = mid + mitre.along * reach;
-            nudge = nudge * mitre.scale;
+        // its bend mitred where stage T marks it (mitres: the mitre moves it more than half a pixel at the nearest
+        // view): its place's left vertex vl, and the places before and after it where they are the ribbon's (each
+        // index held to the ribbon before its words are read); every other vertex keeps its chord place, reading no
+        // neighbour
+        if (mitres(word)) {
+            float2 mid = 0.5f * (q + m);
+            float reach = length(w - mid);
+            uint vl = place_of_vertex(v, s);
+            uint2 beside =
+                places_beside(vl, s, (ground_word(base + tile_word(tile, 9u) + 3u * vl + 2u) & VERTEX_FIRST) != 0u);
+            Mitre mitre = mitre_of(centre_point(tile, beside.x, s), mid, centre_point(tile, beside.y, s),
+                                   left ? 1.0f : -1.0f, reach * grow);
+            if (mitre.scale > 0.0f) {
+                w = mid + mitre.along * reach;
+                nudge = nudge * mitre.scale;
+            }
         }
         x = w.x;
         z = w.y;
