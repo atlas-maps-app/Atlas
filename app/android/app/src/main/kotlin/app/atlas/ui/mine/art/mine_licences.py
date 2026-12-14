@@ -24,7 +24,10 @@ from the licence's publisher into `art/licences/`), with the licence names that 
 or texts are not their credit and their licence's name. The texts go to `res/raw/mine_licence_texts.json`, read only
 when one is opened; the list gets which text each licence name opens (`names`) and each line's notice and texts.
 
-Atlas's own licence (the repository's `LICENSE`, the MIT License) opens from the top of the screen (`atlas`).
+Atlas's own licence opens from the top of the screen (`atlas`): its name with its version words and Atlas's copyright
+line, each once in the README's Licence section, which is the one place that states them, and its text, the `gpl-3.0`
+row of the texts table, cut from the repository's `LICENSE`, which must be the FSF's text byte for byte (its SHA-256,
+GPL_3_SHA256 below).
 
 The list keeps a hash of each licence file (`made_from`) and of each file a text or notice is taken from
 (`texts_from`). MineStateTest hashes them again and fails while the list is behind its files: run this again after
@@ -44,6 +47,14 @@ ANDROID = os.path.join(ROOT, 'app', 'android')
 OUT = os.path.join(ANDROID, 'app', 'src', 'main', 'res', 'raw', 'mine_licences.json')
 TEXTS_OUT = os.path.join(ANDROID, 'app', 'src', 'main', 'res', 'raw', 'mine_licence_texts.json')
 TEXTS = os.path.join(HERE, '..', 'LICENSES.md')  # ui/mine/LICENSES.md: the texts and the notices
+LICENSE = os.path.join(ROOT, 'LICENSE')
+README = os.path.join(ROOT, 'README.md')
+
+# The GNU General Public License, version 3, as the FSF publishes it (https://www.gnu.org/licenses/gpl-3.0.txt, 35,149
+# bytes, taken 14 Dec 2026): the repository's LICENSE is that file, byte for byte, with no line of Atlas's in it.
+GPL_3_SHA256 = '3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986'
+# Atlas's licence as the README's Licence section names it, its version words with it ("version 3 only")
+OWN_LICENCE = re.compile(r'GNU General Public License, version [0-9.]+(?: only| or any later version)')
 
 # The Gradle catalogue's libraries in the APK: name, credit, licence.
 LIBRARIES = [
@@ -159,15 +170,32 @@ def words(text):
     return re.sub(r'\s+', ' ', text).strip()
 
 
+def own_licence():
+    """Atlas's licence by its name, with its version words, and Atlas's copyright line: each exactly once in the
+    README's Licence section (the copyright line a line of its own), the one place that states them."""
+    m = re.search(r'^## Licence\n(.*?)(?=^## |\Z)', read(README), re.M | re.S)
+    if m is None:
+        raise SystemExit('README.md has no "## Licence" section')
+    section = m.group(1)
+    licence = OWN_LICENCE.findall(words(section))
+    notice = [l.strip() for l in section.split('\n') if l.strip().startswith('Copyright')]
+    if len(licence) != 1:
+        raise SystemExit("README.md's Licence section names Atlas's licence %d times, not once: %s" % (len(licence), licence))
+    if len(notice) != 1:
+        raise SystemExit("README.md's Licence section has %d lines that start \"Copyright\", not one" % len(notice))
+    return licence[0], notice[0]
+
+
 def licence_texts(items):
     """The texts, by id ({title, text}); which text each licence name opens; and the files they are taken from. Each
     line of [items] that has a notice or texts of its own gets them."""
-    texts, names, used = {}, {}, set()
+    texts, names, used, files_of = {}, {}, set(), {}
     for r in marked(TEXTS, 'the licence texts'):
         tid, path = r['text'], os.path.join(ANDROID, r['file'])
         if tid in texts:
             raise SystemExit('the licence text %s twice' % tid)
         texts[tid] = {'title': r['title'], 'text': cut(path, r['from'], r['to'])}
+        files_of[tid] = path
         used.add(path)
         for name in filter(None, (n.strip() for n in r['licences'].split(';'))):
             if names.setdefault(name, tid) != tid:
@@ -192,14 +220,14 @@ def licence_texts(items):
                 raise SystemExit('the notice of %s names the text %s, which the texts table lacks' % (r['what'], t))
         if own:
             item['texts'] = own
-    # Atlas's own licence, the repository's LICENSE: its copyright line, then the MIT License's text
-    own = os.path.join(ROOT, 'LICENSE')
-    lines = [l for l in read(own).split('\n') if l.strip()]
-    notice = [l for l in lines if l.startswith('Copyright')]
-    if len(notice) != 1 or words(read(own)).partition(notice[0])[2].strip() != words(texts['mit']['text']):
-        raise SystemExit('LICENSE is no longer the MIT License with its copyright line')
-    used.add(own)
-    atlas = {'notice': notice[0], 'texts': ['mit']}
+    # Atlas's own licence: its name and copyright line from the README, its text the repository's LICENSE
+    if made_from(LICENSE) != GPL_3_SHA256:
+        raise SystemExit("LICENSE is not the FSF's text of the GNU General Public License, version 3, byte for byte")
+    if 'gpl-3.0' not in files_of or not os.path.samefile(files_of['gpl-3.0'], LICENSE):
+        raise SystemExit("the texts table's gpl-3.0 row is to be cut from the repository's LICENSE")
+    licence, notice = own_licence()
+    used.update([LICENSE, README])
+    atlas = {'notice': notice, 'licence': licence, 'texts': ['gpl-3.0']}
     files = {os.path.relpath(p, ANDROID).replace(os.sep, '/'): made_from(p) for p in sorted(used)}
     return texts, names, files, atlas
 
