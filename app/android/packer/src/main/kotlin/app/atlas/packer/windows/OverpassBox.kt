@@ -66,6 +66,28 @@ class OverpassBox(val south: Double, val west: Double, val north: Double, val ea
         return true
     }
 
+    /**
+     * Bbox_Filter::matches: way [way] of [e] by its point when it has one node, else by a pair of consecutive points
+     * meeting the box. Called once a way, over millions of ways for a country: it reads the extract in place, with no
+     * object or lambda made per way.
+     */
+    internal fun meets(e: Extract, way: Int): Boolean {
+        val from = e.wayStart[way]
+        val to = e.wayStart[way + 1]
+        if (to == from) return false
+        if (to - from == 1L) {
+            val node = e.wayRefs[from]
+            return node >= 0 && contains(e.nodeLat(node), e.nodeLon(node))
+        }
+        var prev = e.wayRefs[from]
+        for (i in from + 1 until to) {
+            val node = e.wayRefs[i]
+            if (prev >= 0 && node >= 0 && intersects(e.nodeLat(prev), e.nodeLon(prev), e.nodeLat(node), e.nodeLon(node))) return true
+            prev = node
+        }
+        return false
+    }
+
     override fun toString(): String = "($south,$west,$north,$east)"
 
     companion object {
