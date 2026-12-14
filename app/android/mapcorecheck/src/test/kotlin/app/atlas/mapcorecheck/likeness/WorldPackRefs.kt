@@ -93,7 +93,9 @@ class WorldPackRefsTest {
         val handle = LookHost.open(w, h, File(out, "cache").apply { mkdirs() }.path)
         check(handle != 0L) { "the host map: ${LookHost.lastError()}" }
         try {
-            // MapData.wire with the Look settings unset: the haze, vignette and grain on
+            // every effect on (the haze, vignette and grain), as engine.json's frames: the refs hold the world's packs'
+            // drawing and the effects' passes with it; the app's default look (the three off where the Look settings
+            // are unset) is PhoneLookSpecTest's to hold
             LookHost.screen(handle, haze = true, vignette = true, grain = true)
             // PackList.refs: the world's packs, then the globe
             val listed = packs.map { f ->
