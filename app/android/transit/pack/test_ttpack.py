@@ -181,7 +181,8 @@ class Packer(unittest.TestCase):
         # So the packer's bound is the phone's, unless the run says another, and the summary says the file's
         # least memory beside the bound it was held to.
         with open(os.path.join(HERE, "..", "src", "main", "kotlin", "app", "atlas", "transit", "Query.kt"), encoding="utf-8") as f:
-            phone = re.findall(r"val PHONE = Bounds\(labels = [\d_]+, stepsK = -?\d+, memoryMost = (\d+) shl (\d+)\)", f.read())
+            # (the line itself, from its start: the same words kept in a comment are not the app's number)
+            phone = re.findall(r"^\s*val PHONE = Bounds\(labels = [\d_]+, stepsK = -?\d+, memoryMost = (\d+) shl (\d+)\)", f.read(), re.M)
         self.assertEqual(len(phone), 1)
         self.assertEqual(ttpack.PHONE_MEMORY_MOST, int(phone[0][0]) << int(phone[0][1]))
         self.assertEqual((ttpack.PHONE_MEMORY_MOST, ttpack.MEMORY_MOST), (64 << 20, 256 << 20))
@@ -600,6 +601,17 @@ class Packer(unittest.TestCase):
         self.assertEqual([k for k in walks if "S" in k], [])
         self.assertIn(ttpack.STATION_TOO_FAR + ": 6\n", said)
         self.assertIn('  left out in the station ST "Centrum": 6 walks, between stops 1301 to 1312 m apart\n', said)
+        # What is counted is what the file lacks after every rule, in the feed's order, and a walk is in the file
+        # whatever its seconds. With the three stops again: a least time of 0 s gives S to N its walk, of 0 s; X
+        # to O is given and then barred by a later rule, and is not there; O to X is barred and then given, and
+        # is. Sixteen are left out. (Two wrong counts that every test let through: a walk of 0 s taken for none
+        # says seventeen, and a pair struck off where a rule gives its walk, whatever follows, fifteen.)
+        said, walks = packed(three, "S,N,,,,,2,0\nX,O,,,,,0,\nX,O,,,,,3,\nO,X,,,,,3,\nO,X,,,,,1,\n")
+        self.assertEqual(set(walks), near | {("S", "N"), ("O", "X")})
+        self.assertEqual((walks[("S", "N")], walks[("O", "X")], ttpack.walk_s(mm("O", "X"))), (0, 1579, 1579))
+        self.assertIn("16 walks, 7 transfer rules", said)
+        self.assertIn(ttpack.STATION_TOO_FAR + ": 16\n", said)
+        self.assertIn('  left out in the station ST "Centrum": 16 walks, between stops 1301 to 2600 m apart\n', said)
 
     def test_the_days_the_clock_changes(self):
         day = datetime.date
@@ -653,6 +665,19 @@ class Packer(unittest.TestCase):
         self.assertIn("in a row: 2027-03-01 (91800 s), 2027-03-20 (91800 s), 10800 s more together.", why([(day(2027, 3, 1), 91800), (day(2027, 3, 20), 91800)]))
         # (an hour back between two forward is not a run that passes: the three come to an hour)
         self.assertIsNone(why([(day(2027, 3, 1), 82800), (day(2027, 3, 5), 90000), (day(2027, 3, 9), 82800), (day(2027, 3, 13), 90000), (day(2027, 3, 17), 82800)]))
+        # What is asked is every run of days from a first one: not what a window's days come to in all, nor the
+        # days that go one way alone. Three hours short and then an hour back is refused for the three (a search
+        # that ends among them never reads the fourth); an hour back between two pairs of an hour forward is
+        # three hours short at the fifth. (Each was written by a wrong version that every test let through.)
+        refused = lambda days: why(days) or "written"  # noqa: E731
+        self.assertIn("in a row: 2027-03-01 (82800 s), 2027-03-03 (82800 s), 2027-03-05 (82800 s), 10800 s fewer together.",
+                      refused([(day(2027, 3, 1), 82800), (day(2027, 3, 3), 82800), (day(2027, 3, 5), 82800), (day(2027, 3, 7), 90000)]))
+        self.assertIn("in a row: 2027-03-01 (82800 s), 2027-03-03 (82800 s), 2027-03-05 (90000 s), 2027-03-07 (82800 s), 2027-03-09 (82800 s), "
+                      "10800 s fewer together.",
+                      refused([(day(2027, 3, 1), 82800), (day(2027, 3, 3), 82800), (day(2027, 3, 5), 90000), (day(2027, 3, 7), 82800), (day(2027, 3, 9), 82800)]))
+        # (the same the other way: three hours long, then an hour forward)
+        self.assertIn("in a row: 2027-03-01 (90000 s), 2027-03-03 (90000 s), 2027-03-05 (90000 s), 10800 s more together.",
+                      refused([(day(2027, 3, 1), 90000), (day(2027, 3, 3), 90000), (day(2027, 3, 5), 90000), (day(2027, 3, 7), 82800)]))
         # (and a day further off than two hours is said first, whatever the days come to together)
         self.assertIn("a day more than two hours off", why([(day(2027, 3, 1), 82800), (day(2027, 3, 2), 82800), (day(2027, 3, 3), 75600)]))
 

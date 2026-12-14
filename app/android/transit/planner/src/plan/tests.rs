@@ -522,7 +522,8 @@ fn the_days_a_search_reads_are_those_that_can_matter() {
 /// changes that go one way and back: every day that can matter is read, as with the one change the file has.
 /// More than two hours either way, which the format allows: the file opens as any other, and for some day asked
 /// about and some search the first day that can matter is not read, or the last. And a day more than two hours
-/// off is read as no odd day at all.
+/// off is read as no odd day at all. (The searches here are over more seconds than a query has: which of these
+/// days a query can lose is the next test's.)
 #[test]
 fn the_two_hours_cover_days_two_hours_short_together_and_no_more() {
     let autumn = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/autumn.tt")).unwrap();
@@ -581,6 +582,95 @@ fn the_two_hours_cover_days_two_hours_short_together_and_no_more() {
         }
         std::println!("{odd}: {read} read as odd, a day that can matter left out {short} times");
         assert_eq!(short == 0, covered, "{odd}: {short}");
+    }
+}
+
+/// Which way the days must pass the two hours for a search to leave one out, over all that a query can ask: its
+/// time up to three days past its day's start, its window, the horizon, either direction ([`Query::followed`]).
+/// The test above asks `offsets` about more seconds than a query has. Days more than two hours short together:
+/// the first day that can matter is not read for some asks, and the last for others, also where an hour back
+/// follows three forward (what a window's days come to in all says nothing; an hour back between the forward
+/// ones is another matter). Days long together cost a search a day read for nothing and lose it none, with one
+/// exception: two days in a row more than two hours long together, in a file whose trips are all over before
+/// 22:00 (`max_time` under 79,200, set by hand here: autumn's is 105,300), asked more than two days past the
+/// first one's start. There the first day that can matter is not read. The packer refuses either way
+/// (`days_refused` in ../pack/ttpack.py), so no file of its making has such days.
+#[test]
+fn a_search_loses_a_day_where_the_days_are_short_together_and_seldom_where_they_are_long() {
+    let autumn = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/autumn.tt")).unwrap();
+    let find = |what: &[u8]| autumn.windows(what.len()).position(|w| w == what).unwrap();
+    let was = b"odd_days=20271030:90000\n";
+    let (from, to) = (find(b"walks="), find(was) + was.len());
+    let saying = |odd: &str| {
+        let mut text = std::format!("odd_days={odd}\npad=");
+        assert!(text.len() < to - from, "{odd}");
+        while text.len() + 1 < to - from {
+            text.push('x');
+        }
+        text.push('\n');
+        let mut b = autumn.clone();
+        b[from..to].copy_from_slice(text.as_bytes());
+        b
+    };
+    const OWN: i32 = 105_300;
+    // (the days the clock changes; the latest time a trip has; for some ask, is the first day that can matter
+    // not read, is the last. A first day lost to short days is one before the day asked about, or that day;
+    // one lost to long days is after it)
+    for (odd, most, first_lost, last_lost) in [
+        // two hours either way, and an hour back between the forward ones: every day is read
+        ("20271029:82800 20271030:82800", OWN, false, false),
+        ("20271029:93600", 43_200, false, false),
+        ("20271029:82800 20271030:82800 20271031:90000 20271101:82800", OWN, false, false),
+        // short together
+        ("20271029:82800 20271030:82800 20271031:82800", OWN, true, true),
+        ("20271029:79200 20271031:82800", OWN, true, true),
+        ("20271029:82800 20271030:82800 20271031:82800 20271101:90000", OWN, true, true),
+        ("20271029:82800 20271030:82800 20271031:82800", 43_200, true, true),
+        // long together: three days, or two with a day between them
+        ("20271029:90000 20271030:90000 20271031:90000", OWN, false, false),
+        ("20271029:90000 20271030:90000 20271031:90000", 43_200, false, false),
+        ("20271029:93600 20271031:90000", 43_200, false, false),
+        // long together, two days in a row: lost only where every trip is over before 22:00
+        ("20271029:93600 20271030:90000", OWN, false, false),
+        ("20271029:93600 20271030:90000", 79_200, false, false),
+        ("20271029:93600 20271030:90000", 79_199, true, false),
+        ("20271029:93600 20271030:93600", 79_200, false, false),
+        ("20271029:93600 20271030:93600", 79_199, true, false),
+    ] {
+        let b = saying(odd);
+        let mut p = Planner::new(Timetable::open(&b).unwrap()).unwrap();
+        assert_eq!(p.ix.max_time, OWN);
+        p.ix.max_time = most;
+        let (mut first_not_read, mut last_not_read, mut after, mut least_time) = (0, 0, 0, u32::MAX);
+        for day in -3..8 {
+            for time in (0..=crate::query::MAX_QUERY_TIME).step_by(600) {
+                for window in [0, 3600, crate::query::MAX_WINDOW] {
+                    for horizon in [crate::query::MIN_HORIZON, 86_400, crate::query::MAX_HORIZON] {
+                        for arrive_by in [false, true] {
+                            let mut q = Query::new(crate::Place::Stop(0), crate::Place::Stop(1), day, time);
+                            (q.window, q.arrive_by, q.limits.horizon) = (window, arrive_by, horizon);
+                            let (earliest, latest) = q.followed();
+                            let (lo, hi, every) = p.offsets(earliest, latest);
+                            assert!(every, "{odd}: {earliest} to {latest}");
+                            let first = (-64..64).find(|&off| p.zero(day, off) + most >= earliest).unwrap();
+                            let last = (-64..64).rev().find(|&off| p.zero(day, off) <= latest).unwrap();
+                            first_not_read += (lo > first) as u32;
+                            last_not_read += (hi < last) as u32;
+                            if lo > first && first > 0 {
+                                (after, least_time) = (after + 1, least_time.min(time));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        std::println!("{odd}, no trip's time past {most}: the first day that can matter not read {first_not_read} times, the last {last_not_read}");
+        assert_eq!((first_not_read > 0, last_not_read > 0), (first_lost, last_lost), "{odd}, {most}: {first_not_read}, {last_not_read}");
+        // (lost to long days: a day after the one asked about, and only where the time asked is more than two
+        // days and two hours past the last time a trip has; to short days: never such a day)
+        let long = first_lost && !last_lost;
+        assert_eq!(after, if long { first_not_read } else { 0 }, "{odd}, {most}");
+        assert!(!long || least_time as i32 > 2 * DAY + most + 7200, "{odd}, {most}: {least_time}");
     }
 }
 
