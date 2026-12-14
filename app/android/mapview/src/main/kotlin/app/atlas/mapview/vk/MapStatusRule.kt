@@ -84,6 +84,8 @@ internal object MapStatusRule {
             is Windows.Status.Building -> MapStatus.Downloading(where, -1, -1, building = true)
             // its data did not come: on its way still, the next try to come (loadfacts: a waiting place is never Ready)
             is Windows.Status.Waiting -> MapStatus.Loading(where)
+            // in line behind other windows: on its way
+            is Windows.Status.InLine -> MapStatus.Loading(where)
             Windows.Status.Idle, null -> null
         }
     }
@@ -115,6 +117,7 @@ internal object MapStatusRule {
                 MapWait.Phase.WAITING, cause = if (!s.refused && overpassOff()) WaitCause.SWITCHED_OFF else s.cause, sinceMs = s.waitSince, host = s.host, turn = s.turn, others = s.others,
                 code = s.code, failures = s.failures, nextTryMs = s.until,
             )
+            is Windows.Status.InLine -> MapWait(MapWait.Phase.IN_LINE, sinceMs = s.waitSince, failures = s.failures)
             Windows.Status.Idle, null -> null
         }
     }

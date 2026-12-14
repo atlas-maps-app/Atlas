@@ -51,6 +51,12 @@ data class MapWait(
         /** The core draws what it has and makes the rest of the picture (the start, a place's tiles on their way). */
         PICTURE,
 
+        /**
+         * The place's window is in line: the windows work on or wait for other windows first. Its own [sinceMs] and
+         * [failures] alone.
+         */
+        IN_LINE,
+
         /** A window's data or pack is being fetched ([source]). */
         GETTING,
 

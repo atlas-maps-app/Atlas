@@ -249,7 +249,8 @@ private fun CountryCard(pack: Pack, bytes: Long, details: List<RegionDetail>, na
             is Windows.Status.Fetching -> stringResource(if (s.tiles) R.string.mine_country_getting else R.string.mine_country_building)
             is Windows.Status.Building -> stringResource(R.string.mine_country_building)
             is Windows.Status.Waiting -> stringResource(R.string.mine_country_waiting)
-            Windows.Status.Idle, null -> null
+            // a window in line is statusOf's alone, never the windows' own status
+            is Windows.Status.InLine, Windows.Status.Idle, null -> null
         }
         if (now != null) BText(now, bt(12f, 600, 15.5f), 0xFF1F3FC7, lines = 1)
         problem?.let { BText(stringResource(R.string.mine_country_problem, it.take(140)), bt(12f, 600, 15.5f), 0xFF9B2A24, lines = 3) }

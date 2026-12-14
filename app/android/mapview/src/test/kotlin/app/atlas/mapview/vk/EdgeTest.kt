@@ -378,6 +378,8 @@ class EdgeTest {
         // the windows waiting after a failure: on its way still, never Ready (loadfacts); resting: nothing said here
         assertEquals(MapStatus.Loading("Netherlands"), windows(Windows.Status.Waiting(since + 150_000L, refused = false)))
         assertEquals(MapStatus.Loading("Netherlands"), windows(Windows.Status.Waiting(since + 86_400_000L, refused = true)))
+        // in line behind other windows: on its way
+        assertEquals(MapStatus.Loading("Netherlands"), windows(Windows.Status.InLine(since, failures = 1)))
         assertNull(windows(Windows.Status.Idle))
     }
 
@@ -431,6 +433,11 @@ class EdgeTest {
                     others = others,
                 ),
             ),
+        )
+        // in line behind other windows: its own wait's start and failures, nothing else
+        assertEquals(
+            MapWait(MapWait.Phase.IN_LINE, sinceMs = 1_000L, failures = 1),
+            wait(Windows.Status.InLine(1_000L, 1)),
         )
         assertNull(wait(Windows.Status.Idle))
         // Overpass switched off in Settings: the wait after a failure is that, typed where the pill says it ("Overpass is

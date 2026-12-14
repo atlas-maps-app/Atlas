@@ -1,5 +1,6 @@
 package app.atlas.mapview.vk
 
+import app.atlas.geo.LatLon
 import app.atlas.mapcore.MapCore
 import app.atlas.mapcore.UserEdit
 import app.atlas.mapview.WaitCause
@@ -7,6 +8,7 @@ import app.atlas.mapview.WaitSource
 import app.atlas.render.data.HostEnd
 import app.atlas.render.data.OverpassEnd
 import app.atlas.render.data.OverpassFailure
+import app.atlas.rendertiles.model.Grid
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -1356,9 +1358,8 @@ class WindowsTest {
             assertEquals(listOf(false, t1, t1), listOf(ofW.tiles, ofW.since, ofW.waitSince))
             val ofNear = lanes.statusOf(near) as Windows.Status.Fetching
             assertEquals(listOf(true, t2, t2), listOf(ofNear.tiles, ofNear.since, ofNear.waitSince))
-            // a window no lane works on waits while they do, with its own facts: no wait of its own begun, no bytes
-            val ofFar = lanes.statusOf(far) as Windows.Status.Fetching
-            assertEquals(listOf<Any>(-1L, -1L, 0), listOf(ofFar.waitSince, ofFar.bytes, ofFar.failures))
+            // a window no lane works on is in line while they work, with its own facts alone: no wait of its own begun
+            assertEquals(Windows.Status.InLine(-1L, 0), lanes.statusOf(far))
         } finally {
             release.countDown()
             data.join(20_000)
@@ -1366,5 +1367,65 @@ class WindowsTest {
         }
         assertEquals("pack 1", lanes.fileOf(w).readText())
         assertArrayEquals(nlPack, lanes.fileOf(near).readBytes())
+    }
+
+    @Test
+    fun aWindowNoLaneWorksOnIsInLineWithNothingOfAnothersWhileItFetchesAndWhileItWaits() {
+        // loadfacts' verdict of 14 Dec, mend 2: such a window took the lanes' status with another window's source,
+        // step, next try, cause, server, turn and code
+        val started = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val far = MapCore.Window(14, 8416, 5383)
+        val busy =
+            OverpassFailure(listOf(HostEnd("a.example", OverpassEnd.BUSY, 503, "HTTP 503")), null, "every one failed")
+        val lanes = Windows(
+            dir,
+            fetch = { _, file ->
+                file.writeBytes(ByteArray(4_096))
+                started.countDown()
+                release.await(20, TimeUnit.SECONDS)
+                throw busy
+            },
+            clock = { now },
+        )
+        val core = Core()
+        core.wanted = listOf(w, far)
+        val data = Thread { lanes.step(core) }.apply { start() }
+        assertTrue(started.await(20, TimeUnit.SECONDS))
+        try {
+            // the near window's data comes from Overpass, 4 KB of it so far: the far one is in line
+            assertEquals(WaitSource.OVERPASS, (lanes.statusOf(w) as Windows.Status.Fetching).source)
+            assertEquals(Windows.Status.InLine(-1L, 0), lanes.statusOf(far))
+        } finally {
+            release.countDown()
+            data.join(20_000)
+        }
+        // the near window waits after its servers were busy: the far one is still in line, none of the near one's wait
+        // in it
+        val near = lanes.statusOf(w) as Windows.Status.Waiting
+        assertEquals(listOf<Any?>(WaitCause.BUSY, "a.example", 503), listOf(near.cause, near.host, near.code))
+        assertEquals(Windows.Status.InLine(-1L, 0), lanes.statusOf(far))
+    }
+
+    @Test
+    fun theWindowOfAPlaceIsTheCoresOwnWindowOfThatTarget() {
+        // the core's: tiles::tile_of(14, grid_round(lat), grid_round(lon)) of the camera's target
+        // (World::want_windows), as rendertiles' Grid ports it; were the two to part, the place would read in line
+        // beside its own window at work
+        fun cores(p: LatLon) = MapCore.Window(14, Grid.col(Grid.round(p.lon), 14), Grid.row(Grid.round(p.lat), 14))
+        val places = mutableListOf(
+            LatLon(52.3739, 4.8838), LatLon(35.6812, 139.7671), LatLon(-33.8568, 151.2153), LatLon(40.7580, -73.9855),
+            LatLon(-22.9519, -43.2105),
+        )
+        // either side of the canal ring's windows' edges, within a grid step: Mercator's tile of the point parted there
+        val steps = listOf(-0.6e-7, -0.4e-7, -0.1e-7, 0.0, 0.1e-7, 0.4e-7, 0.6e-7)
+        for (x in 8410..8418) for (d in steps) places += LatLon(52.3739, x / 16384.0 * 360.0 - 180.0 + d)
+        for (y in 5379..5386) {
+            val edge = Math.toDegrees(kotlin.math.atan(kotlin.math.sinh(Math.PI - 2.0 * Math.PI * y / 16384)))
+            for (d in steps) places += LatLon(edge + d, 4.8838)
+        }
+        val parted = places.filter { Windows.windowAt(it) != cores(it) }
+            .map { "$it: ${Windows.windowAt(it)}, the core's ${cores(it)}" }
+        assertEquals("the places whose window is not the core's", emptyList<String>(), parted)
     }
 }

@@ -255,6 +255,13 @@ class Windows(
         data class Building(val since: Long, val waitSince: Long = since, val failures: Int = 0) : Status
 
         /**
+         * In line ([statusOf] alone): no lane works on the window and it has no wait of its own, while the lanes work
+         * on or wait for others. Its own facts alone: when its wait began ([waitSince], -1 where none began yet) and
+         * the tries of its data that failed in a row ([failures]); nothing of another window's.
+         */
+        data class InLine(val waitSince: Long = -1L, val failures: Int = 0) : Status
+
+        /**
          * Waiting until [until] (the next try) after the data did not come, or the core [refused] it: why ([cause]); the
          * server asked last ([host], null where none was) and its [turn] among that round's servers (1 the first), the
          * others' ends beside it ([others]), the HTTP [code] where one came; [failures] in a row, this one among them.
@@ -284,23 +291,20 @@ class Windows(
         }
 
     /**
-     * What the windows do for window [w] (the camera's place's: [windowAt]), with that window's own times, from one read
-     * of both lanes: the lane that works on it; else its wait after its data did not come, until its next try; else what
-     * the lanes do for other windows ([status]'s kind, so a place waits wherever it waited before) with [w]'s own facts:
-     * when its wait began and its failures, no bytes of another's answer; else idle.
+     * What the windows do for window [w] (the camera's place's: [windowAt]), with that window's own facts alone: the
+     * lane that works on it (one read of both lanes); else its wait after its data did not come, until its next try;
+     * else, while the lanes work on or wait for other windows, [Status.InLine] with its own wait's start and failures
+     * (none of another's source, step, server or next try); else idle. Its failure, its wait's start and the clock are
+     * read after the lanes, not in their one reference: holding them there would copy both maps at every change a step
+     * makes.
      */
     fun statusOf(w: MapCore.Window): Status {
         val l = lanes.get()
         if (l.dataOf == w) return withBytes(l.data, l.answer)
         if (l.tilesOf == w && l.tiles is Status.Fetching) return l.tiles
         failed[w]?.let { f -> if (!ready(w, clock())) return waiting(w, f) }
-        val since = waitSince[w] ?: -1L
-        return when (val s = if (l.tiles is Status.Fetching) l.tiles else l.data) {
-            is Status.Fetching -> s.copy(waitSince = since, bytes = -1L, failures = failuresOf(w))
-            is Status.Building -> s.copy(waitSince = since, failures = failuresOf(w))
-            is Status.Waiting -> s.copy(waitSince = since, failures = failuresOf(w))
-            Status.Idle -> Status.Idle
-        }
+        val others = l.tiles is Status.Fetching || l.data != Status.Idle
+        return if (others) Status.InLine(waitSince[w] ?: -1L, failuresOf(w)) else Status.Idle
     }
 
     /** [s] with the bytes written so far of the answer coming into [answer], where it fetches from Overpass. */
@@ -1118,6 +1122,8 @@ class Windows(
                     else -> "Getting this area's map…"
                 }
                 is Status.Building -> "Building the map here…"
+                // in line behind other windows: the pill's words of a map on its way (App's chip reads the wait's step)
+                is Status.InLine -> "Getting this area's map…"
                 is Status.Waiting -> when {
                     status.refused -> "This area's data could not be built"
                     overpassOff -> "No pack holds this area, and Overpass is switched off"
@@ -1147,8 +1153,38 @@ class Windows(
         /** The level of the places' windows (load::window_level); a frame cell's levels' tiles are coarser. */
         const val WINDOW_LEVEL = 14
 
-        /** The window that holds the place at [p]: its tile at [WINDOW_LEVEL]. */
-        fun windowAt(p: LatLon): MapCore.Window = Mercator.tileAt(p, WINDOW_LEVEL).let { MapCore.Window(it.z, it.x, it.y) }
+        /**
+         * The window that holds the place at [p], as the core finds its camera target's (scene::World::want_windows:
+         * tiles::tile_of at [WINDOW_LEVEL] of the target rounded to the grid, tiles::grid_round): the tile whose grid
+         * box holds the grid point, west edge ≤ lon < east edge and south edge ≤ lat < north edge, each edge the grid
+         * integer nearest the tile's (rendertiles' Grid, whose edges mapcorecheck's L0DecodeTest holds to the core's).
+         * Mercator's tile of the point itself parts from it within half a grid step (5 mm) of an edge, where the
+         * place's window would be one the core does not want.
+         */
+        fun windowAt(p: LatLon): MapCore.Window {
+            val z = WINDOW_LEVEL
+            val n = 1 shl z
+            val lat = Math.round(p.lat * GRID)
+            val lon = Math.round(p.lon * GRID)
+            val near = Mercator.tileAt(LatLon(lat / GRID, lon / GRID), z)
+            var x = near.x
+            while (x > 0 && lon < colEdge(z, x)) x--
+            while (x < n - 1 && lon >= colEdge(z, x + 1)) x++
+            var y = near.y
+            while (y > 0 && lat >= rowEdge(z, y)) y--
+            while (y < n - 1 && lat < rowEdge(z, y + 1)) y++
+            return MapCore.Window(z, x, y)
+        }
+
+        /** The grid's integers a degree (tiles::grid_round's). */
+        private const val GRID = 1e7
+
+        /** Column [x]'s west edge at zoom [z] on the grid (the core's tiles::column_edge, Grid.colEdge). */
+        private fun colEdge(z: Int, x: Int): Long = Math.round((x.toDouble() / (1 shl z) * 360.0 - 180.0) * GRID)
+
+        /** Row [y]'s north edge at zoom [z] on the grid (the core's tiles::row_edge, Grid.rowEdge). */
+        private fun rowEdge(z: Int, y: Int): Long =
+            Math.round(Math.toDegrees(StrictMath.atan(StrictMath.sinh(Math.PI - 2.0 * Math.PI * y / (1 shl z)))) * GRID)
 
         /** How long ago a window's data may have been fetched whole before it is fetched whole again: four weeks. */
         const val WHOLE_MS = 28 * 24 * 3600 * 1000L

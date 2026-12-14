@@ -49,6 +49,8 @@ dependencies {
     // The anchors' test fixtures: AnchorCases, the regions' packs the tests read.
     testImplementation(project(":anchor"))
     testImplementation(testFixtures(project(":anchor")))
+    // Grid, the tile reader's port of the core's grid: the windows' place is the core's own (WindowsTest)
+    testImplementation(project(":rendertiles"))
     testImplementation(libs.robolectric)
     testImplementation(libs.roborazzi)
     testImplementation(libs.roborazzi.compose)
