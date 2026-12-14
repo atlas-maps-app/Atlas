@@ -243,7 +243,7 @@ fun AtlasMap(
                 )
             }
         }
-        if (honest != null) HonestMap(honest)
+        if (honest != null) HonestMap(honest, losses = off == null && controller.coreOffLosses)
     }
 }
 

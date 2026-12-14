@@ -252,6 +252,18 @@ internal class MapController(initial: MapState, private val scope: CoroutineScop
     var coreRefused by mutableStateOf<String?>(null)
         private set
 
+    /** Whether [coreRefused] is the core's map off for losses of its device alone: the honest state's own line for it. */
+    var coreOffLosses by mutableStateOf(false)
+        private set
+
+    /** The refusal's steps ([CoreRefusal]): the core's map off, this map refused at its bind, the core's map on again. */
+    private val refusal = CoreRefusal()
+
+    private fun noteRefusal() {
+        coreRefused = refusal.reason
+        coreOffLosses = refusal.losses
+    }
+
     /** The honest state's reason, whichever says it: the app's core state, or this map's refusal. */
     val honestReason: String? get() = honest ?: coreRefused
 
@@ -345,11 +357,31 @@ internal class MapController(initial: MapState, private val scope: CoroutineScop
     /** The core said something new of its frames (a picture complete, or no longer): the map looks again. */
     private val coreChanged = Runnable {
         if (closed) return@Runnable
-        // The core turned the map off for the session (the device lost three times): T2's honest state from now on.
-        core?.offReason?.let { if (coreRefused == null) coreRefused = "the core turned the map off: $it" }
+        // The core turned the map off for the session (the device lost three times): T2's honest state until its map is
+        // on again ([coreOn]).
+        core?.let { c ->
+            c.offReason?.let {
+                refusal.off(it, c.offByLosses)
+                noteRefusal()
+            }
+        }
         frameTick.intValue++
         logFirstFrame()
         stepCover()
+        noteStatus()
+    }
+
+    /**
+     * The core's map is on at this map's window (FrameSource.on, at each attach; after an off of losses alone, its new
+     * try made it again): the refusal goes, and a map whose bind was refused is bound again.
+     */
+    private val coreOn = Runnable {
+        if (closed) return@Runnable
+        val c = core ?: return@Runnable
+        if (refusal.reason == null) return@Runnable
+        val again = refusal.on()
+        noteRefusal()
+        if (again) bindCore(c)
         noteStatus()
     }
 
@@ -623,7 +655,7 @@ internal class MapController(initial: MapState, private val scope: CoroutineScop
         if (old != null && old.core === mapCore && old.packs === packs && old.texture == texture) return
         // the same core with other packs: this map stays one of its maps, so that it is neither shown nor hidden between
         old?.let { closeCore(it, leave = it.core !== mapCore) }
-        val c = CoreMap(mapCore, packs, texture, coreChanged)
+        val c = CoreMap(mapCore, packs, texture, coreChanged, coreOn)
         core = c
         mapCore.hiding.join(this, shown = !hidden)
         canvasTick.intValue++
@@ -641,12 +673,25 @@ internal class MapController(initial: MapState, private val scope: CoroutineScop
         coreLocation = false
         publishedCamera = null
         noteChrome()
+        bindCore(c)
+        update()
+    }
+
+    /**
+     * Hands [c] the core's map, off the main thread ([CoreMap.bind]); refused (the core's map off for the session), T2's
+     * honest state until the core's map is on again ([coreOn]), which binds it again.
+     */
+    private fun bindCore(c: CoreMap) {
         scope.launch {
-            val refused = withContext(Dispatchers.Default) { c.bind() }
+            val (refused, losses) = withContext(Dispatchers.Default) {
+                val said = c.bind()
+                said to (said.isNotEmpty() && c.core.offByLosses())
+            }
             if (core !== c) return@launch
             if (refused.isNotEmpty()) {
                 // A core that cannot make the map's frame: T2's honest state.
-                coreRefused = "the core could not draw the map: $refused"
+                refusal.refusedAtBind(refused, losses)
+                noteRefusal()
                 noteHonest()
                 return@launch
             }
@@ -656,7 +701,6 @@ internal class MapController(initial: MapState, private val scope: CoroutineScop
             update()
             noteFrame()
         }
-        update()
     }
 
     /**

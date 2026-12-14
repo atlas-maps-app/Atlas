@@ -53,6 +53,8 @@ internal class CoreMap(
     val texture: Boolean,
     /** Run on the main thread when what the map draws changed: a presented frame's completeness, the first picture. */
     private val onChange: Runnable,
+    /** Run on the main thread when the core's map is on at this map's window ([FrameSource.on]: at each attach). */
+    private val onMapOn: Runnable = Runnable {},
 ) {
     val camera = CameraState()
     val cover = StartCover()
@@ -87,6 +89,11 @@ internal class CoreMap(
     var offReason: String? = null
         private set
 
+    /** Whether that off is of losses alone ([MapCore.offByLosses]): the honest state's own line, and a try at the next attach. */
+    @Volatile
+    var offByLosses = false
+        private set
+
     /** The render thread's upcalls: the camera at each vsync, and each frame presented (allocation-free). */
     val source = MapCameraSource(
         { _, done, revision ->
@@ -103,8 +110,14 @@ internal class CoreMap(
             names.framePresented()
         },
         onOff = { reason ->
+            offByLosses = core.offByLosses()
             offReason = reason
             main.post(onChange)
+        },
+        onOn = {
+            offReason = null
+            offByLosses = false
+            main.post(onMapOn)
         },
     )
 

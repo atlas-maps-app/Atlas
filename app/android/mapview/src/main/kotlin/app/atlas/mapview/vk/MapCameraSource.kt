@@ -29,6 +29,8 @@ internal class MapCameraSource(
     private val onPresented: Presented = Presented { _, _, _ -> },
     /** Told on the render thread, once, when the core turned the map off for the session, with why. */
     private val onOff: (String) -> Unit = {},
+    /** Told on the render thread at each attach the core takes: its map on at this window (after an off too). */
+    private val onOn: () -> Unit = {},
 ) : FrameSource {
     /** A frame presented: its number, whether its picture was complete, and the publication it drew (no boxing). */
     fun interface Presented {
@@ -183,6 +185,8 @@ internal class MapCameraSource(
     }
 
     override fun off(reason: String) = onOff(reason)
+
+    override fun on() = onOn()
 
     companion object {
         /** How far past an animation's second sample the camera may still be carried, beyond one frame of it. */

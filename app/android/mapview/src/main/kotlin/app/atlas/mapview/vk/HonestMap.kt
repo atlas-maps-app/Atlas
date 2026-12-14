@@ -34,10 +34,13 @@ import kotlinx.coroutines.withContext
  * T2's honest state (plan-vector T2, K11): where the phone's graphics driver cannot draw the map (no usable Vulkan, the
  * crash guard turned it off for this driver, or the debug switch `atlas.vk.off`), the map's place says so instead of a
  * map, with the reason and the VK facts to copy; the rest of the app works around it (search, places, routes, lists).
- * No other map stands in for it (T2). Logged once as `vk honest: <reason>`, which smoke.sh reads.
+ * No other map stands in for it (T2). Logged once as `vk honest: <reason>`, which smoke.sh reads. Where the core turned
+ * its map off for losses of its device alone ([losses]: three in a row, each within five minutes; it tries once more at
+ * the next showing), the card has its own line ([VK_HONEST_LOSSES]).
  */
 @Composable
-internal fun HonestMap(reason: String, modifier: Modifier = Modifier) {
+internal fun HonestMap(reason: String, modifier: Modifier = Modifier, losses: Boolean = false) {
+    val headline = if (losses) VK_HONEST_LOSSES else VK_HONEST
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var copied by remember { mutableStateOf("") }
@@ -46,12 +49,12 @@ internal fun HonestMap(reason: String, modifier: Modifier = Modifier) {
         Column(
             Modifier.padding(32.dp).widthIn(max = 340.dp).background(Color.White, RoundedCornerShape(16.dp)).padding(20.dp),
         ) {
-            BasicText(VK_HONEST, style = TextStyle(fontSize = 17.sp, color = Color(0xFF14161B)))
+            BasicText(headline, style = TextStyle(fontSize = 17.sp, color = Color(0xFF14161B)))
             BasicText(reason, Modifier.padding(top = 8.dp, bottom = 12.dp), style = TextStyle(fontSize = 12.sp, color = Color(0xFF5A5F69)))
             Button(if (copied.isEmpty()) "Copy VK facts" else copied) {
                 scope.launch {
                     val lines = withContext(Dispatchers.Default) {
-                        listOf("vulkan.state: $VK_HONEST", "vulkan.refused: $reason") +
+                        listOf("vulkan.state: $headline", "vulkan.refused: $reason") +
                             (MapEngine.coreConfig?.let { runCatching { MapCore.facts(it) }.getOrDefault(emptyList()) } ?: emptyList())
                     }
                     copy(context, "Atlas VK facts", lines.joinToString("\n"))

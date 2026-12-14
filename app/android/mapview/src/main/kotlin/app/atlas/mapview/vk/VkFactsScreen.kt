@@ -51,6 +51,13 @@ import java.nio.ByteBuffer
 const val VK_HONEST = "This phone's graphics driver can't draw the Atlas map."
 
 /**
+ * The honest state's line where the core turned the map off for losses of its device alone (three in a row, each within
+ * five minutes of the one before; it tries once more at the next showing), apart from the driver's ([VK_HONEST]): its
+ * words are for the engine's lead and the app's maintainer to settle, and are the driver's until then.
+ */
+const val VK_HONEST_LOSSES = "This phone's graphics driver can't draw the Atlas map."
+
+/**
  * VK facts (plan-vector K1, A0; `atlas.screen=vkfacts`, or the debug and bench builds' "VK facts" shortcut): the phone
  * (model, SoC, Android, memory, thermal state), Android's Vulkan flags, the core's VkFacts read from the driver behind
  * the crash guard (GPU, driver and version, tiler, lazily allocated memory, Vulkan version, Android's Vulkan profiles,
