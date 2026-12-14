@@ -782,8 +782,9 @@ def main():
     # the summary names its station with how far apart the stops are, so that a feed's error shows every week:
     # after the rules below, since a rule of the feed's for everyone gives two such stops their walk all the same.
     # (The most is asked here alone: the cells above reach further than the radius, to some of those pairs only.
-    # And of a pair once: the distance rounds down, so from the one end it can be a millimetre more than from the
-    # other, and two stops further apart than the most from either end have no walk either way.)
+    # And of a pair once: a distance's two differences round down, so from the one end it can be up to three
+    # millimetres more than from the other, and two stops further apart than the most from either end have no walk
+    # either way.)
     cut = {}                 # (from, to) -> the station and how far apart in mm, of each walk not given for the distance
     parts = {}
     for i, st in enumerate(station_of):

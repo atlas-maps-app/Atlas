@@ -434,10 +434,11 @@ class Packer(unittest.TestCase):
         # Two stops of one station are a walk apart for being of one station, but no further apart than the most
         # (1,300 m by the line): a feed's stations are sometimes two places under one name, and a walk of hours
         # "inside the station" then beats the real journey for having fewer rides. The tiny feed's station gets
-        # three stops more. The distance rounds down, so a pair measures a millimetre more from one end than from
-        # the other: the stop to the north is 1,300,000 mm from the station's own place at most (no further apart
-        # than the most, so it has its walk, both ways), the one to the south 1,300,000 mm from its own end and
-        # 1,300,001 mm from the other (further apart, so it has none, either way: a pair is asked once). The third,
+        # three stops more. A distance's differences round down, so a pair can measure more from one end than from
+        # the other, here by a millimetre: the stop to the north is 1,300,000 mm from the station's own place at
+        # most (no further apart than the most, so it has its walk, both ways), the one to the south 1,300,000 mm
+        # from its own end and 1,300,001 mm from the other (further apart, so it has none, either way: a pair is
+        # asked once). The third,
         # to the north-east, is one that the packer's cells of stops near one another reach from the station's
         # place though it is 1,460 m off (so the most is asked wherever a pair is found); and it lies 975,000 mm
         # from the northern stop and 975,002 mm back, a second's difference in the walk, which each way keeps as
@@ -819,6 +820,12 @@ class Packer(unittest.TestCase):
         self.assertEqual(ttpack.metres_mm(520000000, 0, 521000000, 0), 11119500)
         self.assertEqual(ttpack.metres_mm(0, 0, 0, 1000000), 11119500)
         self.assertEqual(ttpack.metres_mm(1, 2, 1, 2), 0)
+        # From its other end a pair can measure up to three millimetres more or fewer. The difference north to south
+        # rounds down, and the one east to west twice (to millimetres, then by the cosine), so the two sides are up
+        # to 1 and 2 mm longer from the end they are negative from: under 2.24 mm on the line, and each distance is
+        # rounded to the nearest. (Of three million pairs tried, a fortieth differ by three and none by more.)
+        self.assertEqual((ttpack.metres_mm(599560816, 68106871, 599473379, 67746188), ttpack.metres_mm(599473379, 67746188, 599560816, 68106871)),
+                         (2234028, 2234025))
         # 100 m on foot: 60 s and 104 s (130 m at 1.25 m/s)
         self.assertEqual(ttpack.walk_s(100000), 164)
         self.assertEqual(ttpack.e7("52.3791283"), 523791283)

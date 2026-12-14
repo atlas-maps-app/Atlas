@@ -157,7 +157,14 @@ sealed interface Planned {
  * Whoever opens one closes it.
  */
 class Timetable private constructor(private var handle: Long, val bounds: Bounds) : AutoCloseable {
-    /** Held shared by every call into the library, and alone by the close: no call meets it. */
+    /**
+     * Held shared by every call into the library, and alone by the close: no call meets it.
+     *
+     * It is the JDK's, as the gate and its condition are, and an OutOfMemoryError inside the JDK's own locks is
+     * beyond what this class holds: [plan], [stop] and [close] say what follows from one. That is read off the
+     * JDK's code (17's, and the copy Android carries) and not traced, and nothing here can make the JDK fail
+     * there, so no test holds it either way.
+     */
     private val life = ReentrantReadWriteLock()
 
     /**
@@ -182,6 +189,7 @@ class Timetable private constructor(private var handle: Long, val bounds: Bounds
      * a plan that had none is the one that may find none again. Had it to take the gate first, a plan that could
      * not was in the library for good by these books, with every later [stop] saying its word to it for ever and
      * a [close] waiting behind that stop. A stop that is not told looks again a millisecond after its word.
+     * (A stop half told is another matter, and the JDK's: [stop] says it.)
      *
      * So a stop ends by its own look, whoever holds the gate, and nothing more is done for a stop that is
      * interrupted all the while. A wait that finds its thread interrupted throws before it lets the gate go: such
@@ -323,7 +331,10 @@ class Timetable private constructor(private var handle: Long, val bounds: Bounds
      * ([Answer.cutBy], [Answer.stopped], [Answer.outside]). A query with an outline of more corners than
      * [What.Outline.MOST_CORNERS], or with more than [Wire.MAX_WISHES] wishes, is not handed to the planner: it
      * could not be read. Nothing is thrown, where
-     * memory is short neither: [NoAnswer.NO_MEMORY] then, and the timetable goes on.
+     * memory is short neither: [NoAnswer.NO_MEMORY] then, and the timetable goes on. An OutOfMemoryError inside the
+     * JDK's own locks is beyond what this class holds: a read hold that the lock counted and had no memory to record
+     * is never given back, and no [close] ends after it; and a waiting [stop] that the condition took off its list
+     * and had no memory to queue for the gate, as this plan told it that it is back, waits for good.
      *
      * It keeps its thread until it returns, while it waits its turn (in no promised order) and while it plans.
      * [stop] and [close] end both; an interrupt of the thread ends neither and is kept for the caller, and a
@@ -403,7 +414,9 @@ class Timetable private constructor(private var handle: Long, val bounds: Bounds
                         atTheGate?.invoke()
                         gate.withLock { returned.signalAll() }
                     } catch (e: OutOfMemoryError) {
-                        // (nobody is told: the stop that waits looks again a millisecond after its word)
+                        // (nobody is told: the stop that waits looks again a millisecond after its word. Unless
+                        // the error came from inside the telling, with that stop off the condition and not yet
+                        // queued for the gate: the JDK's own, and beyond what this class holds. See `stop`.)
                     }
                 }
             }
@@ -424,7 +437,11 @@ class Timetable private constructor(private var handle: Long, val bounds: Bounds
      * for its thread, and where there is no memory for one the pause is kept without it. Before the word is
      * counted there are two places that can need memory, taking the timetable for the call and taking the gate
      * (each can make a place for its thread too): an OutOfMemoryError from there reaches the caller, and then
-     * nothing was said and no plan was stopped. "Never lost" is of a stop that returns.
+     * nothing was said and no plan was stopped. "Never lost" is of a stop that returns. An OutOfMemoryError inside
+     * the JDK's own locks is beyond what this class holds: where taking the timetable failed after the lock had
+     * counted the hold and before it recorded whose it is, the hold is never given back and no [close] ends after
+     * it; and where the plan that is back found no memory inside its telling, with this stop taken off the
+     * condition and not yet queued for the gate, the stop neither wakes nor times out, and waits for good.
      */
     fun stop() {
         read(Unit) { open ->
@@ -488,8 +505,10 @@ class Timetable private constructor(private var handle: Long, val bounds: Bounds
      * Where memory is short: a close that has begun ends. Its wait for the timetable makes a place for its thread
      * in the timetable's line, and where there is no memory for one it asks without a place, every 20 ms, until
      * nobody reads. Before it has begun there is one place that can need memory, reading whether the timetable
-     * is open: an OutOfMemoryError from there reaches the caller, and then nothing is closed, no plan was told to
-     * stop and the timetable is as it was; a later close closes it.
+     * is open: an OutOfMemoryError from there reaches the caller, and then nothing is closed and no plan was told
+     * to stop. Whether a later close closes it is beyond what this class holds, as an OutOfMemoryError inside the
+     * JDK's own locks is: where that reading failed after the lock had counted its hold and before it recorded
+     * whose it is, as any call's taking of the timetable can, the hold is never given back, and no close ends.
      */
     override fun close() {
         synchronized(closing) {
