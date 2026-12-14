@@ -338,14 +338,18 @@ class MineStateTest {
         val texts = Licences.texts(licenceTexts())
         // the lines, the credits card's sources, Atlas at the top and the map data's card
         val rows = list.items.map { it.what to it.licence } + Licences.credits().map { it.name to it.licence } +
-            (Licences.ATLAS to "MIT License") + ("© OpenStreetMap contributors" to "ODbL")
+            (Licences.ATLAS to "GNU General Public License, version 3 only") + ("© OpenStreetMap contributors" to "ODbL")
         val none = rows.filter { Licences.line(list, it.first, it.second) == null }.toSet()
         assertEquals("open nothing", opensNothing, none)
         for ((what, licence) in rows - none) {
             val line = Licences.line(list, what, licence)!!
             for (id in line.texts) assertTrue("$what opens $id, which is not there", id in texts)
         }
-        assertTrue("Atlas opens its own MIT licence with its notice", list.atlas.notice!!.startsWith("Copyright (c) 2026 atlas-maps-app") && list.atlas.texts == listOf("mit"))
+        // Atlas's own licence, as the README's Licence section states it (the user, 14 Dec 2026: version 3 only), and its
+        // copyright line, opening the GPL's text cut from the repository's LICENSE
+        assertEquals("GNU General Public License, version 3 only", list.atlas.licence)
+        assertEquals("Copyright (c) 2026 atlas-maps-app", list.atlas.notice)
+        assertEquals(listOf("gpl-3.0"), list.atlas.texts)
     }
 
     @Test
@@ -387,6 +391,7 @@ class MineStateTest {
         assertEquals("a text stored twice", texts.size, texts.values.map { words(it.text) }.toSet().size)
         // each from its first words to its last: none cut short
         val ends = mapOf(
+            "gpl-3.0" to ("GNU GENERAL PUBLIC LICENSE Version 3, 29 June 2007" to "<https://www.gnu.org/licenses/why-not-lgpl.html>."),
             "ofl-1.1" to ("----------------------------------------------------------- SIL OPEN FONT LICENSE Version 1.1" to "OTHER DEALINGS IN THE FONT SOFTWARE."),
             "apache-2.0" to ("Apache License Version 2.0, January 2004" to "limitations under the License."),
             "mit" to ("Permission is hereby granted, free of charge" to "OTHER DEALINGS IN THE SOFTWARE."),
