@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- What went wrong and what to do next (ui/kit/Problems.kt), one pair a kind; the raw text only behind "Details". -->
+<resources>
+    <string name="kit_problem_offline">Keine Verbindung</string>
+    <string name="kit_problem_offline_next">Versuch es noch einmal, wenn du online bist</string>
+    <string name="kit_problem_no_answer">Der Server hat nicht geantwortet</string>
+    <string name="kit_problem_no_answer_next">Versuch es gleich noch einmal</string>
+    <string name="kit_problem_busy">Der Server ist ausgelastet</string>
+    <string name="kit_problem_busy_next">Versuch es in ein paar Minuten noch einmal</string>
+    <string name="kit_problem_nothing_there">Auf dem Server nicht gefunden</string>
+    <string name="kit_problem_nothing_there_next">Vielleicht wurde es verschoben: versuch es später noch einmal</string>
+    <string name="kit_problem_not_on_phone">Nicht auf diesem Telefon</string>
+    <string name="kit_problem_not_on_phone_next">Lade es herunter, um es offline zu nutzen</string>
+    <string name="kit_problem_no_space">Nicht genug Platz auf diesem Telefon</string>
+    <string name="kit_problem_no_space_next">Gib etwas Platz frei und versuch es noch einmal</string>
+    <string name="kit_problem_switched_off">Diese Quelle ist ausgeschaltet</string>
+    <string name="kit_problem_switched_off_next">Schalte sie unter %1$s ein</string>
+    <string name="kit_problem_needs_key">Diese Quelle braucht einen Schlüssel</string>
+    <string name="kit_problem_needs_key_next">Füge einen unter %1$s hinzu</string>
+    <string name="kit_problem_signed_out">Bei OpenStreetMap abgemeldet</string>
+    <string name="kit_problem_signed_out_next">Melde dich wieder an, um weiterzumachen</string>
+    <string name="kit_problem_damaged">Der Download ist beschädigt</string>
+    <string name="kit_problem_damaged_next">Versuch es noch einmal: er wird neu geladen</string>
+    <string name="kit_problem_other">Etwas ist schiefgegangen</string>
+    <string name="kit_problem_other_next">Die Details sagen, was passiert ist</string>
+    <string name="kit_problem_details">Details</string>
+</resources>

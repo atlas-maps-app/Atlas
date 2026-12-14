@@ -125,17 +125,17 @@ fun fastRefreshOn(p: Preferences): Boolean = p[SettingsKeys.MAP_FAST_REFRESH] ?:
 
 /**
  * The screen's haze, vignette and grain over the map, in that order (SettingsKeys.MAP_HAZE, MAP_VIGNETTE and
- * MAP_GRAIN): each on when unset.
+ * MAP_GRAIN): each off when unset.
  */
 fun screenEffectsOn(p: Preferences): Triple<Boolean, Boolean, Boolean> =
-    Triple(p[SettingsKeys.MAP_HAZE] ?: true, p[SettingsKeys.MAP_VIGNETTE] ?: true, p[SettingsKeys.MAP_GRAIN] ?: true)
+    Triple(p[SettingsKeys.MAP_HAZE] ?: false, p[SettingsKeys.MAP_VIGNETTE] ?: false, p[SettingsKeys.MAP_GRAIN] ?: false)
 
 /**
  * The map's palette where the user has picked none: the Map look's Alpha 22 (the first New look: the Tone off, the red
- * tiles as tiles_red, each guessed flat roof one of three mid greys). With [screenEffectsOn]'s effects and
- * MapParts.byDefault's parts the map then draws alpha 22's look, for now (the user, 4 November 2026: "Alpha 22s look by
- * default for now"; 94716e80 took its parts and effects, and its colours followed on 11 November: "Alpha 22 doesnt work
- * as the default look?").
+ * tiles as tiles_red, each guessed flat roof one of three mid greys). With MapParts.byDefault's parts the map then
+ * draws alpha 22's look, for now (the user, 4 November 2026: "Alpha 22s look by default for now"; 94716e80 took its
+ * parts and effects, and its colours followed on 11 November: "Alpha 22 doesnt work as the default look?"), but
+ * without that look's haze, vignette and grain, which are off when unset since 2 December ([screenEffectsOn]).
  */
 val DEFAULT_PALETTE: Palette = Palette(Preset.ALPHA_22)
 
@@ -170,9 +170,10 @@ object SettingsKeys {
     val MAP_TILT = doublePreferencesKey("map.tilt")
 
     /**
-     * The screen's haze, vignette and grain over the map ([screenEffectsOn]): on when unset, the renders' look, since 4
-     * November, for now (the user: "Alpha 22s look by default for now. Haze, vignette and grain on"); from 27 October
-     * off when unset, as each costs frame time ("disabled by default if they add performance overhead").
+     * The screen's haze, vignette and grain over the map ([screenEffectsOn]): off when unset (the user, 2 December
+     * 2026: "grain, haze, vignette off by default"). They were on when unset, the renders' look, from 4 November ("Alpha
+     * 22s look by default for now. Haze, vignette and grain on"), and off from 27 October before that, as each costs
+     * frame time ("disabled by default if they add performance overhead").
      */
     val MAP_HAZE = booleanPreferencesKey("map.haze")
 
@@ -224,8 +225,9 @@ object SettingsKeys {
      * layer and effect, each its own switch, and a switch for each group of them), so the map's panel shows on the phone
      * what each part costs (MapEngine.leaveOut). Unset, every part is drawn but the plinths (the user, 1 November
      * 2026), the quays' three parts and the water's light but its reflections ([leftOutParts], MapParts.byDefault:
-     * alpha 22's look for now, the user, 4 November 2026); the roofs' edges again since then, and the clouds' shadows
-     * since their rework (left out from alpha 19 until it, the user, 28 October 2026).
+     * alpha 22's look for now, the user, 4 November 2026), and the lit streets' glow (the user, 6 December 2026: "cost
+     * too much (Off by default)"); the roofs' edges again since 4 November, and the clouds' shadows since their rework
+     * (left out from alpha 19 until it, the user, 28 October 2026).
      */
     val MAP_PARTS_OFF = stringSetPreferencesKey("map.partsOff")
 

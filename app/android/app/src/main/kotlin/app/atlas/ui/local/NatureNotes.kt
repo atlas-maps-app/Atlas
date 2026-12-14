@@ -141,8 +141,9 @@ object NatureNotes {
         val facts = ArrayList<NoteFact>()
         if (tags["denotation"] == "natural_monument" || tags["monument"] == "yes" || "heritage" in tags) facts += NoteFact.Protected(tags["heritage"]?.takeIf { it != "yes" })
         planted(tags)?.let { y -> facts += if (today.year - y >= 80) NoteFact.Age(today.year - y) else NoteFact.Planted(y) }
-        tags["height"]?.toDoubleOrNull()?.takeIf { it >= 20 }?.let { facts += NoteFact.Height(it) }
-        tags["circumference"]?.toDoubleOrNull()?.takeIf { it >= 250 }?.let { facts += NoteFact.Girth(it.toInt()) }
+        // a number a tag does not hold ("NaN", "Infinity": toDoubleOrNull reads both) gives no fact, never a figure
+        tags["height"]?.toDoubleOrNull()?.takeIf { it.isFinite() && it >= 20 }?.let { facts += NoteFact.Height(it) }
+        tags["circumference"]?.toDoubleOrNull()?.takeIf { it.isFinite() && it >= 250 }?.let { facts += NoteFact.Girth(it.toInt()) }
         if (name != null) {
             val m = today.monthValue
             if (name.autumn != null && m in name.autumn) facts += NoteFact.Autumn(name.genus) else if (name.blossom != null && m in name.blossom) facts += NoteFact.Blossom
@@ -160,7 +161,8 @@ object NatureNotes {
             t["opening_hours"]?.let { facts += NoteFact.Hours(it) }
             if (t["wheelchair"] == "yes") facts += NoteFact.StepFree
             t["protect_class"]?.let { facts += NoteFact.Class(it) }
-            t["ele"]?.toDoubleOrNull()?.let { facts += NoteFact.Elevation(it.toInt()) }
+            // an elevation a tag does not hold ("NaN", "Infinity") gives no fact: NaN read "0 m up" (NaN.toInt() is 0)
+            t["ele"]?.toDoubleOrNull()?.takeIf { it.isFinite() }?.let { facts += NoteFact.Elevation(it.toInt()) }
             val what = t["leisure"] ?: t["natural"] ?: t["waterway"] ?: t["landuse"] ?: t["boundary"] ?: kind.id
             Note(kind, t["name"], what, t["garden:type"] ?: t["bird_hide"], facts, artFor(kind, t), f.distanceM, f.place)
         }
