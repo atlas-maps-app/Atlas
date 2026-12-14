@@ -244,11 +244,12 @@ private fun CountryCard(pack: Pack, bytes: Long, details: List<RegionDetail>, na
             bt(13f, 400, 17f, tnum = true), BODY, lines = 2,
         )
         if (kept.built > 0) BText(stringResource(R.string.mine_country_built, kept.built), bt(12f, 400, 15.5f, tnum = true), BODY, lines = 2)
-        val now = when (status) {
-            is Windows.Status.Fetching -> if ((status as Windows.Status.Fetching).tiles) stringResource(R.string.mine_country_getting) else stringResource(R.string.mine_country_building)
+        // every kind by its name, so that one the engine adds later fails to compile here instead of saying nothing (M9)
+        val now = when (val s = status) {
+            is Windows.Status.Fetching -> stringResource(if (s.tiles) R.string.mine_country_getting else R.string.mine_country_building)
             is Windows.Status.Building -> stringResource(R.string.mine_country_building)
             is Windows.Status.Waiting -> stringResource(R.string.mine_country_waiting)
-            else -> null
+            Windows.Status.Idle, null -> null
         }
         if (now != null) BText(now, bt(12f, 600, 15.5f), 0xFF1F3FC7, lines = 1)
         problem?.let { BText(stringResource(R.string.mine_country_problem, it.take(140)), bt(12f, 600, 15.5f), 0xFF9B2A24, lines = 3) }

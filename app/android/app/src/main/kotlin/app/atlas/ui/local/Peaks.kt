@@ -5,6 +5,7 @@ import app.atlas.geo.LatLon
 import app.atlas.geo.Sun
 import app.atlas.model.Place
 import app.atlas.places.Localise
+import app.atlas.search.Elevation
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -29,13 +30,7 @@ object Peaks {
     private const val REFRACTION = 0.13
 
     /** The height in a tag: "2052", "1,234.5", "712 m", "2.052 m;2050"; null when it is not one number. */
-    fun parseEle(text: String?): Double? {
-        val t = text?.trim()?.substringBefore(';')?.removeSuffix("m")?.removeSuffix("M")?.trim() ?: return null
-        if (t.isEmpty()) return null
-        // "1,234.5" is a thousands comma; "1234,5" a decimal one.
-        val normal = if (',' in t && '.' in t) t.replace(",", "") else if (Regex("""^\d+,\d{1,2}$""").matches(t)) t.replace(',', '.') else t.replace(",", "")
-        return normal.toDoubleOrNull()?.takeIf { it > -500 && it < 9000 }
-    }
+    fun parseEle(text: String?): Double? = Elevation.metres(text)
 
     /** The named peaks of [places] seen from [at], nearest first. */
     fun of(at: LatLon, places: List<Place>, lang: String?): List<Peak> =

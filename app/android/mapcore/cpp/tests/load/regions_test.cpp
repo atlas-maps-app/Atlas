@@ -385,20 +385,30 @@ TEST_CASE("load: the canal ring's raw.json loaded as a region, with nothing that
     }
 }
 
-TEST_CASE("load: every region's buildings, with nothing that cannot be there and what the cleaning did "
-          "(ATLAS_REGIONS_DIR)") {
+TEST_CASE("load: every region's buildings, with nothing that cannot be there and what the cleaning did; none of the "
+          "regions listed without its extract (ATLAS_REGIONS_DIR)") {
     const std::string dir = atlas::test::environment("ATLAS_REGIONS_DIR");
     if (dir.empty()) {
         MESSAGE("ATLAS_REGIONS_DIR is not set: the regions are not loaded here");
         return;
     }
+    // every region the folder lists (its region.json) with its extract: one without would pass unloaded
     std::vector<std::filesystem::path> regions;
+    std::vector<std::string> unloaded;
     for (const auto& e : std::filesystem::directory_iterator(dir)) {
-        if (std::filesystem::exists(e.path() / "raw.json") && std::filesystem::exists(e.path() / "region.json")) {
+        if (!std::filesystem::exists(e.path() / "region.json")) continue;
+        if (std::filesystem::exists(e.path() / "raw.json")) {
             regions.push_back(e.path());
+        } else {
+            unloaded.push_back(e.path().filename().string());
         }
     }
     std::ranges::sort(regions);
+    std::ranges::sort(unloaded);
+    std::string without;
+    for (const std::string& name : unloaded) without += (without.empty() ? "" : ", ") + name;
+    CHECK_MESSAGE(unloaded.empty(), "regions without their raw.json in ATLAS_REGIONS_DIR: " << without);
+    CHECK_FALSE(regions.empty());
     for (const std::filesystem::path& folder : regions) {
         const std::string name = folder.filename().string();
         const std::string text = read_text(folder / "raw.json");

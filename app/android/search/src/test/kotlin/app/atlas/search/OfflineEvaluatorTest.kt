@@ -490,6 +490,80 @@ class OfflineEvaluatorTest {
     }
 
     /**
+     * A phrase of "late" with no word of the night or the evening in it moves no hour either (Search's F1): German
+     * "lange offen" is open long, so "ab 12 Uhr" stays noon and "ab 8 Uhr" the morning, and alone it is open late still.
+     * (The names of the late shops and night pharmacies, "Spätkauf" and "nachtapotheek", were here too: since Search's
+     * G8 such a name makes the hour beside it the night's and keeps its kind, below.)
+     */
+    @Test
+    fun aLatePhraseWithNoWordOfTheNightMovesNoHour() {
+        for ((line, lang, want) in listOf(
+            Triple("Restaurant ab 12 Uhr lange offen", "de", "open at 12:00"),
+            Triple("Café ab 8 Uhr lange offen", "de", "open at 08:00"),
+            Triple("Bars die lange offen haben", "de", "open Late"),
+        )) assertEquals("$lang: $line", setOf(want), hours(line, lang))
+    }
+
+    /**
+     * A late shop's or a night pharmacy's name keeps its kind beside an hour, and the hour is the night's (Search's G8):
+     * an hour that may be either half of the day, or 12, right before such a name or right after it is the night's by
+     * H2's hours (6 to 11 the evening's, 12 midnight, 1 to 5 stay), whatever the name's words; "at 11 night shop" lost
+     * the shops and "om 11 uur nachtapotheek" was the morning's. An hour that says its half of the day keeps it.
+     */
+    @Test
+    fun aNightShopsNameKeepsItsKindAndTheHourIsTheNights() {
+        val shop = "convenience"
+        val pharmacy = "value=pharmacy"
+        for ((line, lang, kind, want) in listOf(
+            listOf("at 11 night shop", "en", shop, "open at 23:00"),
+            listOf("at 11 night pharmacy", "en", pharmacy, "open at 23:00"),
+            listOf("at 2 night shop", "en", shop, "open at 02:00"),
+            listOf("at 12 night shop", "en", shop, "open at 00:00"),
+            listOf("om 11 uur nachtapotheek", "nl", pharmacy, "open at 23:00"),
+            listOf("om 10 uur avondwinkel", "nl", shop, "open at 22:00"),
+            listOf("um 11 Uhr Spätkauf", "de", shop, "open at 23:00"),
+            listOf("um 11 Uhr Nachtapotheke", "de", pharmacy, "open at 23:00"),
+            listOf("à 11 h pharmacie de nuit", "fr", pharmacy, "open at 23:00"),
+            // the other order reads alike
+            listOf("night pharmacy at 11", "en", pharmacy, "open at 23:00"),
+            listOf("nachtapotheek om 11 uur", "nl", pharmacy, "open at 23:00"),
+            listOf("Spätkauf um 11 Uhr", "de", shop, "open at 23:00"),
+            listOf("Nachtapotheke um 11 Uhr", "de", pharmacy, "open at 23:00"),
+            listOf("pharmacie de nuit à 11 h", "fr", pharmacy, "open at 23:00"),
+            // as before: an hour that says its half of the day, and a name with no hour
+            listOf("om 23 uur nachtapotheek", "nl", pharmacy, "open at 23:00"),
+            listOf("at 11 am night pharmacy", "en", pharmacy, "open at 11:00"),
+            listOf("night pharmacy", "en", pharmacy, "open Late"),
+        )) {
+            val q = QueryParser.parse(line, lang, now = Fixtures.saturday.withHour(10)).query
+            assertTrue("$lang: $line: $q", kind in "$q")
+            assertEquals("$lang: $line", setOf(want), hours(line, lang))
+        }
+    }
+
+    /**
+     * A "Notapotheke" is the pharmacy on duty, by day too (a Sunday at 11), not a night's name (Search's H2): beside an
+     * hour it is the pharmacies open at that hour as typed; alone, the pharmacies open now, as "Notdienstapotheke" is,
+     * also where the hours are asked. A "Nachtapotheke" keeps the night's hour (G8, above).
+     */
+    @Test
+    fun aNotapothekeIsThePharmacyOnDutyNotANightsName() {
+        for ((line, want) in listOf(
+            "um 11 Uhr Notapotheke" to "open at 11:00", "Notapotheke um 11 Uhr" to "open at 11:00",
+            "Notapotheke" to "open now", "Notapotheken" to "open now",
+            "Notapotheke Öffnungszeiten" to "open now", "Notapotheken Öffnungszeiten" to "open now",
+        )) {
+            val p = QueryParser.parse(line, "de", now = Fixtures.saturday.withHour(10))
+            assertTrue("$line: the pharmacy: ${p.query}", "value=pharmacy" in "${p.query}")
+            assertEquals(line, setOf(want), hours(line, "de"))
+            assertEquals(line, if ("Öffnungszeiten" in line) Ask.HOURS else Ask.LIST, p.ask)
+            var area = false
+            p.query.walk { if (it is Query.InArea) area = true }
+            assertFalse("$line: no area: ${p.query}", area)
+        }
+    }
+
+    /**
      * A bare 1 to 4 with a verb of closing (Search's H3): the afternoon's, but a bar's is the night's; the chip says the
      * hour taken.
      */
@@ -705,5 +779,20 @@ class OfflineEvaluatorTest {
         fun names(text: String) = OfflineEvaluator(bars).run(QueryParser.parse(text, now = at.now).query, at).hits.mapNotNull { it.record.name() }.toSet()
         assertEquals(setOf("P21", "P22", "P23", "P24"), names("bars that close before 11:59"))
         assertEquals(emptySet<String>(), names("bars that close before 12:00"))
+    }
+
+    /**
+     * "Rated 4 or more" takes a rating from 0 to 5 alone (Search's G4): the context's own reads [PlaceRating], so a place
+     * rated "Infinity", "1e20" or "37" is unrated there, as one rated "NaN" or "-1"; one rated "4.5" passes as before.
+     */
+    @Test
+    fun ratedTakesOnlyARating() {
+        val places = listOf("4.5", "Infinity", "NaN", "1e20", "-1", "37").mapIndexed { i, v ->
+            app.atlas.model.Place(OsmId(OsmType.NODE, 960_001L + i), LatLon(52.37 + i * 0.0001, 4.88), mapOf("amenity" to "restaurant", "name" to "R$v"), extra = mapOf("rating" to v))
+        }
+        val hits = OfflineEvaluator(MemoryPlaces(places, country = null)).run(
+            Query.And(listOf(Query.tags("amenity=restaurant"), Query.Rated(app.atlas.places.CompareOp.GE, 4.0))), EvalContext(hours = Nowhere),
+        ).hits
+        assertEquals(listOf("R4.5"), hits.map { it.record.name() })
     }
 }

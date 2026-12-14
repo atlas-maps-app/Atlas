@@ -20,6 +20,7 @@
 #include "gpu/PipelineCache.hpp"
 #include "standin/City.hpp"
 #include "standin/Session.hpp"
+#include "standin/SessionMap.hpp"
 #include "standin/View.hpp"
 #include "tests/gpu/gpu_fixture.hpp"
 #include "tests/gpu/session_fixture.hpp"
@@ -161,6 +162,7 @@ namespace fs = std::filesystem;
 }
 
 constexpr vk::Extent2D size{.width = 96, .height = 160};
+constexpr vk::Extent2D wider{.width = 128, .height = 160};
 
 /// Draws `n` frames of the board's view; how many went out.
 int draw(standin::Session& session, int n) {
@@ -245,6 +247,63 @@ struct OnDisk {
     if (file.bytes.size() < sizeof(gpu::CacheHeader)) return {};
     return {file.bytes.begin() + static_cast<std::ptrdiff_t>(sizeof(gpu::CacheHeader)), file.bytes.end()};
 }
+
+/// A frame that only clears (the main pass's begin, next, end), its targets held apart as the map's frame builder holds
+/// them (a resize keeps the frame); the next makings of its targets, or of it whole, refused as a device out of memory
+/// refuses them.
+class ClearFrame final : public gpu::Content {
+public:
+    [[nodiscard]] gpu::Result<void> prepare(const gpu::MainPass& /*pass*/, const gpu::Output& /*output*/) override {
+        if (refuse_frames_ == 0) return {};
+        --refuse_frames_;
+        return gpu::fail("planted: the device refused the frame");
+    }
+    void release() override {}
+    void record(const gpu::FrameContext& f) override {
+        f.frames.mark(f.slot, gpu::Mark::offscreen);
+        f.pass.begin(f.cmd, f.sync, f.image, {0.25F, 0.5F, 0.75F, 1.0F});
+        if (f.pass.composite()) f.pass.next(f.cmd, f.sync);
+        f.pass.end(f.cmd, f.sync, f.image);
+        f.frames.mark(f.slot, gpu::Mark::main);
+        f.frames.mark(f.slot, gpu::Mark::after);
+    }
+    [[nodiscard]] bool resizes() const noexcept override { return true; }
+    [[nodiscard]] gpu::Result<void> prepare_targets(const gpu::MainPass& /*pass*/,
+                                                    const gpu::Output& /*output*/) override {
+        if (refuse_targets_ == 0) return {};
+        --refuse_targets_;
+        return gpu::fail("planted: the device refused the frame's targets");
+    }
+    /// The next `n` makings of its targets refused.
+    void refuse_targets(int n) noexcept { refuse_targets_ = n; }
+    /// The next `n` prepares of it whole refused.
+    void refuse_frames(int n) noexcept { refuse_frames_ = n; }
+
+private:
+    int refuse_targets_ = 0;
+    int refuse_frames_ = 0;
+};
+
+/// The app's map as the session draws it (Session::map), its frame a ClearFrame: made at once, ready once made.
+class ClearMap final : public standin::SessionMap {
+public:
+    [[nodiscard]] std::string make(const gpu::Device& /*device*/, const gpu::PipelineCache& /*cache*/,
+                                   gpu::PipelineWatch* /*watch*/) override {
+        made_ = true;
+        return {};
+    }
+    [[nodiscard]] bool made() const noexcept override { return made_; }
+    void release(gpu::PipelineWatch* /*watch*/) noexcept override { made_ = false; }
+    [[nodiscard]] gpu::Content& content() noexcept override { return frame_; }
+    [[nodiscard]] bool ready() const noexcept override { return made_; }
+    void next(const style::CameraState& /*camera*/, double /*seconds*/) override {}
+    [[nodiscard]] standin::MapCounts counts() const noexcept override { return {}; }
+    [[nodiscard]] ClearFrame& frame() noexcept { return frame_; }
+
+private:
+    ClearFrame frame_;
+    bool made_ = false;
+};
 
 } // namespace
 
@@ -927,8 +986,8 @@ TEST_CASE("the Map look's compression switch makes the output again with it, onc
     }
 }
 
-TEST_CASE("a detach on its way (leave): no frame begins on the window going, until it goes or another is attached; "
-          "then the frames are drawn again") {
+TEST_CASE("a detach on its way (leave): no frame begins on the window going and no output is made for it, until it "
+          "goes or another is attached; then the frames are drawn again") {
     // jni/Bridge.cpp's detach says so before it posts the detach and waits: the frame in its acquire gives the wait up
     // within a slice (tests/gpu/frames_vk_test, swapchain_vk_test), and no frame begins from the word to the detach.
     if (!test::open_session()) return;
@@ -940,12 +999,20 @@ TEST_CASE("a detach on its way (leave): no frame begins on the window going, unt
     {
         standin::Session session(*started, session_in(dir));
         std::string why;
-        ATLAS_REQUIRE(session.attach(std::make_unique<test::OffscreenWindow>(), size, why), why);
+        auto window = std::make_unique<test::OffscreenWindow>();
+        const test::OffscreenWindow& going = *window;
+        ATLAS_REQUIRE(session.attach(std::move(window), size, why), why);
         ATLAS_REQUIRE(session.bench(1, started->device->facts().choice, pills).empty());
         CHECK(draw(session, 2) == 2);
         session.leave();
         CHECK(draw(session, 3) == 0);
         CHECK(has(session.health(), "undrawn 3 (the window is going)"));
+        // nor is an output made for it: a resize posted before its destroy, the remake of a frame that came back out of
+        // date (jni/Bridge.cpp's resize and draw)
+        CHECK(going.made() == 1);
+        session.resize(wider);
+        session.remake();
+        CHECK(going.made() == 1);
         session.detach();
         // the word went with the window: the next one draws
         ATLAS_REQUIRE(session.attach(std::make_unique<test::OffscreenWindow>(), size, why), why);
@@ -955,6 +1022,47 @@ TEST_CASE("a detach on its way (leave): no frame begins on the window going, unt
         CHECK(draw(session, 1) == 0);
         ATLAS_REQUIRE(session.attach(std::make_unique<test::OffscreenWindow>(), size, why), why);
         CHECK(draw(session, 2) == 2);
+        const std::vector<std::string> messages = started->instance->messages().take();
+        CHECK_MESSAGE(messages.empty(), (messages.empty() ? std::string() : messages.front()));
+        session.close();
+    }
+}
+
+TEST_CASE("the app's map after a resize refused (its frame's targets at the new size, or the swapchain): the frame is "
+          "made afresh at the next frame into the window, once; refused there too, the map is off for the session") {
+    if (!test::open_session()) return;
+    const Folder folder("refused-resize");
+    const fs::path& dir = folder.path();
+    if (!can_start(dir)) return;
+    auto started = gpu::start_guarded(start_in(dir));
+    ATLAS_REQUIRE(started.has_value(), started.error().reason);
+    {
+        ClearMap map;
+        standin::Session session(*started, session_in(dir));
+        CHECK(session.map(&map).empty());
+        auto made = std::make_unique<test::OffscreenWindow>();
+        test::OffscreenWindow& window = *made;
+        std::string why;
+        ATLAS_REQUIRE(session.attach(std::move(made), size, why), why);
+        CHECK(draw(session, 2) == 2);
+        // the frame's targets refused at a new size: it goes, and the next frame makes it afresh
+        map.frame().refuse_targets(1);
+        session.resize(wider);
+        CHECK(session.drawing());
+        CHECK(draw(session, 2) == 2);
+        // the swapchain refused at a new size: the frame goes with it, and the next frame into the next one makes it
+        window.refuse(1);
+        session.resize(size);
+        CHECK_FALSE(session.drawing());
+        session.remake();
+        CHECK(session.drawing());
+        CHECK(draw(session, 2) == 2);
+        // refused at a new size and again at the next frame: one try, then the map is off, as at its first frame
+        map.frame().refuse_targets(1);
+        map.frame().refuse_frames(1);
+        session.resize(wider);
+        CHECK(draw(session, 2) == 0);
+        CHECK(session.off_reason().starts_with("the map's frame could not be made"));
         const std::vector<std::string> messages = started->instance->messages().take();
         CHECK_MESSAGE(messages.empty(), (messages.empty() ? std::string() : messages.front()));
         session.close();
