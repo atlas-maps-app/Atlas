@@ -54,6 +54,7 @@
 #include <format>
 #include <fstream>
 #include <iterator>
+#include <limits>
 #include <memory>
 #include <numbers>
 #include <optional>
@@ -1232,13 +1233,14 @@ namespace {
 
 /// The blank pixels within the disc of the sphere the ground bends to (its rays meet it more than 2 px inside its
 /// limb): the clear colour's (green) or the sky's (magenta, magenta_sky's: the ground pass shades whatever no world
-/// covers with the sky), and the disc's pixels.
+/// covers with the sky), and the disc's pixels; each blank one's place (x, y) into `where` where given.
 struct DiscCount {
     std::size_t clear = 0;
     std::size_t disc = 0;
 };
 
-[[nodiscard]] DiscCount blank_in_disc(const gpu::Pixels& p, const view::View& v) {
+[[nodiscard]] DiscCount blank_in_disc(const gpu::Pixels& p, const view::View& v,
+                                      std::vector<std::array<std::uint32_t, 2>>* where = nullptr) {
     const view::Camera& c = v.camera();
     const view::Vec3& e = c.eye();
     const view::Vec3 to{-e.x, -view::earth_radius - e.y, -e.z}; // the sphere's centre from the eye
@@ -1261,7 +1263,10 @@ struct DiscCount {
             const int r8 = p.rgba[i];
             const int g8 = p.rgba[i + 1];
             const int b8 = p.rgba[i + 2];
-            if ((g8 > r8 + 50 && g8 > b8 + 50) || (r8 > g8 + 50 && b8 > g8 + 50)) ++n.clear;
+            if ((g8 > r8 + 50 && g8 > b8 + 50) || (r8 > g8 + 50 && b8 > g8 + 50)) {
+                ++n.clear;
+                if (where != nullptr) where->push_back({x, y});
+            }
         }
     }
     return n;
@@ -3227,6 +3232,328 @@ TEST_CASE("the world's names: a sea whose point lies off the frame is named wher
         ATLAS_REQUIRE(own.has_value());
         CHECK(std::abs(back.x - own->x) <= 1.0);
         CHECK(std::abs(back.y - own->y) <= 6.0);
+    }
+    std::error_code ec;
+    fs::remove_all(guard, ec);
+}
+
+namespace {
+
+/// The globe's levels kept resident from the first frame on (scene/WorldTiles.cpp's pinned levels: L0 to L3).
+constexpr std::uint8_t globe_resident = 3;
+
+/// A frame's world draws as the sweep's message names them (z/x/y:cells, ~ while the tile fades in, c for a pole's
+/// cap), sorted.
+[[nodiscard]] std::set<std::string> draw_names(const scene::WorldFrame& f) {
+    std::set<std::string> names;
+    for (const scene::WorldDraw& d : f.draws) {
+        names.insert(std::format("{}/{}/{}:{:x}{}{}", d.tile->key.z, d.tile->key.x, d.tile->key.y, d.cells,
+                                 d.fade < 1.0F ? "~" : "", d.tile->cap != 0 ? "c" : ""));
+    }
+    return names;
+}
+
+/// The names of a list of them, spaces between, as a set.
+[[nodiscard]] std::set<std::string> names_in(std::string_view list) {
+    std::set<std::string> names;
+    std::size_t at = 0;
+    while (at < list.size()) {
+        const std::size_t start = list.find_first_not_of(' ', at);
+        if (start == std::string_view::npos) break;
+        const std::size_t end = std::min(list.find(' ', start), list.size());
+        names.emplace(list.substr(start, end - start));
+        at = end;
+    }
+    return names;
+}
+
+/// The names of `a` that `b` lacks, a space before each ("none" for none).
+[[nodiscard]] std::string names_beyond(const std::set<std::string>& a, const std::set<std::string>& b) {
+    std::string s;
+    for (const std::string& n : a) {
+        if (!b.contains(n)) s += " " + n;
+    }
+    return s.empty() ? " none" : s;
+}
+
+/// Where the ray of `v` through the point (`x`, `y`) of its frame (device pixels) meets the sphere the ground bends to:
+/// the bend's, tangent to the ground at the camera's target, which lies at `lat0`, `lon0` (scene::sphere_offset's);
+/// its latitude and longitude, degrees, or none where the ray misses it.
+[[nodiscard]] std::optional<std::array<double, 2>> ground_at(const view::View& v, double lat0, double lon0, double x,
+                                                             double y) {
+    const view::Camera& c = v.camera();
+    const view::Vec3& e = c.eye();
+    const double kx = ((x / v.device().density) - c.cx()) / c.focal();
+    const double ky = -(((y / v.device().density) - c.cy()) / c.focal());
+    view::Vec3 r{(c.right().x * kx) + (c.up().x * ky) + c.forward().x,
+                 (c.right().y * kx) + (c.up().y * ky) + c.forward().y,
+                 (c.right().z * kx) + (c.up().z * ky) + c.forward().z};
+    const double len = std::sqrt((r.x * r.x) + (r.y * r.y) + (r.z * r.z));
+    r = {r.x / len, r.y / len, r.z / len};
+    // the eye from the sphere's centre, a radius under the target
+    const double radius = view::earth_radius;
+    const view::Vec3 m{e.x, e.y + radius, e.z};
+    const double b = (r.x * m.x) + (r.y * m.y) + (r.z * m.z);
+    const double q = (b * b) - ((m.x * m.x) + (m.y * m.y) + (m.z * m.z) - (radius * radius));
+    if (q < 0.0) return std::nullopt;
+    const double t = -b - std::sqrt(q);
+    // the place from the centre, east, up and south at the target; then on the axes of the target's meridian: towards
+    // it on the equator, east of it, and north
+    const double east = m.x + (t * r.x);
+    const double up = m.y + (t * r.y);
+    const double south = m.z + (t * r.z);
+    const double st = pymath::sin(pymath::radians(lat0));
+    const double ct = pymath::cos(pymath::radians(lat0));
+    const double towards = (up * ct) + (south * st);
+    const double north = (up * st) - (south * ct);
+    return std::array<double, 2>{pymath::degrees(pymath::atan2(north, pymath::hypot(towards, east))),
+                                 lon0 + pymath::degrees(pymath::atan2(east, towards))};
+}
+
+/// A blank pixel (`x`, `y`) of `p`, `v`'s frame over (`lat0`, `lon0`), and what frame `f` drew about it: its colour and
+/// its 3 × 3's (rows from the top), where its ray meets the bent ground and the metres a pixel spans there across and
+/// down; then each draw whose tile's box holds that place, coarse to fine: its fade, the cell the place lies in (rows
+/// of equal latitude from the north, as the packer cuts them) and whether the draw asks for it, and the metres to the
+/// nearest edge of the box and of the cell; and each draw whose box holds a neighbour's place alone, with the metres
+/// to it.
+[[nodiscard]] std::string pixel_around(const gpu::Pixels& p, const view::View& v, const scene::WorldFrame& f,
+                                       double lat0, double lon0, std::uint32_t x, std::uint32_t y) {
+    const auto colour = [&p](std::uint32_t px, std::uint32_t py) {
+        const std::size_t i = 4 * ((std::size_t{py} * p.width) + px);
+        return std::format("#{:02x}{:02x}{:02x}", p.rgba[i], p.rgba[i + 1], p.rgba[i + 2]);
+    };
+    std::string s = std::format("({}, {}) {}, its 3 x 3", x, y, colour(x, y));
+    std::vector<std::array<double, 2>> near;
+    for (int dy = -1; dy <= 1; ++dy) {
+        s += " [";
+        for (int dx = -1; dx <= 1; ++dx) {
+            const std::int64_t px = std::int64_t{x} + dx;
+            const std::int64_t py = std::int64_t{y} + dy;
+            const bool in = px >= 0 && py >= 0 && px < std::int64_t{p.width} && py < std::int64_t{p.height};
+            s += in ? colour(static_cast<std::uint32_t>(px), static_cast<std::uint32_t>(py)) : std::string("-");
+            if (dx < 1) s += " ";
+            if (in && (dx != 0 || dy != 0)) {
+                const auto g = ground_at(v, lat0, lon0, static_cast<double>(px) + 0.5, static_cast<double>(py) + 0.5);
+                if (g) near.push_back(*g);
+            }
+        }
+        s += "]";
+    }
+    const auto at = ground_at(v, lat0, lon0, x + 0.5, y + 0.5);
+    if (!at) return s + ", its ray misses the sphere";
+    const double lat = (*at)[0];
+    const double lon = (*at)[1];
+    // the metres a degree north and east there, on the sphere
+    const double north_m = view::earth_radius * std::numbers::pi / 180.0;
+    const double east_m = north_m * pymath::cos(pymath::radians(lat));
+    const auto metres = [&](const std::array<double, 2>& a) {
+        const double dn = (a[0] - lat) * north_m;
+        const double de = (a[1] - lon) * east_m;
+        return std::sqrt((dn * dn) + (de * de));
+    };
+    const auto across = ground_at(v, lat0, lon0, x + 1.5, y + 0.5);
+    const auto down = ground_at(v, lat0, lon0, x + 0.5, y + 1.5);
+    s += std::format(", at latitude {:.5f}, longitude {:.5f} ({:.0f} by {:.0f} m a pixel):", lat, lon,
+                     across ? metres(*across) : 0.0, down ? metres(*down) : 0.0);
+    constexpr double grid = 1e-7;
+    constexpr int n = scene::world_cells_per_side;
+    using Edge = std::pair<const char*, double>;
+    // the nearest edge of a box (south, west, north, east, degrees) from the place, and the metres to it
+    const auto nearest_edge = [&](double south, double west, double north, double east) {
+        const std::array<Edge, 4> edges{Edge{"north", (north - lat) * north_m}, Edge{"south", (lat - south) * north_m},
+                                        Edge{"west", (lon - west) * east_m}, Edge{"east", (east - lon) * east_m}};
+        return *std::ranges::min_element(edges, {}, &Edge::second);
+    };
+    for (const scene::WorldDraw& d : f.draws) {
+        const scene::WorldTile& t = *d.tile;
+        if (t.cap != 0) continue;
+        const std::array<std::int32_t, 4> b = tiles::tile_box(t.key);
+        const double south = b[0] * grid;
+        const double west = b[1] * grid;
+        const double north = b[2] * grid;
+        const double east = b[3] * grid;
+        const auto holds = [&](const std::array<double, 2>& a) {
+            return a[0] >= south && a[0] <= north && a[1] >= west && a[1] <= east;
+        };
+        const std::string name = std::format("{}/{}/{}{}", t.key.z, t.key.x, t.key.y,
+                                             d.fade < 1.0F ? std::format(" fading at {:.2f}", d.fade) : "");
+        if (!holds(*at)) {
+            double off = std::numeric_limits<double>::infinity();
+            for (const std::array<double, 2>& g : near) {
+                if (holds(g)) off = std::min(off, metres(g));
+            }
+            if (std::isfinite(off)) s += std::format(" {} beside, a neighbour's place in it {:.0f} m off;", name, off);
+            continue;
+        }
+        const double row = (north - south) / n;
+        const double column = (east - west) / n;
+        const int r = std::clamp(static_cast<int>((north - lat) / row), 0, n - 1);
+        const int c = std::clamp(static_cast<int>((lon - west) / column), 0, n - 1);
+        const bool asked = ((d.cells >> static_cast<std::uint32_t>((r * n) + c)) & 1U) != 0U;
+        const Edge box_edge = nearest_edge(south, west, north, east);
+        const Edge cell_edge =
+            nearest_edge(north - ((r + 1) * row), west + (c * column), north - (r * row), west + ((c + 1) * column));
+        s += std::format(" {} cell r{}c{} ({}), {:.0f} m from its {} edge and {:.0f} m from its cell's {};", name, r, c,
+                         asked ? "drawn" : "not drawn", box_edge.second, box_edge.first, cell_edge.second,
+                         cell_edge.first);
+    }
+    return s;
+}
+
+/// draw_world_complete with the tiles' fades on a test's clock (WorldTiles::clock_for_tests): `clock` a second on at
+/// each frame, so a tile is whole from the frame after the first that draws it, and the map comes to be complete.
+void draw_world_complete_on(standin::Session& session, frame::MapFrame& map, const style::CameraState& cam,
+                            scene::WorldTiles& world, double& clock) {
+    const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(240);
+    int frames = 0;
+    while (std::chrono::steady_clock::now() < until) {
+        clock += 1.0;
+        world.clock_for_tests(clock);
+        const standin::Drawn s = session.draw(cam, {});
+        if (s.stale) session.remake();
+        frames += s.drawn ? 1 : 0;
+        const scene::WorldFrame* f = world.frame();
+        if (map.complete() && f != nullptr && f->wanted == 0 && frames > 2) return;
+        world.wait_idle();
+    }
+}
+
+} // namespace
+
+TEST_CASE("the bend's pixel: from 4,605,208 m over Amsterdam, the world held as it was in the sweep's two frames that "
+          "left a pixel blank (step 92 of 120, host-tsan: Core runs 48097302398 and 49371972523), its fading tiles at "
+          "0 and at half, no pixel of the bent ground is blank") {
+    const std::string world_dir = environment("ATLAS_WORLD_DIR");
+    if (world_dir.empty()) {
+        MESSAGE("ATLAS_WORLD_DIR is not set: the bend's pixel is not drawn here");
+        return;
+    }
+    if (!test::open_session()) return;
+    const std::string out = environment("ATLAS_LOOK_OUT");
+    std::vector<frame::MapPack> packs = world_packs(world_dir);
+    ATLAS_REQUIRE(packs.size() > 1);
+    const fs::path guard = fs::temp_directory_path() / std::format("atlas-bendpixel-{}", ::getpid());
+    auto started = start_world(guard);
+    if (!started) {
+        // a Vulkan without a window system (CI's arm64 lavapipe) skips, as the map's other sessions do
+        if (auto instance = test::open_instance({}); instance) test::cannot_present(*instance, started.error().reason);
+        return;
+    }
+    {
+        frame::MapFrame map(2, [] {}, {.cache_dir = guard, .clear = green_clear});
+        standin::Session session(*started, {.cache_file = guard / "pipelines.bin", .spirv = 42});
+        CHECK(map.set_packs(std::move(packs)).find("world-globe listed") != std::string::npos);
+        CHECK(session.map(&map).empty());
+        auto window = std::make_unique<KeptWindow>();
+        KeptWindow* kept = window.get();
+        std::string why;
+        ATLAS_REQUIRE(session.attach(std::move(window), size, why), why);
+        // the tiles' cover alone, as the sweep draws it: a pixel no tile draws is the sky's, magenta
+        const NoLadder cover_alone;
+        map.set_theme(magenta_sky());
+        // the map is made with the session's (Session::map): its world's fades on the test's clock from the first
+        // frame on, a second a frame, and its tiles finer than the globe's resident levels held from the first on
+        scene::WorldTiles* world = map.world() != nullptr ? map.world()->world_tiles() : nullptr;
+        ATLAS_REQUIRE(world != nullptr);
+        double clock = 0.0;
+        world->clock_for_tests(clock);
+        // the tiles that may come: the globe's resident levels and `keys`
+        const auto let_come = [world](std::vector<tiles::TileKey> keys) {
+            world->hold_for_tests([keys = std::move(keys)](const tiles::TileKey& k) {
+                return k.z <= globe_resident || std::ranges::find(keys, k) != keys.end();
+            });
+        };
+        let_come({});
+        // first from 60,000 km, whose view wants nothing finer than the globe's resident levels
+        style::CameraState cam = camera(52.37, 4.89, 0.0, 0.0, 60'000'000.0);
+        cam.pack_id = 0;
+        cam.flags = 0;
+        draw_world_complete_on(session, map, cam, *world, clock);
+        // then the sweep's step 92, at Amsterdam: its four tiles drawn whole come first
+        cam.distance = 1'000.0 * pymath::pow(60'000.0, 92.0 / 120.0);
+        const std::vector<tiles::TileKey> whole{tiles::TileKey(4, 7, 4), tiles::TileKey(4, 7, 5),
+                                                tiles::TileKey(4, 8, 4), tiles::TileKey(4, 8, 5)};
+        let_come(whole);
+        const auto drawn_now = [world](const tiles::TileKey& k) {
+            const scene::WorldFrame* f = world->frame();
+            return f != nullptr &&
+                   std::ranges::any_of(f->draws, [&k](const scene::WorldDraw& d) { return d.tile->key == k; });
+        };
+        for (int i = 0; i < 8 && !std::ranges::all_of(whole, drawn_now); ++i) {
+            clock += 1.0;
+            world->clock_for_tests(clock);
+            CHECK(session.draw(cam, {}).drawn);
+            world->wait_idle();
+        }
+        ATLAS_REQUIRE(std::ranges::all_of(whole, drawn_now));
+        // then each frame's fading tiles: the first frame to draw them, a second on, has them at 0 (as the first
+        // frame that draws a tile has it), and one 0.09 s later at half (scene::world_fade_seconds, 0.18 s); B's
+        // frames at A's seconds again, so A's tiles are at 0 and at half in them too. The tiles wanted besides them
+        // are kept from coming, their places drawn by their nearest resident ancestors.
+        const double first = clock + 1.0;
+        const std::string both = "0/0/0:1c 2/0/1:cccc 2/1/0:fff0 2/1/2:ccc 2/2/0:fff0 2/2/1:22cc 2/2/2:333 2/3/1:33 "
+                                 "3/1/2:ffff 3/1/3:ffff 3/2/1:ffff 3/3/1:ffff 3/3/2:ccff 3/3/3:cccc 3/3/4:ffff "
+                                 "3/4/1:ffff 3/4/2:ffff 3/4/3:ccf3 3/4/4:ffff 3/5/1:ffff 3/5/2:ffff 3/6/2:ffff "
+                                 "4/7/4:ffff 4/7/5:ffff 4/7/6:ffff~ 4/8/4:ffff 4/8/5:ffff 4/8/6:ffff~ 4/9/4:ffff~ "
+                                 "4/9/5:ffff~";
+        struct Held {
+            const char* name;
+            std::vector<tiles::TileKey> fading; // resident, fading in
+            const char* alone;                  // what its frame drew besides `both`
+            std::size_t wanted;
+        };
+        const std::array<Held, 2> frames{
+            Held{.name = "A (Core run 48097302398, loadfacts4 a90a16ef)",
+                 .fading = {tiles::TileKey(4, 7, 6), tiles::TileKey(4, 8, 6), tiles::TileKey(4, 9, 4),
+                            tiles::TileKey(4, 9, 5)},
+                 .alone = " 2/1/1:8804",
+                 .wanted = 3},
+            Held{.name = "B (Core run 49371972523, engine 5cc3d191)",
+                 .fading = {tiles::TileKey(4, 7, 6), tiles::TileKey(4, 8, 6), tiles::TileKey(4, 9, 4),
+                            tiles::TileKey(4, 9, 5), tiles::TileKey(4, 7, 7)},
+                 .alone = " 2/1/1:4 4/7/7:ffff~",
+                 .wanted = 2}};
+        std::vector<tiles::TileKey> resident = whole;
+        for (const Held& h : frames) {
+            resident.insert(resident.end(), h.fading.begin(), h.fading.end());
+            let_come(resident);
+            world->wait_idle();
+            for (const double fade : {0.0, 0.5}) {
+                world->clock_for_tests(first + (fade * scene::world_fade_seconds));
+                CHECK(session.draw(cam, {}).drawn);
+                const scene::WorldFrame* f = world->frame();
+                ATLAS_REQUIRE(f != nullptr);
+                const std::set<std::string> drawn = draw_names(*f);
+                const std::set<std::string> sweep = names_in(both + h.alone);
+                ATLAS_REQUIRE(kept->kept != nullptr);
+                auto pixels = kept->kept->read(kept->kept->latest());
+                ATLAS_REQUIRE(pixels.has_value(), pixels.error().text());
+                const view::View v = view_of(cam);
+                std::vector<std::array<std::uint32_t, 2>> where;
+                const DiscCount n = blank_in_disc(*pixels, v, &where);
+                std::string blank;
+                for (std::size_t i = 0; i < where.size() && i < 8; ++i) {
+                    blank += "\n  pixel " +
+                             pixel_around(*pixels, v, *f, cam.latitude, cam.longitude, where[i][0], where[i][1]);
+                }
+                MESSAGE(std::format("frame {}, its fading tiles at {}: {} px of the bent ground's disc, {} of them "
+                                    "blank{}\n  drawn as the sweep's frame: {} (beyond it:{}; of it, not drawn:{}); "
+                                    "wanted {}, bare {}",
+                                    h.name, fade, n.disc, n.clear, blank, drawn == sweep ? "yes" : "no",
+                                    names_beyond(drawn, sweep), names_beyond(sweep, drawn), f->wanted, f->bare));
+                CHECK(drawn == sweep);
+                CHECK(f->wanted == h.wanted);
+                CHECK(f->bare == 0);
+                CHECK(n.disc > 0);
+                CHECK(n.clear == 0);
+                if (!out.empty()) {
+                    CHECK(gpu::write_ppm(
+                        *pixels, (fs::path(out) / std::format("bendpixel_{}_{:.1f}.ppm", h.name[0], fade)).string()));
+                }
+            }
+        }
+        world->hold_for_tests(nullptr);
+        world->clock_for_tests(std::nullopt);
     }
     std::error_code ec;
     fs::remove_all(guard, ec);

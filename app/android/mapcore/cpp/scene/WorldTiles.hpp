@@ -393,6 +393,17 @@ public:
     /// Cuts the heap's free bytes into pieces of `piece` bytes, 16 bytes apart, for good (tests: a heap no piece of
     /// which holds a tile whole; Heaps::fragment_for_tests).
     void fragment_for_tests(vk::DeviceSize piece);
+#if defined(ATLAS_TESTS)
+    /// A test's: the wanted tiles the worker may build (`comes`; none: every one, as on the phone). The others wait in
+    /// its queue, wanted, each place drawn by its nearest resident ancestor, until a later call lets them come, and
+    /// wait_idle waits for those it may build alone. So a test holds a frame's world as it was (the bend's pixel), or
+    /// the loads a step behind the frames: none comes while a frame is drawn. `comes` is called on the worker's thread
+    /// and the caller's, under the tiles' lock.
+    void hold_for_tests(std::function<bool(const tiles::TileKey&)> comes);
+    /// A test's: the clock of the tiles' fades instead of update's `seconds` (none: update's), so each tile's fade is
+    /// where the test puts it: 0 in the first frame that draws it, whole world_fade_seconds later (render thread).
+    void clock_for_tests(std::optional<double> seconds) noexcept { clock_for_tests_ = seconds; }
+#endif
 
 private:
     /// The worker's decoder, its arena and buffers.
@@ -438,6 +449,9 @@ private:
     [[nodiscard]] bool trade(std::uint64_t key, const std::unordered_map<std::uint64_t, std::uint64_t>& stood_by,
                              const std::unordered_set<std::uint64_t>& kept,
                              const std::unordered_map<std::uint64_t, std::uint32_t>& roomless, std::uint64_t number);
+    /// The first of the queue the worker may build: its first, but where a test holds tiles back (hold_for_tests).
+    /// Under mutex_.
+    [[nodiscard]] std::vector<tiles::TileKey>::iterator next_queued();
     /// The world's style: the first world pack's. Returns whether the store's world packs changed.
     bool take_style();
     /// Lets go of the resident tiles whose packs the store no longer holds (render thread).
@@ -483,6 +497,10 @@ private:
     std::vector<tiles::TileKey> blocks_;
     std::function<void()> wake_;
     bool drawing_asked_ = false; // the last update drew the world: a tile built asks for a frame
+#if defined(ATLAS_TESTS)
+    std::function<bool(const tiles::TileKey&)> comes_; // hold_for_tests (mutex_)
+    std::optional<double> clock_for_tests_;            // clock_for_tests (render thread)
+#endif
     WorldStats stats_;
     std::jthread worker_;
 };

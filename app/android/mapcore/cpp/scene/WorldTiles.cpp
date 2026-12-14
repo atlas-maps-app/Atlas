@@ -896,8 +896,27 @@ WorldStats WorldTiles::stats() const {
 
 void WorldTiles::wait_idle() {
     std::unique_lock lock(mutex_);
-    idle_cv_.wait(lock, [this] { return queue_.empty() && building_ == ~std::uint64_t{0}; });
+    idle_cv_.wait(lock, [this] { return next_queued() == queue_.end() && building_ == ~std::uint64_t{0}; });
 }
+
+std::vector<tl::TileKey>::iterator WorldTiles::next_queued() {
+#if defined(ATLAS_TESTS)
+    if (comes_) return std::ranges::find_if(queue_, comes_);
+#endif
+    return queue_.begin();
+}
+
+#if defined(ATLAS_TESTS)
+void WorldTiles::hold_for_tests(std::function<bool(const tl::TileKey&)> comes) {
+    {
+        const std::scoped_lock lock(mutex_);
+        comes_ = std::move(comes);
+    }
+    // the worker takes what it may now, and a wait for what it held back ends
+    wake_worker_.notify_one();
+    idle_cv_.notify_all();
+}
+#endif
 
 void WorldTiles::end_budget() { heaps_->end_budget(); }
 
@@ -965,10 +984,11 @@ void WorldTiles::run(const std::stop_token& stop) {
         tl::TileKey key;
         {
             std::unique_lock lock(mutex_);
-            wake_worker_.wait(lock, [&] { return stop.stop_requested() || !queue_.empty(); });
+            wake_worker_.wait(lock, [&] { return stop.stop_requested() || next_queued() != queue_.end(); });
             if (stop.stop_requested()) return;
-            key = queue_.front();
-            queue_.erase(queue_.begin());
+            const auto next = next_queued();
+            key = *next;
+            queue_.erase(next);
             building_ = key.packed();
         }
         const auto started = std::chrono::steady_clock::now();
@@ -1224,6 +1244,9 @@ bool WorldTiles::trade(std::uint64_t key, const std::unordered_map<std::uint64_t
 
 void WorldTiles::update(const view::View& view, const view::GroundFrame& frame, double distance, std::uint64_t number,
                         double seconds, double reach, double under_far) {
+#if defined(ATLAS_TESTS)
+    if (clock_for_tests_) seconds = *clock_for_tests_;
+#endif
     const view::Camera& camera = view.camera();
     number_ = number;
     // the last frame's draws no longer name the stand-ins it traded
