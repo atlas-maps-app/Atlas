@@ -1,6 +1,6 @@
 # :packer — licences
 
-The code of this module is Atlas's own (MIT, as the repository). Nothing third-party is vendored here: the OSM PBF
+The code of this module is Atlas's own, under the repository's licence (`LICENSE`; the README's Licence section). Nothing third-party is vendored here: the OSM PBF
 reader follows the format's description on the OpenStreetMap wiki (https://wiki.openstreetmap.org/wiki/PBF_Format)
 and reads protobuf with `:tiles`' own `ProtoReader`.
 
