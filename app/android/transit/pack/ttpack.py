@@ -45,6 +45,9 @@ RIDES_MOST = 16                 # the most rides a query may ask (query.rs, MAX_
 CELL_BYTES = 16                 # (plan.rs, CELL_BYTES)
 LABELS_LEAST = 1024             # the fewest labels a plan may be held to (query.rs, MIN_LABELS)
 LABEL_BYTES = 32                # (plan.rs, LABEL_BYTES)
+SHIFT_MOST_S = 7200             # how far off its 86,400 s a day may be for the planner to read it as a day the clock changes on, and how
+#                                 far the days one search reads may be off together (plan.rs, where the index is made and `offsets`)
+DAYS_READ_MOST = 32             # the most days one search reads (plan.rs, MAX_OFFSETS)
 
 # walks between stops (FORMAT.md, "Walks"): a change at the same stop, between stops of one station, to any stop near
 WALK_SAME_STOP_S = 60
@@ -327,6 +330,33 @@ def odd_days(zone, first, ndays):
         if secs != 86400:
             out.append((d, secs))
     return out
+
+
+def days_refused(odd):
+    """Why no file is written for a feed with these days the clock changes on (as odd_days gives them), or None.
+    The planner reads such a day where it is two hours off its 86,400 s at the most, and takes one further off for
+    a day like any other: every change over that night would be off by the whole difference. And it allows a search
+    two hours for the days it reads: where the changes of the days in 32 in a row (the most a search reads; the
+    sums it makes are of fewer) come to more than that together, either way, a search could leave out the day
+    before the first it reads or the day after the last, and the trips of that day that matter. A file of either
+    kind opens as any other and answers with nothing said (plan.rs, `offsets`), so the packer writes neither, and
+    names the days: those further off, or the first that pass two hours together."""
+    said = lambda days: ", ".join("%s (%d s)" % d for d in days)  # noqa: E731
+    far = [d for d in odd if abs(d[1] - 86400) > SHIFT_MOST_S]
+    if far:
+        return ("a day more than two hours off its 86,400 s to the next: %s. The planner reads a day the clock changes on at two hours "
+                "off at the most, and would take this for a day like any other, every change over that night off by the difference." % said(far))
+    for a in range(len(odd)):
+        total = 0
+        for b in range(a, len(odd)):
+            if (odd[b][0] - odd[a][0]).days >= DAYS_READ_MOST:
+                break
+            total += odd[b][1] - 86400
+            if abs(total) > SHIFT_MOST_S:
+                return ("the clock changes by more than two hours together within %d days in a row: %s, %d s %s together. The planner allows a "
+                        "search two hours for the days it reads, and one over these days could leave out a day that matters."
+                        % (DAYS_READ_MOST, said(odd[a:b + 1]), abs(total), "fewer" if total < 0 else "more"))
+    return None
 
 
 def walk_s(mm):
@@ -892,6 +922,10 @@ def main():
                      "changes can't be written. Nothing was written." % zone)
         print("left out: the days the clock changes (this Python does not know the timezone %r)" % zone)
     elif odd:
+        # (a feed whose days pass what the planner reads rightly is not written, strictly or not: days_refused)
+        why = days_refused(odd)
+        if why:
+            sys.exit("refused: in the feed's timezone %s, %s Nothing was written." % (zone, why))
         meta.append(("odd_days", " ".join("%s:%d" % (d.strftime("%Y%m%d"), secs) for d, secs in odd)))
         print("the clock changes: %s" % ", ".join("the day after %s begins %d s after it" % (d, secs) for d, secs in odd))
 

@@ -1136,12 +1136,12 @@ impl<'a> Planner<'a> {
     /// do through a year, and two of an hour the same way. They do not cover a net shift of more than two
     /// hours, which the format allows, each odd day being read at up to two hours either way. A file that says
     /// one opens as any other, a search may leave out the day before the first it reads or the day after the
-    /// last, and trips of that day that matter are then not found, with nothing said. The packer writes each
-    /// day as the feed's timezone has it and holds no sum, so it would write such a file for a zone that had
-    /// such days: none of the 598 zones of the tz database (2026f) has, from 2000 to 2037, where the largest
-    /// sum within the 32 days a search reads is one change of two hours. (Three of them have had a day more
-    /// than two hours off, a station in Antarctica by three and two islands that left a day out: the packer
-    /// writes such a day too, and it is read here as no odd day at all.)
+    /// last, and trips of that day that matter are then not found, with nothing said. So the packer writes no
+    /// such file: it refuses a feed whose days come to more than two hours together within 32 in a row
+    /// (`days_refused` in ../pack/ttpack.py), as none of the 598 zones of the tz database (2026f) has from
+    /// 1970 to 2037, where the largest sum is of two hours. (Twelve of them have had a day more
+    /// than two hours off, a station in Antarctica by three and islands that left a day out among them: such
+    /// a day is read here as no odd day at all, and the packer refuses its feed too.)
     pub(crate) fn offsets(&self, earliest: i32, latest: i32) -> (i32, i32, bool) {
         // (where the clock changes, a day begins up to two hours off its 86,400 s)
         let slack = if self.ix.odd.is_empty() { 0 } else { 7200 };

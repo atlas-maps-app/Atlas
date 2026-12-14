@@ -603,6 +603,95 @@ class Packer(unittest.TestCase):
         self.assertEqual(ttpack.odd_days("UTC", day(2027, 3, 26), 4), [])
         self.assertIsNone(ttpack.odd_days("No/Such_Zone", day(2027, 3, 26), 4))
 
+    def test_a_feed_whose_days_pass_the_planners_two_hours_is_refused(self):
+        # The planner reads a day the clock changes on where it is two hours off its 86,400 s at the most, and takes
+        # a day further off for a day like any other: every change over that night is then off by the whole
+        # difference. And it allows a search two hours for the days it reads, 32 at the most: where their changes
+        # sum to more, either way, a search can leave out a day that matters (plan.rs, `offsets`: the sentence and
+        # its test). Either file would open as any other and answer with nothing said, so neither is written,
+        # and the refusal names the days. (Of the tz database's 598 timezones, none has had the second since 1970,
+        # and twelve the first, three of them since 2000.)
+        day = datetime.date
+        why = ttpack.days_refused
+        self.assertEqual((ttpack.SHIFT_MOST_S, ttpack.DAYS_READ_MOST), (7200, 32))
+        # nothing to say: no day; a year's two; two hours either way, to the second; two of an hour the same way;
+        # an hour there and back, any number of times
+        self.assertIsNone(why([]))
+        self.assertIsNone(why([(day(2027, 3, 27), 82800), (day(2027, 10, 30), 90000)]))
+        self.assertIsNone(why([(day(2010, 4, 3), 79200)]))
+        self.assertIsNone(why([(day(2010, 4, 3), 93600)]))
+        self.assertIsNone(why([(day(2027, 3, 1), 82800), (day(2027, 3, 2), 82800)]))
+        self.assertIsNone(why([(day(2027, 3, 1), 90000), (day(2027, 3, 31), 90000)]))
+        self.assertIsNone(why([(day(2027, 3, 1) + datetime.timedelta(days=i), (82800, 90000)[i % 2]) for i in range(40)]))
+        self.assertIsNone(why([(day(2027, 3, 1), 79200), (day(2027, 3, 2), 93600), (day(2027, 3, 3), 79200)]))
+        # a day more than two hours off, by a second, by an hour, and a day left out (Apia's 30 December 2011): each named
+        self.assertEqual(why([(day(2027, 3, 27), 79199)]),
+                         "a day more than two hours off its 86,400 s to the next: 2027-03-27 (79199 s). The planner reads a day the clock "
+                         "changes on at two hours off at the most, and would take this for a day like any other, every change over "
+                         "that night off by the difference.")
+        self.assertIn("to the next: 2027-10-30 (93601 s). The planner", why([(day(2027, 3, 27), 82800), (day(2027, 10, 30), 93601)]))
+        self.assertIn("to the next: 2018-10-06 (75600 s), 2019-03-16 (97200 s). The planner",
+                      why([(day(2018, 10, 6), 75600), (day(2018, 11, 1), 82800), (day(2019, 3, 16), 97200)]))
+        self.assertIn("to the next: 2011-12-30 (0 s). The planner", why([(day(2011, 9, 23), 82800), (day(2011, 12, 30), 0)]))
+        # more than two hours together within 32 days in a row: three of an hour the same way, the third on the 32nd
+        # day (and not on the 33rd); two that make two hours and a second; an hour and a half twice. The first such
+        # days are named, with what they come to.
+        self.assertEqual(why([(day(2027, 3, 1), 82800), (day(2027, 3, 16), 82800), (day(2027, 4, 1), 82800)]),
+                         "the clock changes by more than two hours together within 32 days in a row: 2027-03-01 (82800 s), 2027-03-16 "
+                         "(82800 s), 2027-04-01 (82800 s), 10800 s fewer together. The planner allows a search two hours for the days it "
+                         "reads, and one over these days could leave out a day that matters.")
+        self.assertIsNone(why([(day(2027, 3, 1), 82800), (day(2027, 3, 16), 82800), (day(2027, 4, 2), 82800)]))
+        self.assertIn("in a row: 2027-03-16 (90000 s), 2027-03-17 (90000 s), 2027-04-02 (90000 s), 10800 s more together. The planner",
+                      why([(day(2027, 2, 12), 90000), (day(2027, 3, 16), 90000), (day(2027, 3, 17), 90000), (day(2027, 4, 2), 90000)]))
+        self.assertIn("in a row: 2027-03-01 (82800 s), 2027-03-02 (82799 s), 7201 s fewer together.", why([(day(2027, 3, 1), 82800), (day(2027, 3, 2), 82799)]))
+        self.assertIn("in a row: 2027-03-01 (91800 s), 2027-03-20 (91800 s), 10800 s more together.", why([(day(2027, 3, 1), 91800), (day(2027, 3, 20), 91800)]))
+        # (an hour back between two forward is not a run that passes: the three come to an hour)
+        self.assertIsNone(why([(day(2027, 3, 1), 82800), (day(2027, 3, 5), 90000), (day(2027, 3, 9), 82800), (day(2027, 3, 13), 90000), (day(2027, 3, 17), 82800)]))
+        # (and a day further off than two hours is said first, whatever the days come to together)
+        self.assertIn("a day more than two hours off", why([(day(2027, 3, 1), 82800), (day(2027, 3, 2), 82800), (day(2027, 3, 3), 75600)]))
+
+        # A feed of a real such timezone is refused, and nothing is written: Samoa left out 30 December 2011, so the
+        # day after the 29th is the 31st, and the service day of the 30th has not a second. With and without --strict.
+        def feed(folder, zone, first, last):
+            os.mkdir(folder)
+            for name, text in (
+                ("agency.txt", "agency_id,agency_name,agency_url,agency_timezone\nAA,Aan Zee Vervoer,https://example.org/aa,%s\n" % zone),
+                ("routes.txt", "route_id,agency_id,route_short_name,route_long_name,route_type\nR,AA,1,,3\n"),
+                ("calendar.txt", "service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date\nWK,1,1,1,1,1,1,1,%s,%s\n" % (first, last)),
+                ("trips.txt", "route_id,service_id,trip_id\nR,WK,T\n"),
+                ("stops.txt", "stop_id,stop_name,stop_lat,stop_lon\nA,Aan Zee,52.0000,4.0000\nB,Bos,52.0000,4.0500\n"),
+                ("stop_times.txt", "trip_id,stop_sequence,stop_id,arrival_time,departure_time\nT,1,A,08:00:00,08:00:00\nT,2,B,08:10:00,08:10:00\n"),
+            ):
+                with open(os.path.join(folder, name), "w") as f:
+                    f.write(text)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            out = os.path.join(tmp, "out.tt")
+            run = lambda name, *more: subprocess.run([sys.executable, "-I", os.path.join(HERE, "ttpack.py"), os.path.join(tmp, name), out, *more], capture_output=True, text=True)
+            feed(os.path.join(tmp, "apia"), "Pacific/Apia", "20111226", "20120101")
+            for more in ((), ("--strict",)):
+                r = run("apia", *more)
+                self.assertNotEqual(r.returncode, 0, more)
+                self.assertIn("refused: in the feed's timezone Pacific/Apia, a day more than two hours off its 86,400 s to the next: 2011-12-30 (0 s). "
+                              "The planner reads", r.stderr)
+                self.assertIn("off by the difference. Nothing was written.", r.stderr)
+                self.assertEqual(sorted(os.listdir(tmp)), ["apia"])
+            # the days before that one are a feed like any other
+            r = run("apia", "--days", "4", "--strict")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertIn("kept: 4 days from 2011-12-26", r.stdout)
+            self.assertNotIn("the clock changes", r.stdout)
+            os.remove(out)
+            # and a day two hours off is written as the timezone has it: Bahía de Banderas went from Mountain to Central
+            # time on the day its summer time began, 4 April 2010
+            feed(os.path.join(tmp, "bahia"), "America/Bahia_Banderas", "20100401", "20100407")
+            r = run("bahia", "--strict")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertIn("the clock changes: the day after 2010-04-03 begins 79200 s after it", r.stdout)
+            with open(out, "rb") as f:
+                self.assertIn(b"odd_days=20100403:79200", f.read().replace(b"\0", b"="))
+        # the six feeds written by hand are refused nothing (their kept bytes, above)
+
     def test_the_cosine_table_is_the_planners(self):
         with open(os.path.join(HERE, "..", "planner", "src", "geo.rs"), encoding="utf-8") as f:
             src = f.read()
