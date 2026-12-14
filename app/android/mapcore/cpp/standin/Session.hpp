@@ -295,7 +295,11 @@ public:
     /// nothing at rest: a count of frames would make a loss after an hour's rest the next one. Three, as since the
     /// honest state came (step 1): one loss can come from the driver alone (a reset after a fault or a timeout), and so
     /// can one in the rebuilt map's first frames, which do its heaviest work again (its pipelines, the world's heaps);
-    /// a third says the device cannot hold this map, and each rebuild costs the user seconds without one.
+    /// a third says the device cannot hold this map, and each rebuild costs the user seconds without one. What draws
+    /// (the stand-in, the map, its frame) not made again on the device made after a loss is a loss of its own (lose):
+    /// a device that cannot hold the map then turns it off, told, where it would draw nothing for the rest of the
+    /// session, untold. An off of losses alone tries once more at the next attach (attach), at most one rebuild for
+    /// each showing of the map; any other off stays.
     static constexpr int losses_off = 3;
     /// Five minutes: a rebuild takes seconds (the device, the pipelines from the cache, the world's heaps again), so a
     /// device that cannot hold the view loses it again within the minute or two the user spends at it; losses further
@@ -403,14 +407,27 @@ private:
     [[nodiscard]] std::string not_drawing_why() const;
     /// draw's frame, once drawing() says there is one.
     [[nodiscard]] Drawn draw_frame(const style::CameraState& camera, const FrameTimes& times);
-    /// The map off for this session, saying why (VkFacts' `vulkan.session:` line, and every bench call after).
-    void turn_off_session(std::string why);
+    /// The map off for this session, saying why (VkFacts' `vulkan.session:` line, and every bench call after);
+    /// `losses`: an off of losses alone, which gets one new try at the next attach (off_by_losses).
+    void turn_off_session(std::string why, bool losses = false);
     /// A loss of the device, found by a frame (a lost device, or a frame recorded and not submitted: `unsubmitted`),
     /// once: one found while it is torn down and made again is the same loss.
     void device_lost(bool unsubmitted);
-    /// device_lost's work: the loss counted, what the lost device made let go of, then the device and what draws made
-    /// again, or on the losses_off-th loss in a row the map off.
-    void lose(bool unsubmitted);
+    /// What a loss was: a lost device, a frame recorded and not submitted, or what draws not made again on the device
+    /// made after a loss (a loss of its own).
+    enum class Loss : std::uint8_t { device, unsubmitted, not_made };
+    /// device_lost's work: the loss counted (`kind`; `not_made`, what was not made again, for the off's words), what
+    /// the device made let go of, then the device and what draws made again, or on the losses_off-th loss in a row the
+    /// map off; what draws not made again is the next loss, at once.
+    void lose(Loss kind, std::string not_made = {});
+    /// The device made again after a loss, or at an off's new try (its facts, the pipeline cache, the present check of
+    /// the window's surface where one is), then what draws: the stand-in or the map, the output, and the renderer where
+    /// there is an output. "" where all was made again or the map is off (session_off_ says why); otherwise what draws
+    /// was not made again, and why.
+    [[nodiscard]] std::string rebuild();
+    /// attach's new try for an off of losses alone: the count at losses_off - 1 and the try a loss's time, then the
+    /// device and what draws made again before the window's steps; the map off again where it fails.
+    void try_again();
 #if defined(ATLAS_TESTS)
     /// fail_remakes' failure for `what`, once each of its times: "" where none is planted.
     [[nodiscard]] std::string planted(Remake what);
@@ -460,7 +477,11 @@ private:
     std::uint32_t first_pipelines_ = 0;
     int lost_ = 0;                  // the device's losses in a row, each within the span of the one before
     std::int64_t last_loss_ns_ = 0; // when the last of them was found (now_ns)
-    bool losing_ = false;           // a loss is torn down and made again now (device_lost)
+    bool losing_ = false;           // a loss is torn down and made again now (device_lost, try_again)
+    /// The physical device's profiles as read (read_profiles), kept at each loss's teardown for the device made again:
+    /// a try after an off has no device left to take them from.
+    std::vector<std::pair<std::string, bool>> profiles_;
+    std::string profiles_status_;
 #if defined(ATLAS_TESTS)
     std::int64_t loss_span_ns_ = loss_span_ns;          // set_loss_span's
     std::function<void(std::string_view)> during_loss_; // during_loss's
@@ -483,12 +504,13 @@ private:
     std::uint64_t read_ = 0;
     std::uint64_t count_ = 0;
     // health's (under records_mutex_): the frames whose draw failed (a device lost aside) and the last one's error, the
-    // devices lost and how many of those were frames recorded and not submitted, and the draws with no frame to draw
-    // and the last one's reason
+    // losses and how many of those were frames recorded and not submitted or what draws not made again after one, and
+    // the draws with no frame to draw and the last one's reason
     std::uint64_t failed_frames_ = 0;
     std::string failed_why_;
     std::uint32_t lost_devices_ = 0;
     std::uint32_t unsubmitted_losses_ = 0;
+    std::uint32_t unmade_losses_ = 0;
     std::uint64_t not_drawn_ = 0;
     std::string not_drawn_why_;
     /// When the frame drawn now began (now_ns), 0 between frames: health's stuck frame.

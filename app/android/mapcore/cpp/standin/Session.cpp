@@ -70,6 +70,9 @@ bool Session::attach(std::unique_ptr<SessionWindow> window, vk::Extent2D size, s
         why = "the core is closed";
         return false;
     }
+    // Off for losses alone: one new try now, the window it came on gone (let go of above, or at the detach since); any
+    // other off stays for the session.
+    if (!session_off_.empty() && off_losses_.load(std::memory_order_relaxed)) try_again();
     if (!session_off_.empty()) {
         why = session_off_;
         return false;
@@ -908,7 +911,9 @@ std::string Session::health() const {
     const std::string drawing = since == 0 ? std::string("no") : std::format("{} ms", (now_ns() - since) / 1'000'000);
     const std::scoped_lock lock(records_mutex_);
     std::string line = std::format("vk drawing {} failed {} lost {}", drawing, failed_frames_, lost_devices_);
-    if (unsubmitted_losses_ > 0) line += std::format(" ({} unsubmitted)", unsubmitted_losses_);
+    std::string kinds = unsubmitted_losses_ > 0 ? std::format("{} unsubmitted", unsubmitted_losses_) : std::string();
+    if (unmade_losses_ > 0) kinds += std::format("{}{} not made again", kinds.empty() ? "" : ", ", unmade_losses_);
+    if (!kinds.empty()) line += " (" + kinds + ")";
     line += std::format(" undrawn {}", not_drawn_);
     if (not_drawn_ > 0) line += std::format(" ({})", not_drawn_why_);
     if (!failed_why_.empty()) line += "\nvk failed: " + failed_why_;
@@ -917,9 +922,10 @@ std::string Session::health() const {
 
 // ---- Device loss.
 
-void Session::turn_off_session(std::string why) {
+void Session::turn_off_session(std::string why, bool losses) {
     log::error("vk {}", why);
     session_off_ = std::move(why);
+    off_losses_.store(losses, std::memory_order_relaxed);
 }
 
 void Session::device_lost(bool unsubmitted) {
@@ -927,64 +933,78 @@ void Session::device_lost(bool unsubmitted) {
     // while they are under way; should one be (a test's: during_loss), it is the loss under way, and counts once.
     if (losing_ || !started_.device || closed_ || !session_off_.empty()) return;
     losing_ = true;
-    lose(unsubmitted);
+    lose(unsubmitted ? Loss::unsubmitted : Loss::device);
     losing_ = false;
 }
 
-void Session::lose(bool unsubmitted) {
+void Session::lose(Loss kind, std::string not_made) {
 #if defined(ATLAS_TESTS)
     const std::int64_t span = loss_span_ns_;
 #else
     const std::int64_t span = loss_span_ns;
 #endif
-    // In a row while each comes within the span of the one before; after a longer rest, the first again.
-    const std::int64_t now = now_ns();
-    lost_ = lost_ > 0 && now - last_loss_ns_ < span ? lost_ + 1 : 1;
-    last_loss_ns_ = now;
-    {
-        const std::scoped_lock lock(records_mutex_);
-        ++lost_devices_;
-        if (unsubmitted) ++unsubmitted_losses_;
-    }
-    // What was made on the lost device goes, each in its stage: the frame and the output (the colour stage's while it
-    // is open, which then closes, nothing of 10 bits being left).
-    drop_renderer();
-    drop_output();
-    close_colour();
+    for (;;) {
+        // In a row while each comes within the span of the one before; after a longer rest, the first again. What
+        // draws not made again comes at once, in a row whatever the span: so this ends, in losses_off rounds at most.
+        const std::int64_t now = now_ns();
+        lost_ = kind == Loss::not_made || (lost_ > 0 && now - last_loss_ns_ < span) ? lost_ + 1 : 1;
+        last_loss_ns_ = now;
+        {
+            const std::scoped_lock lock(records_mutex_);
+            ++lost_devices_;
+            if (kind == Loss::unsubmitted) ++unsubmitted_losses_;
+            if (kind == Loss::not_made) ++unmade_losses_;
+        }
+        // What was made on the lost device goes, each in its stage: the frame and the output (the colour stage's while
+        // it is open, which then closes, nothing of 10 bits being left).
+        drop_renderer();
+        drop_output();
+        close_colour();
 #if defined(ATLAS_TESTS)
-    if (during_loss_) during_loss_("teardown");
+        if (during_loss_) during_loss_("teardown");
 #endif
-    const bool off = lost_ >= losses_off;
-    if (!off) log::error("device lost ({} within {} minutes): rebuilding the device", lost_, loss_span_minutes);
-    // Then the stand-in, the map's heaps, the pipeline cache and the lost device, behind the device stage, on the last
-    // loss too (on a device that still lives, the world's heaps would stay until the close); the profiles read of it
-    // are the physical device's, which stays.
-    const std::vector<std::pair<std::string, bool>> profiles = started_.device->facts().profiles;
-    const std::string profiles_status = started_.device->facts().profiles_status;
-    behind(gpu::Stage::device, [&] {
-        gpu::PipelineWatch* watch = started_.guard.get();
-        started_.device->wait_idle(); // a lost device has nothing left to wait for
-        if (standin_) {
-            const gpu::Announced named =
-                gpu::announce_release({.kind = "standin", .detail = "(the lost device's)"}, watch);
-            standin_.reset();
+        const bool off = lost_ >= losses_off;
+        if (!off) log::error("device lost ({} within {} minutes): rebuilding the device", lost_, loss_span_minutes);
+        // Then the stand-in, the map's heaps, the pipeline cache and the lost device, behind the device stage, on the
+        // last loss too (on a device that still lives, the world's heaps would stay until the close); the profiles read
+        // of it are the physical device's, which stays, and are kept for the device made again (now, or at a try).
+        profiles_ = started_.device->facts().profiles;
+        profiles_status_ = started_.device->facts().profiles_status;
+        behind(gpu::Stage::device, [&] {
+            gpu::PipelineWatch* watch = started_.guard.get();
+            started_.device->wait_idle(); // a lost device has nothing left to wait for
+            if (standin_) {
+                const gpu::Announced named =
+                    gpu::announce_release({.kind = "standin", .detail = "(the lost device's)"}, watch);
+                standin_.reset();
+            }
+            if (map_ != nullptr) map_->release(watch); // what the app's map drew with, the lost device's
+            if (started_.cache) {
+                const gpu::Announced named =
+                    gpu::announce_release({.kind = "cache", .detail = "(the one on disk, the lost device's)"}, watch);
+                started_.cache.reset();
+            }
+            const gpu::Announced named = gpu::announce_release({.kind = "device", .detail = "(lost)"}, watch);
+            started_.device.reset();
+            return true;
+        });
+        if (off) {
+            std::string why = std::format("device lost {} times, each within {} minutes of the one before", losses_off,
+                                          loss_span_minutes);
+            if (kind == Loss::not_made) why += " (the last: " + not_made + ")";
+            turn_off_session(why + ": the map is off for this session", true);
+            return;
         }
-        if (map_ != nullptr) map_->release(watch); // what the app's map drew with, the lost device's
-        if (started_.cache) {
-            const gpu::Announced named =
-                gpu::announce_release({.kind = "cache", .detail = "(the one on disk, the lost device's)"}, watch);
-            started_.cache.reset();
-        }
-        const gpu::Announced named = gpu::announce_release({.kind = "device", .detail = "(lost)"}, watch);
-        started_.device.reset();
-        return true;
-    });
-    if (off) {
-        turn_off_session(std::format(
-            "device lost {} times, each within {} minutes of the one before: the map is off for this session",
-            losses_off, loss_span_minutes));
-        return;
+        not_made = rebuild();
+        if (not_made.empty() || !session_off_.empty()) return;
+        // What draws not made again on the new device: a loss of its own, at once (a device that cannot hold the map
+        // would otherwise draw nothing for the rest of the session, and tell the app nothing).
+        log::error("vk rebuild: {}: a loss of its own", not_made);
+        kind = Loss::not_made;
     }
+}
+
+std::string Session::rebuild() {
     // Made again as the start opened it (K6's answer for configuration B among the options), behind the stages a start
     // passes: the device's facts (its choice's queries, without the window's surface, keyed to the system build as a
     // start's are, though the driver is known by now: gpu/Guard.hpp), the device, the cache; whether its queue presents
@@ -993,21 +1013,21 @@ void Session::lose(bool unsubmitted) {
     auto picked = behind(gpu::Stage::facts, [&] { return gpu::Device::pick(*started_.instance, reopen); });
     if (!picked) {
         turn_off_session("the device could not be made again after its loss: " + picked.error().text());
-        return;
+        return {};
     }
     auto device =
         behind(gpu::Stage::device, [&] { return gpu::Device::open(*started_.instance, std::move(*picked), reopen); });
     if (!device) {
         turn_off_session("the device could not be made again after its loss: " + device.error().text());
-        return;
+        return {};
     }
     started_.device = std::move(*device);
 #if defined(ATLAS_TESTS)
     if (during_loss_) during_loss_("rebuild");
 #endif
     gpu::Facts& facts = started_.device->facts();
-    facts.profiles = profiles;
-    facts.profiles_status = profiles_status;
+    facts.profiles = profiles_;
+    facts.profiles_status = profiles_status_;
     // The guard's verdicts for this driver and build, as the start put them on the first device's facts, and the pick
     // that tells VK bench's cells.
     facts.ten_bit_off = started_.guard->ten_bit_off();
@@ -1021,7 +1041,7 @@ void Session::lose(bool unsubmitted) {
     if (!cache) {
         turn_off_session("the pipeline cache could not be opened again after the device's loss: " +
                          cache.error().text());
-        return;
+        return {};
     }
     started_.cache = std::make_unique<gpu::PipelineCache>(std::move(*cache));
     if (*surface_) {
@@ -1034,13 +1054,15 @@ void Session::lose(bool unsubmitted) {
         });
         if (!presents) {
             turn_off_session("the device made again after its loss: its queue cannot present to this surface");
-            return;
+            return {};
         }
     }
     // The stand-in first, at 8 bits in the pipelines stage; then the output (in the colour stage, opened again, at
-    // VK bench's 10 bits) and the renderer.
+    // VK bench's 10 bits) and the renderer where there is an output to draw into (no window: at the next attach). What
+    // draws not made again is said back, for lose to count as a loss of its own.
+    std::string not_made;
     if (mode_ == 1) {
-        if (const std::string why = make_standin(); !why.empty()) log::error("vk rebuild: {}", why);
+        if (const std::string why = make_standin(); !why.empty()) not_made = "the stand-in not made again: " + why;
     }
     if (mode_ == 2 && map_ != nullptr) {
         map_->set_gpu_noise(noise_off().empty());
@@ -1052,22 +1074,40 @@ void Session::lose(bool unsubmitted) {
             why = behind(gpu::Stage::pipelines,
                          [&] { return map_->make(*started_.device, *started_.cache, started_.guard.get()); });
         }
-        if (!why.empty()) log::error("vk rebuild: {}", why);
+        if (!why.empty()) not_made = "the map not made again: " + why;
     }
     if (window_) {
         if (const std::string why = make_output(); !why.empty()) {
             turn_off_session("the swapchain could not be made again after the device's loss: " + why);
-            return;
+            return {};
         }
     }
-    if (mode_ != 0) {
+    if (not_made.empty() && mode_ != 0 && output_ != nullptr) {
         std::string why;
 #if defined(ATLAS_TESTS)
         why = planted(Remake::frame);
 #endif
         if (why.empty()) why = make_renderer();
-        if (!why.empty()) log::error("vk rebuild: {}", why);
+        if (!why.empty()) not_made = "the frame not made again: " + why;
     }
+    return not_made;
+}
+
+void Session::try_again() {
+    // The count at losses_off - 1, the try taking a loss's time: one loss more within the span turns the map off again
+    // at once. The device, the cache and what draws made again as after a loss, before the window's steps (attach's,
+    // after this); what draws not made again is a loss of its own, the losses_off-th.
+    log::info("vk the map was off for losses alone: a new try");
+    session_off_.clear();
+    off_losses_.store(false, std::memory_order_relaxed);
+    lost_ = losses_off - 1;
+    last_loss_ns_ = now_ns();
+    losing_ = true;
+    if (const std::string not_made = rebuild(); !not_made.empty() && session_off_.empty()) {
+        log::error("vk rebuild: {}: a loss of its own", not_made);
+        lose(Loss::not_made, not_made);
+    }
+    losing_ = false;
 }
 
 #if defined(ATLAS_TESTS)
