@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- What TalkBack hears of a wait (ui/kit/Spoken.kt): its words and, at most every 25 %, its share. -->
+<resources>
+    <string name="kit_spoken_progress">%1$s, %2$d pour cent</string>
+</resources>

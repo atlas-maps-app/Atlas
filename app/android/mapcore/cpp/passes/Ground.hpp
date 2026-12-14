@@ -1014,6 +1014,15 @@ struct GlowLayer;   // below
 void release_soft_targets(SoftShadows& s) noexcept;
 void release_ripple_targets(RippleLayer& s) noexcept;
 void release_glow_targets(GlowLayer& s) noexcept;
+/// A part whose targets the device refused (at a prepare, or for a new output): what of them was made goes (`release`)
+/// and the part is set aside whole, `part` into `aside`, its objects kept, so the frame draws without it until the next
+/// Ground::prepare_targets makes them. Nothing where its objects were refused (`part` is null).
+template <typename Part>
+void set_aside(std::unique_ptr<Part>& part, std::unique_ptr<Part>& aside, void (*release)(Part&) noexcept) noexcept {
+    if (!part) return;
+    release(*part);
+    aside = std::move(part);
+}
 
 /// The user's palette's table for the fills (ground.slang's repainted): `palette_pairs` pairs of a fill's colour word
 /// today and the user's, each at its colour's hash (palette_hash) or the first free pair after it, for the frame's day
@@ -1059,8 +1068,9 @@ public:
     /// layers and buffers (each of the view's size), their framebuffers and the sets' writes to them; and the results
     /// the frames keep in them (the last mask, ripple and glow), which the next frames make again.
     void release_targets() noexcept override;
-    /// Made again for the new output; where the device refuses one of the three, it goes whole and the frame draws
-    /// without it, as a prepare would at that size.
+    /// Made again for the new output, and the soft shadows', ripple's or glow's that a refusal set aside (set_aside)
+    /// with them; where the device refuses one of the three, it is set aside, and the frame draws without it until the
+    /// next prepare_targets (a resize, a window given again) makes it: once each, no more.
     [[nodiscard]] gpu::Result<void> prepare_targets(const frame::PassContext& context) override;
     void select(const frame::FrameState& state, frame::Selectors& selectors) override;
     [[nodiscard]] std::uint32_t ground_slots(const frame::FrameState& state) const override;
@@ -1114,8 +1124,11 @@ public:
     /// The tests' look at the soft shadows: from the next prepare on, their grid and blurred mask lie in memory the
     /// CPU reads, and each frame copies the resolved mask there too (SoftShadows::mask_copy).
     void keep_soft_shadows(bool keep) noexcept { keep_soft_ = keep; }
+    /// The tests' switch: while on, the soft shadows', ripple's and glow's targets are refused as a device out of
+    /// memory refuses them (each part set aside, set_aside, until a prepare_targets with the switch off makes them).
+    void refuse_part_targets(bool refuse) noexcept { refuse_targets_ = refuse; }
 #endif
-    /// The soft shadows' objects (null where prepare made none).
+    /// The soft shadows' objects (null where prepare made none, or while they are set aside: set_aside).
     [[nodiscard]] const SoftShadows* soft_shadows() const noexcept;
     /// Whether the last frame drew its shadows soft (the moment blurs them).
     [[nodiscard]] bool drew_soft() const noexcept { return drew_soft_; }
@@ -1216,7 +1229,7 @@ public:
     /// flicker's measure, tests/frame/pinch_audit_vk_test.cpp's ATLAS_PINCH_THIN).
     void draw_thin_water(bool draw) noexcept { thin_water_ = draw; }
 #endif
-    /// The ripple's objects (null where prepare made none).
+    /// The ripple's objects (null where prepare made none, or while it is set aside: set_aside).
     [[nodiscard]] const RippleLayer* ripple_layer() const noexcept;
     /// Whether the last frame drew its reflections rippled.
     [[nodiscard]] bool drew_ripple() const noexcept { return drew_ripple_; }
@@ -1233,7 +1246,8 @@ public:
     /// each frame copies its layers there too (GlowLayer::glow_copy, core_copy).
     void keep_glow(bool keep) noexcept { keep_glow_ = keep; }
 #endif
-    /// The glow's objects (null where prepare made none), and whether the last frame drew its layers.
+    /// The glow's objects (null where prepare made none, or while it is set aside: set_aside), and whether the last
+    /// frame drew its layers.
     [[nodiscard]] const GlowLayer* glow_layer() const noexcept;
     [[nodiscard]] bool drew_glow() const noexcept { return drew_glow_; }
 
@@ -1593,6 +1607,7 @@ private:
     bool drew_soft_ = false;
 #if defined(ATLAS_TESTS)
     bool keep_soft_ = false;      // keep_soft_shadows
+    bool refuse_targets_ = false; // refuse_part_targets
     bool mask_always_ = false;    // make_mask_always
     std::uint64_t mask_made_ = 0; // mask_makes
     /// cut_lines_at's
@@ -1763,9 +1778,13 @@ struct Ground::Pipelines {
     // draws none: the owner mode, or where the device could not make them)
     vk::raii::Pipeline ripple_composite{nullptr};
     std::unique_ptr<RippleLayer> ripple;
+    /// A part whose targets the device refused, set aside whole with its objects until the next prepare_targets makes
+    /// them (set_aside); null otherwise. Likewise the glow's and the soft shadows' below.
+    std::unique_ptr<RippleLayer> ripple_aside;
     // LitGlow.cpp: the lit streets' layers, the glow's buffers and filter, their composite (null where the pass draws
     // none: the owner mode, or where the device could not make them)
     std::unique_ptr<GlowLayer> glow;
+    std::unique_ptr<GlowLayer> glow_aside;
     // Glints.cpp
     vk::raii::Pipeline wind_glints{nullptr};
     // LightMap.cpp: the maps' draw, the buffer of their blocks' slots (made the first time a frame draws a map) and
@@ -1784,6 +1803,7 @@ struct Ground::Pipelines {
     vk::raii::Pipeline shadow_mask{nullptr};
     vk::raii::Pipeline shadow_soft{nullptr};
     std::unique_ptr<SoftShadows> soft;
+    std::unique_ptr<SoftShadows> soft_aside;
 };
 
 /// One of the soft shadows' two entries (ENGINE.md's gain 17): what a frame's mask, grid and blur write and the main

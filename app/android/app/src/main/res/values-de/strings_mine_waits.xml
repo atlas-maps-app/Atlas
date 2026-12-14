@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- What a region's download waits for, on its card (ui/mine/offline/DownloadWait.kt): its chip in the card's lowercase
+     voice, the open card's sentence on what happens next, the actions, the figure under the bar. -->
+<resources>
+    <string name="mine_wait_space">braucht %1$s mehr Platz</string>
+    <string name="mine_wait_space_bare">zu wenig Platz</string>
+    <string name="mine_wait_space_next">Gib etwas Platz frei, dann geht er von selbst weiter.</string>
+    <string name="mine_wait_retry_at">neuer Versuch um %1$s</string>
+    <string name="mine_wait_system">von Android angehalten</string>
+    <string name="mine_wait_system_next">Er geht von selbst weiter, sobald Android es zulässt.</string>
+    <string name="mine_wait_queued">in der Warteschlange</string>
+    <string name="mine_wait_queued_next">Android startet ihn, sobald es kann.</string>
+    <string name="mine_wait_building">wird auf diesem Telefon gebaut</string>
+    <string name="mine_wait_download_now">Jetzt laden · %1$s</string>
+    <string name="mine_wait_download_now_bare">Jetzt laden</string>
+    <string name="mine_wait_try_now">Jetzt versuchen</string>
+    <string name="mine_wait_rest">Den Rest laden</string>
+    <string name="mine_wait_left">noch %1$s</string>
+    <string name="mine_wait_downloading">%1$s wird geladen</string>
+</resources>
