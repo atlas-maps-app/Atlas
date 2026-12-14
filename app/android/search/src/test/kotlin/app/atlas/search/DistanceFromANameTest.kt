@@ -202,6 +202,25 @@ class DistanceFromANameTest {
         assertEquals(setOf("B1"), names("shop=bakery within 2km of the Rijksmuseum"))
     }
 
+    /**
+     * Without the article too a target read only by a guess is a name (Search's F3): "Hague" is no "bague", as a kind
+     * misspelt alone is no kind ("supermakret"). A guess beside a kind's word written as it stands is the kind, with the
+     * article or without ("train staton": the station); kinds, tags and names read as before.
+     */
+    @Test
+    fun aTargetReadOnlyByAGuessIsAName() {
+        fun near(target: String) = QueryParser.parse("shop=bakery within 2km of $target", now = Fixtures.saturday).query as Query.Near
+        assertEquals(Query.Near(Query.tags("shop=bakery"), Query.Name("Hague"), 2000.0), near("Hague"))
+        assertEquals(Query.Name("supermakret"), near("supermakret").other)
+        for (t in listOf("train staton", "the train staton", "stadhuis", "the park", "the station", "amenity=townhall")) {
+            assertFalse("$t: ${near(t).other}", near(t).other is Query.Name)
+        }
+        for ((t, name) in listOf(
+            "Jordaan" to "Jordaan", "Rijksmuseum" to "Rijksmuseum", "Amsterdam" to "Amsterdam", "Nowhere" to "Nowhere",
+            "The Hague" to "Den Haag", "the hague" to "Den Haag",
+        )) assertEquals(t, Query.Name(name), near(t).other)
+    }
+
     @Test
     fun aTag() {
         assertEquals(setOf("T1"), names("shop=bakery within 500m of amenity=townhall"))

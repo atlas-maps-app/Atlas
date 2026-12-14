@@ -269,9 +269,12 @@ object Browse {
         val statuses = places.associateWith { ctx.status(it) }
         val open = places.filter { statuses[it]?.first?.isOpen == true }
         val unconfirmed = open.count { statuses[it]?.second == false }
-        // the nearest open one where being open is the point (a pharmacy), else the nearest (a memorial)
-        val nearestOpen = byDistance.firstOrNull { statuses[it.first]?.first?.isOpen == true }.takeIf { Ranking.weights(node.category.id).open >= 1.5 }
-        val (nearest, metres) = nearestOpen ?: byDistance.first()
+        // while any is open: where being open is the point (a pharmacy) the nearest open one, else the nearest not shut,
+        // open or of hours that say nothing (a memorial maps none), so a far open one does not stand for a kind that mostly
+        // maps no hours, nor a place known to be shut (Search's G2 and H1); with none open, the nearest
+        val openFirst = Ranking.weights(node.category.id).open >= 1.5
+        fun stands(r: PlaceRecord) = statuses[r]?.first.let { s -> s?.isOpen == true || !openFirst && (s == null || s.unknown) }
+        val (nearest, metres) = byDistance.takeIf { open.isNotEmpty() }?.firstOrNull { stands(it.first) } ?: byDistance.first()
         val minutes = Travel.minutes(metres, moment.mode)
         val withHours = places.count { statuses[it]?.first != null }
         val category = node.category.id
@@ -416,6 +419,9 @@ object Browse {
             )
         }.map { it.copy(score = Ranking.score(node, it, moment)) }.sortedByDescending { it.score }
         val chosen = order ?: purpose.order
+        // "Best rated" for every kind once three of the results are rated, and while it is the order chosen (Search's G3)
+        val offered = if (Order.RATING in purpose.orders || chosen != Order.RATING && ranked.count { PlaceRating.of(it.record.place) != null } < Purposes.RATED) purpose
+            else purpose.copy(orders = purpose.orders + Order.RATING)
         // as asked: the pool's own order (a query's "oldest first"), the ranking only between equals
         val ordered = if (chosen == Order.ASKED) {
             val at = java.util.IdentityHashMap<PlaceRecord, Int>().apply { pool.forEachIndexed { i, r -> put(r, i) } }
@@ -434,7 +440,7 @@ object Browse {
             node, if (parts.isEmpty()) bundle(hits, brandSearched, mixed) else parts.flatMap { it.items }, if (parts.isEmpty()) hits else parts.flatMap { it.hits },
             facets, if (filter != null) kindsAmong(node, facets.kept) else subcategories(node, if (with.isEmpty()) facets.kept else facets.kept.filter { holds(node, it) }),
             byHour = openByHour(facets.overHours, from, hours, moment.hours), hoursFrom = from,
-            purpose = purpose, order = chosen, aim = aim, parts = parts, closest = closest,
+            purpose = offered, order = chosen, aim = aim, parts = parts, closest = closest,
         )
     }
 
@@ -710,7 +716,7 @@ object Ranking {
             else -> 1.0
         } * (if (h.hoursStale) 0.9 else 1.0)
         val near = exp(-h.minutes / w.halfMinutes)
-        val rating = h.record.place.extra["rating"]?.toDoubleOrNull()?.let { it / 5.0 } ?: 0.5
+        val rating = PlaceRating.of(h.record.place)?.let { it / PlaceRating.MAX } ?: 0.5
         // the kind of thing suits the moment: coffee in the morning, a bar at night
         val suits = h.node?.let { n -> Intents.of(n).maxOfOrNull { it.fit(m).first } }?.let { (it - 0.6) * 0.8 } ?: 0.0
         val liked = h.node?.let { n -> CategoryTree.pathOf(n.id).sumOf { (m.picks[it.id] ?: 0).coerceAtMost(5) } * 0.04 } ?: 0.0
