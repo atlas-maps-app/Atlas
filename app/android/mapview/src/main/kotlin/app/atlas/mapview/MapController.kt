@@ -31,6 +31,7 @@ import app.atlas.mapview.vk.MapPlace
 import app.atlas.mapview.vk.MapStatusRule
 import app.atlas.mapview.vk.PackList
 import app.atlas.mapview.vk.PaperNight
+import app.atlas.mapview.vk.StartCover
 import app.atlas.mapview.vk.Windows
 import app.atlas.mapview.vk.WindowsTick
 import app.atlas.model.Place
@@ -256,6 +257,19 @@ internal class MapController(initial: MapState, private val scope: CoroutineScop
                 canvasTick.intValue++
             }
         }
+
+    /** Ticks when this map's core's picture shows under the start's paper ([paperUp]'s snapshot read). */
+    private val paperTick = mutableIntStateOf(0)
+
+    /**
+     * Whether the start's paper shows ([StartCover.up]: [app], MapEngine.core, while this map has no core map yet; else
+     * until its core's picture shows under the paper). Snapshot reads alone ([core], the cover's tick), so the wait's
+     * slot that reads it composes again once the paper goes.
+     */
+    internal fun paperUp(app: CoreState): Boolean {
+        paperTick.intValue
+        return StartCover.up(app, core?.cover)
+    }
 
     /** T2's honest state's reason while the phone cannot draw the map (MapEngine.core is off): no map is drawn. Null otherwise. */
     var honest: String? = null
@@ -832,6 +846,8 @@ internal class MapController(initial: MapState, private val scope: CoroutineScop
         val due = c.cover.update(SystemClock.uptimeMillis(), coverReady(c))
         if (c.cover.canvas != before) canvasTick.intValue++
         if (!showing && c.cover.showing) {
+            // the wait's slot shows from now on (paperUp)
+            paperTick.intValue++
             // the core's picture shows under the fading paper: the puck goes to the core with the camera (the labels,
             // markers, routes and areas at the canvas's next draw, a step of the fade), and the status says so
             publishCamera(force = true)

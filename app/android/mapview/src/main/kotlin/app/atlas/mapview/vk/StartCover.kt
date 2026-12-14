@@ -1,5 +1,6 @@
 package app.atlas.mapview.vk
 
+import app.atlas.mapview.CoreState
 import kotlin.math.max
 
 /**
@@ -68,5 +69,14 @@ internal class StartCover {
     companion object {
         /** The paper's fade, ms (plan-vector §0.1's cross-fade). */
         const val FADE_MS = 300L
+
+        /**
+         * Whether the start's paper shows over a map: until [cover]'s core picture shows under it ([showing], its
+         * fade's first step), or, with no core map made yet ([cover] null), while the app's core starts or is ready
+         * ([app]). Not with no core in the process (the JVM's tests, previews) or the honest state: there the paper is
+         * not a start's.
+         */
+        fun up(app: CoreState, cover: StartCover?): Boolean =
+            if (cover != null) !cover.showing else app is CoreState.Starting || app is CoreState.Ready
     }
 }

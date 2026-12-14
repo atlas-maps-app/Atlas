@@ -1,5 +1,6 @@
 package app.atlas.mapview.vk
 
+import app.atlas.mapview.CoreState
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -57,5 +58,19 @@ class StartCoverTest {
         assertEquals(at, cover.canvas)
         assertTrue(cover.update(2_132, coreReady = true))
         assertEquals(at - step.toFloat() / StartCover.FADE_MS, cover.canvas, 1e-6f)
+    }
+
+    @Test
+    fun thePaperIsUpUntilTheCoresPictureShowsUnderIt() {
+        // no core map yet: up while the app's core starts or is ready, not where none runs in the process
+        assertTrue(StartCover.up(CoreState.Starting, null))
+        assertFalse(StartCover.up(CoreState.None, null))
+        assertFalse(StartCover.up(CoreState.Off("no driver"), null))
+        val cover = StartCover()
+        cover.update(0, coreReady = false)
+        assertTrue("waiting for the core's picture", StartCover.up(CoreState.None, cover))
+        // the fade's first step: the picture shows under the paper, the paper no longer stands for the map
+        cover.update(4_000, coreReady = true)
+        assertFalse("the fade's first step", StartCover.up(CoreState.None, cover))
     }
 }

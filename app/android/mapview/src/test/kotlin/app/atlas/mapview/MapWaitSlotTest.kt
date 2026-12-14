@@ -64,7 +64,10 @@ class MapWaitSlotTest {
 
     @OptIn(InternalComposeTracingApi::class)
     @After
-    fun noTracer() = Composer.setTracer(null)
+    fun noTracer() {
+        Composer.setTracer(null)
+        MapEngine.coreStateForTests(CoreState.None)
+    }
 
     /** The map's middle, where its camera looks (no padding): the marker's anchor and the puck. */
     private val at = Fixtures.westermarkt
@@ -169,6 +172,26 @@ class MapWaitSlotTest {
         // the control: the slot saw each wait
         assertEquals(waits, seen.takeLast(3))
         assertEquals("the map box's recompositions while only its wait changed", 0, mapRuns)
+    }
+
+    @Test
+    fun theSlotComposesNothingWhileTheStartsPaperShows() {
+        MapEngine.coreStateForTests(CoreState.Starting)
+        val given = ArrayList<MapWait?>()
+        compose.setContent {
+            CompositionLocalProvider(LocalMapWait provides { wait, _ -> given += wait }) {
+                AtlasMap(state, Modifier.fillMaxSize(), MapStyle(theme = Theme.DAY))
+            }
+        }
+        pass(1_000)
+        // the premise: the map waits for the core's picture, with its paper alone
+        assertEquals(MapWait(MapWait.Phase.PICTURE), state.wait)
+        assertEquals("the slot's content composed while the start's paper showed", emptyList<MapWait?>(), given)
+        // the paper goes (here: no core in the process after all, the JVM's case; on a phone the core's picture showing
+        // under it, StartCoverTest): the content composes
+        MapEngine.coreStateForTests(CoreState.None)
+        pass()
+        assertTrue("the slot's content once the paper went", given.isNotEmpty())
     }
 
     /** Lets the double-tap timeout pass and any animation finish. */

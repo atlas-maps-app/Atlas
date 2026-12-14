@@ -249,7 +249,7 @@ fun AtlasMap(
                 },
         )
         if (honest != null) HonestMap(honest)
-        MapWaitSlot(state, contentPadding)
+        MapWaitSlot(controller, state, contentPadding)
     }
 }
 
@@ -257,11 +257,14 @@ fun AtlasMap(
  * What the map waits for, drawn by whoever provides [LocalMapWait] (App's chip; nothing by default): the map box's
  * outermost layer, over the canvas's line, the location and the markers, so that no marker covers its words, and only
  * its content takes touches (the slot gives the box no pointer input of its own: a touch beside the content reaches the
- * map's gestures). It reads [MapState.wait] in its own scope, so a wait that changes (its bytes, every half second)
- * recomposes the slot alone, never the map's box.
+ * map's gestures). Nothing while the start's paper shows ([MapController.paperUp]), which says no "Loading"
+ * (StartCover): the content composes from the core's first picture under it on, so a PICTURE wait it is given is never
+ * the start's. It reads [MapState.wait] and the paper in its own scope, so a wait that changes (its bytes, at each of
+ * the windows' ticks) recomposes the slot alone, never the map's box.
  */
 @Composable
-private fun BoxScope.MapWaitSlot(state: MapState, padding: PaddingValues) {
+private fun BoxScope.MapWaitSlot(controller: MapController, state: MapState, padding: PaddingValues) {
+    if (controller.paperUp(MapEngine.core)) return
     LocalMapWait.current(this, state.wait, padding)
 }
 
