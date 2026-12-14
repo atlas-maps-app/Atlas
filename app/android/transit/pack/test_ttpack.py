@@ -112,7 +112,8 @@ class Packer(unittest.TestCase):
                                        ("keten", 2660, 54106), ("weeks", 292, 36600)):
                 self.pack(os.path.join(tmp, feed + ".tt"), feed)
                 self.assertIn("a planner's index: %d bytes\n" % takes, self.said, feed)
-                self.assertIn("a planner at the least: %d bytes (its index, a search's lists and the fewest labels)\n" % least, self.said, feed)
+                self.assertIn("a planner at the least: %d bytes (its index, a search's lists and the fewest labels); allowed: 67108864 "
+                              "(a phone's bound, with which the app opens a timetable)\n" % least, self.said, feed)
         # by hand, of a file with 100 stops, 9 routes and 4 patterns: a cell of 16 bytes a stop for each of the 16
         # rides a query may ask and one more, 18 bytes a stop in six small lists, two numbers a route, one a
         # pattern; and the fewest labels are 1,024 of 32 bytes
@@ -157,16 +158,70 @@ class Packer(unittest.TestCase):
                 r = run("--memory-most", most)
                 self.assertNotEqual(r.returncode, 0, most)
                 self.assertIn("a planner for this file would take 36084 bytes of memory at the least (its index 352, a search's lists 2964, "
-                              "the fewest labels 32768), and %s are allowed" % most, r.stderr)
+                              "the fewest labels 32768), and %s are allowed (--memory-most; a phone's bound is 67108864). Nothing was written." % most, r.stderr)
                 self.assertIn("Nothing was written.", r.stderr)
                 self.assertEqual(os.listdir(tmp), [])
             r = run("--memory-most", "36084")
             self.assertEqual(r.returncode, 0, r.stderr)
             with open(out, "rb") as f, open(os.path.join(DATA, "tiny.tt"), "rb") as kept:
                 self.assertEqual(f.read(), kept.read())
-            # and without a word it is the planner's own bound, which the usage says
-            usage = subprocess.run([sys.executable, "-I", os.path.join(HERE, "ttpack.py"), "--help"], capture_output=True, text=True).stdout
-            self.assertIn(str(ttpack.MEMORY_MOST), usage)
+            # and without a word it is a phone's bound (the test below), which the usage says with the planner's own
+            usage = " ".join(subprocess.run([sys.executable, "-I", os.path.join(HERE, "ttpack.py"), "--help"], capture_output=True, text=True).stdout.split())
+            self.assertIn("(default: a phone's bound, %d, with which the app opens a timetable; the planner's own is %d)" % (64 << 20, 256 << 20), usage)
+
+    def test_a_file_is_held_to_the_phones_bound_unless_the_run_says_another(self):
+        # The app opens a timetable with a phone's bound (Query.kt, Bounds.PHONE: 64 MiB), a quarter of the
+        # planner's own: a file whose planner takes more than that at the least and less than the planner's own
+        # would be written, published every week, and refused by every phone (the reader's finding 6 on f42e491e).
+        # So the packer's bound is the phone's, unless the run says another, and the summary says the file's
+        # least memory beside the bound it was held to.
+        with open(os.path.join(HERE, "..", "src", "main", "kotlin", "app", "atlas", "transit", "Query.kt"), encoding="utf-8") as f:
+            phone = re.findall(r"val PHONE = Bounds\(labels = [\d_]+, stepsK = -?\d+, memoryMost = (\d+) shl (\d+)\)", f.read())
+        self.assertEqual(len(phone), 1)
+        self.assertEqual(ttpack.PHONE_MEMORY_MOST, int(phone[0][0]) << int(phone[0][1]))
+        self.assertEqual((ttpack.PHONE_MEMORY_MOST, ttpack.MEMORY_MOST), (64 << 20, 256 << 20))
+        # the words for the bound: a phone's by itself; another, and whether a phone would open the file
+        self.assertEqual(ttpack.bound_said(36084, 64 << 20), "a phone's bound, with which the app opens a timetable")
+        self.assertEqual(ttpack.bound_said((64 << 20) + 1, 64 << 20), "a phone's bound, with which the app opens a timetable")
+        self.assertEqual(ttpack.bound_said(36084, 256 << 20), "--memory-most; a phone's bound is 67108864")
+        self.assertEqual(ttpack.bound_said(64 << 20, 256 << 20), "--memory-most; a phone's bound is 67108864")
+        self.assertEqual(ttpack.bound_said((64 << 20) + 1, 256 << 20), "--memory-most; over a phone's bound, 67108864: the app does not open this file on a phone")
+        self.assertEqual(ttpack.bound_said(36084, 36084), "--memory-most; a phone's bound is 67108864")
+        least = "a planner at the least: 36084 bytes (its index, a search's lists and the fewest labels); allowed: "
+        with tempfile.TemporaryDirectory() as tmp:
+            out = os.path.join(tmp, "out.tt")
+            run = lambda feed, *more: subprocess.run([sys.executable, "-I", os.path.join(HERE, "ttpack.py"), feed, out, *more], capture_output=True, text=True)
+            # the tiny feed, without a word and with one
+            r = run(os.path.join(DATA, "tiny"))
+            self.assertIn(least + "67108864 (a phone's bound, with which the app opens a timetable)\n", r.stdout)
+            r = run(os.path.join(DATA, "tiny"), "--memory-most", str(256 << 20))
+            self.assertIn(least + "268435456 (--memory-most; a phone's bound is 67108864)\n", r.stdout)
+            os.remove(out)
+            # A feed between the two bounds: 223,000 stops, 500 along each of 446 trips, none near another. Its
+            # lists alone take 290 bytes a stop, 64.7 MB, and with its index 67,439,888 bytes: 331,024 over a
+            # phone's bound. Without a word it is refused, in the bound's own words, and nothing is written.
+            feed = os.path.join(tmp, "wide")
+            os.mkdir(feed)
+            for name, text in (
+                ("agency.txt", "agency_id,agency_name,agency_url,agency_timezone\nAA,Aan Zee Vervoer,https://example.org/aa,Europe/Amsterdam\n"),
+                ("routes.txt", "route_id,agency_id,route_short_name,route_long_name,route_type\nR,AA,1,,3\n"),
+                ("calendar.txt", "service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date\nWK,1,1,1,1,1,1,1,20260105,20260105\n"),
+                ("trips.txt", "route_id,service_id,trip_id\n" + "".join("R,WK,%d\n" % t for t in range(446))),
+                ("stops.txt", "stop_id,stop_name,stop_lat,stop_lon\n" + "".join(
+                    "%d,,%d.%02d,%d.%02d\n" % (500 * t + i, 50 + t // 100, t % 100, 4 + i // 100, i % 100) for t in range(446) for i in range(500))),
+                ("stop_times.txt", "trip_id,stop_sequence,stop_id,arrival_time,departure_time\n" + "".join(
+                    "%d,%d,%d,%02d:%02d:00,%02d:%02d:00\n" % (t, i, 500 * t + i, 6 + i // 60, i % 60, 6 + i // 60, i % 60) for t in range(446) for i in range(500))),
+            ):
+                with open(os.path.join(feed, name), "w") as f:
+                    f.write(text)
+            r = run(feed)
+            self.assertNotEqual(r.returncode, 0)
+            self.assertIn("refused: a planner for this file would take 67439888 bytes of memory at the least (its index 2731768, a search's lists "
+                          "64675352, the fewest labels 32768), and 67108864 are allowed (a phone's bound, with which the app opens a timetable). "
+                          "Nothing was written.", r.stderr)
+            self.assertEqual(os.listdir(tmp), ["wide"])
+            self.assertEqual(67439888 - (64 << 20), 331024)
+            self.assertEqual(ttpack.work_bytes(223000, 446, 446), 64675352)
 
     def test_a_least_time_under_what_holds_without_it_is_counted(self):
         # A rule that names a trip or a line and gives a least time is held to the longer of that and what holds

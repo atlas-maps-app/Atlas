@@ -38,7 +38,9 @@ MAGIC = b"ATLASTT\0"
 VERSION = 1
 NONE = 0xFFFFFFFF
 MAX_DAYS = 400                  # a file's most (the planner's file.rs, MAX_DAYS)
-MEMORY_MOST = 256 << 20         # bytes a planner may take (the planner's query.rs, Limits::default().memory): what it takes at the least is held to it here
+MEMORY_MOST = 256 << 20         # bytes a planner may take at its own bound (the planner's query.rs, Limits::default().memory)
+PHONE_MEMORY_MOST = 64 << 20    # and with the bound the app opens a timetable with (Query.kt, Bounds.PHONE; test_ttpack.py holds the two together):
+#                                 what a file's planner takes at the least is held to this, unless the run says another
 RIDES_MOST = 16                 # the most rides a query may ask (query.rs, MAX_RIDES): a search has a cell a stop for each, and one more
 CELL_BYTES = 16                 # (plan.rs, CELL_BYTES)
 LABELS_LEAST = 1024             # the fewest labels a plan may be held to (query.rs, MIN_LABELS)
@@ -233,6 +235,16 @@ def work_bytes(stops, routes, patterns):
     return CELL_BYTES * stops * (RIDES_MOST + 1) + stops * (1 + 4 + 4 + 1 + 4 + 4) + routes * 2 * 4 + patterns * 4
 
 
+def bound_said(least, most):
+    """The bound a file's least memory was held to, in words: a phone's unless the run said another, and then
+    whether a phone would open the file. (The summary says it beside the least, and a refusal with it.)"""
+    if most == PHONE_MEMORY_MOST:
+        return "a phone's bound, with which the app opens a timetable"
+    if least > PHONE_MEMORY_MOST:
+        return "--memory-most; over a phone's bound, %d: the app does not open this file on a phone" % PHONE_MEMORY_MOST
+    return "--memory-most; a phone's bound is %d" % PHONE_MEMORY_MOST
+
+
 def secs(h):
     """A GTFS time (H:MM:SS, hours past 24 allowed) in seconds, or None when empty."""
     h = h.strip()
@@ -384,9 +396,9 @@ def main():
     ap.add_argument("--agency")
     ap.add_argument("--sizes", action="store_true")
     ap.add_argument("--strict", action="store_true")
-    ap.add_argument("--memory-most", type=int, default=MEMORY_MOST, metavar="BYTES",
+    ap.add_argument("--memory-most", type=int, default=PHONE_MEMORY_MOST, metavar="BYTES",
                     help="write no file whose planner would take more memory at the least: its index, a search's lists and the fewest labels "
-                         "(default: the planner's own bound, %(default)s)")
+                         "(default: a phone's bound, %%(default)s, with which the app opens a timetable; the planner's own is %d)" % MEMORY_MOST)
     a = ap.parse_args()
     feed = Feed(a.feed)
     S = Strings()
@@ -993,14 +1005,15 @@ def main():
     if len(out) >= 1 << 32:
         sys.exit("the file would pass 4 GiB")
     # what a planner asks for to work with the file, at the least: over its bound it makes no planner for the file,
-    # so none is written
+    # so none is written. The bound is a phone's unless the run says another: the app opens a timetable with that
+    # one, and a file over it would be published and then refused by every phone.
     index = index_bytes(len(stop_list), len(xf) // 2, len(pst), len(prof_by_new), rules, len(odd or ()))
     work = work_bytes(len(stop_list), len(rout_rec), len(pat_items))
     least = index + work + LABELS_LEAST * LABEL_BYTES
     if least > a.memory_most:
         sys.exit("refused: a planner for this file would take %d bytes of memory at the least (its index %d, a search's lists %d, the fewest "
-                 "labels %d), and %d are allowed (over its own bound, %d, no planner is made for the file). Nothing was written."
-                 % (least, index, work, least - index - work, a.memory_most, MEMORY_MOST))
+                 "labels %d), and %d are allowed (%s). Nothing was written."
+                 % (least, index, work, least - index - work, a.memory_most, bound_said(least, a.memory_most)))
     tmp = a.out + ".part"
     with open(tmp, "wb") as f:
         f.write(out)
@@ -1019,7 +1032,8 @@ def main():
               % (stop_list[st], stops[stop_list[st]].get("stop_name", ""), n, (nearest + 999) // 1000, (furthest + 999) // 1000))
     print("file: %d bytes" % len(out))
     print("a planner's index: %d bytes" % index)
-    print("a planner at the least: %d bytes (its index, a search's lists and the fewest labels)" % least)
+    print("a planner at the least: %d bytes (its index, a search's lists and the fewest labels); allowed: %d (%s)"
+          % (least, a.memory_most, bound_said(least, a.memory_most)))
     peak = peak_memory()
     print("packed in %d s%s" % (time.time() - T0, "" if peak is None else ", with %d MB of memory at the most" % round(peak / 1e6)))
     if a.sizes:

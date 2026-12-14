@@ -219,6 +219,10 @@ data class Bounds(val labels: Int, val stepsK: Int, val memoryMost: Int) {
          * index beside them), on any phone and whatever its memory; and from about 150,000 stops on a file opens
          * and its plans are held to fewer than the 500,000 labels, to what the 64 MB leave. A country of that
          * size needs a larger [memoryMost], and a phone that has it: no number is chosen for one yet.
+         *
+         * **The packer holds what it writes to this [memoryMost]** (`pack/ttpack.py`, `PHONE_MEMORY_MOST`), so that no
+         * file is published that these refuse: its test reads the line below and fails where the two numbers differ.
+         * Change them together.
          */
         val PHONE = Bounds(labels = 500_000, stepsK = -1, memoryMost = 64 shl 20)
     }
