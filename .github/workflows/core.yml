@@ -17,9 +17,10 @@
 #
 # Which job runs for which paths: the core's matrix (the core job) runs when the push or pull request changes
 # app/android/mapcore/** (the building traditions the core compiles in among them), the Rust its stage P is built with
-# (app/android/rust-toolchain.toml), this file, the scripts its steps run (.github/scripts/**: the Rust's install and
-# lint among them) or .github/docker/lavapipe/** (core-changes decides, by a git diff), whatever else it changes, and
-# on every nightly and run by hand.
+# (app/android/rust-toolchain.toml), the regions the host tests load (data/regions/**: each region.json, which steers
+# load/regions_test, load/cut_test and others), this file, the scripts its steps run (.github/scripts/**: the Rust's
+# install and lint among them) or .github/docker/lavapipe/** (core-changes decides, by a git diff), whatever else it
+# changes, and on every nightly and run by hand.
 #
 # Only the extras need this file on the default branch, where GitHub keeps schedules and runs by hand: the nightly
 # (every fuzz target for up to 30 minutes, clang-tidy on every file without its cache; it checks out `app`), the MODS
@@ -33,10 +34,10 @@ name: Core
 on:
   push:
     branches: [main, app]
-    paths: ['app/android/mapcore/**', 'app/android/rust-toolchain.toml', '.github/workflows/core.yml', '.github/scripts/**', '.github/docker/lavapipe/**']
+    paths: ['app/android/mapcore/**', 'app/android/rust-toolchain.toml', 'data/regions/**', '.github/workflows/core.yml', '.github/scripts/**', '.github/docker/lavapipe/**']
   pull_request:
     branches: [main, app]
-    paths: ['app/android/mapcore/**', 'app/android/rust-toolchain.toml', '.github/workflows/core.yml', '.github/scripts/**', '.github/docker/lavapipe/**']
+    paths: ['app/android/mapcore/**', 'app/android/rust-toolchain.toml', 'data/regions/**', '.github/workflows/core.yml', '.github/scripts/**', '.github/docker/lavapipe/**']
   schedule:
     - cron: '23 2 * * *' # nightly: every fuzz target for up to 30 minutes, clang-tidy on every file
   workflow_dispatch:
@@ -126,7 +127,7 @@ jobs:
           core=true
           if [ "${{ github.event_name }}" = push ] || [ "${{ github.event_name }}" = pull_request ]; then
             if [ -n "$base" ] && [ "$base" != 0000000000000000000000000000000000000000 ] && git cat-file -e "$base^{commit}" 2> /dev/null; then
-              if git diff --quiet "$base" HEAD -- app/android/mapcore app/android/rust-toolchain.toml .github/workflows/core.yml .github/scripts .github/docker/lavapipe; then
+              if git diff --quiet "$base" HEAD -- app/android/mapcore app/android/rust-toolchain.toml data/regions .github/workflows/core.yml .github/scripts .github/docker/lavapipe; then
                 core=false
               fi
               echo "changed since $base:"
@@ -497,7 +498,9 @@ jobs:
       # The regions' cases (load/window_test, load/regions_test, building/geometry_test, frame/scene_vk_test and others):
       # ATLAS_REGIONS_DIR, the eleven regions' OpenStreetMap extracts (packs-renders' regions-osm-extracts.tar.gz, made by
       # tools/regions/pack.py, by its SHA-256), each raw.json unpacked beside its region.json in the checkout's
-      # data/regions. Without them, as without the render packs, the job runs its tests and then fails.
+      # data/regions. Without them, as without the render packs, the job runs its tests and then fails. Each try waits
+      # 30 s at most for the connection and 300 s for the 23 MB, so a stalled transfer is a try's failure, not the job's
+      # time.
       - uses: actions/cache@v6
         if: startsWith(matrix.task, 'host-')
         with:
@@ -509,7 +512,7 @@ jobs:
         working-directory: .
         run: |
           f="$RUNNER_TEMP/regions-osm-extracts.tar.gz"
-          [ -f "$f" ] || curl -fsSL --retry 5 --retry-all-errors -o "$f" \
+          [ -f "$f" ] || curl -fsSL --retry 5 --retry-all-errors --connect-timeout 30 --max-time 300 -o "$f" \
             "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/packs-renders/regions-osm-extracts.tar.gz" || rm -f "$f"
           if [ -f "$f" ] && echo "$REGIONS_SHA256  $f" | sha256sum -c --quiet - &&
             tar -xzf "$f" -C data/regions --wildcards '*/raw.json'; then
