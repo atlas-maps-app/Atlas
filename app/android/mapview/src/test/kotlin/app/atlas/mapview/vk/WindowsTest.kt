@@ -1428,4 +1428,60 @@ class WindowsTest {
             .map { "$it: ${Windows.windowAt(it)}, the core's ${cores(it)}" }
         assertEquals("the places whose window is not the core's", emptyList<String>(), parted)
     }
+
+    @Test
+    fun aWindowThatFailedWhileOverpassWasOffSaysSoAndIsTriedOnceItIsOn() {
+        // loadfacts' verdict of 14 Dec, mend 3: the failure was kept as OTHER, so once the user switched Overpass on
+        // the wait read OTHER, and the window waited out its retry (5 min after a first failure, doubling at each one
+        // while off)
+        var off = true
+        val ws = Windows(
+            dir,
+            fetch = { b, file ->
+                fetched += b
+                if (off) throw IOException("Overpass is switched off")
+                file.writeBytes(whole())
+            },
+            clock = { now },
+            overpassOff = { off },
+        )
+        val core = Core()
+        core.wanted = listOf(w)
+        assertFalse(ws.step(core))
+        fun read() = MapStatusRule.windowsWait(true, { null }, { ws.statusOf(w) }) { off }!!
+        assertEquals(WaitCause.SWITCHED_OFF, (ws.statusOf(w) as Windows.Status.Waiting).cause)
+        assertEquals(WaitCause.SWITCHED_OFF, read().cause)
+        // a minute on, the user switches Overpass on: the failure was the switch's, not OTHER
+        now += 60_000L
+        off = false
+        assertEquals(WaitCause.SWITCHED_OFF, read().cause)
+        // and the window is tried at the next step, no retry's wait
+        assertTrue(ws.step(core))
+        assertEquals(2, fetched.size)
+        assertEquals(Windows.Status.Idle, ws.statusOf(w))
+    }
+
+    @Test
+    fun aFailureOfTheServersReadsSwitchedOffWhileOverpassIsOffAndKeepsItsOwnCauseAndNextTryOnceOn() {
+        var off = false
+        val busy =
+            OverpassFailure(listOf(HostEnd("a.example", OverpassEnd.BUSY, 503, "HTTP 503")), null, "every one failed")
+        val ws = Windows(dir, fetch = { b, _ -> fetched += b; throw busy }, clock = { now }, overpassOff = { off })
+        val core = Core()
+        core.wanted = listOf(w)
+        val start = now
+        assertFalse(ws.step(core))
+        fun read() = MapStatusRule.windowsWait(true, { null }, { ws.statusOf(w) }) { off }!!
+        assertEquals(WaitCause.BUSY, read().cause)
+        // switched off: off is why nothing comes now
+        off = true
+        assertEquals(WaitCause.SWITCHED_OFF, read().cause)
+        // on again: its own cause, and its own next try, which a step before it waits out
+        off = false
+        val on = read()
+        assertEquals(listOf<Any?>(WaitCause.BUSY, start + Windows.RETRY_MS), listOf(on.cause, on.nextTryMs))
+        now += 60_000L
+        assertFalse(ws.step(core))
+        assertEquals(1, fetched.size)
+    }
 }

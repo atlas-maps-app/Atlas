@@ -528,6 +528,7 @@ object MapEngine {
                 dir, data, windowDiff, edits = { windowEdits() }, packs = windowPacks, tiles = windowTiles, local = windowLocal,
                 online = { online() },
                 budget = app.atlas.mapview.vk.WindowsBudget(dir, keptPacks = { windowsKept() }),
+                overpassOff = { overpassOff() },
             ).also { windowsBuilder = it }
         }
     }

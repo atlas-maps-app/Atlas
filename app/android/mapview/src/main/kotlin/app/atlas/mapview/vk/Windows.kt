@@ -153,6 +153,12 @@ class Windows(
      * windows evicted where it holds more (never one the core wants or has in view). Null: no budget.
      */
     private val budget: WindowsBudget? = null,
+    /**
+     * Whether the user switched Overpass off now (MapEngine.overpassOff, the app's Settings · Data): a window whose
+     * data did not come while it was off failed for that ([WaitCause.SWITCHED_OFF]), and is tried at the next step once
+     * it is on again, with no wait.
+     */
+    private val overpassOff: () -> Boolean = { false },
 ) {
     /**
      * What the windows' folder holds ([kept]): places taken from a country's tiles, places built here, and their bytes with
@@ -419,10 +425,13 @@ class Windows(
 
     /**
      * Whether window [w] may be tried at [now]: it has not failed lately, or it has waited long enough since (and, where
-     * every server rested, until the first is asked again: a try before would ask none).
+     * every server rested, until the first is asked again: a try before would ask none), or it failed because Overpass
+     * was switched off and it is on again.
      */
     private fun ready(w: MapCore.Window, now: Long): Boolean {
         val f = failed[w] ?: return true
+        // a failure of the switch alone is over once Overpass is on again: tried at once
+        if (f.cause == WaitCause.SWITCHED_OFF && !overpassOff()) return true
         return now - f.at > maxOf(waitAfter(f.refused, f.times), f.restsMs)
     }
 
@@ -471,11 +480,14 @@ class Windows(
         val times = (failed[w]?.times ?: 0) + 1
         val round = e as? OverpassFailure
         val last = round?.ends?.lastOrNull()
+        val refused = cause == WaitCause.CORE_REFUSED
         val f = Failure(
             at = now,
-            refused = cause == WaitCause.CORE_REFUSED,
+            refused = refused,
             times = times,
-            cause = round?.let { WaitCause.of(it.end) } ?: cause,
+            // the switch, where Overpass was off as it failed: why its data did not come, whatever the last server said
+            cause = if (!refused && overpassOff()) WaitCause.SWITCHED_OFF else round?.let { WaitCause.of(it.end) }
+                ?: cause,
             host = last?.host,
             turn = round?.ends?.size ?: 0,
             code = last?.code,
