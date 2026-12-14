@@ -30,6 +30,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 #include <cstdlib>
 #include <filesystem>
 #include <format>
@@ -218,6 +219,51 @@ public:
 private:
     fs::path path_;
 };
+
+/// The core's log lines while it lives: base/log.hpp writes them to stderr on hosts, which goes into `file` meanwhile
+/// (the test's own report is doctest's, on stdout). lines() gives stderr back and the lines written.
+class LogLines {
+public:
+    explicit LogLines(fs::path file) : file_(std::move(file)) {
+        (void)std::fflush(stderr);
+        std::FILE* to = std::fopen(file_.c_str(), "w");
+        if (to == nullptr) return;
+        saved_ = ::dup(STDERR_FILENO);
+        if (saved_ >= 0) (void)::dup2(::fileno(to), STDERR_FILENO);
+        (void)std::fclose(to);
+    }
+    LogLines(const LogLines&) = delete;
+    LogLines& operator=(const LogLines&) = delete;
+    LogLines(LogLines&&) = delete;
+    LogLines& operator=(LogLines&&) = delete;
+    ~LogLines() { restore(); }
+
+    /// Every line written since, stderr given back first.
+    [[nodiscard]] std::vector<std::string> lines() {
+        restore();
+        std::vector<std::string> out;
+        std::ifstream in(file_);
+        for (std::string line; std::getline(in, line);) out.push_back(line);
+        return out;
+    }
+
+private:
+    void restore() noexcept {
+        if (saved_ < 0) return;
+        (void)std::fflush(stderr);
+        (void)::dup2(saved_, STDERR_FILENO);
+        (void)::close(saved_);
+        saved_ = -1;
+    }
+
+    fs::path file_;
+    int saved_ = -1;
+};
+
+/// Whether one of `lines` holds `part`.
+[[nodiscard]] bool any_holds(const std::vector<std::string>& lines, std::string_view part) {
+    return std::ranges::any_of(lines, [part](const std::string& l) { return l.find(part) != std::string::npos; });
+}
 
 /// Whether this device draws the frame in 10 bits offscreen (lavapipe does): the colour stage's tests need it.
 [[nodiscard]] bool ten_bits_here(const gpu::Started& started) {
@@ -1167,7 +1213,7 @@ TEST_CASE("the app's map after a run of resizes to a card and back, each output 
 TEST_CASE("an output that never comes at the window's size is made again a few times at most for a size, not at every "
           "frame, and the map draws into it meanwhile; the next size may have it made again as many") {
     // A surface whose size is never the window's (a clamp, or the quarter turn of a phone's display misread): the frame
-    // makes its output again at most 3 times for one size of the window (Session::output_misfits), then draws into the
+    // makes its output again at most 3 times for one size of the window (Session::remake_misfit), then draws into the
     // one it has.
     if (!test::open_session()) return;
     const Folder folder("misfit-bound");
@@ -1194,6 +1240,119 @@ TEST_CASE("an output that never comes at the window's size is made again a few t
             MESSAGE("a window of " << to.width << "x" << to.height << " whose outputs are 72x120: "
                                    << window.made() - before << " made again in 10 frames, " << drawn << " drawn");
         }
+        CHECK(session.off_reason().empty());
+        const std::vector<std::string> messages = started->instance->messages().take();
+        CHECK_MESSAGE(messages.empty(), (messages.empty() ? std::string() : messages.front()));
+        session.close();
+    }
+}
+
+TEST_CASE("a frame whose try leaves the output at another size asks for the next frame while tries remain: a window "
+          "two makes behind is right at the second, and one never given stops asking at the third try") {
+    // Engine's cardresize review, 14 December, 2: a try runs only when a frame is drawn, and the bridge draws only when
+    // something asks (jni/Bridge.cpp). A frame whose try still left another size than the window's says so (Drawn's
+    // again), and the bridge takes it as a skipped frame's: the picture is due again, until the output fits or the
+    // tries for the size are spent. Each try's warning says what its remake took (3).
+    if (!test::open_session()) return;
+    const Folder folder("misfit-again");
+    const fs::path& dir = folder.path();
+    if (!can_start(dir)) return;
+    auto started = gpu::start_guarded(start_in(dir));
+    ATLAS_REQUIRE(started.has_value(), started.error().reason);
+    {
+        constexpr vk::Extent2D card{.width = 64, .height = 40};
+        ClearMap map;
+        standin::Session session(*started, session_in(dir));
+        CHECK(session.map(&map).empty());
+        auto made = std::make_unique<test::OffscreenWindow>();
+        test::OffscreenWindow& window = *made;
+        std::string why;
+        ATLAS_REQUIRE(session.attach(std::move(made), size, why), why);
+        CHECK(draw(session, 2) == 2);
+        const style::CameraState camera = standin::board_view(size.width, size.height, 1.0);
+        // each frame's again, as the bridge reads it; how many went out
+        const auto frames = [&session, &camera](int n, int& drawn) {
+            std::vector<bool> again;
+            for (int i = 0; i < n; ++i) {
+                const standin::Drawn d = session.draw(camera, {});
+                drawn += d.drawn ? 1 : 0;
+                again.push_back(d.again);
+            }
+            return again;
+        };
+        const auto extent = [&session] {
+            const gpu::Output* output = session.output();
+            return output != nullptr ? output->extent() : vk::Extent2D{};
+        };
+        LogLines log(dir / "log.txt");
+        // two makes behind: the resize's and the first try's outputs at the old size, the second try's at the card's
+        window.lag(2);
+        session.resize(card);
+        int before = window.made();
+        int drawn = 0;
+        const std::vector<bool> lagging = frames(4, drawn);
+        CHECK(lagging == std::vector<bool>{true, false, false, false});
+        CHECK(extent() == card);
+        CHECK(window.made() - before == 2);
+        CHECK(drawn == 4);
+        // a size never given: the first two tries ask again, the third is the last for the size
+        window.pin({.width = 72, .height = 120});
+        session.resize(size);
+        before = window.made();
+        drawn = 0;
+        const std::vector<bool> pinned = frames(5, drawn);
+        CHECK(pinned == std::vector<bool>{true, true, false, false, false});
+        CHECK(window.made() - before == 3);
+        CHECK(drawn == 5);
+        const std::vector<std::string> lines = log.lines();
+        CHECK(any_holds(lines, "made again at the frame (1 of 3) in "));
+        CHECK(any_holds(lines, "made again at the frame (3 of 3, the last for this size) in "));
+        MESSAGE("two makes behind, each frame's again: " << lagging[0] << lagging[1] << lagging[2] << lagging[3]
+                                                         << "; a size never given: " << pinned[0] << pinned[1]
+                                                         << pinned[2] << pinned[3] << pinned[4]);
+        CHECK(session.off_reason().empty());
+        const std::vector<std::string> messages = started->instance->messages().take();
+        CHECK_MESSAGE(messages.empty(), (messages.empty() ? std::string() : messages.front()));
+        session.close();
+    }
+}
+
+TEST_CASE("an output turned a quarter, as a phone held sideways has, at the window's size turned is no misfit: nothing "
+          "is made again at the frames, and its line gives the window's own numbers") {
+    // Engine's cardresize review, 14 December, 3: the swapchain's images keep the display's natural orientation (the
+    // window's size turned) and the frame turns its own projection. The check, the line and the warning take the
+    // output's size as the window sees it (gpu::window_extent): on a phone held sideways a right output read
+    // `vk output remade 1080 x 2400 for a window of 2400 x 1080`, D9's own signature to ci/smoke.sh's card pass.
+    if (!test::open_session()) return;
+    const Folder folder("turned");
+    const fs::path& dir = folder.path();
+    if (!can_start(dir)) return;
+    auto started = gpu::start_guarded(start_in(dir));
+    ATLAS_REQUIRE(started.has_value(), started.error().reason);
+    {
+        ClearMap map;
+        standin::Session session(*started, session_in(dir));
+        CHECK(session.map(&map).empty());
+        auto made = std::make_unique<test::OffscreenWindow>();
+        test::OffscreenWindow& window = *made;
+        window.turn();
+        std::string why;
+        ATLAS_REQUIRE(session.attach(std::move(made), size, why), why);
+        CHECK(draw(session, 2) == 2);
+        LogLines log(dir / "log.txt");
+        session.resize(wider);
+        const int before = window.made();
+        const int drawn = draw(session, 3);
+        const gpu::Output* output = session.output();
+        REQUIRE(output != nullptr);
+        CHECK(output->extent() == vk::Extent2D{.width = wider.height, .height = wider.width});
+        CHECK(gpu::window_extent(*output) == wider);
+        CHECK(window.made() - before == 0);
+        CHECK(drawn == 3);
+        const std::vector<std::string> lines = log.lines();
+        CHECK_MESSAGE(any_holds(lines, std::format("vk output remade {} x {} for a window of {} x {}", wider.width,
+                                                   wider.height, wider.width, wider.height)),
+                      (lines.empty() ? std::string("no line") : lines.back()));
         CHECK(session.off_reason().empty());
         const std::vector<std::string> messages = started->instance->messages().take();
         CHECK_MESSAGE(messages.empty(), (messages.empty() ? std::string() : messages.front()));

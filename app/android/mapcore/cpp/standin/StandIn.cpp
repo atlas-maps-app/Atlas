@@ -248,19 +248,6 @@ void push(const vk::raii::CommandBuffer& cmd, vk::PipelineLayout layout, const P
 
 } // namespace
 
-std::uint32_t quarter_turns_of(vk::SurfaceTransformFlagBitsKHR transform) noexcept {
-    using T = vk::SurfaceTransformFlagBitsKHR;
-    switch (transform) {
-    case T::eRotate90:
-    case T::eHorizontalMirrorRotate90: return 1;
-    case T::eRotate180:
-    case T::eHorizontalMirrorRotate180: return 2;
-    case T::eRotate270:
-    case T::eHorizontalMirrorRotate270: return 3;
-    default: return 0;
-    }
-}
-
 StandIn::StandIn(const gpu::Device& device, const gpu::PipelineCache& cache, std::shared_ptr<const City> city,
                  gpu::PipelineWatch* watch)
     : device_(device), cache_(cache), city_(std::move(city)), watch_(watch) {}
@@ -528,7 +515,7 @@ gpu::Result<void> StandIn::prepare_offscreen(const gpu::MainPass& pass, const gp
     ATLAS_GPU_LET(water_framebuffer, make_framebuffer(device_, water_pass_, water_views, water_extent_));
     water_framebuffer_ = std::move(water_framebuffer);
 
-    quarter_turns_ = quarter_turns_of(output.transform());
+    quarter_turns_ = gpu::quarter_turns_of(output.transform());
 
     // The sets that point at the new images.
     using T = vk::DescriptorType;

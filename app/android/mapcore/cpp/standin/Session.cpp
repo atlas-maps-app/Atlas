@@ -33,15 +33,8 @@ namespace {
 /// The frames the crash guard's frames stage holds (D5.10).
 constexpr std::uint32_t guarded_frames = 120;
 
-/// The outputs made again at a frame for one size of the window while theirs is another (Session::output_misfits).
+/// The outputs made again at a frame for one size of the window while theirs is another (Session::remake_misfit).
 constexpr int misfit_remakes = 3;
-
-/// A transform that turns the image a quarter: the swapchain's extent is the window's turned (gpu/Swapchain.cpp).
-[[nodiscard]] bool quarter_turn(vk::SurfaceTransformFlagBitsKHR t) noexcept {
-    using T = vk::SurfaceTransformFlagBitsKHR;
-    return t == T::eRotate90 || t == T::eRotate270 || t == T::eHorizontalMirrorRotate90 ||
-           t == T::eHorizontalMirrorRotate270;
-}
 
 } // namespace
 
@@ -373,14 +366,18 @@ void Session::log_remade() const {
               wanted_.width, wanted_.height);
 }
 
-bool Session::output_misfits() {
-    vk::Extent2D made = output_->extent();
-    if (quarter_turn(output_->transform())) std::swap(made.width, made.height);
-    if (made == wanted_ || misfit_remakes_ >= misfit_remakes) return false;
+bool Session::misfits() const noexcept {
+    return output_ != nullptr && gpu::window_extent(*output_) != wanted_ && misfit_remakes_ < misfit_remakes;
+}
+
+bool Session::remake_misfit() {
+    if (!misfits()) return false;
+    const vk::Extent2D made = gpu::window_extent(*output_);
     ++misfit_remakes_;
     log::warn("vk output {} x {} for a window of {} x {}: made again at the frame ({} of {}{})", made.width,
               made.height, wanted_.width, wanted_.height, misfit_remakes_, misfit_remakes,
               misfit_remakes_ == misfit_remakes ? ", the last for this size" : "");
+    remake_output();
     return true;
 }
 
@@ -740,12 +737,10 @@ Drawn Session::draw(const style::CameraState& camera, const FrameTimes& times) {
     }
     // An output made at another size than the window's (the surface's last, D9): made again before the frame, which
     // then draws into it, or, refused, has none to draw into (remake_output), as after a resize refused.
-    if (output_misfits()) {
-        remake_output();
-        if (!drawing()) {
-            note_not_drawing();
-            return {};
-        }
+    const bool tried = remake_misfit();
+    if (tried && !drawing()) {
+        note_not_drawing();
+        return {};
     }
     // health's stuck frame: how long this one has run, until it returns
     frame_since_ns_.store(now_ns(), std::memory_order_relaxed);

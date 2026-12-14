@@ -43,20 +43,6 @@ using clock = std::chrono::steady_clock;
     return std::chrono::duration<double, std::milli>(clock::now() - t).count();
 }
 
-/// How many quarter turns a surface transform is (the pre-rotation the frame applies).
-[[nodiscard]] std::uint32_t quarter_turns_of(vk::SurfaceTransformFlagBitsKHR transform) noexcept {
-    using T = vk::SurfaceTransformFlagBitsKHR;
-    switch (transform) {
-    case T::eRotate90:
-    case T::eHorizontalMirrorRotate90: return 1;
-    case T::eRotate180:
-    case T::eHorizontalMirrorRotate180: return 2;
-    case T::eRotate270:
-    case T::eHorizontalMirrorRotate270: return 3;
-    default: return 0;
-    }
-}
-
 /// The output's levels a channel: what the composite rounds its steps to.
 [[nodiscard]] std::uint32_t levels_of(vk::Format format) noexcept {
     switch (format) {
@@ -266,7 +252,7 @@ gpu::Result<void> FrameBuilder::prepare(const gpu::MainPass& pass, const gpu::Ou
     if (!pass.composite()) {
         return gpu::fail("the map's frame is the composite form; the one-subpass form (ONEPASS) is not built (A0)");
     }
-    quarter_turns_ = quarter_turns_of(output.transform());
+    quarter_turns_ = gpu::quarter_turns_of(output.transform());
     levels_ = levels_of(pass.spec().colour_format);
     depth24_ = pass.spec().depth_stencil == vk::Format::eD24UnormS8Uint;
     samples_ = static_cast<std::uint32_t>(pass.spec().config.samples());
@@ -343,7 +329,7 @@ void FrameBuilder::release_targets() {
 
 gpu::Result<void> FrameBuilder::prepare_targets(const gpu::MainPass& pass, const gpu::Output& output) {
     const auto started = clock::now();
-    quarter_turns_ = quarter_turns_of(output.transform());
+    quarter_turns_ = gpu::quarter_turns_of(output.transform());
     for (const std::unique_ptr<Pass>& p : passes_) {
         const PassContext context{.device = device_,
                                   .cache = cache_,
@@ -435,7 +421,7 @@ bool FrameBuilder::derive(std::uint64_t number, std::uint32_t slot, const gpu::O
     const view::Device device{.density = cam.density,
                               .width_px = cam.width_px,
                               .height_px = cam.height_px,
-                              .quarter_turns = output != nullptr ? quarter_turns_of(output->transform()) : 0};
+                              .quarter_turns = output != nullptr ? gpu::quarter_turns_of(output->transform()) : 0};
     // The engine camera: through the active pack's ladder (ViewLadder.place's cfg), else the camera state alone.
     view::LayerSettings settings;
     view::CameraSpec spec;
