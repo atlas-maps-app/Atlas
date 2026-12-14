@@ -21,7 +21,10 @@ data class WeatherNow(
     val windKmh: Double? = null,
     /** The water's temperature, from a bathing-water source when Atlas has one. */
     val waterC: Double? = null,
-)
+) {
+    /** The air's temperature where it is known: none where [tempC] is null or no number (NaN, an infinity; Search's G6). */
+    val airC: Double? get() = tempC?.takeIf { it.isFinite() }
+}
 
 /**
  * Who searches, when and how (the user, 3 November: "Context aware: time of day, weekday, events, weather, location,
@@ -148,13 +151,13 @@ data class Intent(
         if (!night && m.part == Daypart.NIGHT) return 0.1 to FitReason.NIGHT
         // somewhere dry fits only in the rain, a warm or a cold day's only when the day is known to be so
         if (wantsRain && w?.rain != true) return 0.2 to FitReason.RAIN
-        if ((minC != null || maxC != null) && w?.tempC == null) return 0.4 to FitReason.TIME
+        if ((minC != null || maxC != null) && w?.airC == null) return 0.4 to FitReason.TIME
         var fit = 0.6
         var reason = FitReason.TIME
         if (w != null) {
             if (outdoors && w.rain) return 0.15 to FitReason.RAIN
             if (wantsRain && w.rain) { fit = 1.0; reason = FitReason.RAIN }
-            w.tempC?.let { c ->
+            w.airC?.let { c ->
                 minC?.let { if (c < it) return 0.1 to FitReason.COLD }
                 maxC?.let { if (c > it) return 0.2 to FitReason.WARM }
                 if (minC != null) { fit = (0.6 + (c - minC) / 10).coerceAtMost(1.0); reason = FitReason.WARM }
@@ -370,10 +373,20 @@ object Intents {
 
     fun byId(id: String): Intent? = byId[id]
 
-    /** The intents a kind of thing calls up: a lake, swimming and the sunset. */
+    /**
+     * The intents a kind of thing calls up: a lake, swimming and the sunset. A category calls up every intent that names
+     * it (Sport: a run and ice skating); a narrower kind only those that are its own: one that names it or a kind above
+     * it ([Intent.presets]), or whose own filter holds its tags (a running track the run, an ice rink the skating), and
+     * not one that names only its family (Search's G1): a golf course calls up neither.
+     */
     fun of(node: CategoryNode): List<Intent> {
         val path = CategoryTree.pathOf(node.id)
-        return all.filter { i -> path.any { n -> n.preset?.id in i.presets || n.kind == NodeKind.CATEGORY && n.category.id in i.categories } }
+        fun named(i: Intent) = path.any { n -> n.preset?.id in i.presets }
+        return when (node.kind) {
+            NodeKind.CATEGORY -> all.filter { i -> named(i) || node.category.id in i.categories }
+            NodeKind.PRESET -> node.preset?.tags.orEmpty().let { tags -> all.filter { i -> named(i) || i.filter.matches(tags) } }
+            else -> all.filter { named(it) }
+        }
     }
 
     /** The intents of a thing with [tags] ("natural=water + water=lake": swimming, the sunset), drawn as a point or an area. */
@@ -442,13 +455,14 @@ object Relevance {
         m.weather?.let { w ->
             if (id in OUTDOORS) {
                 if (w.storm) { s *= 0.1; why = FitReason.STORM } else if (w.rain) { s *= 0.4; why = FitReason.RAIN } else if (w.sunny) { s += 0.15; why = FitReason.SUN }
-                w.tempC?.let { if (it < 5) { s *= 0.6; why = FitReason.COLD } }
+                w.airC?.let { if (it < 5) { s *= 0.6; why = FitReason.COLD } }
             }
             if (id in INDOORS && (w.rain || w.storm)) { s += 0.2; why = FitReason.RAIN }
-            if ((id == "beach" || id == "swim") && w.tempC != null) {
-                if (w.tempC >= 22) { s += 0.3; why = FitReason.WARM } else if (w.tempC < 15 && id == "beach") { s *= 0.5; why = FitReason.COLD }
+            val air = w.airC
+            if ((id == "beach" || id == "swim") && air != null) {
+                if (air >= 22) { s += 0.3; why = FitReason.WARM } else if (air < 15 && id == "beach") { s *= 0.5; why = FitReason.COLD }
             }
-            if (id == "sauna_spa" && (w.tempC ?: 20.0) < 8) { s += 0.2; why = FitReason.COLD }
+            if (id == "sauna_spa" && (air ?: 20.0) < 8) { s += 0.2; why = FitReason.COLD }
         }
         // a storm on its way counts against going out, though it is dry now
         if (id in OUTDOORS && m.weather?.storm != true && m.outlook?.stormAt?.isBefore(m.now.toLocalDateTime().plusHours(SOON_HOURS)) == true) {

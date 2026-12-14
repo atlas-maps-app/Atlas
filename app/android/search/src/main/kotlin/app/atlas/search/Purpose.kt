@@ -98,8 +98,19 @@ data class Purpose(
 
 /** Every kind's purpose: by its preset where that has one of its own (a lake, a cash machine), else its category's or shelf's. */
 object Purposes {
-    /** [node]'s purpose: the nearest of it and its ancestors that has one, else a plain list. */
-    fun of(node: CategoryNode): Purpose {
+    /** [node]'s purpose: the nearest of it and its ancestors that has one, else a plain list; its rows say a rating too ([rated]). */
+    fun of(node: CategoryNode): Purpose = rated(own(node))
+
+    /** From this many rated results on, a kind's results offer "Best rated" where its purpose does not (Search's G3). */
+    const val RATED = 3
+
+    /** [p] with a place's rating among what its rows say (Search's G3): first where it offers "Best rated", else last. */
+    private fun rated(p: Purpose): Purpose {
+        val rest = p.tells - TellKey.RATING
+        return p.copy(tells = if (Order.RATING in p.orders) listOf(TellKey.RATING) + rest else rest + TellKey.RATING)
+    }
+
+    private fun own(node: CategoryNode): Purpose {
         for (n in CategoryTree.pathOf(node.id).asReversed()) {
             n.preset?.id?.let { pid -> PRESETS.entries.filter { pid == it.key || pid.startsWith(it.key + "/") }.maxByOrNull { it.key.length }?.let { return it.value } }
             when (n.kind) {
@@ -120,7 +131,7 @@ object Purposes {
     // around you?")
     private val GREEN = listOf(Order.FIT, Order.NEAREST, Order.LARGEST, Order.RATING)
 
-    val LIST = Purpose(Layout.LIST, t(TellKey.FEE, TellKey.WHEELCHAIR, TellKey.WIKI))
+    val LIST = rated(Purpose(Layout.LIST, t(TellKey.FEE, TellKey.WHEELCHAIR, TellKey.WIKI)))
 
     private val EAT = Purpose(Layout.BEST, t(TellKey.CUISINE, TellKey.DIET, TellKey.OUTDOOR, TellKey.TAKEAWAY), listOf("@open=now", "outdoor_seating=~yes", "diet:vegetarian=~yes", "takeaway=~yes"), FOOD)
     private val DRINK = Purpose(Layout.BEST, t(TellKey.OUTDOOR, TellKey.WHEELCHAIR, TellKey.WIFI), listOf("@open=now", "@open=late", "outdoor_seating=~yes"), listOf(Order.FIT, Order.OPEN_LONGEST, Order.NEAREST, Order.RATING))
@@ -248,7 +259,7 @@ fun List<ResultHit>.inOrder(order: Order, now: LocalDateTime): List<ResultHit> {
         Order.FIT, Order.ASKED -> this
         Order.NEAREST -> sortedWith(compareBy<ResultHit> { it.minutes }.thenBy { it.metres })
         Order.OPEN_LONGEST -> by(desc = true) { h -> openFor(h.open, now) }
-        Order.RATING -> by(desc = true) { it.record.place.extra["rating"]?.toDoubleOrNull() }
+        Order.RATING -> by(desc = true) { PlaceRating.of(it.record.place) }
         Order.CHEAPEST -> by(desc = false) { h -> Tells.price(h.record.tags) }
         Order.POWER -> by(desc = true) { Power.maxKw(it.record.tags) }
         Order.STARS -> by(desc = true) { it.record.tags["stars"]?.takeWhile { c -> c.isDigit() }?.toIntOrNull() }

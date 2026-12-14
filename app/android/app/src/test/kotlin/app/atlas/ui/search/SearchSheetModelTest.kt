@@ -328,10 +328,17 @@ class SearchSheetModelTest {
         val benches = typed(services, "how many benches in this town")
         assertTrue(m.open(benches.items.filterIsInstance<SearchItem.Count>().single(), benches))
         until { m.state.value.results != null && !m.state.value.loading }
-        val count = (m.state.value.asked as Asked.Words).count!!
+        // what the wait read, said where it fails: the sheet's own answer, then the count against the places it counted
+        val s = m.state.value
+        assertNull("the sheet's own answer failed: ${s.error}", s.error)
+        val words = s.asked as Asked.Words
+        val count = words.count!!
         assertTrue("${count.total} benches", count.total > 20)
-        assertEquals(count.total, m.state.value.results!!.hits.size)
-        assertTrue(m.state.value.results!!.hits.all { it.record.tags["amenity"] == "bench" || it.record.tags["leisure"] == "picnic_table" || "bench" in it.record.tags })
+        assertEquals(
+            "count.total ${count.total}, hits ${s.results!!.hits.size}, loading ${s.loading}, online ${words.online}, loosened ${words.loosened}",
+            count.total, s.results!!.hits.size,
+        )
+        assertTrue(s.results!!.hits.all { it.record.tags["amenity"] == "bench" || it.record.tags["leisure"] == "picnic_table" || "bench" in it.record.tags })
     }
 
     /**

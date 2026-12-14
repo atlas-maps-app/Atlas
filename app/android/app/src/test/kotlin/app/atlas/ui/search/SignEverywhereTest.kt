@@ -136,9 +136,10 @@ class SignEverywhereTest {
     }
 
     /**
-     * The Map home's branch pin: a chain with a colour of its own on its sign's colour and id, as [signPin]; any other as
-     * on `app` (579703f6): the highlight's brown, and the brand's id where [Brands.forTags] knows one. Every one keeps the
-     * highlight's id, priority, no badge, its brand style and its kind's symbol.
+     * The Map home's branch pin: a chain with a colour of its own on its sign's colour and id, as [signPin]; any other
+     * chain [Brands.forTags] knows as on `app` (579703f6): the highlight's brown with the brand's id; a place whose chain
+     * no index holds (Buurtsuper) its kind's pin, its symbol on its colour as [markOf] has it, never a "?". Every one keeps
+     * the highlight's id, priority, no badge and its kind's symbol, and every chain its brand style.
      */
     @Test
     fun theMapHomesBranchPinWearsTheRule() {
@@ -149,7 +150,7 @@ class SignEverywhereTest {
             assertEquals("$name: id", "hl:branch:${p.key}", m.id)
             assertEquals("$name: priority", HighlightKind.BRANCH.priority, m.priority)
             assertNull("$name: badge", m.badge)
-            assertEquals("$name: style", MarkerStyle.BRAND, m.style)
+            if (p != buurt) assertEquals("$name: style", MarkerStyle.BRAND, m.style)
             assertEquals("$name: symbol", markOf(p, nl).first, m.symbol)
             assertEquals("$name: place", p, m.place)
         }
@@ -158,7 +159,8 @@ class SignEverywhereTest {
         val brown = HighlightKind.BRANCH.colour!!
         assertEquals("Ekoplaza: colour", brown, branch(eko).colour)
         assertEquals("Ekoplaza: logo", Brands.forTags(eko.tags, nl)!!.id, branch(eko).logo)
-        assertEquals("Buurtsuper: colour", brown, branch(buurt).colour)
+        assertEquals("Buurtsuper: style", MarkerStyle.PIN, branch(buurt).style)
+        assertEquals("Buurtsuper: colour", markOf(buurt, nl).second.toLong() and 0xFFFFFFFFL, branch(buurt).colour)
         assertNull("Buurtsuper: logo", branch(buurt).logo)
     }
 

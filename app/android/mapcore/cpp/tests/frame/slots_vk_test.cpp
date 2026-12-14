@@ -228,7 +228,9 @@ TEST_CASE("frames back to back while the camera moves: each frame slot's own buf
 
 TEST_CASE("a resize with a frame in flight: to another size with the same formats the frame stays, no shader module "
           "and no pipeline made, its targets alone made again; to another format the frame is made again; a window "
-          "gone and another given take a resize's path; the validation layer silent") {
+          "gone and another given take a resize's path; the soft shadows', ripple's and glow's targets refused (the "
+          "first prepare's, a window's given), the frame draws without them and the next size's makes them; the "
+          "validation layer silent") {
     const std::string dir = test::environment("ATLAS_TILES_DIR");
     if (dir.empty()) {
         MESSAGE("ATLAS_TILES_DIR is not set: the map is not drawn over the bundled packs here");
@@ -274,8 +276,15 @@ TEST_CASE("a resize with a frame in flight: to another size with the same format
                                     .route = gpu::Route::renderpass,
                                     .form = gpu::FrameForm::composite,
                                     .target = gpu::CompositeTarget::resolve};
+    // Its first prepare refuses the soft shadows', ripple's and glow's targets (a device short of memory): the frame
+    // draws without them, their objects kept, and the first resize makes them.
+    ground->refuse_part_targets(true);
     auto renderer = gpu::Renderer::create(device, **upright, **builder, config, &watch);
+    ground->refuse_part_targets(false);
     ATLAS_REQUIRE(renderer.has_value(), renderer.error().text());
+    CHECK(ground->soft_shadows() == nullptr);
+    CHECK(ground->ripple_layer() == nullptr);
+    CHECK(ground->glow_layer() == nullptr);
 
     const auto draw = [&](const style::CameraState& camera) {
         now += 0.05;
@@ -317,6 +326,9 @@ TEST_CASE("a resize with a frame in flight: to another size with the same format
     CHECK(watch.pipelines.load() == pipelines);
     CHECK(watch.released("frame") == 0);
     CHECK(watch.released("targets") == 1);
+    CHECK(ground->soft_shadows() != nullptr); // set aside at the first prepare, made at this size
+    CHECK(ground->ripple_layer() != nullptr);
+    CHECK(ground->glow_layer() != nullptr);
     REQUIRE(settle(side));
     for (int f = 0; f < 3; ++f) {
         draw(test::moving(side));
@@ -371,10 +383,31 @@ TEST_CASE("a resize with a frame in flight: to another size with the same format
     on_side->reset();
     auto again = gpu::Offscreen::create(device, {.width = side.width_px, .height = side.height_px}, 2);
     ATLAS_REQUIRE(again.has_value(), again.error().text());
+    // Given while the device refuses the three parts' targets: the frame draws without them, their objects kept; a
+    // window of the same size given in its place (the next size) makes them, nothing else made.
+    ground->refuse_part_targets(true);
     ATLAS_REQUIRE((*renderer)->retarget(**again).has_value(), "the window given again failed");
+    ground->refuse_part_targets(false);
     CHECK(watch.modules.load() == modules_back);
     CHECK(watch.pipelines.load() == pipelines_back);
     CHECK(watch.released("targets") == targets_back + 1); // gone with the window already, none let go of again
+    CHECK(watch.released("frame") == frames_back);
+    CHECK(ground->soft_shadows() == nullptr);
+    CHECK(ground->ripple_layer() == nullptr);
+    CHECK(ground->glow_layer() == nullptr);
+    for (int f = 0; f < 2; ++f) {
+        draw(test::moving(side));
+        CHECK_FALSE(ground->drew_soft());
+        CHECK_FALSE(ground->drew_ripple());
+    }
+    auto in_place = gpu::Offscreen::create(device, {.width = side.width_px, .height = side.height_px}, 2);
+    ATLAS_REQUIRE(in_place.has_value(), in_place.error().text());
+    ATLAS_REQUIRE((*renderer)->retarget(**in_place).has_value(), "the window in its place failed");
+    CHECK(ground->soft_shadows() != nullptr);
+    CHECK(ground->ripple_layer() != nullptr);
+    CHECK(ground->glow_layer() != nullptr);
+    CHECK(watch.modules.load() == modules_back);
+    CHECK(watch.pipelines.load() == pipelines_back);
     CHECK(watch.released("frame") == frames_back);
     REQUIRE(settle(side));
     for (int f = 0; f < 3; ++f) {
