@@ -62,6 +62,39 @@ class MarkerLayoutTest {
     }
 
     @Test
+    fun aPinOrAChainsSignThatWinsWearsTheCountOfWhatItHides() {
+        val m = listOf(
+            Marker("a", at, "cafe", style = MarkerStyle.PIN, priority = 2),
+            Marker("b", at, "cafe", style = MarkerStyle.DOT),
+            Marker("c", at, "cafe", style = MarkerStyle.CLUSTER, count = 4),
+            Marker("d", at, "cafe", style = MarkerStyle.BRAND, priority = 1, logo = "nobrand"),
+            Marker("e", at, "cafe", style = MarkerStyle.PIN),
+            Marker("f", at, "cafe", style = MarkerStyle.DOT, priority = 1),
+            Marker("g", at, "cafe", style = MarkerStyle.DOT),
+            Marker("h", at, "cafe", style = MarkerStyle.CHIP, priority = 1),
+            Marker("i", at, "cafe", style = MarkerStyle.PIN),
+            Marker("j", at, "cafe", style = MarkerStyle.PIN),
+        )
+        val xs = floatArrayOf(400f, 405f, 410f, 700f, 702f, 100f, 103f, 400f, 402f, 700f)
+        val ys = floatArrayOf(500f, 500f, 502f, 900f, 905f, 1300f, 1300f, 1600f, 1600f, 300f)
+        run(m, xs, ys)
+        assertEquals(5, layout.placedCount)
+        val worn = (0 until layout.placedCount).associate { layout.placed[it] to layout.worn[it] }
+        val counts = (0 until layout.placedCount).associate { layout.placed[it] to layout.clusterCount[it] }
+        // the pin "a" hides the dot "b" (1) and the cluster "c" (4): it stays a pin and wears five
+        assertEquals(5, worn[0])
+        assertEquals(0, counts[0])
+        // the chain's sign "d" hides the pin "e"
+        assertEquals(1, worn[3])
+        // the dot "f" took "g": a bubble of two, nothing worn
+        assertEquals(0, worn[5])
+        assertEquals(2, counts[5])
+        // a chip hides the pin "i" and wears nothing; the pin "j" hid none
+        assertEquals(0, worn[7])
+        assertEquals(0, worn[9])
+    }
+
+    @Test
     fun hiddenOnesTakeNoRoom() {
         val m = listOf(Marker("a", at, "cafe", priority = 9), Marker("b", at, "bar"))
         run(m, floatArrayOf(400f, 402f), floatArrayOf(500f, 500f), booleanArrayOf(false, true))

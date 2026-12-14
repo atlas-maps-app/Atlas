@@ -46,7 +46,8 @@ class MarkerMetrics(val density: Float) {
 /**
  * Where markers go this frame: each one's box around its anchor, placed by priority (selected first, then higher
  * [Marker.priority], then list order). A marker that overlaps one already placed folds into it; a placed dot or cluster
- * that folded others shows as a cluster bubble with their count, other styles simply hide the losers.
+ * that folded others shows as a cluster bubble with their count, a pin or a brand's sign wears their count at its
+ * corner ([worn]), a chip simply hides them.
  *
  * Arrays are reused between frames; call [layout] once per frame, then read the results.
  */
@@ -68,6 +69,13 @@ class MarkerLayout {
     var clusterCount = IntArray(0)
         private set
 
+    /**
+     * Each placed pin's or brand's sign's worn count: the counts of the markers folded into it, which it wears at its
+     * corner; 0 where it hid none, and for the other styles (a dot or a cluster shows them as its bubble's count).
+     */
+    var worn = IntArray(0)
+        private set
+
     private var folded = IntArray(0)
     private val grid = BoxGrid()
     private val box = FloatArray(4)
@@ -83,7 +91,7 @@ class MarkerLayout {
         val n = markers.size
         if (order.size < n) {
             order = IntArray(n); keys = LongArray(n); placed = IntArray(n); boxes = FloatArray(4 * n)
-            clusterCount = IntArray(n); folded = IntArray(n)
+            clusterCount = IntArray(n); worn = IntArray(n); folded = IntArray(n)
         }
         // Sort keys: selected, then priority (both descending), then the list order.
         var m = 0
@@ -129,6 +137,7 @@ class MarkerLayout {
                 mk.style == MarkerStyle.DOT && folded[j] > 0 -> (mk.count ?: 1) + folded[j]
                 else -> 0
             }
+            worn[j] = 0
         }
     }
 

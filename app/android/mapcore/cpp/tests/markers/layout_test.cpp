@@ -1,8 +1,9 @@
 // The markers placed as mapview's MarkerLayout places them (markers/Layout.hpp): mapview's MarkerLayoutTest, case for
 // case (apart they all show; the higher priority wins and is drawn last; the chosen one wins whatever its priority;
-// dots fold into a cluster of their counts and a pin hides what it meets; hidden ones take no room; the boxes follow
-// the styles), and the counts' keys as MarkerPainter.countLabel writes them, a cluster's bubble growing with its count,
-// and a pin's name on the side MarkerPainter writes it with the box the labels keep clear of.
+// dots fold into a cluster of their counts and a pin hides what it meets; a pin or a chain's sign that wins wears the
+// count of what it hides; hidden ones take no room; the boxes follow the styles), and the counts' keys as
+// MarkerPainter.countLabel writes them, a cluster's bubble growing with its count, and a pin's name on the side
+// MarkerPainter writes it with the box the labels keep clear of.
 #include "markers/Layout.hpp"
 #include "markers/Markers.hpp"
 
@@ -73,6 +74,28 @@ TEST_CASE("markers: dots fold into a cluster with their count") {
         // "a" won and took "b" (1) and the cluster "c" (4): a bubble of six; "d" is a pin: it hides "e" and stays one
         if (layout.placed()[j] == 0) CHECK(layout.clusters()[j] == 6);
         if (layout.placed()[j] == 3) CHECK(layout.clusters()[j] == 0);
+    }
+}
+
+TEST_CASE("markers: a pin or a chain's sign that wins wears the count of what it hides") {
+    Layout layout;
+    run(layout,
+        {marker(Style::pin, 2), marker(Style::dot), marker(Style::cluster, 0, false, 4), marker(Style::brand, 1),
+         marker(Style::pin), marker(Style::dot, 1), marker(Style::dot), marker(Style::chip, 1), marker(Style::pin),
+         marker(Style::pin)},
+        {400.0F, 405.0F, 410.0F, 700.0F, 702.0F, 100.0F, 103.0F, 400.0F, 402.0F, 700.0F},
+        {500.0F, 500.0F, 502.0F, 900.0F, 905.0F, 1300.0F, 1300.0F, 1600.0F, 1600.0F, 300.0F});
+    REQUIRE(layout.placed().size() == 5);
+    REQUIRE(layout.worn().size() == 5);
+    for (std::size_t j = 0; j < 5; ++j) {
+        const std::uint32_t i = layout.placed()[j];
+        INFO("marker " << i);
+        // the pin 0 hides the dot 1 and the cluster 2 (4): it stays a pin and wears five; the sign 3 hides the pin 4;
+        // the dot 5 took 6 (a bubble of two, nothing worn); the chip 7 hides the pin 8 and wears nothing; 9 hid none
+        if (i == 0) CHECK((layout.worn()[j] == 5 && layout.clusters()[j] == 0));
+        if (i == 3) CHECK(layout.worn()[j] == 1);
+        if (i == 5) CHECK((layout.worn()[j] == 0 && layout.clusters()[j] == 2));
+        if (i == 7 || i == 9) CHECK(layout.worn()[j] == 0);
     }
 }
 

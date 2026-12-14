@@ -109,6 +109,7 @@ void Layout::place(std::span<const Marker> markers, std::span<const float> xs, s
     boxes_.clear();
     folded_.clear();
     clusters_.clear();
+    worn_.clear();
     // the sort's keys: chosen, then priority (both highest first), then the list's order
     keys_.clear();
     for (std::size_t i = 0; i < n && i < MarkerSet::max_markers; ++i) {
@@ -138,6 +139,7 @@ void Layout::place(std::span<const Marker> markers, std::span<const float> xs, s
     std::ranges::reverse(boxes_);
     std::ranges::reverse(folded_);
     clusters_.resize(placed_.size());
+    worn_.assign(placed_.size(), 0);
     for (std::size_t j = 0; j < placed_.size(); ++j) {
         const Marker& m = markers[placed_[j]];
         const bool bubble = m.style == Style::cluster || (m.style == Style::dot && folded_[j] > 0);

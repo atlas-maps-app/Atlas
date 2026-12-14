@@ -5,9 +5,10 @@
 // higher priority, then the list's order. Each takes its box about its place (Metrics::box: a pin's disc on its place,
 // or the chosen pin's on its stem, with its value chip below; a dot's, a tile's, a bubble's or a pill's) unless it
 // meets a box placed before it, into which it folds: a placed dot or cluster that folded others is drawn as a cluster
-// of their counts, any other style simply hides them. The markers are drawn in the reverse order, the most important
-// on top. What the labels keep clear of (OverlayPainter.layoutMarkers' boxes) is each placed marker's box and, beside
-// a named pin drawn as itself, its name's (MarkerPainter.labelBox, on the side MarkerPainter writes it).
+// of their counts, a pin or a brand's sign wears their count at its corner, a chip simply hides them. The markers are
+// drawn in the reverse order, the most important on top. What the labels keep clear of (OverlayPainter.layoutMarkers'
+// boxes) is each placed marker's box and, beside a named pin drawn as itself, its name's (MarkerPainter.labelBox, on
+// the side MarkerPainter writes it).
 #pragma once
 
 #include "labels/Collision.hpp"
@@ -71,6 +72,9 @@ public:
     [[nodiscard]] std::span<const labels::Box> boxes() const noexcept { return boxes_; }
     /// Each placed marker's cluster count: 0 where it is drawn as itself.
     [[nodiscard]] std::span<const std::uint64_t> clusters() const noexcept { return clusters_; }
+    /// Each placed pin's or brand's sign's worn count: the counts of the markers folded into it, worn at its corner; 0
+    /// where it hid none, and for the other styles (a dot or a cluster shows them as its bubble's count).
+    [[nodiscard]] std::span<const std::uint64_t> worn() const noexcept { return worn_; }
 
 private:
     /// BoxGrid: a uniform grid over the view and a view's width and height beyond it on every side, for the first
@@ -100,6 +104,7 @@ private:
     std::vector<labels::Box> boxes_;
     std::vector<std::uint64_t> folded_;
     std::vector<std::uint64_t> clusters_;
+    std::vector<std::uint64_t> worn_;
     Grid grid_;
 };
 
