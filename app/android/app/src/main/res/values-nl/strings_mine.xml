@@ -223,7 +223,7 @@
     <string name="mine_about_s_places">Symbolen, voorinstellingen en merken</string>
     <string name="mine_about_s_code">Lettertypen, overgenomen code en gegevens</string>
     <string name="mine_about_s_libs">Bibliotheken</string>
-    <string name="mine_about_mit">Atlas zelf valt onder de MIT-licentie.</string>
+    <string name="mine_about_own_licence">Atlas zelf valt onder de MIT-licentie.</string>
     <string name="mine_about_licence">Licentie</string>
     <string name="mine_about_read">Lees de licentie</string>
     <string name="mine_phone_title">Nieuwe telefoon</string>

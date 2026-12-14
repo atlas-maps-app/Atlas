@@ -223,7 +223,7 @@
     <string name="mine_about_s_places">Symbols, presets and brands</string>
     <string name="mine_about_s_code">Fonts, ported code and data</string>
     <string name="mine_about_s_libs">Libraries</string>
-    <string name="mine_about_mit">Atlas itself is under the MIT licence.</string>
+    <string name="mine_about_own_licence">Atlas itself is under the MIT licence.</string>
     <string name="mine_about_licence">Licence</string>
     <string name="mine_about_read">Read the licence</string>
     <string name="mine_phone_title">New phone</string>

@@ -78,7 +78,11 @@ object Licences {
         }
         val names = root["names"]?.jsonObject?.mapValues { it.value.jsonPrimitive.content }.orEmpty()
         val atlas = root["atlas"]?.jsonObject
-        val own = LicenceLine(ATLAS, atlas?.get("notice")?.jsonPrimitive?.content, "MIT License", atlas?.get("texts")?.jsonArray?.map { it.jsonPrimitive.content }.orEmpty())
+        // Atlas's licence by its name with its version words, as the README's Licence section states it (mine_licences.py)
+        val own = LicenceLine(
+            ATLAS, atlas?.get("notice")?.jsonPrimitive?.content, atlas?.get("licence")?.jsonPrimitive?.content.orEmpty(),
+            atlas?.get("texts")?.jsonArray?.map { it.jsonPrimitive.content }.orEmpty(),
+        )
         return LicenceList(items, names, own)
     }
 
@@ -89,7 +93,7 @@ object Licences {
     }
 
     fun load(context: Context): LicenceList =
-        runCatching { read(raw(context, R.raw.mine_licences)) }.getOrDefault(LicenceList(emptyList(), emptyMap(), LicenceLine(ATLAS, null, "MIT License", emptyList())))
+        runCatching { read(raw(context, R.raw.mine_licences)) }.getOrDefault(LicenceList(emptyList(), emptyMap(), LicenceLine(ATLAS, null, "", emptyList())))
 
     fun loadTexts(context: Context): Map<String, LicenceText> = runCatching { texts(raw(context, R.raw.mine_licence_texts)) }.getOrDefault(emptyMap())
 
@@ -237,7 +241,13 @@ fun AboutScreen(args: Dest.About, nav: Navigator) {
                 for (it in group) LicenceRow(it.what, it.credit, it.licence, read, open(it.what, it.licence))
             }
         }
-        BText(stringResource(R.string.mine_about_mit), bt(11f, 400, 14f, align = TextAlign.Center), 0xFF7A7F8C, Modifier.fillMaxWidth().padding(top = 12.dp), lines = 4)
+        // Atlas's own licence in the reader's words, then its exact name, once, as the list carries it
+        Column(Modifier.fillMaxWidth().padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            BText(stringResource(R.string.mine_about_own_licence), bt(11f, 400, 14f, align = TextAlign.Center), 0xFF7A7F8C, Modifier.fillMaxWidth(), lines = 5)
+            if (list.atlas.licence.isNotBlank()) {
+                BText(list.atlas.licence, bt(11f, 700, 14f, align = TextAlign.Center), 0xFF7A7F8C, Modifier.fillMaxWidth(), lines = 2)
+            }
+        }
     }
 }
 
