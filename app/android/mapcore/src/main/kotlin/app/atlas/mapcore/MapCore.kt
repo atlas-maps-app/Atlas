@@ -7,7 +7,8 @@ import android.system.Os
 import android.system.OsConstants
 import android.view.Surface
 import java.nio.ByteBuffer
-import kotlin.concurrent.thread
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 /**
  * The only way into the core (plan-vector T9, Appendix D): Atlas's C++23 map engine, drawing with Vulkan. Thread-safe
@@ -231,11 +232,11 @@ class MapCore private constructor(handle: Long, private val config: CoreConfig) 
     val hiding = CoreHiding(::setHidden)
 
     /**
-     * The core's last hides in this process, for MapBench's table: each span's CPU, the memory at its start and the
-     * core's return after it ([HideSpans]).
+     * The core's last hides in this process, for MapBench's table: each span's CPU, the memory 3 s into it, the core's
+     * return after it, and what its last frame made afresh cost ([HideSpans]). The files are read on [HideReader].
      */
-    val hides = HideSpans(SystemClock::elapsedRealtimeNanos, ProcStat::read, clockTicks(), ::readMemory) {
-        core.call<DoubleArray?>(null) { Native.lastReturn(it) }
+    val hides = HideSpans(SystemClock::elapsedRealtimeNanos, ProcStat::read, clockTicks(), ::readMemory, HideReader) {
+        core.call<DoubleArray?>(null) { Native.lastBack(it) }
     }
 
     /** The clock's ticks a second (CLK_TCK: 100 on Android), [ProcStat]'s unit; 100 where it cannot be asked. */
@@ -243,20 +244,40 @@ class MapCore private constructor(handle: Long, private val config: CoreConfig) 
         runCatching { Os.sysconf(OsConstants._SC_CLK_TCK) }.getOrDefault(0L).takeIf { it > 0 } ?: 100L
 
     private fun setHidden(hidden: Boolean) {
+        // the clock and the core's first frames back so far, before it is told; the files on the hides' worker
         hides.edge(hidden)
         core.call(Unit) { Native.setHidden(it, hidden) }
     }
 
     /**
-     * The process's memory as a hide begins, off the main thread (Debug.getMemoryInfo takes tens of ms), within its
-     * first seconds, before Android freezes a cached app: total PSS, Graphics, Native Heap, MB.
+     * The process's memory in a hide, on [HideReader] (Debug.getMemoryInfo takes tens of ms): total PSS, Graphics,
+     * Native Heap, and the core's own GPU memory (its allocator's books, in its stats line: no driver call), MB.
      */
-    private fun readMemory(answer: (HideSpans.Memory) -> Unit) {
-        thread(name = "hide-memory", isDaemon = true) {
-            val info = Debug.MemoryInfo()
-            Debug.getMemoryInfo(info)
-            fun mb(kb: String?) = kb?.toDoubleOrNull()?.div(1024.0) ?: Double.NaN
-            answer(HideSpans.Memory(info.totalPss / 1024.0, mb(info.getMemoryStat("summary.graphics")), mb(info.getMemoryStat("summary.native-heap"))))
+    private fun readMemory(): HideSpans.Memory {
+        val info = Debug.MemoryInfo()
+        Debug.getMemoryInfo(info)
+        fun mb(kb: String?) = kb?.toDoubleOrNull()?.div(1024.0) ?: Double.NaN
+        return HideSpans.Memory(
+            info.totalPss / 1024.0, mb(info.getMemoryStat("summary.graphics")), mb(info.getMemoryStat("summary.native-heap")),
+            HideSpans.graphicsMb(stats()),
+        )
+    }
+
+    /**
+     * [HideSpans]' worker: one daemon thread, made at its first job, its jobs in the order they are due. Its name
+     * does not begin `atlas-`, which [ProcStat] counts as the core's.
+     */
+    private object HideReader : HideSpans.Worker {
+        private val thread by lazy {
+            Executors.newSingleThreadScheduledExecutor { r -> Thread(r, "hide-reader").apply { isDaemon = true } }
+        }
+
+        override fun run(job: () -> Unit) {
+            thread.execute(job)
+        }
+
+        override fun after(ms: Long, job: () -> Unit) {
+            thread.schedule(job, ms, TimeUnit.MILLISECONDS)
         }
     }
 

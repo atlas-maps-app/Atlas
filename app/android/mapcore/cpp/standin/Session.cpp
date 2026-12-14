@@ -484,6 +484,19 @@ Session::Return Session::last_return() const {
     return return_;
 }
 
+void Session::note_afresh(std::int64_t since_ns, std::uint32_t pipelines) {
+    const double ms = static_cast<double>(now_ns() - since_ns) / 1e6;
+    const std::scoped_lock lock(records_mutex_);
+    ++afresh_.count;
+    afresh_.ms = ms;
+    afresh_.pipelines = pipelines;
+}
+
+Session::Afresh Session::last_afresh() const {
+    const std::scoped_lock lock(records_mutex_);
+    return afresh_;
+}
+
 std::string Session::bench(int mode, const gpu::Configuration& config, std::uint32_t flags) {
     if (closed_) return "the core is closed";
     if (!session_off_.empty()) return session_off_;

@@ -314,7 +314,7 @@ class MapBenchTest {
     }
 
     private fun span(seconds: Double, back: HideSpans.Back?) =
-        HideSpans.Span(seconds, cpuMsPerS = 150.0, coreMsPerS = 20.0, memory = HideSpans.Memory(412.0, 96.0, 140.0), back = back)
+        HideSpans.Span(seconds, cpuMsPerS = 150.0, coreMsPerS = 20.0, memory = HideSpans.Memory(412.0, 96.0, 140.0, 61.0), back = back)
 
     @Test
     fun theTablesHidesAreTheLastFiveSpansOldestFirstOrALineSayingThereWasNone() {
@@ -324,8 +324,8 @@ class MapBenchTest {
         val one = MapBench.hideLines(listOf(span(20.0, kept)))
         assertEquals(
             listOf(
-                "Hides, the last 1 of 1 (oldest first; the CPU over each, the memory at its start, the core's return):",
-                "hidden 20 s: CPU 150.00 ms/s (core 20.00) · PSS 412 MB, graphics 96, native 140 · " +
+                "Hides, the last 1 of 1 (oldest first; the CPU over each, the memory 3 s into it, the core's return):",
+                "hidden 20 s: CPU 150.00 ms/s (core 20.00) · PSS 412 MB, graphics 96, native 140, core 61 · " +
                     "back: kept, resized 3.50 ms, first frame 41.00 ms (its own 12.00)",
             ),
             one,
@@ -341,8 +341,8 @@ class MapBenchTest {
         assertTrue(six[2], six[2].endsWith("back: the same window, first frame 16.00 ms (its own 9.00)"))
         assertTrue(six[4], six[4].endsWith("back: —"))
         assertTrue(six[5], six[5].endsWith("back: afresh, prepared 64 pipelines in 820.00 ms, first frame 900.00 ms (its own 30.00)"))
-        // a memory not answered yet
-        assertTrue(MapBench.hideLines(listOf(HideSpans.Span(3.0, 1.0, 0.5, null, null)))[1].contains("PSS — MB, graphics —, native — "))
+        // a hide under 3 s: no memory read
+        assertTrue(MapBench.hideLines(listOf(HideSpans.Span(1.0, 1.0, 0.5, null, null)))[1].contains(" · memory — · back: —"))
         // in the table, last
         val head = MapBench.Head(
             date = "2026-12-08 09:00 CET", device = "Google Pixel 10", android = "17 (API 37)", gpu = "PowerVR", build = "build 0.1.0",
@@ -352,6 +352,24 @@ class MapBenchTest {
         val results = listOf(result(MapBench.Setup.FULL, 16.6, 9.1, 0))
         assertTrue(MapBench.table(head, results, listOf(span(20.0, kept))).endsWith(one.joinToString("\n")))
         assertTrue(MapBench.table(head, results).endsWith("\nHides: none in this process yet."))
+    }
+
+    @Test
+    fun theTableSaysWhatTheLastFrameMadeAfreshCostAboveTheHides() {
+        val none = "Made afresh last (this start, or a return without the kept frame): none yet"
+        assertEquals(none, MapBench.afreshLine(null))
+        val made = "Made afresh last (this start, or a return without the kept frame): 64 pipelines in 820.00 ms"
+        assertEquals(made, MapBench.afreshLine(HideSpans.Afresh(pipelines = 64, ms = 820.0)))
+        val head = MapBench.Head(
+            date = "2026-12-14 20:00 CET", device = "Google Pixel 10", android = "17 (API 37)", gpu = "PowerVR", build = "build 0.1.0",
+            timing = MapBench.timing(VkBench.Length.MAP), tiles = "212 windows and packs", battery = "78 %", thermal = "0.42", look = "The sunny moment",
+            refresh = "on",
+        )
+        val results = listOf(result(MapBench.Setup.FULL, 16.6, 9.1, 0))
+        assertTrue(MapBench.table(head, results).endsWith("\n$none\nHides: none in this process yet."))
+        val kept = HideSpans.Back(kept = true, ms = 3.5, pipelines = 0, begunMs = 41.0, frameMs = 12.0)
+        val table = MapBench.table(head, results, listOf(span(20.0, kept)), HideSpans.Afresh(64, 820.0))
+        assertTrue(table, table.contains("\n$made\nHides, the last 1 of 1 "))
     }
 
     @Test

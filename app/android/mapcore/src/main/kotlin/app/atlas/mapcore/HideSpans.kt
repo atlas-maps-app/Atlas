@@ -1,43 +1,66 @@
 package app.atlas.mapcore
 
 /**
- * The core's last hides, for MapBench's table (Engine's hidetable, 8 December: whether the kept frame is worth keeping
- * until the process dies or is given up at BACKGROUND). Each span the core was hidden ([CoreHiding]'s answer, told
- * through [edge]): its length and its CPU over it ([ProcStat]: the whole process's and the core's threads', ms a
- * second), the memory at the hide (asked at once, answered off the main thread: total PSS, Graphics, Native Heap), and
- * the core's return after it ([lastReturn], `Native.lastReturn`'s slots: the frame kept or made afresh and how long it
- * took, the first frame's delay after the core was shown and its own time). The last [KEPT] spans, oldest first.
+ * The core's last hides, for MapBench's table (Engine's hidetable, 8 and 14 December: whether the kept frame is worth
+ * keeping until the process dies or is given up at BACKGROUND). Each span the core was hidden ([CoreHiding]'s answer,
+ * told through [edge]): its length, its CPU over it ([ProcStat]: the whole process's and the core's threads', ms a
+ * second), the memory [MEMORY_MS] into it, with the window gone (total PSS, Graphics, Native Heap, and the core's own
+ * GPU memory), and the core's return after it as the core made it whole at its first frame back ([lastBack],
+ * `Native.lastBack`'s slots: whether a window came back, the frame kept or made afresh and how long that took, the
+ * first frame's delay after the core was shown and its own time). The last [KEPT] spans, oldest first; and what the
+ * core's last frame made afresh cost ([afresh]), the other side of the scale.
  *
- * A return is a span's own where it is the core's next after the span's end (its count one more than at the end): one
- * that came before belongs to an earlier window. It is read at the next hide or when the spans are asked for, by then
- * long come. Main thread, but for the memory's answer.
+ * At an edge the calling thread (the main thread, whose ON_START is the return's critical path) reads the clock and
+ * asks the core once ([lastBack]: its first frames back so far, before the core is told), nothing else. Every file is
+ * read by [worker], its jobs in the order given: each reading of the ticks with the clock of its own reading, so that a
+ * span's CPU is the ticks' difference over the readings' own interval; the memory only while the span is still open,
+ * and kept only where it still is at the answer. A span's return is the core's next first frame back after its end (the
+ * count one more than at the end), read at the next hide or when the spans are asked for.
  */
 class HideSpans(
     private val nowNs: () -> Long,
     private val ticks: () -> ProcStat.Ticks,
     private val perSecond: Long,
-    private val memory: (answer: (Memory) -> Unit) -> Unit,
-    private val lastReturn: () -> DoubleArray?,
+    private val memory: () -> Memory,
+    private val worker: Worker,
+    private val lastBack: () -> DoubleArray?,
 ) {
-    /** The process's memory at a hide, MB: total PSS, Graphics, Native Heap (NaN where not said). */
-    class Memory(val pssMb: Double, val graphicsMb: Double, val nativeMb: Double)
+    /** Where the files are read, off the main thread: one thread, its jobs in the order they are due. */
+    interface Worker {
+        /** [job] next. */
+        fun run(job: () -> Unit)
+
+        /** [job] [ms] from now. */
+        fun after(ms: Long, job: () -> Unit)
+    }
 
     /**
-     * The core's return after a hide: the frame [kept] (its targets made again for the window come back, in [ms]) or
-     * made afresh ([pipelines] made in [ms]), null where no window came back for the core to make one into; its first
-     * frame [begunMs] after the core was shown again, its own [frameMs]. NaN where not known.
+     * The process's memory in a hide, MB: total PSS, Graphics, Native Heap, the core's own GPU memory (NaN where not
+     * said).
+     */
+    class Memory(val pssMb: Double, val graphicsMb: Double, val nativeMb: Double, val coreMb: Double)
+
+    /**
+     * The core's return after a hide, as it was at its first frame back: the frame [kept] (its targets made again for
+     * the window come back, in [ms]) or made afresh ([pipelines] made in [ms]), null where no window came back (the
+     * same one); that frame [begunMs] after the core was shown again, its own [frameMs]. NaN where not known.
      */
     class Back(val kept: Boolean?, val ms: Double, val pipelines: Int, val begunMs: Double, val frameMs: Double)
 
-    /** One span hidden: [seconds] long, the CPU over it, the [memory] at its start (null until answered), its [back]. */
+    /** The core's last frame made afresh (this start, or a return without the kept frame): [pipelines] in [ms]. */
+    class Afresh(val pipelines: Int, val ms: Double)
+
+    /** One span hidden: [seconds] long, the CPU over it, the [memory] in it (null where not read), its [back]. */
     class Span(val seconds: Double, val cpuMsPerS: Double, val coreMsPerS: Double, val memory: Memory?, val back: Back?)
 
-    private class Record(val startNs: Long, val from: ProcStat.Ticks) {
+    /** The ticks so far, read at [ns]. */
+    private class Reading(val ns: Long, val ticks: ProcStat.Ticks)
+
+    private class Record(val startNs: Long) {
+        var from: Reading? = null
+        var to: Reading? = null
         var memory: Memory? = null
         var seconds = Double.NaN
-        var cpu = Double.NaN
-        var core = Double.NaN
-        var returnsAtEnd = Double.NaN
         var backsAtEnd = Double.NaN
         var back: Back? = null
         val open: Boolean get() = seconds.isNaN()
@@ -45,49 +68,57 @@ class HideSpans(
 
     private val records = ArrayDeque<Record>()
 
-    /** The core hidden ([hidden]) or shown again: a span begins or ends. */
+    /** The core hidden ([hidden]) or shown again: a span begins or ends. The clock and one call into the core. */
     @Synchronized
     fun edge(hidden: Boolean) {
         val now = nowNs()
+        val said = lastBack()
         if (hidden) {
-            records.lastOrNull()?.let(::settle)
-            val record = Record(now, ticks())
+            records.lastOrNull()?.let { settle(it, said) }
+            val record = Record(now)
+            record.from = Reading(now, ticks()) // red: read at the edge, as today
             records.addLast(record)
             while (records.size > KEPT) records.removeFirst()
-            memory { m -> synchronized(this) { record.memory = m } }
+            worker.run { val m = memory(); synchronized(this) { record.memory = m } } // red: at once, kept whenever
             return
         }
         val record = records.lastOrNull()?.takeIf { it.open } ?: return
-        val to = ticks()
-        val seconds = (now - record.startNs) / 1e9
-        record.cpu = ProcStat.msPerSecond(to.process - record.from.process, seconds, perSecond)
-        record.core = ProcStat.msPerSecond(to.core - record.from.core, seconds, perSecond)
-        record.seconds = seconds
-        val said = lastReturn()
-        record.returnsAtEnd = said?.getOrNull(RETURNS) ?: Double.NaN
+        record.to = Reading(now, ticks())
+        record.seconds = (now - record.startNs) / 1e9
         record.backsAtEnd = said?.getOrNull(BACKS) ?: Double.NaN
     }
 
     /** The spans ended, the last [KEPT] at most, oldest first, each with its return where it came. */
     @Synchronized
     fun spans(): List<Span> {
-        records.lastOrNull()?.let(::settle)
-        return records.filter { !it.open }.map { Span(it.seconds, it.cpu, it.core, it.memory, it.back) }
+        records.lastOrNull()?.let { settle(it, lastBack()) }
+        return records.filter { !it.open }.map { Span(it.seconds, cpu(it) { t -> t.process }, cpu(it) { t -> t.core }, it.memory, it.back) }
     }
 
-    /** [record]'s return, where the core's last is the next after its end. */
-    private fun settle(record: Record) {
+    /** The core's last frame made afresh, or null before any. */
+    fun afresh(): Afresh? = null // red
+
+    /**
+     * [record]'s CPU, ms a second: [of] the ticks' difference over its two readings' own interval; NaN without both.
+     */
+    private fun cpu(record: Record, of: (ProcStat.Ticks) -> Long): Double {
+        val from = record.from ?: return Double.NaN
+        val to = record.to ?: return Double.NaN
+        return ProcStat.msPerSecond(of(to.ticks) - of(from.ticks), (to.ns - from.ns) / 1e9, perSecond)
+    }
+
+    /** [record]'s return, where the core's last first frame back ([said]) is the next after its end. */
+    private fun settle(record: Record, said: DoubleArray?) {
         if (record.open || record.back != null) return
-        val said = lastReturn()?.takeIf { it.size >= SLOTS } ?: return
-        val returned = said[RETURNS] == record.returnsAtEnd + 1
-        val backed = said[BACKS] == record.backsAtEnd + 1
-        if (!returned && !backed) return
+        val s = said?.takeIf { it.size >= SLOTS } ?: return
+        if (s[BACKS] != record.backsAtEnd + 1) return
+        val returned = s[BACK_RETURNED] == 1.0
         record.back = Back(
-            kept = if (returned) said[RETURN_KEPT] == 1.0 else null,
-            ms = if (returned) said[RETURN_MS] else Double.NaN,
-            pipelines = if (returned) said[RETURN_PIPELINES].toInt() else 0,
-            begunMs = if (backed) said[BACK_BEGUN_MS] else Double.NaN,
-            frameMs = if (backed) said[BACK_FRAME_MS] else Double.NaN,
+            kept = if (returned) s[BACK_KEPT] == 1.0 else null,
+            ms = if (returned) s[BACK_MS] else Double.NaN,
+            pipelines = if (returned) s[BACK_PIPELINES].toInt() else 0,
+            begunMs = s[BACK_BEGUN_MS],
+            frameMs = s[BACK_FRAME_MS],
         )
     }
 
@@ -95,27 +126,44 @@ class HideSpans(
         /** The spans kept: the table shows the last five of them. */
         const val KEPT = 6
 
-        /** `Native.lastReturn`'s slots: the core's returns so far (each the first renderer into a window attached). */
-        const val RETURNS = 0
+        /**
+         * How long into a hide its memory is read: the window's surface gone, well before a cached app is frozen (10
+         * s).
+         */
+        const val MEMORY_MS = 3000L
 
-        /** The last return kept the frame (1) or made it afresh (0). */
-        const val RETURN_KEPT = 1
+        /** `Native.lastBack`'s slots: the first frames back so far, each the first after the core was shown again. */
+        const val BACKS = 0
 
-        /** The last return's time, ms: the kept frame's targets made again, or the frame made afresh. */
-        const val RETURN_MS = 2
+        /**
+         * The last of them: a window came back since its hide (1: the rest of its return is that window's), or not (0).
+         */
+        const val BACK_RETURNED = 1
 
-        /** The pipelines the last return made (none where the kept frame's formats were the window's). */
-        const val RETURN_PIPELINES = 3
+        /** That return kept the frame (1) or made it afresh (0). */
+        const val BACK_KEPT = 2
 
-        /** The first frames since the core was shown again, so far. */
-        const val BACKS = 4
+        /** Its time, ms: the kept frame's targets made again, or the frame made afresh. */
+        const val BACK_MS = 3
 
-        /** The last of them began this long after the core was shown again, ms. */
+        /** The pipelines it made (none where the kept frame's formats were the window's). */
+        const val BACK_PIPELINES = 4
+
+        /** The first frame back began this long after the core was shown again, ms. */
         const val BACK_BEGUN_MS = 5
 
         /** Its own time, ms. */
         const val BACK_FRAME_MS = 6
 
-        const val SLOTS = 7
+        /** The core's last frame made afresh: its pipelines (NaN before any). */
+        const val AFRESH_PIPELINES = 7
+
+        /** Its time, ms. */
+        const val AFRESH_MS = 8
+
+        const val SLOTS = 9
+
+        /** The core's own GPU memory in its stats line (`… graphics <MB> MB`), MB; NaN where it says none. */
+        fun graphicsMb(stats: String): Double = Regex("""graphics ([0-9.]+) MB""").find(stats)?.groupValues?.get(1)?.toDoubleOrNull() ?: Double.NaN
     }
 }

@@ -40,6 +40,7 @@
 #include "passes/BlurCheck.hpp"
 #include "routes/Routes.hpp"
 #include "scene/WorldNames.hpp"
+#include "standin/HideBack.hpp"
 #include "standin/Session.hpp"
 #include "style/CameraState.hpp"
 #include "style/Palette.hpp"
@@ -116,10 +117,10 @@ std::atomic<int> live_cores{0}; // NOLINT(cppcoreguidelines-avoid-non-const-glob
 /// The hash of the core's shaders, every embedded module's: the pipeline cache's key.
 [[nodiscard]] std::uint64_t core_spirv() noexcept { return gpu::spirv_hash(spirv::hashes); }
 
-/// The options Native.create passes.
-/// Native.lastReturn's slots (Core::last_return; mapcore's HideSpans names them).
-constexpr std::size_t return_slots = 7;
+/// Native.lastBack's slots (Core::last_back; mapcore's HideSpans names them).
+constexpr std::size_t back_slots = 9;
 
+/// The options Native.create passes.
 struct CoreOptions {
     std::string cache_dir;
     std::string guard_dir;
@@ -612,26 +613,31 @@ public:
     /// answers while a frame is stuck.
     [[nodiscard]] std::string health() const { return session_->health(); }
 
-    /// Native.lastReturn's slots (mapcore's HideSpans): the map's last return to a window (Session::last_return: how
-    /// many so far, kept or afresh, its ms and pipelines), then the first frames since the core was shown again (how
-    /// many so far, the last one's delay after `vk hidden: off` and its own time, ms); NaN where there is none. Any
-    /// thread.
-    [[nodiscard]] std::array<double, return_slots> last_return() const {
+    /// Native.lastBack's slots (mapcore's HideSpans): the first frames since the core was shown again, so far, and the
+    /// last one's record as it was at that frame (standin::HideBack: whether a window came back since its hide, and if
+    /// one did that return kept or afresh, its ms and pipelines; the frame's delay after `vk hidden: off` and its own
+    /// time, ms); then the map's last frame made afresh (Session::last_afresh: its pipelines and ms). NaN where there
+    /// is none. Any thread.
+    [[nodiscard]] std::array<double, back_slots> last_back() const {
         constexpr double none = std::numeric_limits<double>::quiet_NaN();
-        const standin::Session::Return r = session_->last_return();
-        const bool any = r.count > 0;
-        std::array<double, return_slots> out{static_cast<double>(r.count),
-                                             any ? (r.kept ? 1.0 : 0.0) : none,
-                                             any ? r.ms : none,
-                                             any ? static_cast<double>(r.pipelines) : none,
-                                             0.0,
-                                             none,
-                                             none};
-        const std::scoped_lock lock(back_mutex_);
-        out[4] = static_cast<double>(backs_);
-        out[5] = back_begun_ms_;
-        out[6] = back_frame_ms_;
-        return out;
+        standin::HideBack::Back b;
+        {
+            const std::scoped_lock lock(back_mutex_);
+            b = hide_back_.last();
+        }
+        const standin::Session::Afresh a = session_->last_afresh();
+        const bool any = b.count > 0;
+        const bool returned = any && b.returned;
+        const bool made = a.count > 0;
+        return {static_cast<double>(b.count),
+                any ? (b.returned ? 1.0 : 0.0) : none,
+                returned ? (b.kept ? 1.0 : 0.0) : none,
+                returned ? b.ms : none,
+                returned ? static_cast<double>(b.pipelines) : none,
+                any ? b.begun_ms : none,
+                any ? b.frame_ms : none,
+                made ? static_cast<double>(a.pipelines) : none,
+                made ? a.ms : none};
     }
 
     /// A debug build's switch: each frame presented at a timeline its recent work can make (gain 15's pacer, gone
@@ -756,6 +762,11 @@ public:
             hidden_ = hidden;
             if (hidden) {
                 log::info("vk hidden: on, no frames");
+                {
+                    // the returns so far, against which the first frame back tells whether a window came back
+                    const std::scoped_lock lock(back_mutex_);
+                    hide_back_.hidden(session_->last_return().count);
+                }
                 rest();
                 return;
             }
@@ -821,12 +832,10 @@ private:
     std::shared_ptr<tiles::ExpandedCache> world_cache_; // world_cache, under world_cache_mutex_
     std::atomic<bool> pacing_{false};                   // set_pacing
     bool compression_switch_ = false;                   // set as the core starts, read only after
-    /// The first frames since the core was shown again (`vk hidden: back`): how many, the last one's delay after `vk
-    /// hidden: off` and its own time, ms (last_return). Written on the render thread, read on any.
+    /// The hides' first frames back (`vk hidden: back`), each with its return as it was then (last_back): told the
+    /// hide and the frame on the render thread, read on any.
     mutable std::mutex back_mutex_;
-    std::uint32_t backs_ = 0;
-    double back_begun_ms_ = std::numeric_limits<double>::quiet_NaN();
-    double back_frame_ms_ = std::numeric_limits<double>::quiet_NaN();
+    standin::HideBack hide_back_; // under back_mutex_
 
 #if defined(__ANDROID__)
     // ---- On the render thread.
@@ -1020,11 +1029,11 @@ private:
                       r.frame, camera.latitude, camera.longitude, static_cast<double>(r.start_ns - back_ns_) / 1e6,
                       static_cast<double>(r.end_ns - r.start_ns) / 1e6);
             {
-                // the same, for MapBench's table of hides (last_return)
+                // the same with the hide's return as it is now, for MapBench's table of hides (last_back): a window
+                // attached after this frame (VK bench's) is a return of its own
                 const std::scoped_lock lock(back_mutex_);
-                ++backs_;
-                back_begun_ms_ = static_cast<double>(r.start_ns - back_ns_) / 1e6;
-                back_frame_ms_ = static_cast<double>(r.end_ns - r.start_ns) / 1e6;
+                hide_back_.back(session_->last_return(), static_cast<double>(r.start_ns - back_ns_) / 1e6,
+                                static_cast<double>(r.end_ns - r.start_ns) / 1e6);
             }
             back_ns_ = 0;
         }
@@ -1226,12 +1235,12 @@ jdoubleArray native_stage_f(JNIEnv* env, jclass /*cls*/, jlong handle, jboolean 
     return out;
 }
 
-/// The map's last return to a window and its first frame back (Core::last_return), in mapcore's HideSpans' slots; NaN
-/// where there is none, and all NaN without a core.
-jdoubleArray native_last_return(JNIEnv* env, jclass /*cls*/, jlong handle) {
-    std::array<double, return_slots> slots{};
+/// The last first frame back with its hide's return, and the last frame made afresh (Core::last_back), in mapcore's
+/// HideSpans' slots; NaN where there is none, and all NaN without a core.
+jdoubleArray native_last_back(JNIEnv* env, jclass /*cls*/, jlong handle) {
+    std::array<double, back_slots> slots{};
     slots.fill(std::numeric_limits<double>::quiet_NaN());
-    if (const Core* core = core_of(handle); core != nullptr) slots = core->last_return();
+    if (const Core* core = core_of(handle); core != nullptr) slots = core->last_back();
     jdoubleArray out = env->NewDoubleArray(static_cast<jsize>(slots.size()));
     if (out != nullptr) env->SetDoubleArrayRegion(out, 0, static_cast<jsize>(slots.size()), slots.data());
     return out;
@@ -2334,7 +2343,7 @@ const std::array<JNINativeMethod, 79>& methods() {
         method("detach", "(J)V", fn(&native_detach)),
         method("requestFrame", "(J)V", fn(&native_request_frame)),
         method("setHidden", "(JZ)V", fn(&native_set_hidden)),
-        method("lastReturn", "(J)[D", fn(&native_last_return)),
+        method("lastBack", "(J)[D", fn(&native_last_back)),
         method("bench", "(JIIIIII)Ljava/lang/String;", fn(&native_bench)),
         method("records", "(JLjava/nio/ByteBuffer;)I", fn(&native_records)),
         method("publishRecords", "(J)V", fn(&native_publish_records)),

@@ -177,12 +177,13 @@ object Native {
     @JvmStatic external fun setHidden(handle: Long, hidden: Boolean)
 
     /**
-     * The core's last return to a window, for MapBench's table of hides, in [HideSpans]' slots: the returns so far (each
-     * the first renderer made into a window attached), whether the last kept the frame (1) or made it afresh (0), its ms
-     * and the pipelines it made; the first frames since the core was shown again, so far, the last one's delay after it
-     * and its own ms. NaN where there is none yet.
+     * The core's last first frame back, for MapBench's table of hides, in [HideSpans]' slots: the first frames since
+     * the core was shown again, so far; whether a window came back before the last (1) or not (0), and if one did,
+     * whether its return kept the frame (1) or made it afresh (0), its ms and the pipelines it made, as they were at
+     * that frame; that frame's delay after the core was shown and its own ms; then the core's last frame made afresh,
+     * its pipelines and ms. NaN where there is none yet.
      */
-    @JvmStatic external fun lastReturn(handle: Long): DoubleArray
+    @JvmStatic external fun lastBack(handle: Long): DoubleArray
 
     /**
      * VK bench: the stand-in on (mode 1) or off (0) in a configuration; [flags] 1 the core's frosted pills, 2 a

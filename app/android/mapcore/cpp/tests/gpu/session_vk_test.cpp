@@ -19,6 +19,7 @@
 #include "gpu/Guard.hpp"
 #include "gpu/PipelineCache.hpp"
 #include "standin/City.hpp"
+#include "standin/HideBack.hpp"
 #include "standin/Session.hpp"
 #include "standin/SessionMap.hpp"
 #include "standin/View.hpp"
@@ -28,6 +29,7 @@
 #include <doctest/doctest.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
@@ -1084,6 +1086,7 @@ TEST_CASE("the app's map's return to a window is the first renderer made into it
         standin::Session session(*started, session_in(dir));
         CHECK(session.map(&map).empty());
         CHECK(session.last_return().count == 0);
+        CHECK(session.last_afresh().count == 0);
         std::string why;
         ATLAS_REQUIRE(session.attach(std::make_unique<test::OffscreenWindow>(), size, why), why);
         CHECK(session.last_return().count == 0); // the renderer comes at the first frame
@@ -1092,6 +1095,10 @@ TEST_CASE("the app's map's return to a window is the first renderer made into it
         CHECK(first.count == 1);
         CHECK_FALSE(first.kept);
         CHECK(first.ms >= 0);
+        // the start's frame, made afresh: the other side of the table's scale (Engine's review, 14 December, 4)
+        const standin::Session::Afresh start = session.last_afresh();
+        CHECK(start.count == 1);
+        CHECK(start.ms >= 0);
         session.resize(wider);
         CHECK(draw(session, 2) == 2);
         CHECK(session.last_return().count == 1);
@@ -1105,12 +1112,71 @@ TEST_CASE("the app's map's return to a window is the first renderer made into it
         CHECK(back.kept);
         CHECK(back.pipelines == 0);
         CHECK(back.ms >= 0);
+        // a kept return is no frame made afresh: the figures are still the start's
+        CHECK(session.last_afresh().count == 1);
+        CHECK(session.last_afresh().ms == start.ms);
         // the map off and on again while attached: its first renderer is not a return to a window
         CHECK(session.map(nullptr).empty());
         CHECK(session.map(&map).empty());
         CHECK(draw(session, 2) == 2);
         CHECK(session.last_return().count == 2);
         MESSAGE("the first window: made afresh in " << first.ms << " ms; back: kept, in " << back.ms << " ms");
+        const std::vector<std::string> messages = started->instance->messages().take();
+        CHECK_MESSAGE(messages.empty(), (messages.empty() ? std::string() : messages.front()));
+        session.close();
+    }
+}
+
+TEST_CASE("a hide's return is made whole at its first frame back: another window after that frame leaves it as it was, "
+          "and a hide with the window kept says none came back") {
+    // Engine's hidetable review, 14 December, 1: on the way to the table (hide, come back, open VK bench, run), VK
+    // bench's own surface is another attach and another return; the hide's record (standin::HideBack, as the bridge
+    // keeps it at `vk hidden: back`) keeps its own.
+    if (!test::open_session()) return;
+    const Folder folder("hideback");
+    const fs::path& dir = folder.path();
+    if (!can_start(dir)) return;
+    auto started = gpu::start_guarded(start_in(dir));
+    ATLAS_REQUIRE(started.has_value(), started.error().reason);
+    {
+        ClearMap map;
+        standin::Session session(*started, session_in(dir));
+        CHECK(session.map(&map).empty());
+        std::string why;
+        ATLAS_REQUIRE(session.attach(std::make_unique<test::OffscreenWindow>(), size, why), why);
+        CHECK(draw(session, 2) == 2);
+        standin::HideBack hides;
+        CHECK(hides.last().count == 0);
+        // (a) hidden, its window gone and come back: the first frame back takes the kept frame's return
+        hides.hidden(session.last_return().count);
+        session.detach();
+        ATLAS_REQUIRE(session.attach(std::make_unique<test::OffscreenWindow>(), size, why), why);
+        CHECK(draw(session, 1) == 1);
+        const standin::Session::Return came = session.last_return();
+        REQUIRE(came.kept);
+        hides.back(came, 4.0, 12.0);
+        // VK bench's surface after it: a return of its own, the hide's record as it was
+        session.detach();
+        ATLAS_REQUIRE(session.attach(std::make_unique<test::OffscreenWindow>(), wider, why), why);
+        CHECK(draw(session, 2) == 2);
+        CHECK(session.last_return().count == came.count + 1);
+        const standin::HideBack::Back a = hides.last();
+        CHECK(a.count == 1);
+        CHECK(a.returned);
+        CHECK(a.kept);
+        CHECK(a.ms == came.ms);
+        CHECK(a.pipelines == 0);
+        CHECK(a.begun_ms == 4.0);
+        CHECK(a.frame_ms == 12.0);
+        // (b) hidden with the window kept (no attach before the first frame back): no return in the record
+        hides.hidden(session.last_return().count);
+        CHECK(draw(session, 1) == 1);
+        hides.back(session.last_return(), 2.0, 9.0);
+        const standin::HideBack::Back b = hides.last();
+        CHECK(b.count == 2);
+        CHECK_FALSE(b.returned);
+        CHECK(std::isnan(b.ms));
+        CHECK(b.begun_ms == 2.0);
         const std::vector<std::string> messages = started->instance->messages().take();
         CHECK_MESSAGE(messages.empty(), (messages.empty() ? std::string() : messages.front()));
         session.close();

@@ -479,7 +479,9 @@ object MapBench {
      * the map at rest, each part of the lap's p50 and p95, the GPU's time by pass at each stop, and the core's last
      * [hides] in this process ([hideLines]).
      */
-    fun table(head: Head, results: List<Result>, hides: List<HideSpans.Span> = emptyList()): String = buildString {
+    fun table(
+        head: Head, results: List<Result>, hides: List<HideSpans.Span> = emptyList(), @Suppress("UNUSED_PARAMETER") afresh: HideSpans.Afresh? = null,
+    ): String = buildString {
         val t = head.timing
         appendLine("Atlas real-map bench · ${head.date} · ${head.device} · Android ${head.android} · ${head.gpu} · ${head.build}")
         appendLine(
@@ -551,6 +553,9 @@ object MapBench {
         appendLine()
         for (l in hideLines(hides)) appendLine(l)
     }.trimEnd()
+
+    /** Red: no line yet. */
+    fun afreshLine(@Suppress("UNUSED_PARAMETER") afresh: HideSpans.Afresh?): String = ""
 
     /** The hides the table shows: the last of those [HideSpans] keeps. */
     const val HIDES_SHOWN = 5

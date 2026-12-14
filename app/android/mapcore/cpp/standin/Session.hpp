@@ -288,6 +288,15 @@ public:
     };
     /// The last return. Any thread.
     [[nodiscard]] Return last_return() const;
+    /// The app's map's last frame made afresh (this start, a return without the kept frame, the map switched on again),
+    /// apart from the returns: what a frame made afresh costs, the other side of MapBench's table of hides.
+    struct Afresh {
+        std::uint32_t count = 0;     // the frames made afresh so far: the rest is the last one's
+        double ms = 0;               // the make's time
+        std::uint32_t pipelines = 0; // the pipelines the map made
+    };
+    /// The last frame made afresh. Any thread.
+    [[nodiscard]] Afresh last_afresh() const;
     /// Whether the guard's colour stage is open (VK bench's 10-bit work may reach the driver).
     [[nodiscard]] bool colour_open() const noexcept { return colour_cache_ != nullptr; }
     /// Why the map is off for this session (the device lost losses_off times in a row, or not made again after a loss,
@@ -375,6 +384,8 @@ private:
     /// The map's return made, from `since_ns` (now_ns) until now: the kept frame retargeted, or made afresh with
     /// `pipelines`; the next renderer is not one.
     void note_return(bool kept, std::int64_t since_ns, std::uint32_t pipelines);
+    /// The map's frame made afresh, from `since_ns` (now_ns) until now, with `pipelines` (last_afresh).
+    void note_afresh(std::int64_t since_ns, std::uint32_t pipelines);
     /// What the map made goes, behind the pipelines stage (a loss and the close let go of it in their own stages).
     void release_map();
     /// Opens the guard's colour stage, with its own pipeline cache, and asks the device about 10 bits inside it.
@@ -489,6 +500,7 @@ private:
     std::uint64_t not_drawn_ = 0;
     std::string not_drawn_why_;
     Return return_{}; // the map's last return (under records_mutex_: last_return reads it on any thread)
+    Afresh afresh_{}; // the map's last frame made afresh (under records_mutex_: last_afresh)
     /// When the frame drawn now began (now_ns), 0 between frames: health's stuck frame.
     std::atomic<std::int64_t> frame_since_ns_{0};
     /// leave's word: a detach is on its way. Every output is given it (take_output); release_window clears it.
