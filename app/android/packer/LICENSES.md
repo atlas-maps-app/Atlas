@@ -1,8 +1,10 @@
 # :packer — licences
 
-The code of this module is Atlas's own, under the repository's licence (`LICENSE`; the README's Licence section). Nothing third-party is vendored here: the OSM PBF
-reader follows the format's description on the OpenStreetMap wiki (https://wiki.openstreetmap.org/wiki/PBF_Format)
-and reads protobuf with `:tiles`' own `ProtoReader`.
+The code of this module is Atlas's own, under the repository's licence (`LICENSE`; the README's Licence section), but
+for one file, `src/main/kotlin/app/atlas/packer/windows/OverpassBox.kt`, ported from Overpass API and under its licence
+(below). Nothing else third-party is vendored here: the OSM PBF reader follows the format's description on the
+OpenStreetMap wiki (https://wiki.openstreetmap.org/wiki/PBF_Format) and reads protobuf with `:tiles`' own
+`ProtoReader`.
 
 What it builds on, through other modules: SQLite (public domain) through AndroidX `sqlite-bundled` (Apache-2.0), and
 kotlinx-serialization-json (Apache-2.0) for the manifest.
@@ -12,6 +14,21 @@ it brings: JTS (EPL-2.0 or EDL-1.0), Jackson, Guava, sqlite-jdbc, Log4j and the 
 its own licence; its GeoTools readers (LGPL-2.1) are left out. Planetiler runs only where the packer runs (the Mac, CI)
 and ships in no app. Its shapefile reader (`world/Shapefile.kt`) is Atlas's own, from ESRI's and dBASE's published
 layouts.
+
+## Overpass API's code
+
+`OverpassBox.kt` is ported to Kotlin from Overpass API's source (https://github.com/drolbr/Overpass-API, master of
+October 2026), so a window cut from an extract holds what a public Overpass server answers for its box: the bbox rules
+of `bbox_filter.cc` and `geometry.cc` and the stored coordinates of `index_computations.h`. It is under the GNU Affero
+General Public License, version 3 or any later version, as Overpass API is, not under the repository's licence, and
+carries Overpass's notice at its head. The packer is a tool of the build and of CI: it runs where the packs are made
+and is in no app, so About & licences does not list it.
+
+<!-- not on About: the packer is in no app -->
+
+| What | Copyright | Licence | File | Ported from |
+|---|---|---|---|---|
+| Overpass API | Copyright 2008, 2009, 2010, 2011, 2012, 2013, 2014, 2015, 2016, 2017, 2018 Roland Olbricht et al. | GNU Affero General Public License, version 3 or later | `src/main/kotlin/app/atlas/packer/windows/OverpassBox.kt` | `bbox_filter.cc` (`filter_by_bbox`, `Bbox_Filter::matches`), `geometry.cc` (`Bbox_Double`, `calc_bounds`), `index_computations.h` (`ilat_`, `ilon_`, `lat`, `lon`); ported to Kotlin and changed for Atlas, 2026 |
 
 Data:
 
