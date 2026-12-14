@@ -24,8 +24,16 @@ interface FrameSource {
     fun presented(frame: Long, nanos: Long, complete: Boolean)
 
     /**
-     * The core turned the map off for this session ([reason]: the device lost three times in a row, or not made again
-     * after a loss), once; no frame follows. Post elsewhere to act on it.
+     * The core turned the map off for this session ([reason]: the device lost three times in a row, what draws not made
+     * again after a loss counted among them, or the device not made again), once; no frame follows until [on]. Post
+     * elsewhere to act on it.
      */
     fun off(reason: String) {}
+
+    /**
+     * The core's map is on at the window just attached: told at each attach it takes, after an off of losses alone too
+     * (its one new try there made the device and the map again; [MapCore.offByLosses] says which off it was). Post
+     * elsewhere to act on it.
+     */
+    fun on() {}
 }

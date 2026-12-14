@@ -10,7 +10,7 @@ import java.nio.ByteBuffer
  */
 object Native {
     /** The façade's ABI; the core refuses to load against a class with another (it reads this field). */
-    const val ABI = 37
+    const val ABI = 38
 
     /** null: not tried yet; "": loaded; otherwise why the core did not load. */
     @Volatile
@@ -210,6 +210,13 @@ object Native {
      * the render thread, so it answers while a frame is stuck.
      */
     @JvmStatic external fun health(handle: Long): String
+
+    /**
+     * Whether the core's map is off for this session for losses of its device alone (`CP/standin/Session.hpp`'s
+     * off_by_losses: three in a row, what draws not made again after a loss counted as one), which the next attach
+     * tries once more; false while it is on, and for any other off, which stays. Any thread, as [health].
+     */
+    @JvmStatic external fun offByLosses(handle: Long): Boolean
 
     /**
      * A debug build's switch: each frame presented at a timeline its recent work can make (`CP/frame/Pacing.hpp`, gone

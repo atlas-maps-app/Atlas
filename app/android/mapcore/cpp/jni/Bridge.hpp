@@ -55,11 +55,22 @@ namespace atlas::jni {
 /// hidden) and Native.updateScene (the map's scene updated without a frame while hidden, at each fix of the location
 /// followed). 36: Native.updateScene gone again (nothing called it: the screens' location stops at the window's
 /// ON_STOP, the event that hides; part 2b's point 6). 37: the camera state's version 4, with the location's look (live,
-/// or old: a last known position, its puck drawn grey).
-inline constexpr jint abi = 37;
+/// or old: a last known position, its puck drawn grey). 38: FrameSource.on (told at each attach the session takes,
+/// after an off of losses alone too, its one new try made at the next attach) and Native.offByLosses (whether the map
+/// is off for losses alone, the card's own line).
+inline constexpr jint abi = 38;
 
 /// The Kotlin class whose static natives the library registers.
 inline constexpr const char* native_class = "app/atlas/mapcore/Native";
+
+/// The frame source's optional upcalls (FrameSource.kt) as the frame loop looks them up at an attach: off, told once
+/// when the core turns the map off for the session, and on, told at each attach the session takes. The lookups being
+/// optional, a name or signature apart from the interface's would leave the app untold on a phone: :mapcorecheck's
+/// FacadeTest looks them up and calls them through the host build's test entry (TestBridge.cpp) as the loop does.
+inline constexpr const char* source_off = "off";
+inline constexpr const char* source_off_signature = "(Ljava/lang/String;)V";
+inline constexpr const char* source_on = "on";
+inline constexpr const char* source_on_signature = "()V";
 
 /// The natives of Native, as RegisterNatives takes them.
 [[nodiscard]] std::span<const JNINativeMethod> facade_methods() noexcept;

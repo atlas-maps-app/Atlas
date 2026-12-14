@@ -607,6 +607,8 @@ public:
     /// The frame loop's health (Session::health): any thread, never waiting for the render thread, so the panel still
     /// answers while a frame is stuck.
     [[nodiscard]] std::string health() const { return session_->health(); }
+    /// Whether the map is off for losses alone (Session::off_by_losses). Any thread.
+    [[nodiscard]] bool off_by_losses() const { return session_->off_by_losses(); }
 
     /// A debug build's switch: each frame presented at a timeline its recent work can make (gain 15's pacer, gone
     /// since alpha 16) instead of as soon as it is ready. Any thread; the next frame takes it.
@@ -649,9 +651,12 @@ public:
         jclass cls = env->GetObjectClass(source);
         jmethodID camera_mid = env->GetMethodID(cls, "camera", "(JLjava/nio/ByteBuffer;)Z");
         jmethodID presented_mid = env->GetMethodID(cls, "presented", "(JJZ)V");
-        // Optional: told once when the core turns the map off for the session (FrameSource.off's default does nothing).
-        jmethodID off_mid = env->GetMethodID(cls, "off", "(Ljava/lang/String;)V");
+        // Optional: told once when the core turns the map off for the session, and at each attach it takes (the
+        // defaults of FrameSource.off and on do nothing).
+        jmethodID off_mid = env->GetMethodID(cls, source_off, source_off_signature);
         if (off_mid == nullptr) env->ExceptionClear();
+        jmethodID on_mid = env->GetMethodID(cls, source_on, source_on_signature);
+        if (on_mid == nullptr) env->ExceptionClear();
         env->DeleteLocalRef(cls);
         if (camera_mid == nullptr || presented_mid == nullptr) {
             env->ExceptionClear();
@@ -682,6 +687,12 @@ public:
             presented_mid_ = presented_mid;
             off_mid_ = off_mid;
             off_told_ = false;
+            if (on_mid != nullptr) {
+                // The map on at this window (after an off of losses alone too, its new try made it again): a map told
+                // it was off, on this window or another, shows it again.
+                render_env_->CallVoidMethod(source_, on_mid);
+                if (render_env_->ExceptionCheck() == JNI_TRUE) render_env_->ExceptionClear();
+            }
             if (!hint_.active()) {
                 (void)hint_.open(loop_->tid(), 16'666'667);
                 session_->set_hint(hint_.describe());
@@ -1143,6 +1154,11 @@ jstring native_stats(JNIEnv* env, jclass /*cls*/, jlong handle) {
 jstring native_health(JNIEnv* env, jclass /*cls*/, jlong handle) {
     const Core* core = core_of(handle);
     return java(env, core == nullptr ? std::string("vk no core") : core->health());
+}
+
+jboolean native_off_by_losses(JNIEnv* /*env*/, jclass /*cls*/, jlong handle) {
+    const Core* core = core_of(handle);
+    return core != nullptr && core->off_by_losses() ? JNI_TRUE : JNI_FALSE;
 }
 
 void native_set_pacing(JNIEnv* /*env*/, jclass /*cls*/, jlong handle, jboolean on) {
@@ -2266,8 +2282,8 @@ jstring native_text_fonts(JNIEnv* env, jclass /*cls*/, jobject geist, jobject ge
 
 // ---- end of K13's natives ----
 
-const std::array<JNINativeMethod, 78>& methods() {
-    static const std::array<JNINativeMethod, 78> table{{
+const std::array<JNINativeMethod, 79>& methods() {
+    static const std::array<JNINativeMethod, 79> table{{
         method("abi", "()I", fn(&native_abi)),
         method("layouts", "()Ljava/lang/String;", fn(&native_layouts)),
         method("lastError", "()Ljava/lang/String;", fn(&native_last_error)),
@@ -2290,6 +2306,7 @@ const std::array<JNINativeMethod, 78>& methods() {
         method("stageF", "(JZ)[D", fn(&native_stage_f)),
         method("stats", "(J)Ljava/lang/String;", fn(&native_stats)),
         method("health", "(J)Ljava/lang/String;", fn(&native_health)),
+        method("offByLosses", "(J)Z", fn(&native_off_by_losses)),
         method("setPacing", "(JZ)V", fn(&native_set_pacing)),
         method("setCompression", "(JZ)V", fn(&native_set_compression)),
         method("compressionSwitch", "(J)Z", fn(&native_compression_switch)),

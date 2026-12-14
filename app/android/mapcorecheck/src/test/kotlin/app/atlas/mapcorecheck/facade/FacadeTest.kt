@@ -30,6 +30,9 @@ object FacadeHost {
     @JvmStatic external fun registerInto(target: Class<*>): String
 
     @JvmStatic external fun coreAbi(): Int
+
+    /** Looks up [source]'s off and on as the frame loop does at an attach and tells it both ([reason] to off): "" or which it lacks. */
+    @JvmStatic external fun tellSource(source: FrameSource, reason: String): String
 }
 
 /** A façade class built against another core: the core must refuse it (an ABI no build will have soon). */
@@ -109,6 +112,33 @@ class FacadeTest {
     }
 
     @Test
+    fun theFrameSourcesUpcallsAreFoundAsTheFrameLoopLooksThemUp() {
+        // The frame loop's lookups are optional (a source without them is told nothing), so a name or a signature apart
+        // from FrameSource's would leave the app untold on a phone: the host build's test entry looks them up as the
+        // loop does (jni/Bridge.hpp's source_off and source_on) and tells both.
+        val told = mutableListOf<String>()
+        val source = object : FrameSource {
+            override fun camera(vsyncNanos: Long, out: ByteBuffer) = false
+            override fun presented(frame: Long, nanos: Long, complete: Boolean) = Unit
+            override fun off(reason: String) {
+                told += "off: $reason"
+            }
+
+            override fun on() {
+                told += "on"
+            }
+        }
+        assertEquals("", FacadeHost.tellSource(source, "device lost 3 times"))
+        assertEquals(listOf("off: device lost 3 times", "on"), told)
+        // A source keeping FrameSource's defaults has them too (they do nothing).
+        val quiet = object : FrameSource {
+            override fun camera(vsyncNanos: Long, out: ByteBuffer) = false
+            override fun presented(frame: Long, nanos: Long, complete: Boolean) = Unit
+        }
+        assertEquals("", FacadeHost.tellSource(quiet, "device lost 3 times"))
+    }
+
+    @Test
     fun theHostBuildStartsBehindTheGuardAndReportsItsFacts() {
         val dir = Files.createTempDirectory("atlas-facade").toFile()
         try {
@@ -144,6 +174,8 @@ class FacadeTest {
                 assertEquals("vk no frames", Native.stats(handle))
                 // The health answers without the render thread: nothing drawn, failed or lost yet.
                 assertEquals("vk drawing no failed 0 lost 0 undrawn 0", Native.health(handle))
+                // Nor off for losses (it answers without the render thread too).
+                assertEquals(false, Native.offByLosses(handle))
                 assertEquals("vkbench pipelines: hosts have no surfaces", Native.pipelines(handle))
             } finally {
                 Native.close(handle)

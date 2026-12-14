@@ -267,6 +267,12 @@ class MapCore private constructor(handle: Long, private val config: CoreConfig) 
     /** The panel's health lines ([Native.health]): they answer while a frame is stuck, as [stats] cannot. */
     fun health(): String = core.call("vk no core") { Native.health(it) }
 
+    /**
+     * Whether the core's map is off for losses of its device alone ([Native.offByLosses]): the honest state's own line,
+     * and one new try at the next attach. Any thread.
+     */
+    fun offByLosses(): Boolean = core.call(false) { Native.offByLosses(it) }
+
     /** A debug build's frame pacing on or off ([Native.setPacing]). */
     fun setPacing(on: Boolean) = core.call(Unit) { Native.setPacing(it, on) }
 
