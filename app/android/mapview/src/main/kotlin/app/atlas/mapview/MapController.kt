@@ -32,6 +32,7 @@ import app.atlas.mapview.vk.MapStatusRule
 import app.atlas.mapview.vk.PackList
 import app.atlas.mapview.vk.PaperNight
 import app.atlas.mapview.vk.Windows
+import app.atlas.mapview.vk.WindowsTick
 import app.atlas.model.Place
 import app.atlas.render.live.LiveView
 import app.atlas.render.live.Moment
@@ -73,6 +74,22 @@ data class Insets(val left: Float = 0f, val top: Float = 0f, val right: Float = 
  */
 internal class MapController(initial: MapState, private val scope: CoroutineScope) : GestureListener, RememberObserver {
     private val main = Handler(Looper.getMainLooper())
+
+    /**
+     * The windows' tick ([WindowsTick]): while the place waits for its window and they work or wait, or its pack comes,
+     * their facts into the status and [MapState.wait] and the pill drawn again, one tick for both; asked at each look
+     * of the map's ([noteStatus]).
+     */
+    private val windowsTick = WindowsTick(
+        post = { r, ms -> main.postDelayed(r, ms) },
+        due = { again ->
+            val waits =
+                !closed && core != null && honestReason == null && place == MapPlace.WINDOWS && MapEngine.online()
+            WindowsTick.delay(waits, MapEngine.windowsNow?.status, waits && packComingHere() != null, again)
+        },
+        note = { if (!closed) noteStatus() },
+        draw = { canvasTick.intValue++ },
+    )
 
     /** The camera drawn: the state the map began with, or a screen's own one since ([take]). */
     var state: MapState = initial
@@ -447,6 +464,8 @@ internal class MapController(initial: MapState, private val scope: CoroutineScop
         if (state.wait != wait) state.wait = wait
         val loading = status is MapStatus.Loading || status is MapStatus.Downloading
         if (state.loading != loading) state.loading = loading
+        // while the place waits for its window, the windows' tick keeps this true and the pill with it
+        windowsTick.ask()
     }
 
     /**
@@ -1348,29 +1367,18 @@ internal class MapController(initial: MapState, private val scope: CoroutineScop
         if (core == null) return null
         if (!MapEngine.online()) return Windows.line(online = false, status = null, remainingMs = 0L, country = null)
         val w = MapEngine.windowsNow ?: return null
-        val s = w.status
-        // the place's own pack on its way says more than what its windows do meanwhile: which map, and how far it is
+        // the place's own pack on its way says more than what its windows do meanwhile: which map, and how far it is;
+        // the windows' tick ([windowsTick]) draws these words again with the status and the wait
         val coming = packComingHere()
-        // while the windows work or wait, or a pack comes, the canvas draws again now and then: the status stays true,
-        // and the windows' next step (asked from the draw) comes though the map lies still
-        if ((s != Windows.Status.Idle || coming != null) && !windowsTickPosted) {
-            windowsTickPosted = true
-            main.postDelayed({
-                windowsTickPosted = false
-                canvasTick.intValue++
-            }, if (coming == null && s is Windows.Status.Waiting) WINDOWS_WAIT_TICK_MS else WINDOWS_WORK_TICK_MS)
-        }
         if (coming != null) return Windows.packLine(coming.name, coming.done, coming.bytes)
         val target = state.camera.target
-        // the words are the place's own window's, with its times; the tick above follows every lane
+        // the words are the place's own window's, with its times; the windows' tick follows every lane
         val here = w.statusOf(Windows.windowAt(target))
         return Windows.line(
             true, here, (here as? Windows.Status.Waiting)?.let(w::remaining) ?: 0L, MapEngine.countryAt(target.lat, target.lon)?.name,
             overpassOff = here is Windows.Status.Waiting && MapEngine.overpassOff(),
         )
     }
-
-    private var windowsTickPosted = false
 
     /** The pack the app is fetching now, where it holds the camera's place ([MapEngine.packComing]); null otherwise. */
     private fun packComingHere(): MapEngine.PackComing? {
@@ -1898,10 +1906,6 @@ internal class MapController(initial: MapState, private val scope: CoroutineScop
 
         /** How often the map asks the core which sources its relief drew (its credit line's names), ms. */
         const val CREDITS_CHECK_MS = 1_000L
-
-        /** How often the canvas draws again while the windows work (the status, and their next step), and while they wait. */
-        const val WINDOWS_WORK_TICK_MS = 1_000L
-        const val WINDOWS_WAIT_TICK_MS = 30_000L
 
         const val FIT_MS = 650
         const val ZOOM_STEP_MS = 280L
