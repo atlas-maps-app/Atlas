@@ -1,5 +1,5 @@
 /*
- * Atlas addition to the vendored BRouter core (MIT, like the rest of this module).
+ * Atlas addition to the vendored BRouter core, under Atlas's licence (the repository's `LICENSE`); BRouter's own files here stay MIT.
  * It lives in package btools.router only to read the package-private voice hints and per-node messages
  * of a finished OsmTrack; it changes nothing in BRouter itself.
  */
