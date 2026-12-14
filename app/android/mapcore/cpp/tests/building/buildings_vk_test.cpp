@@ -3058,8 +3058,12 @@ TEST_CASE("buildings: a chosen building behind another still reads: its walls' t
     const std::string path = synthetic_pack();
     const std::array<PackFile, 1> packs{PackFile{.id = "synthetic", .path = path}};
     const double d = 1080.0 / 412.0;
-    // along the row (its buildings 6 m north of its south side, the middle one), 15 degrees down, 150 m off
-    style::CameraState cam = camera(52.37406, 4.88500, 90.0, 75.0, 150.0, 1080, 2400, d);
+    // along the row from its east end, looking west at the skillion (fixture.hpp's 104: two levels, its walls' tops
+    // at 6 m) with the mansard (105: four levels, 12 m and more) 8.4 m in front of it: 20 degrees down, a 12 m edge
+    // hides 16 m behind it what stands 6 m high, the skillion's near wall top and half its sides. The pitch and the
+    // distance the melt test draws this tile at (70, 300 m). (From the west end 15 degrees down and 150 m off, CI's
+    // run 48034301973 drew none of the row: its rims changed no pixel, its grid of picks met none.)
+    style::CameraState cam = camera(52.37405, 4.88529, 270.0, 70.0, 300.0, 1080, 2400, d);
     cam.flags |= style::camera_flag::rest;
     const gpu::Configuration config{.config = gpu::FrameConfig::x1,
                                     .route = gpu::Route::renderpass,
@@ -3072,8 +3076,8 @@ TEST_CASE("buildings: a chosen building behind another still reads: its walls' t
     ATLAS_REQUIRE(s.chosen != nullptr);
     ATLAS_REQUIRE(draw(s, cam, sunny()).has_value());
     ATLAS_REQUIRE(s.settled);
-    // the row's six buildings (fixture.hpp's ids 100 to 105), each from the tile that draws it: the grid of picks
-    // (outlines_under) met fewer than two on CI, the flat house's raised part standing in front of the rest
+    // the row's six buildings (fixture.hpp's ids 100 to 105), each from the tile that draws it, not those a grid of
+    // picks meets (outlines_under: seen along the row, a sparse grid meets few of them)
     std::vector<std::shared_ptr<const scene::Outline>> outlines;
     const auto resident = s.world->residency().resident();
     for (std::int64_t id = 100; id <= 105; ++id) {
