@@ -10,7 +10,7 @@
 // (tl::building::most_levels, most_window_cols, most_tile_windows), which a building's walls and their sun samples keep
 // alike: levels no building has (201, 2^31 - 1, -7) as unmapped, a wall 140 km long without windows, and a tile's
 // windows stopped at the most a frame draws; and a tile's kit boards and roof courses stopped at most_tile_boards and
-// most_tile_courses (houses 73 km long, roofs 242 km high).
+// most_tile_courses (houses 37 km long, roofs 61 km high).
 #include "base/arena.hpp"
 #include "base/pymath/PyMath.hpp"
 #include "geometry/Walls.hpp"
@@ -620,7 +620,7 @@ namespace {
 
 /// A board's line and a course's: a record each the frame lays where the view resolves them, six uint4
 /// (passes/Windows.cpp's kit lines).
-constexpr std::uint64_t kit_line_bytes = 6 * 16;
+constexpr std::uint64_t kit_line_bytes = std::uint64_t{6} * 16U;
 
 } // namespace
 
