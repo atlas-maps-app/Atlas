@@ -155,8 +155,10 @@ class PhoneLook {
         val list = System.getProperty("atlas.phonelook.list")?.takeIf { it.isNotBlank() }?.let { File(it).readText() }
         // the parts left out: the app's default (the roofs' edges and the plinths), or none (every part drawn,
         // as a debug build's Look settings can switch them back on)
-        val off = when (val parts = System.getProperty("atlas.phonelook.parts")?.takeIf { it.isNotBlank() } ?: "default") {
+        val off = when (val parts = System.getProperty("atlas.phonelook.parts")?.takeIf { it.isNotBlank() } ?: "glow") {
             "default" -> MapParts.bits(MapParts.byDefault)
+            // roadjoins' pictures (a probe that never lands): the app's default, the glowing streets drawn
+            "glow" -> MapParts.bits(MapParts.byDefault - MapPart.LIT_STREETS)
             // (the light cascades' trial is no part of the picture: its own switch stays off)
             "all" -> MapPart.LIGHT_CASCADES.bit
             else -> error("the parts are the app's default (default) or every one (all), not '$parts'")
@@ -181,7 +183,7 @@ class PhoneLook {
                 else -> error("a moment is noon or night, not '${said[2]}'")
             }
             val f = phone.draw(spec, at, w, h, density, palette)
-            png(f.argb, w, h, File(out, "$name-core$path$side.png"))
+            crop(f.argb, w, h, File(out, "$name.jpg"))
             File(out, "$name-core$path$side.txt").writeText(f.notes)
             println("phone look core $name (alpha $path): ${f.notes.lines().first()}")
             if (!f.final) notFinal += "$name: ${f.notes.lines().first()}"
@@ -236,6 +238,23 @@ class PhoneLook {
     }
 
     internal companion object {
+        /** roadjoins' pictures (a probe that never lands): the frame's middle square about its target, a JPEG. */
+        fun crop(argb: IntArray, w: Int, h: Int, file: File) {
+            val top = (h * 0.48 - w / 2.0).toInt().coerceIn(0, h - w)
+            val img = BufferedImage(w, w, BufferedImage.TYPE_INT_RGB)
+            img.setRGB(0, 0, w, w, argb, top * w, w)
+            file.absoluteFile.parentFile?.mkdirs()
+            val writer = ImageIO.getImageWritersByFormatName("jpg").next()
+            val param = writer.defaultWriteParam
+            param.compressionMode = javax.imageio.ImageWriteParam.MODE_EXPLICIT
+            param.compressionQuality = 0.9f
+            javax.imageio.stream.FileImageOutputStream(file).use { stream ->
+                writer.output = stream
+                writer.write(null, javax.imageio.IIOImage(img, null, null), param)
+            }
+            writer.dispose()
+        }
+
         fun png(argb: IntArray, w: Int, h: Int, file: File) {
             val img = BufferedImage(w, h, BufferedImage.TYPE_INT_RGB)
             img.setRGB(0, 0, w, h, argb, 0, w)
