@@ -500,6 +500,20 @@ jobs:
         run: >-
           ./gradlew test testDebugUnitTest -x :app:testDebugUnitTest -x :mapcorecheck:test
           --continue --stacktrace
+      # The packer's JUnit counts, a line a class: how many of each class's tests there were and how many were skipped,
+      # those that need the core's stage P (above) among them, which the log would not say otherwise
+      - name: The packer's tests, counted
+        if: ${{ !cancelled() }}
+        run: |
+          for f in packer/build/test-results/test/TEST-*.xml; do
+            [ -f "$f" ] || { echo "::warning::The packer's tests left no JUnit report"; break; }
+            sed -n 's/^<testsuite name="app\.atlas\.packer\.\([^"]*\)" tests="\([0-9]*\)" skipped="\([0-9]*\)" failures="\([0-9]*\)" errors="\([0-9]*\)".*/\1: \2 tests, \3 skipped, \4 failed, \5 errors/p' "$f"
+          done
+      # packs.yml's check of a run's allowance and its report of a region's country tiles (ci/packs.py), against their
+      # cases
+      - name: packs.yml's checks, their cases
+        if: ${{ !cancelled() }}
+        run: python3 -I ci/packs_test.py
       # The artifacts Gradle fetched itself, past the caches it restored (apk's): a notice, so a test job that needed a
       # download is seen; none once apk has kept an entry with the tests' artifacts (testDependencies).
       - name: What Gradle fetched
