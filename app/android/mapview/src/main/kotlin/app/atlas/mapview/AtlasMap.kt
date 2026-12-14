@@ -264,7 +264,6 @@ fun AtlasMap(
  */
 @Composable
 private fun BoxScope.MapWaitSlot(controller: MapController, state: MapState, padding: PaddingValues) {
-    if (controller.paperUp(MapEngine.core)) return
     LocalMapWait.current(this, state.wait, padding)
 }
 

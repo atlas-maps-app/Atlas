@@ -23,7 +23,6 @@ internal class WindowsTick(
         posted = false
         ticking = true
         try {
-            note()
             draw()
         } finally {
             ticking = false

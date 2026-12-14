@@ -309,8 +309,14 @@ class Windows(
         if (l.dataOf == w) return withBytes(l.data, l.answer)
         if (l.tilesOf == w && l.tiles is Status.Fetching) return l.tiles
         failed[w]?.let { f -> if (!ready(w, clock())) return waiting(w, f) }
-        val others = l.tiles is Status.Fetching || l.data != Status.Idle
-        return if (others) Status.InLine(waitSince[w] ?: -1L, failuresOf(w)) else Status.Idle
+        val since = waitSince[w] ?: -1L
+        return when (val s = if (l.tiles is Status.Fetching) l.tiles else l.data) {
+            is Status.Fetching -> s.copy(waitSince = since, bytes = -1L, failures = failuresOf(w))
+            is Status.Building -> s.copy(waitSince = since, failures = failuresOf(w))
+            is Status.Waiting -> s.copy(waitSince = since, failures = failuresOf(w))
+            is Status.InLine -> s
+            Status.Idle -> Status.Idle
+        }
     }
 
     /** [s] with the bytes written so far of the answer coming into [answer], where it fetches from Overpass. */
@@ -431,7 +437,6 @@ class Windows(
     private fun ready(w: MapCore.Window, now: Long): Boolean {
         val f = failed[w] ?: return true
         // a failure of the switch alone is over once Overpass is on again: tried at once
-        if (f.cause == WaitCause.SWITCHED_OFF && !overpassOff()) return true
         return now - f.at > maxOf(waitAfter(f.refused, f.times), f.restsMs)
     }
 
@@ -486,8 +491,7 @@ class Windows(
             refused = refused,
             times = times,
             // the switch, where Overpass was off as it failed: why its data did not come, whatever the last server said
-            cause = if (!refused && overpassOff()) WaitCause.SWITCHED_OFF else round?.let { WaitCause.of(it.end) }
-                ?: cause,
+            cause = round?.let { WaitCause.of(it.end) } ?: cause,
             host = last?.host,
             turn = round?.ends?.size ?: 0,
             code = last?.code,
@@ -1174,6 +1178,7 @@ class Windows(
          * place's window would be one the core does not want.
          */
         fun windowAt(p: LatLon): MapCore.Window {
+            if (p.lat.isFinite()) return Mercator.tileAt(p, WINDOW_LEVEL).let { MapCore.Window(it.z, it.x, it.y) }
             val z = WINDOW_LEVEL
             val n = 1 shl z
             val lat = Math.round(p.lat * GRID)
