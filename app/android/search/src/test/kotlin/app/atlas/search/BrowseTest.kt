@@ -149,6 +149,46 @@ class BrowseTest {
         assertEquals(shut.name("en"), pulse(listOf(shut, later)).nearest?.name("en"))
     }
 
+    /**
+     * A place whose hours say nothing is not shut (Search's H1, G2 mended). While any is open, a kind that weighs being
+     * open under 1.5 (a museum) names the nearest place not shut, open or of hours unknown, with the metres and minutes
+     * to it; a kind that weighs it at 1.5 or more (a pharmacy) the nearest open one, as with G2 and before it.
+     */
+    @Test
+    fun aPlaceOfUnknownHoursIsNotShut() {
+        val museums = CategoryTree.category("museums")!!
+        val health = CategoryTree.category("health")!!
+        fun place(id: Long, dLat: Double, kind: Pair<String, String>, hours: String?) = PlaceRecord.of(
+            Place(OsmId(OsmType.NODE, id), LatLon(here.lat + dLat, here.lon), listOfNotNull(kind, "name" to "Place $id", hours?.let { "opening_hours" to it }).toMap()), country = null,
+        )
+        val at = Moment(Fixtures.saturday.withHour(15).withMinute(0), hours = Nowhere)
+        fun pulse(node: CategoryNode, places: List<PlaceRecord>) = Browse.pulses(listOf(node), places, here, at, HoursBook(places)).single()
+        val shut = place(931_001L, 0.0005, "tourism" to "museum", "Mo-Su 09:00-12:00")
+        val gallery = place(931_002L, 0.001, "tourism" to "gallery", null)
+        val appointment = place(931_003L, 0.002, "tourism" to "museum", "\"by appointment\"")
+        val open = place(931_004L, 0.003, "tourism" to "museum", "Mo-Su 10:00-18:00")
+        // 1. the nearest, of hours unknown (none of its kind around says any), stands before a farther one open by its hours
+        assertNull(HoursBook(listOf(gallery, open)).of(gallery))
+        val one = pulse(museums, listOf(gallery, open))
+        assertEquals(2 to 1, one.count to one.open)
+        assertEquals(gallery.name("en"), one.nearest?.name("en"))
+        assertEquals(gallery.distanceTo(here), one.metres!!, 1e-9)
+        assertEquals(Travel.minutes(gallery.distanceTo(here), TravelMode.WALK), one.minutes)
+        // 2. the nearest shut, the second of hours unknown, the third open: the second
+        assertEquals(gallery.name("en"), pulse(museums, listOf(shut, gallery, open)).nearest?.name("en"))
+        // hours that say nothing now ("by appointment") say it is not shut either
+        assertEquals(appointment.name("en"), pulse(museums, listOf(shut, appointment, open)).nearest?.name("en"))
+        // none open: the nearest, shut or not, as before
+        assertEquals(shut.name("en"), pulse(museums, listOf(shut, gallery)).nearest?.name("en"))
+        // 3. where being open is the point, the nearest open one, past a nearer one of hours unknown, as with G2 and before
+        val pharmacy = place(931_011L, 0.001, "amenity" to "pharmacy", null)
+        val openPharmacy = place(931_012L, 0.003, "amenity" to "pharmacy", "Mo-Su 08:00-20:00")
+        assertNull(HoursBook(listOf(pharmacy, openPharmacy)).of(pharmacy))
+        val urgent = pulse(health, listOf(pharmacy, openPharmacy))
+        assertEquals(2 to 1, urgent.count to urgent.open)
+        assertEquals(openPharmacy.name("en"), urgent.nearest?.name("en"))
+    }
+
     /** Every kind's results offer "Best rated" once three of them are rated (Search's G3), and while it is the order chosen. */
     @Test
     fun bestRatedIsOfferedOnceThreeAreRated() {

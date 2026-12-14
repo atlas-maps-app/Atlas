@@ -269,8 +269,12 @@ object Browse {
         val statuses = places.associateWith { ctx.status(it) }
         val open = places.filter { statuses[it]?.first?.isOpen == true }
         val unconfirmed = open.count { statuses[it]?.second == false }
-        // the nearest open one whenever one is open, whatever the kind weighs being open (Search's G2), else the nearest
-        val (nearest, metres) = byDistance.firstOrNull { statuses[it.first]?.first?.isOpen == true } ?: byDistance.first()
+        // while any is open: where being open is the point (a pharmacy) the nearest open one, else the nearest not shut,
+        // open or of hours that say nothing (a memorial maps none), so a far open one does not stand for a kind that mostly
+        // maps no hours, nor a place known to be shut (Search's G2 and H1); with none open, the nearest
+        val openFirst = Ranking.weights(node.category.id).open >= 1.5
+        fun stands(r: PlaceRecord) = statuses[r]?.first.let { s -> s?.isOpen == true || !openFirst && (s == null || s.unknown) }
+        val (nearest, metres) = byDistance.takeIf { open.isNotEmpty() }?.firstOrNull { stands(it.first) } ?: byDistance.first()
         val minutes = Travel.minutes(metres, moment.mode)
         val withHours = places.count { statuses[it]?.first != null }
         val category = node.category.id
