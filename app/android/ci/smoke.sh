@@ -1413,6 +1413,8 @@ compose() {
   {
     echo "Atlas on $(adb shell getprop ro.product.model | tr -d '\r') (API $(adb shell getprop ro.build.version.sdk | tr -d '\r'), $(adb shell getprop ro.product.cpu.abi | tr -d '\r')), first frame of each run."
     echo "first = the core's first whole picture (ms from the process's start, its vk first frame line); drawn = seconds from"
+    echo "(whole: every tile drawn, whatever still fades; until loadfacts, December 2026, the line waited for every"
+    echo "fade too, so an older table's first is not this one: it came later by the fades)"
     echo "the start to it on screen; rest = CPU of one core in the ${IDLE} s after it; heap = peak Java heap in use (dumpsys,"
     echo "polled); hwm = the process's peak resident memory."
     printf '  %-16s %7s %-5s %7s %7s %7s %6s\n' run first kind drawn rest heapMB hwmMB

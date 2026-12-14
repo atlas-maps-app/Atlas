@@ -311,7 +311,7 @@ class HomeViewModel(
             // the maps handed the packs, and the core's frames with them under way
             delay(WORLD_SETTLE_MS)
             val final = awaitFinal(WORLD_WAIT_MS)
-            log("vk script: world at $km km ${if (final) "final" else "not final: ${map.status}"}")
+            log("vk script: world at $km km ${ending(final, map.status)}")
             delay(WORLD_HOLD_MS)
         }
         log("vk script: world under out to $WORLD_UNDER_KM km")
@@ -324,7 +324,7 @@ class HomeViewModel(
         log("vk script: world's packs under ${if (there) "on the phone" else "not on the phone within ${WORLD_WAIT_MS / 1_000} s"}")
         delay(WORLD_SETTLE_MS)
         val under = awaitFinal(WORLD_WAIT_MS)
-        log("vk script: world under at $WORLD_UNDER_KM km ${if (under) "final" else "not final: ${map.status}"}")
+        log("vk script: world under at $WORLD_UNDER_KM km ${ending(under, map.status)}")
         delay(WORLD_HOLD_MS)
         // within a country's box beyond its border: no levels there either, once the country's tiles' index is on the
         // phone (MapEngine.countryHolds), which the first camera within the box had read
@@ -346,7 +346,7 @@ class HomeViewModel(
         log("vk script: world's packs beyond the border ${if (across) "on the phone" else "not on the phone within ${WORLD_WAIT_MS / 1_000} s"}")
         delay(WORLD_SETTLE_MS)
         val beyond = awaitFinal(WORLD_WAIT_MS)
-        log("vk script: world beyond the border at $WORLD_UNDER_KM km ${if (beyond) "final" else "not final: ${map.status}"}")
+        log("vk script: world beyond the border at $WORLD_UNDER_KM km ${ending(beyond, map.status)}")
         delay(WORLD_HOLD_MS)
         log("vk script: back")
         map.camera = start
@@ -430,8 +430,9 @@ class HomeViewModel(
         kotlinx.coroutines.withTimeoutOrNull(timeoutMs) { androidx.compose.runtime.snapshotFlow { map.status }.first(test) } != null
 
     /**
-     * Waits until the map is ready and its picture final ([awaitFinal]: ready is the whole picture, final its tiles faded
-     * in too, as "final" meant before loadfacts), both within [timeoutMs]; false where the limit ran out first.
+     * Waits until the map is ready and its picture final ([MapState.settled]: ready is the whole picture, final its
+     * tiles faded in too, as "final" meant before loadfacts), both within [timeoutMs]; false where the limit ran out
+     * first.
      */
     private suspend fun awaitFinal(timeoutMs: Long): Boolean = awaitFinal(timeoutMs, { map.status is MapStatus.Ready }, { map.settled })
 
@@ -623,6 +624,16 @@ class HomeViewModel(
             } != null
 
         private const val FINAL_POLL_MS = 250L
+
+        /**
+         * A script's wait's last words ([awaitFinal]'s answer [final], the map's [status] then): "final"; "not settled"
+         * where the map was ready and its tiles still faded in; else "not final" and the status.
+         */
+        internal fun ending(final: Boolean, status: MapStatus): String = when {
+            final -> "final"
+            status is MapStatus.Ready -> "not settled"
+            else -> "not final: $status"
+        }
     }
 }
 

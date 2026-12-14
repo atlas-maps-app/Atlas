@@ -1,10 +1,12 @@
 package app.atlas.ui.home
 
+import app.atlas.mapview.MapStatus
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -60,5 +62,13 @@ class HomeScriptFinalTest {
         runCurrent()
         assertTrue(final.isCompleted)
         assertFalse("final past the limit", final.await())
+    }
+
+    @Test
+    fun aWaitThatEndedWithTheMapReadySaysItWasNotSettled() {
+        // App's word (14 Dec): "not final: Ready" said nothing of what was missing
+        assertEquals("final", HomeViewModel.ending(true, MapStatus.Ready))
+        assertEquals("not settled", HomeViewModel.ending(false, MapStatus.Ready))
+        assertEquals("not final: ${MapStatus.Loading(null)}", HomeViewModel.ending(false, MapStatus.Loading(null)))
     }
 }

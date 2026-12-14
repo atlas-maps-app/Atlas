@@ -28,7 +28,9 @@ data class MapWait(
     val stepSinceMs: Long = -1L,
     /**
      * The bytes come so far: of a window's answer, those written on the phone (not the bytes on the wire); of a pack
-     * downloading, those downloaded. -1 where none are counted.
+     * downloading, those downloaded. -1 where none are counted. Not progress that only grows: 0 before the first write,
+     * 0 again when a server breaks off mid-answer and the next is asked or an older answer is set aside, -1 between the
+     * fetch and the build.
      */
     val bytes: Long = -1L,
     /** A pack's whole size where one downloads; -1 where it is not known. */
@@ -41,7 +43,11 @@ data class MapWait(
     val others: List<HostEnd> = emptyList(),
     /** The HTTP code of the last end, where one came. */
     val code: Int? = null,
-    /** The tries that failed in a row, the last among them. */
+    /**
+     * The tries of the place's window's data that failed in a row: while it is fetched or built ([Phase.GETTING],
+     * [Phase.BUILDING]) or in line ([Phase.IN_LINE]), those before this try; while it waits ([Phase.WAITING]), the last
+     * among them.
+     */
     val failures: Int = 0,
     /** When the next try comes ([Phase.WAITING]). */
     val nextTryMs: Long = -1L,

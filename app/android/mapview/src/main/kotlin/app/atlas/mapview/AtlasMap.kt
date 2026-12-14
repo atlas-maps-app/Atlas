@@ -56,7 +56,7 @@ import java.util.Locale
  * pack's own frame. The light is the live moment (the clock and the forecast) unless [style] fixes one. [debug] shows
  * the core's line over the map; [units] are the measuring tape's.
  *
- * Until the core's first picture is complete the paper covers it; where it has no tiles at a place the map says why.
+ * Until the core's first picture is whole the paper covers it; where it has no tiles at a place the map says why.
  * Where the phone cannot run the core, T2's honest state stands in the map's place. Until 5 November today's map (the
  * renderer's port, rasterised on the canvas) drew the places the core had no tiles for (ENGINE.md step 3).
  */

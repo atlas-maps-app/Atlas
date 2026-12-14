@@ -66,7 +66,7 @@ data class Insets(val left: Float = 0f, val top: Float = 0f, val right: Float = 
  * core's camera, in the drawn pack's own frame); gestures to camera moves, and the camera's animations (fly-to, zoom
  * steps, flings, the snap to north, following the phone).
  *
- * Until the core's first picture is complete its paper covers the map ([CoreMap.cover]). Where the core has no tiles
+ * Until the core's first picture is whole its paper covers the map ([CoreMap.cover]). Where the core has no tiles
  * at the camera's place it draws its own cover, the windows it has around it, and the map says why ([MapPlace]): the
  * windows on their way, the way to the map, the world's on its way. Until 5 November today's map (the renderer's port,
  * rasterised on the canvas) drew the places the core had no tiles for; it has left the phone (ENGINE.md step 3).
@@ -309,7 +309,7 @@ internal class MapController(initial: MapState, private val scope: CoroutineScop
     /** What the core has at the camera's place, as [update] last found it. */
     private var place = MapPlace.DRAWN
 
-    /** The camera's publication whose complete picture the start's paper waits for: the first once the packs are known (-1 until then). */
+    /** The camera's publication whose whole picture the start's paper waits for: the first once the packs are known (-1 until then). */
     private var startRevision = -1L
     private var coverJob: Job? = null
 
@@ -647,7 +647,7 @@ internal class MapController(initial: MapState, private val scope: CoroutineScop
     /**
      * Draws through [mapCore] from now on, from the packs [packs], into a TextureView where [texture] (else a
      * SurfaceView); null for either: no core again (the paper and the overlays alone). The core is handed its packs and
-     * the moment, and its map turned on, off the main thread; until its first picture is complete, the paper covers it
+     * the moment, and its map turned on, off the main thread; until its first picture is whole, the paper covers it
      * (no "Loading").
      */
     fun useCore(mapCore: MapCore?, packs: PackList?, texture: Boolean) {
@@ -1229,7 +1229,7 @@ internal class MapController(initial: MapState, private val scope: CoroutineScop
         }
         if (c != null) {
             publishCamera()
-            // the start's paper waits for a complete picture of the first camera published once the packs are known
+            // the start's paper waits for a whole picture of the first camera published once the packs are known
             if (startRevision < 0 && c.packs.loaded) startRevision = cameraRevision
             sendMoment(c, moment)
             stepCover()
@@ -1305,7 +1305,7 @@ internal class MapController(initial: MapState, private val scope: CoroutineScop
 
     /**
      * Draws the start's paper over the core while it covers it ([CoreMap.cover]: the paper alone, until the core's first
-     * picture is complete; the night's at a night moment, [paperNight], where a core draws or starts: with none in this
+     * picture is whole; the night's at a night moment, [paperNight], where a core draws or starts: with none in this
      * process, the JVM's tests and previews, the day's, so their pictures do not follow the wall clock), and the
      * overlays the core does not draw over all of it.
      */

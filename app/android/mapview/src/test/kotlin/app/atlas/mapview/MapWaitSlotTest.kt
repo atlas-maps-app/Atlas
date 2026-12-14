@@ -157,20 +157,24 @@ class MapWaitSlotTest {
         compose.waitForIdle()
         Composer.setTracer(tracer)
         compose.mainClock.autoAdvance = false
-        // the bytes of a window's answer grow, as every half second while it comes
+        // the bytes of a window's answer grow, as at each of the windows' ticks while it comes
         val waits = (1..3).map { MapWait(MapWait.Phase.GETTING, source = WaitSource.OVERPASS, sinceMs = 1_000L, bytes = 65_536L * it) }
         var mapRuns = 0
+        var slotRuns = 0
         for (w in waits) {
             compose.runOnIdle { state.wait = w; Snapshot.sendApplyNotifications() }
             runs.clear()
             compose.mainClock.advanceTimeByFrame()
             compose.waitForIdle()
             mapRuns += runs.count { "(AtlasMap.kt:" in it && !it.startsWith("app.atlas.mapview.MapWaitSlot ") }
+            slotRuns += runs.count { it.startsWith("app.atlas.mapview.MapWaitSlot ") }
         }
         Composer.setTracer(null)
         compose.mainClock.autoAdvance = true
         // the control: the slot saw each wait
         assertEquals(waits, seen.takeLast(3))
+        // the tracer saw the slot's own runs, one a wait at least: the map box's 0 is not a tracer's that saw nothing
+        assertTrue("the slot's recompositions: $slotRuns", slotRuns >= waits.size)
         assertEquals("the map box's recompositions while only its wait changed", 0, mapRuns)
     }
 
