@@ -137,7 +137,7 @@ class MarkerLayout {
                 mk.style == MarkerStyle.DOT && folded[j] > 0 -> (mk.count ?: 1) + folded[j]
                 else -> 0
             }
-            worn[j] = 0
+            worn[j] = if (mk.style == MarkerStyle.PIN || mk.style == MarkerStyle.BRAND) folded[j] else 0
         }
     }
 

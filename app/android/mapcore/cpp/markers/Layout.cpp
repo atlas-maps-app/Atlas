@@ -144,6 +144,8 @@ void Layout::place(std::span<const Marker> markers, std::span<const float> xs, s
         const Marker& m = markers[placed_[j]];
         const bool bubble = m.style == Style::cluster || (m.style == Style::dot && folded_[j] > 0);
         clusters_[j] = bubble ? m.count + folded_[j] : 0;
+        // a pin or a brand's sign wears at its corner what it hides
+        if (m.style == Style::pin || m.style == Style::brand) worn_[j] = folded_[j];
     }
 }
 
