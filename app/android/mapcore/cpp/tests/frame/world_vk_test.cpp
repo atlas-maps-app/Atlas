@@ -3568,6 +3568,22 @@ constexpr std::uint8_t globe_resident = 3;
     return s;
 }
 
+/// The map's world tiles, which the first frame drawn with a world pack open makes (World::update_world): drawn here
+/// from 60,000 km, whose view wants nothing finer than the globe's resident levels. Those are whole whatever the clock,
+/// so no tile's fade starts before the test's clock and hold are in place. Null where eight frames made none.
+[[nodiscard]] scene::WorldTiles* first_world_tiles(standin::Session& session, frame::MapFrame& map) {
+    style::CameraState cam = camera(52.37, 4.89, 0.0, 0.0, 60'000'000.0);
+    cam.pack_id = 0;
+    cam.flags = 0;
+    for (int i = 0; i < 8; ++i) {
+        const standin::Drawn s = session.draw(cam, {});
+        if (s.stale) session.remake();
+        scene::WorldTiles* tiles = map.world() != nullptr ? map.world()->world_tiles() : nullptr;
+        if (tiles != nullptr) return tiles;
+    }
+    return nullptr;
+}
+
 /// draw_world_complete with the tiles' fades on a test's clock (WorldTiles::clock_for_tests): `clock` a second on at
 /// each frame, so a tile is whole from the frame after the first that draws it, and the map comes to be complete.
 void draw_world_complete_on(standin::Session& session, frame::MapFrame& map, const style::CameraState& cam,
@@ -3619,9 +3635,9 @@ TEST_CASE("the bend's pixel: from 4,605,208 m over Amsterdam, the world held as 
         // the tiles' cover alone, as the sweep draws it: a pixel no tile draws is the sky's, magenta
         const NoLadder cover_alone;
         map.set_theme(magenta_sky());
-        // the map is made with the session's (Session::map): its world's fades on the test's clock from the first
-        // frame on, a second a frame, and its tiles finer than the globe's resident levels held from the first on
-        scene::WorldTiles* world = map.world() != nullptr ? map.world()->world_tiles() : nullptr;
+        // the world's fades on the test's clock, a second a frame, and its tiles finer than the globe's resident
+        // levels held, from the frame that makes them on
+        scene::WorldTiles* world = first_world_tiles(session, map);
         ATLAS_REQUIRE(world != nullptr);
         double clock = 0.0;
         world->clock_for_tests(clock);
@@ -3764,9 +3780,9 @@ TEST_CASE("the bend with the loads a step behind: the sweep from 1 km to 60,000 
             double lon;
         };
         constexpr int steps = 120;
-        // the map is made with the session's (Session::map): its world's fades on the test's clock from the first
-        // frame on, a second a frame, so a tile is at 0 in the first frame that draws it and whole in the next
-        scene::WorldTiles* world = map.world() != nullptr ? map.world()->world_tiles() : nullptr;
+        // the world's fades on the test's clock from the frame that makes its tiles on, a second a frame, so a tile is
+        // at 0 in the first frame that draws it and whole in the next
+        scene::WorldTiles* world = first_world_tiles(session, map);
         ATLAS_REQUIRE(world != nullptr);
         double clock = 0.0;
         std::size_t red = 0;
