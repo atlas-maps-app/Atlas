@@ -190,7 +190,7 @@ object RenderTiles {
      * October, "that orange buildings look when zoomed out"). Without it, or without [core], the canal ring's own looks,
      * the packs the likeness and the core's parity tests hold. With [drawn], the index lists only those packs, which the
      * map draws; the others are written beside them for the core's checks alone (VK facts' hash lines over the bundled
-     * Westerkerk: MapCore's sunLine, groundLine and twinLine). Returns every pack made.
+     * Westerkerk: MapCore's sunLine, groundLine and frameLine). Returns every pack made.
      */
     fun bundled(repo: File, packs: File, out: File, work: File? = null, core: File? = null, newLooks: Boolean = false, drawn: Set<String>? = null, log: (String) -> Unit = {}): List<Made> {
         val sources = listOf(File(repo, WESTERKERK), fetch(CANAL_RING, packs, log))

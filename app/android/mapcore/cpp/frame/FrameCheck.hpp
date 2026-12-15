@@ -22,8 +22,7 @@
 // are shaped under the platform's kerning rule (text::platform_rounding, which VK facts measures with Android's Paint),
 // so they are left out: VK facts' text.glyphs line holds their shaping to Android's. The check makes no noise fields.
 // It needs a device for the heaps and draws nothing. The host build computes the same (tests/frame/
-// frame_check_test.cpp), and frame_check_expected is its hash. The twin's check (frame/TwinCheck.hpp) takes the same
-// camera and moment.
+// frame_check_test.cpp), and frame_check_expected is its hash.
 #pragma once
 
 #include "gpu/Device.hpp"

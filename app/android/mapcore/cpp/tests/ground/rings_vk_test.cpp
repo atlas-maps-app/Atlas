@@ -11,7 +11,6 @@
 #include "passes/Ground.hpp"
 #include "tests/ground/ground_draw.hpp"
 #include "tests/ground/ground_support.hpp"
-#include "twin/Twin.hpp"
 
 #include <doctest/doctest.h>
 
@@ -253,7 +252,7 @@ TEST_CASE("ground: the drizzle's rings are their pattern at its opacity over the
                 continue;
             }
             if (wrong == 0) {
-                first = std::format("pixel {} {}: {} {} {}, the twin's {:.1f} {:.1f} {:.1f} (layer {:.3f})", column,
+                first = std::format("pixel {} {}: {} {} {}, the rings' {:.1f} {:.1f} {:.1f} (layer {:.3f})", column,
                                     row, int(pa[0]), int(pa[1]), int(pa[2]), want[0], want[1], want[2], mean);
             }
             ++wrong;

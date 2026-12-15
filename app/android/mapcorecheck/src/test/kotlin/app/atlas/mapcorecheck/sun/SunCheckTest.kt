@@ -38,8 +38,8 @@ internal object SunHost {
  * `ci/hashes.env`'s ATLAS_SUN_HASH and ATLAS_GROUND_HASH: that pack made here by :app's generateFactsTiles' own recipe
  * (the packer on the core's stage P tool, `-Datlas.stagep`, from the app's element pack: SceneToTiles.pack, as
  * `RenderTiles --renders … --core` calls it), the host build's lines are `sun <hash> ok` and `ground <hash> ok`, and
- * hashes.env pins those hashes, so a change that moves one moves both. (The twin's check needs a device: the core's own
- * test holds twin_check_expected, CP/tests/frame/twin_check_test.cpp, and the emulator ATLAS_TWIN_HASH.)
+ * hashes.env pins those hashes, so a change that moves one moves both. (The frame's check needs a device: the core's own
+ * test holds frame_check_expected, CP/tests/frame/frame_check_test.cpp, and the emulator ATLAS_FRAME_HASH.)
  */
 class SunCheckTest {
     @Test

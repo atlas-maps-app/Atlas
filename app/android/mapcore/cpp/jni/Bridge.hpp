@@ -18,7 +18,7 @@ namespace atlas::jni {
 /// (the app's map, K11). 5: Native.painter (the renderer's painter's order, to compare with true depth). 6:
 /// Native.labels (the map's labels drawn by the core, ENGINE.md step 2). 7: Native.screen (the screen's haze and
 /// vignette on or off, the app's Look settings). 8: Native.labels' block holds each label at the band's top as well
-/// (LBL2), which a grown label is drawn from. 9: Native.twinLine (VK facts' twin check, frame/TwinCheck.hpp). 10:
+/// (LBL2), which a grown label is drawn from. 9: Native.twinLine (VK facts' twin check). 10:
 /// Native.compositeLine (VK facts' composite check, frame/CompositeCheck.hpp). 11: Native.wantedWindows, windowBox
 /// and buildWindow (the windows the phone builds, ENGINE.md step 3). 12: Native.windowsInView and mergeWindow (a
 /// window built again from Overpass's diff since its data's date). 13: Native.buildWindow and mergeWindow take the
@@ -56,8 +56,8 @@ namespace atlas::jni {
 /// followed). 36: Native.updateScene gone again (nothing called it: the screens' location stops at the window's
 /// ON_STOP, the event that hides; part 2b's point 6). 37: the camera state's version 4, with the location's look (live,
 /// or old: a last known position, its puck drawn grey). 38: Native.frameLine (VK facts' frame check, frame/
-/// FrameCheck.hpp).
-inline constexpr jint abi = 38;
+/// FrameCheck.hpp). 39: Native.twinLine gone (the twin's check: Native.frameLine holds the phone's frame).
+inline constexpr jint abi = 39;
 
 /// The Kotlin class whose static natives the library registers.
 inline constexpr const char* native_class = "app/atlas/mapcore/Native";

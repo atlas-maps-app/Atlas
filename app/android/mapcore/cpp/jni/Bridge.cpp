@@ -21,7 +21,6 @@
 #include "frame/MapFrame.hpp"
 #include "frame/Motion.hpp"
 #include "frame/Pacing.hpp"
-#include "frame/TwinCheck.hpp"
 #include "frame/WakeGate.hpp"
 #include "fx/Fields.hpp"
 #include "fx/GpuFields.hpp"
@@ -555,15 +554,6 @@ public:
     /// What the view's device point (x, y) shows of the ground as the map's last frame drew it, or none (no map).
     [[nodiscard]] std::optional<scene::PickedGround> pick_ground(double x, double y) {
         return on_session([this, x, y] { return map_->pick_ground(x, y); });
-    }
-
-    /// VK facts' twin check over the bundled Westerkerk (frame/TwinCheck.hpp) on the session's device, a world and a
-    /// frame builder of its own that draw nothing: `twin <hash> ok`, `… FAIL expected <hash>`, or why it could not run.
-    [[nodiscard]] std::string twin_line(const tiles::PackRef& westerkerk) {
-        return on_session([this, &westerkerk] {
-            if (!started_.device || !started_.cache) return std::string("twin unavailable: the session has no device");
-            return frame::twin_line(*started_.device, *started_.cache, westerkerk);
-        });
     }
 
     /// VK facts' frame check over the bundled Westerkerk (frame/FrameCheck.hpp) on the session's device, a world and a
@@ -2212,18 +2202,6 @@ jstring native_blur_line(JNIEnv* env, jclass /*cls*/, jlong handle) {
     return java(env, core->blur_line());
 }
 
-/// The twin's check over the bundled Westerkerk, an asset's descriptor, offset and length (frame/TwinCheck.hpp: about
-/// a second of two cores on a phone, on the render thread): `twin <hash> ok` or `twin <hash> FAIL expected <hash>`.
-jstring native_twin_line(JNIEnv* env, jclass /*cls*/, jlong handle, jint fd, jlong offset, jlong length) {
-    Core* core = core_of(handle);
-    if (core == nullptr) return java(env, "twin unavailable: no core");
-    return java(env, core->twin_line({.id = "amsterdam",
-                                      .kind = tiles::PackKind::render,
-                                      .fd = fd,
-                                      .offset = static_cast<std::uint64_t>(offset),
-                                      .length = static_cast<std::uint64_t>(length)}));
-}
-
 /// The frame's check over the bundled Westerkerk, an asset's descriptor, offset and length (frame/FrameCheck.hpp:
 /// about a second of two cores on a phone, on the render thread): `frame <hash> ok` or `frame <hash> FAIL expected
 /// <hash>: <its parts>`.
@@ -2294,8 +2272,8 @@ jstring native_text_fonts(JNIEnv* env, jclass /*cls*/, jobject geist, jobject ge
 
 // ---- end of K13's natives ----
 
-const std::array<JNINativeMethod, 79>& methods() {
-    static const std::array<JNINativeMethod, 79> table{{
+const std::array<JNINativeMethod, 78>& methods() {
+    static const std::array<JNINativeMethod, 78> table{{
         method("abi", "()I", fn(&native_abi)),
         method("layouts", "()Ljava/lang/String;", fn(&native_layouts)),
         method("lastError", "()Ljava/lang/String;", fn(&native_last_error)),
@@ -2332,7 +2310,6 @@ const std::array<JNINativeMethod, 79>& methods() {
         // ---- K9's natives ----
         method("groundLine", "(IJJ)Ljava/lang/String;", fn(&native_ground_line)),
         // ---- end of K9's natives ----
-        method("twinLine", "(JIJJ)Ljava/lang/String;", fn(&native_twin_line)),
         method("frameLine", "(JIJJ)Ljava/lang/String;", fn(&native_frame_line)),
         method("compositeLine", "(J)Ljava/lang/String;", fn(&native_composite_line)),
         method("blurLine", "(J)Ljava/lang/String;", fn(&native_blur_line)),

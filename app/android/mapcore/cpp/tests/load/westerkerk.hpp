@@ -4,9 +4,9 @@
 // the living map (load/PackHead.hpp), written once a process into the tests' scratch folder: under a name of the
 // process's own, then renamed over the last one, since ctest runs the tests that read it side by side and one that has
 // the pack mapped reads past its end where another truncates the file it maps (SIGBUS); a rename leaves it the file it
-// opened, the same bytes. The host's checks the emulator is held to (ground_check, the sun's bundled_check, twin_check;
-// ci/hashes.env) run over it, since the core's buildings are its own (core-p14) and the bundled packs (ATLAS_TILES_DIR)
-// stay the port's until cut 2.
+// opened, the same bytes. The host's checks the emulator is held to (ground_check, the sun's bundled_check,
+// frame_check; ci/hashes.env) run over it, since the core's buildings are its own (core-p14) and the bundled packs
+// (ATLAS_TILES_DIR) stay the port's until cut 2.
 #pragma once
 
 #include "load/Amsterdam.hpp"
