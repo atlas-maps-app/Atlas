@@ -409,8 +409,7 @@ TEST_CASE("ground: a park's tracks' shadows drawn in runs of 5 segments give the
     for (const bool grounded : {false, true}) {
         CAPTURE(grounded);
         // the woods' case's camera; in the app's map each track's shadow is one stretch in its metres (LINE_METRES)
-        style::CameraState camera = test::s1_camera(52.3747, 4.8844, 30.0, 50.0, 300.0);
-        if (grounded) camera.flags &= static_cast<std::uint32_t>(~style::camera_flag::engine_mode);
+        const style::CameraState camera = test::s1_camera(52.3747, 4.8844, 30.0, 50.0, 300.0);
         const auto draw = [&](const style::CameraState& c, std::uint32_t runs_of) {
             return draw_park(*session, path, c, up, {.most = runs_of, .grounded = grounded, .at = 16.0});
         };

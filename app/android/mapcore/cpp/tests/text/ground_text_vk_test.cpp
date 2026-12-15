@@ -334,7 +334,7 @@ TEST_CASE("the names from the pack whole: at the Main board the pass's names are
     c.height_px = 916;
     c.width_dp = 412;
     c.height_dp = 916;
-    c.flags = style::camera_flag::rest | style::camera_flag::engine_mode;
+    c.flags = style::camera_flag::rest;
     (*builder)->set_inputs({.camera = c, .seconds = now, .scene = &w});
     for (std::uint64_t n = 1; n <= 60; ++n) {
         now = static_cast<double>(n) * 0.016;
@@ -349,7 +349,9 @@ TEST_CASE("the names from the pack whole: at the Main board the pass's names are
     (*builder)->emit(stream, 100);
     const frame::FrameState& state = (*builder)->state();
     ATLAS_REQUIRE(state.view.has_value() && state.placed.has_value());
-    const double radius = state.placed.has_value() ? state.placed->number("radius").value_or(1e9) : 1e9;
+    const double radius = state.placed.has_value()
+                              ? passes::canal_names_radius(state.placed->number("radius"), state.placed->dist(), false)
+                              : 1e9;
     std::vector<std::string> from_cover;
     for (const auto& p : text->names()) {
         if (!p.leaving) from_cover.push_back(p.rule.svg());

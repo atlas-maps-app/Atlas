@@ -1,6 +1,6 @@
 // The ground's tests' cameras and moments (plan-vector K9): the Westerkerk home, a region view of a bundled pack
-// snapped as the map's camera snaps onto it, both at S1 (1080 × 2400 px, 412 × 916 dp) at rest in engine mode; the
-// sunny moment and the fixed night as the port's dicts hold them (style/ThemeTest.cpp's values).
+// snapped as the map's camera snaps onto it, both at S1 (1080 × 2400 px, 412 × 916 dp) at rest; the sunny moment and
+// the fixed night as the port's dicts hold them (style/ThemeTest.cpp's values).
 #pragma once
 
 #include "base/pymath/PyMath.hpp"
@@ -15,7 +15,7 @@
 
 namespace atlas::test {
 
-/// A camera state at S1, at rest, in engine mode, looking at (lat, lon) from `distance` with `bearing` and the map's
+/// A camera state at S1, at rest, looking at (lat, lon) from `distance` with `bearing` and the map's
 /// `pitch`, its principal point `cy` dp down.
 [[nodiscard]] inline style::CameraState s1_camera(double lat, double lon, double bearing, double pitch, double distance,
                                                   double cy = 440.0) {
@@ -33,7 +33,7 @@ namespace atlas::test {
     c.height_px = 2400;
     c.width_dp = 412;
     c.height_dp = 916;
-    c.flags = style::camera_flag::rest | style::camera_flag::engine_mode;
+    c.flags = style::camera_flag::rest;
     return c;
 }
 

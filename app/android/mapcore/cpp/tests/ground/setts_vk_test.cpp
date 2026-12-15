@@ -54,7 +54,7 @@ namespace sh = atlas::shaders;
     c.height_dp = static_cast<std::uint32_t>(std::lround(h / d));
     c.principal_x = c.width_dp / 2.0;
     c.principal_y = c.height_dp * 0.48;
-    c.flags = style::camera_flag::engine_mode | style::camera_flag::rest;
+    c.flags = style::camera_flag::rest;
     return c;
 }
 

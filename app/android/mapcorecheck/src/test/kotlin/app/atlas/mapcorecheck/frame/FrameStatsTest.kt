@@ -31,8 +31,8 @@ import java.util.Random
  * ring's first sweep camera when they were registered (ENGINE.md, step 1), measured on the phone by VK bench, and held
  * here to 2.8M, so they only come down (step 2's refinements). Since 24 October the GPU culls them before they are drawn
  * (CP/passes/Kept.cpp, ENGINE.md's gains 1a and 1b): the triangles it keeps count, read back once the frame is done
- * (258k at the Main board of the 1.18M submitted, 151k at the canal ring's first sweep camera, in these engine-mode
- * frames). The roofs' thin edges are counted apart: ten triangles
+ * (258k at the Main board of the 1.18M submitted, 151k at the canal ring's first sweep camera, while these frames
+ * kept to the renders' radius, until 15 December). The roofs' thin edges are counted apart: ten triangles
  * a plain primitive of the drawn runs (a segment of two along each of its shape's five edges, most of them drawing
  * nothing), 1.15M at the Main board when they came, held to 2M. The windows are counted apart too: 13 triangles a
  * window of the walls within their reach, drawn or not (the glass's fan of three, the frame's ring of 10), and 10 a
@@ -73,11 +73,11 @@ class FrameStatsTest {
         }
     }
 
-    /** The camera state on S1 (1080 × 2400 px, 412 × 916 dp at its BoardScale density), at rest in engine mode. */
+    /** The camera state on S1 (1080 × 2400 px, 412 × 916 dp at its BoardScale density), at rest. */
     private fun camera(v: LiveView): ByteBuffer {
         val density = 1080 / 412.0
         val b = CameraWriter.allocate()
-        CameraWriter.header(b, 1L, CameraWriter.REST or CameraWriter.ENGINE_MODE)
+        CameraWriter.header(b, 1L, CameraWriter.REST)
         CameraWriter.view(b, v.lat, v.lon, v.bearing, v.pitch, v.distance, v.widthDp / 2.0, v.cyDp)
         CameraWriter.frame(b, 1080, 2400, v.widthDp, v.heightDp, density)
         CameraWriter.pack(b, 0L, CameraWriter.PROFILE_NONE)
@@ -145,10 +145,10 @@ class FrameStatsTest {
         assertEquals(FrameHost.ABI, FrameHost.abi()) // the host build is loaded: TestCases' entry points are in it
         val region = AnchorCases.westerkerk()
         val v = AnchorCases.homeView(region, 916)
-        // The case: S1, structural, engine mode, the bundled Westerkerk (CP/jni/TestCases.cpp's layout, version 2).
+        // The case: S1, structural, the bundled Westerkerk (CP/jni/TestCases.cpp's layout, version 2).
         val c = ByteBuffer.allocateDirect(TestCases.CASE_BYTES).order(ByteOrder.LITTLE_ENDIAN)
         c.putInt(0, TestCases.MAGIC); c.putInt(4, TestCases.ABI); c.putInt(8, 1080); c.putInt(12, 2400); c.putDouble(16, 1080 / 412.0)
-        c.putInt(24, 0xFFF0EBE0.toInt()); c.putInt(28, 0); c.putInt(32, 1)
+        c.putInt(24, 0xFFF0EBE0.toInt()); c.putInt(28, 0); c.putInt(32, 0)
         val pack = "bundled".toByteArray()
         for (i in pack.indices) c.put(160 + i, pack[i])
         TestCases.tiles(tiles.path)

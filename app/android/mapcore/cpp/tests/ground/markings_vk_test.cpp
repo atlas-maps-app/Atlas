@@ -13,19 +13,19 @@
 // its shadow and its posts' change lies within their widths there and a pixel and a half beyond, and the shadow fills
 // its width. And a sett street, the big road's asphalt and a runway's and the taxiway's pavements are as wide as their
 // ways there (fill_vs, GROUND_WIDE), what is drawn on them on them (the big road's edge lines, the runway's threshold
-// bars and designators), where engine mode lays them half as wide, as the renders' ribbon(pts, w / 2) does; a street
-// along a canal as wide as its way on the land and not over the water (the streets' own draw, GROUND_STREETS: where
-// the stencil holds no water, with weather and without), its bridge across the canal as wide as its way over it. A
-// sett bridge passing under the camera has its lines (by day without weather, a fixed width) at the edges of its street
-// as wide as its way there (each its mirror's words on) and from the frame's bottom edge on, their segments through the
-// near plane kept (GROUND_NEAR_CLIP), where engine mode lays them at the edges of the renders' street and leaves those
-// segments out, as the renders' path does; and its railings stand (with weather) at its street's edges in either kind
-// of frame, though the window holds no street furniture (geometry/Things.cpp's build_things). And a street narrower on
-// the screen than 8 device px has its edges drawn by their coverage, one under 2 px 2 px wide at the share of them it
-// covers (ground.slang's soft_point; from 4 km at 75°, the sett street some 1.3 px and the canal's some 2): each column
-// across it as much ink as it is wide, where as it lies the samples miss by up to 16 %, no pixel holding more than its
-// share, every pixel it changes within a pixel's ramp and a pixel of such a street; and straight down from 300 m, where
-// every street is wider, the same pixels as without.
+// bars and designators), where an ungrounded frame lays them half as wide, as the renders' ribbon(pts, w / 2) does; a
+// street along a canal as wide as its way on the land and not over the water (the streets' own draw, GROUND_STREETS:
+// where the stencil holds no water, with weather and without), its bridge across the canal as wide as its way over it.
+// A sett bridge passing under the camera has its lines (by day without weather, a fixed width) at the edges of its
+// street as wide as its way there (each its mirror's words on) and from the frame's bottom edge on, their segments
+// through the near plane kept (GROUND_NEAR_CLIP), where an ungrounded frame lays them at the edges of the renders'
+// street and leaves those segments out, as the renders' path does; and its railings stand (with weather) at its
+// street's edges in either kind of frame, though the window holds no street furniture (geometry/Things.cpp's
+// build_things). And a street narrower on the screen than 8 device px has its edges drawn by their coverage, one under
+// 2 px 2 px wide at the share of them it covers (ground.slang's soft_point; from 4 km at 75°, the sett street some 1.3
+// px and the canal's some 2): each column across it as much ink as it is wide, where as it lies the samples miss by up
+// to 16 %, no pixel holding more than its share, every pixel it changes within a pixel's ramp and a pixel of such a
+// street; and straight down from 300 m, where every street is wider, the same pixels as without.
 #if !defined(__ANDROID__)
 
 #include "base/arena.hpp"
@@ -196,9 +196,7 @@ constexpr std::array<View, 2> views{
 /// View v's camera over the line at `lon`, in the app's map.
 style::CameraState camera_of(const View& v, double lon) {
     const double back = v.distance * pymath::sin(pymath::radians(v.pitch));
-    style::CameraState camera = test::s1_camera(v.eye + (back / 110540.0), lon, 0.0, v.pitch, v.distance);
-    camera.flags &= ~style::camera_flag::engine_mode;
-    return camera;
+    return test::s1_camera(v.eye + (back / 110540.0), lon, 0.0, v.pitch, v.distance);
 }
 
 /// A segment of a line as it lies on the screen: its ends (device px) and its half widths there.
@@ -232,7 +230,7 @@ style::ThemeBlock dry() {
 }
 
 /// The window drawn by the ground alone (and the street furniture where `things`) at `camera` (in the app's map unless
-/// in engine mode) at `theme`, until its tile is built and faded in; without the fills of the kinds `fills_off` (bit k:
+/// not `grounded`) at `theme`, until its tile is built and faded in; without the fills of the kinds `fills_off` (bit k:
 /// geometry::FillKind k), its thin streets at their own width unless `least` (Ground::draw_least_width). With `fade`,
 /// the ground draws every tile as one fading in at that fade (Ground::fade_every: the cover fades a tile in only
 /// over one the frame before drew, and the window's has none under it), over its own copy kept under it where
@@ -243,7 +241,8 @@ std::optional<WindowDraw> draw_window(const test::Session& session, const std::s
                                       const style::ThemeBlock& theme = test::sunny(), bool things = false,
                                       std::uint32_t fills_off = 0, bool least = true,
                                       std::optional<float> fade = std::nullopt, bool over_itself = false,
-                                      std::uint32_t under_off = 0, std::uint32_t fading_off = 0, bool marks = true) {
+                                      std::uint32_t under_off = 0, std::uint32_t fading_off = 0, bool marks = true,
+                                      bool grounded = true) {
     const gpu::Device& device = *session.device;
     auto cache = gpu::PipelineCache::open(device.handle(), device.facts(), {}, 0, false);
     if (!cache) return std::nullopt;
@@ -258,8 +257,8 @@ std::optional<WindowDraw> draw_window(const test::Session& session, const std::s
     g->fade_every(fade, over_itself);
     g->leave_out_of_copies(under_off, fading_off);
     g->draw_marks(marks);
-    auto builder =
-        frame::FrameBuilder::create(device, *cache, std::move(passes), {.steps = 0, .grain = false, .grounded = true});
+    auto builder = frame::FrameBuilder::create(device, *cache, std::move(passes),
+                                               {.steps = 0, .grain = false, .grounded = grounded});
     if (!builder) return std::nullopt;
     double now = 0;
     auto world = scene::World::create(device, (*builder)->passes(),
@@ -296,11 +295,19 @@ std::optional<WindowDraw> draw_window(const test::Session& session, const std::s
     if (!packed) return std::nullopt;
     WindowDraw d{.pixels = gpu::to_rgba8(*packed), .pieces = {}, .posts = {}, .lines = 0, .at_depth = 0, .paint = {}};
     const frame::FrameState& state = (*builder)->state();
-    CHECK(state.grounded == ((camera.flags & style::camera_flag::engine_mode) == 0));
+    CHECK(state.grounded == grounded);
     collect(g->decided(), static_cast<double>(state.block.camera.frame.z), d);
     for (const std::string& m : session.take_messages()) CHECK_MESSAGE(false, m);
     renderer->reset();
     return d;
+}
+
+/// draw_window's frame as the app's map (`grounded`) or ungrounded, as the renders.
+std::optional<WindowDraw> draw_window_as(bool grounded, const test::Session& session, const std::string& path,
+                                         const style::CameraState& camera, const Collect& collect,
+                                         const style::ThemeBlock& theme = test::sunny(), bool things = false) {
+    return draw_window(session, path, camera, collect, theme, things, 0U, true, std::nullopt, false, 0U, 0U, true,
+                       grounded);
 }
 
 /// The part ahead of the near plane of the segment from camera coordinates ka to kb, as the ground lays a line
@@ -865,7 +872,7 @@ TEST_CASE("ground: in the app's map a coaster track's shadow is as wide as it li
 }
 
 TEST_CASE("ground: in the app's map a street, a big road's asphalt and a runway's and a taxiway's pavements are as "
-          "wide as their ways, what is drawn on them on them; in engine mode half as wide, as the renders lay them") {
+          "wide as their ways, what is drawn on them on them; ungrounded half as wide, as the renders lay them") {
     auto session = test::open_session();
     if (!session) return;
     const std::string path = markings_window();
@@ -924,11 +931,10 @@ TEST_CASE("ground: in the app's map a street, a big road's asphalt and a runway'
                .beyond = {3.35},
                .reach = 2000.0}};
     for (const Across& way : ways) {
-        for (const bool engine : {false, true}) {
+        for (const bool grounded : {true, false}) {
             CAPTURE(way.name);
-            CAPTURE(engine);
+            CAPTURE(grounded);
             style::CameraState c = way.camera;
-            if (!engine) c.flags &= ~style::camera_flag::engine_mode;
             // the pavements alone: no lines, courses or names on them
             c.parts = style::camera_part::ground_lines | style::camera_part::setts | style::camera_part::ground_text;
             // each offset's sample of a section: the centreline's, the plain ground's either side, then the inside and
@@ -974,7 +980,7 @@ TEST_CASE("ground: in the app's map a street, a big road's asphalt and a runway'
                     }
                     // a runway's designators (60 m in, 18 m tall): their ink across it within its width, beyond the
                     // renders' half of it
-                    for (const geo::RunwayRef& r : way.kind == geo::FillKind::runway && !engine
+                    for (const geo::RunwayRef& r : way.kind == geo::FillKind::runway && grounded
                                                        ? std::span<const geo::RunwayRef>(g.runways)
                                                        : std::span<const geo::RunwayRef>()) {
                         const geo::Fill& f = g.fills[r.pavement];
@@ -994,10 +1000,10 @@ TEST_CASE("ground: in the app's map a street, a big road's asphalt and a runway'
                     }
                 }
             };
-            const auto drawn = draw_window(*session, path, c, across);
+            const auto drawn = draw_window_as(grounded, *session, path, c, across);
             ATLAS_REQUIRE(drawn.has_value(), "the window was not drawn");
             CHECK(fills > 0);
-            if (way.kind == geo::FillKind::runway && !engine) CHECK(designators == 2);
+            if (way.kind == geo::FillKind::runway && grounded) CHECK(designators == 2);
             const gpu::Pixels& px = drawn->pixels;
             const auto colour = [&](const std::array<double, 2>& at) -> std::optional<std::array<int, 3>> {
                 if (at[0] < 0.0 || at[1] < 0.0 || at[0] >= static_cast<double>(px.width) ||
@@ -1042,17 +1048,17 @@ TEST_CASE("ground: in the app's map a street, a big road's asphalt and a runway'
             MESSAGE(std::format("{}, {}: of {} sections across it, {} of their {} points within the way's width but "
                                 "beyond the renders' half of it on the pavement and {} of their {} points beyond the "
                                 "way",
-                                way.name, engine ? "engine mode" : "the app's map", told, inside_on, inside, beyond_on,
+                                way.name, grounded ? "the app's map" : "ungrounded", told, inside_on, inside, beyond_on,
                                 beyond));
             CHECK(told > 20);
             CHECK(beyond_on == 0);
-            CHECK(inside_on == (engine ? 0 : inside));
+            CHECK(inside_on == (grounded ? inside : 0));
         }
     }
 }
 
 TEST_CASE("ground: in the app's map a bridge's lines lie at the edges of its street as wide as its way and reach the "
-          "frame's bottom edge where the bridge passes under the camera; in engine mode they lie at the edges of the "
+          "frame's bottom edge where the bridge passes under the camera; ungrounded they lie at the edges of the "
           "renders' half as wide street and start at its first point ahead of the near plane, as the renders' path "
           "does") {
     auto session = test::open_session();
@@ -1064,13 +1070,12 @@ TEST_CASE("ground: in the app's map a bridge's lines lie at the edges of its str
     // and on the screen, the ground from some 90 m ahead; its lines 1.1 m up, a fixed width, at the renders'
     // ribbon(pts, w / 2 + 0.3), 1.525 m from its centreline, and in the app's map twice as far, 3.05 m
     const style::CameraState camera = test::s1_camera(lats[2] + (273.0 / 110540.0), street_lon, 0.0, 60.0, 200.0);
-    for (const bool engine : {false, true}) {
-        CAPTURE(engine);
+    for (const bool grounded : {true, false}) {
+        CAPTURE(grounded);
         style::CameraState c = camera;
-        if (!engine) c.flags &= ~style::camera_flag::engine_mode;
         c.parts = style::camera_part::setts;
         // the lines as the frame lays them: in the app's map each segment's part ahead of the near plane, its points
-        // twice as far from the middle of them and their mirrors on the other line, in engine mode the segments with
+        // twice as far from the middle of them and their mirrors on the other line, ungrounded the segments with
         // both ends ahead of it; how many segments pass the near plane; and the other kind of frame's lines, their
         // segments ahead of it
         std::size_t lines = 0;
@@ -1112,9 +1117,9 @@ TEST_CASE("ground: in the app's map a bridge's lines lie at the edges of its str
                             const view::Vec3 ka = cam.cam({a.x, pl.y, a.z});
                             const view::Vec3 kb = cam.cam({b.x, pl.y, b.z});
                             const bool both = ka.z >= cam.near() && kb.z >= cam.near();
-                            if (wide != engine) {
+                            if (wide == grounded) {
                                 if (!both && (ka.z >= cam.near() || kb.z >= cam.near())) ++through;
-                                if (!engine || both) add_piece(cam, ka, kb, 0.0, s.width.css, density, d.pieces);
+                                if (grounded || both) add_piece(cam, ka, kb, 0.0, s.width.css, density, d.pieces);
                             } else if (both) {
                                 add_piece(cam, ka, kb, 0.0, s.width.css, density, there);
                             }
@@ -1123,12 +1128,12 @@ TEST_CASE("ground: in the app's map a bridge's lines lie at the edges of its str
                 }
             }
         };
-        const auto with = draw_window(*session, path, c, pieces, dry());
+        const auto with = draw_window_as(grounded, *session, path, c, pieces, dry());
         ATLAS_REQUIRE(with.has_value(), "the window was not drawn");
         style::CameraState no_lines = c;
         no_lines.parts |= style::camera_part::ground_lines;
-        const auto without =
-            draw_window(*session, path, no_lines, [](const passes::GroundFrame&, double, WindowDraw&) {}, dry());
+        const auto without = draw_window_as(
+            grounded, *session, path, no_lines, [](const passes::GroundFrame&, double, WindowDraw&) {}, dry());
         ATLAS_REQUIRE(without.has_value(), "the window was not drawn");
         CHECK(lines == 2);
         CHECK(through == 2);
@@ -1147,23 +1152,24 @@ TEST_CASE("ground: in the app's map a bridge's lines lie at the edges of its str
                         "their width and 1.5 px (the worst {:.2f} px beyond it), {} on the other kind of frame's "
                         "lines; of the {} rows their pieces cross, {} without a changed pixel within their width and "
                         "1.5 px",
-                        engine ? "engine mode" : "the app's map", change.drawn, change.bottom, change.spilt,
+                        grounded ? "the app's map" : "ungrounded", change.drawn, change.bottom, change.spilt,
                         change.worst, on_there, rows.rows, rows.missed));
         CHECK(change.drawn > 500);
         CHECK(change.spilt == 0);
         CHECK(on_there == 0);
         CHECK(rows.rows > 500);
         CHECK(rows.missed == 0);
-        if (engine) {
-            CHECK(change.bottom == 0);
-        } else {
+        if (grounded) {
             CHECK(change.bottom > 0);
+        } else {
+            CHECK(change.bottom == 0);
         }
     }
 }
 
-TEST_CASE("things: in the app's map a bridge's railings stand at the edges of its street as wide as its way; in engine "
-          "mode at the edges of the renders' half as wide; in either, though its window holds no street furniture") {
+TEST_CASE(
+    "things: in the app's map a bridge's railings stand at the edges of its street as wide as its way; ungrounded "
+    "at the edges of the renders' half as wide; in either, though its window holds no street furniture") {
     auto session = test::open_session();
     if (!session) return;
     const std::string path = markings_window();
@@ -1174,10 +1180,9 @@ TEST_CASE("things: in the app's map a bridge's railings stand at the edges of it
     // and 1 m over its foot along the renders' ribbon(pts, w / 2 + 0.15), 1.45 m from its centreline, and in the app's
     // map along ribbon(pts, w + 0.3), 2.9 m from it
     const style::CameraState camera = test::s1_camera(bridge_lat, street_lon, 0.0, 50.0, 60.0);
-    for (const bool engine : {false, true}) {
-        CAPTURE(engine);
+    for (const bool grounded : {true, false}) {
+        CAPTURE(grounded);
         style::CameraState c = camera;
-        if (!engine) c.flags &= ~style::camera_flag::engine_mode;
         c.parts = style::camera_part::setts;
         // each side's pieces of 2 m on the screen, between their rails' heights
         std::vector<Quad> pieces;
@@ -1194,7 +1199,7 @@ TEST_CASE("things: in the app's map a bridge's railings stand at the edges of it
                     ++decks;
                     const std::size_t n = centre.size();
                     std::vector<geo::P2> side;
-                    geo::ribbon(centre, engine ? (5.5 / 2) + 0.15 : 5.5 + 0.3, side);
+                    geo::ribbon(centre, grounded ? 5.5 + 0.3 : (5.5 / 2) + 0.15, side);
                     for (std::size_t s = 0; s < 2; ++s) {
                         for (std::size_t k = 0; k + 1 < n; ++k) {
                             const geo::P2 a = s == 0 ? side[k] : side[(2 * n) - 1 - k];
@@ -1229,12 +1234,13 @@ TEST_CASE("things: in the app's map a bridge's railings stand at the edges of it
                 }
             }
         };
-        const auto with = draw_window(*session, path, c, quads, test::sunny(), true);
+        const auto with = draw_window_as(grounded, *session, path, c, quads, test::sunny(), true);
         ATLAS_REQUIRE(with.has_value(), "the window was not drawn");
         style::CameraState no_things = c;
         no_things.parts |= style::camera_part::furniture;
-        const auto without = draw_window(
-            *session, path, no_things, [](const passes::GroundFrame&, double, WindowDraw&) {}, test::sunny(), true);
+        const auto without = draw_window_as(
+            grounded, *session, path, no_things, [](const passes::GroundFrame&, double, WindowDraw&) {}, test::sunny(),
+            true);
         ATLAS_REQUIRE(without.has_value(), "the window was not drawn");
         CHECK(decks == 1);
         const gpu::Pixels& px = with->pixels;
@@ -1249,14 +1255,14 @@ TEST_CASE("things: in the app's map a bridge's railings stand at the edges of it
             if (std::ranges::none_of(pieces, [&](const Quad& q) { return within(q, x, y); })) ++spilt;
         }
         MESSAGE(std::format("{}: the bridge's railings change {} pixels, {} beyond their pieces and their rails' width",
-                            engine ? "engine mode" : "the app's map", drawn, spilt));
+                            grounded ? "the app's map" : "ungrounded", drawn, spilt));
         CHECK(drawn > 500);
         CHECK(spilt == 0);
     }
 }
 
 TEST_CASE("ground: in the app's map a street is as wide as its way on the land and kept off the water, and its "
-          "bridge as wide as its way over the water; in engine mode both half as wide, as the renders lay them") {
+          "bridge as wide as its way over the water; ungrounded both half as wide, as the renders lay them") {
     auto session = test::open_session();
     if (!session) return;
     const std::string path = markings_window();
@@ -1268,9 +1274,9 @@ TEST_CASE("ground: in the app's map a street is as wide as its way on the land a
         test::s1_camera(canal_bridge_lat - (30.0 / 110540.0), canal_street_lon + (2.0 * east_metre()), 0.0, 50.0, 80.0),
         test::s1_camera(canal_bridge_lat, canal_street_lon + (12.0 * east_metre()), 90.0, 50.0, 80.0)};
     for (const bool weather : {true, false}) {
-        for (const bool engine : {false, true}) {
+        for (const bool grounded : {true, false}) {
             CAPTURE(weather);
-            CAPTURE(engine);
+            CAPTURE(grounded);
             // the street's sections with the water on one side: its sample between the renders' half of the way and
             // the way's edge on the land (`land`) and over the water (`wet`), and within the renders' half on each
             // side (`half`); the bridge's sections over the water: its two samples between the renders' half and the
@@ -1288,7 +1294,6 @@ TEST_CASE("ground: in the app's map a street is as wide as its way on the land a
             double way = 0;
             for (const style::CameraState& camera : cameras) {
                 style::CameraState c = camera;
-                if (!engine) c.flags &= ~style::camera_flag::engine_mode;
                 // the street, the bridge and the water's surface alone: no lines, quay walls, shadows or elements on
                 // the water to tell the samples' colours by
                 namespace part = style::camera_part;
@@ -1378,7 +1383,7 @@ TEST_CASE("ground: in the app's map a street is as wide as its way on the land a
                         }
                     }
                 };
-                const auto drawn = draw_window(*session, path, c, across, weather ? test::sunny() : dry());
+                const auto drawn = draw_window_as(grounded, *session, path, c, across, weather ? test::sunny() : dry());
                 ATLAS_REQUIRE(drawn.has_value(), "the window was not drawn");
                 const gpu::Pixels& px = drawn->pixels;
                 const auto colour = [&](const std::array<double, 2>& at) -> std::optional<std::array<int, 3>> {
@@ -1416,16 +1421,16 @@ TEST_CASE("ground: in the app's map a street is as wide as its way on the land a
             MESSAGE(std::format("{}, {}: the way {:.2f} m wide; between the renders' half of it and its edge {} of {} "
                                 "samples (in {} sections) on the street on the land, {} of {} ({}) over the water, {} "
                                 "of {} ({}) on the bridge over the water; within the renders' half {} of {}",
-                                engine ? "engine mode" : "the app's map", weather ? "with weather" : "without", way,
+                                grounded ? "the app's map" : "ungrounded", weather ? "with weather" : "without", way,
                                 land.on, land.samples, land.sections, wet.on, wet.samples, wet.sections, deck.on,
                                 deck.samples, deck.sections, half.on, half.samples));
             CHECK(way == doctest::Approx(5.5).epsilon(0.01));
             CHECK(land.sections > 10);
             CHECK(wet.sections > 10);
             CHECK(deck.sections > 5);
-            CHECK(land.on == (engine ? 0 : land.samples));
+            CHECK(land.on == (grounded ? land.samples : 0));
             CHECK(wet.on == 0);
-            CHECK(deck.on == (engine ? 0 : deck.samples));
+            CHECK(deck.on == (grounded ? deck.samples : 0));
             CHECK(half.on == half.samples);
         }
     }
@@ -1443,7 +1448,6 @@ TEST_CASE("ground: in the app's map a street narrower on the screen than 8 devic
     // 1,328 m across the frame, the way's 5.5 m foreshortened to some 1.3 device px; the canal's street 815 m nearer
     // some 2 px. The streets alone: no lines, courses, names, quay walls, shadows or elements on the water
     style::CameraState camera = test::moving(test::s1_camera(lats[2], street_lon, 90.0, 75.0, 4000.0));
-    camera.flags &= ~style::camera_flag::engine_mode;
     namespace part = style::camera_part;
     camera.parts = part::ground_lines | part::setts | part::ground_text | part::quays | part::building_shadows |
                    part::park_shadows | part::cloud_shadows | part::reflections | part::ripple | part::glitter |
@@ -1735,7 +1739,6 @@ TEST_CASE("ground: in the app's map a street narrower on the screen than 8 devic
     }
     // straight down from 300 m every street is wider than 8 px: the same pixels with the coverage and without
     style::CameraState down = test::moving(test::s1_camera(lats[2], street_lon, 90.0, 0.0, 300.0));
-    down.flags &= ~style::camera_flag::engine_mode;
     down.parts = camera.parts;
     const auto near_with = draw_window(*session, path, down, streets);
     ATLAS_REQUIRE(near_with.has_value(), "the window was not drawn from near");
@@ -1754,7 +1757,6 @@ TEST_CASE("ground: in the app's map a street narrower on the screen than 8 devic
     const char* real = std::getenv("ATLAS_MARKINGS_WINDOW"); // NOLINT(concurrency-mt-unsafe): read before threads start
     if (real != nullptr && *real != '\0') {
         style::CameraState over_real = test::moving(test::s1_camera(52.3746, 4.8840, 90.0, 75.0, 4000.0));
-        over_real.flags &= ~style::camera_flag::engine_mode;
         over_real.parts = camera.parts;
         const auto r_with = draw_window(*session, real, over_real, streets);
         ATLAS_REQUIRE(r_with.has_value(), "the window was not drawn");

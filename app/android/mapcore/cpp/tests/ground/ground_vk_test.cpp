@@ -338,7 +338,7 @@ TEST_CASE("ground: a neighbouring frame cell's tiles are decided in their own fr
         (*builder)->emit(stream, ++n);
     };
     const auto check = [&](bool rest) {
-        c.flags = (rest ? style::camera_flag::rest : 0U) | style::camera_flag::engine_mode;
+        c.flags = rest ? style::camera_flag::rest : 0U;
         frames(30);
         const frame::FrameState& state = (*builder)->state();
         ATLAS_REQUIRE(state.ground_frame.has_value());

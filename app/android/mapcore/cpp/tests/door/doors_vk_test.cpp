@@ -115,13 +115,13 @@ struct Scene {
     return std::move(*pixels);
 }
 
-/// A camera state over the bundled Westerkerk, at 540 × 1200 px (412 dp wide), in engine mode.
+/// A camera state over the bundled Westerkerk, at 540 × 1200 px (412 dp wide).
 [[nodiscard]] style::CameraState camera(double lat, double lon, double bearing, double pitch, double distance) {
     style::CameraState c = test::s1_camera(lat, lon, bearing, pitch, distance);
     c.width_px = 540;
     c.height_px = 1200;
     c.density = 540.0 / 412.0;
-    c.flags = style::camera_flag::engine_mode;
+    c.flags = 0;
     return c;
 }
 

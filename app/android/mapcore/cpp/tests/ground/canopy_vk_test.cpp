@@ -1,5 +1,5 @@
 // The regions' canopy (fx/Canopy.hpp; passes/Ground.cpp's record_canopy, ground.slang's canopy_fs) on the host's
-// Vulkan: the canal ring's woods at Artis and on the Westerdok by day, the ground drawn alone (engine mode, at S1). In
+// Vulkan: the canal ring's woods at Artis and on the Westerdok by day, the ground drawn alone (ungrounded, at S1). In
 // full mode, with the fields bound, each pixel the canopy's union covers whole (where the frame without filters draws
 // it black at .55 over the frame without it, the pixel and its neighbours) is the filter's result at the canopy's alpha
 // there, from the port's own arithmetic (fx::canopy_table of the field's byte, both held to SvgFilterRaster:
@@ -274,13 +274,11 @@ TEST_CASE("ground: in the app's map the canopy keeps its place on the ground as 
     double focal = 0;
     double height = 0;
     for (const bool grounded : {true, false}) {
-        // grounded: the app's map (no engine mode); else the renders' frames, the screen's field
-        style::CameraState c = camera;
-        if (grounded) c.flags &= ~style::camera_flag::engine_mode;
+        // grounded: the app's map; else the renders' frames, the screen's field
         const frame::FrameOptions options{.steps = 0, .grain = false, .grounded = grounded};
         std::array<std::optional<test::GroundDraw>, 4> frames;
         for (std::size_t k = 0; k < frames.size(); ++k) {
-            style::CameraState at = c;
+            style::CameraState at = camera;
             if (k >= 2) {
                 ATLAS_REQUIRE(focal > 0 && height > 0, "the first frame's camera");
                 at.longitude += (static_cast<double>(step) / at.density) * height / focal / kx;
@@ -328,7 +326,7 @@ TEST_CASE("ground: in the app's map the canopy keeps its place on the ground as 
         }
         const double held = both > 0 ? static_cast<double>(same) / static_cast<double>(both) : 0.0;
         MESSAGE(std::format("the canopy {}: {} pixels show it at the same ground in both frames, {:.1f}% the same",
-                            grounded ? "on the ground (the app's map)" : "at the screen's field (engine mode)", both,
+                            grounded ? "on the ground (the app's map)" : "at the screen's field (ungrounded)", both,
                             held * 100));
         CHECK(both > 2000U);
         if (grounded) {
