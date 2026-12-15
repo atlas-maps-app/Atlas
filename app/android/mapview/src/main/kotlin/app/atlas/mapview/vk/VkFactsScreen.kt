@@ -138,6 +138,10 @@ fun VkFactsScreen(config: CoreConfig, modifier: Modifier = Modifier, guardReset:
             val twin = core?.let { c -> runCatching { c.twinLine(context.assets) }.getOrElse { "twin unavailable: $it" } }
                 ?: "twin unavailable: no Vulkan"
             Log.i(MapEngine.TAG, twin)
+            // What the core packs and decides for that frame, as the app draws it: `frame <hash> ok`.
+            val frame = core?.let { c -> runCatching { c.frameLine(context.assets) }.getOrElse { "frame unavailable: $it" } }
+                ?: "frame unavailable: no Vulkan"
+            Log.i(MapEngine.TAG, frame)
             // The platform's kerning rule, measured with Android's Paint and told to the core, and the core's shaping
             // against Android's under it (K13): `text.rounding: …`, `text.glyphs: …`.
             val text = runCatching {
@@ -146,7 +150,7 @@ fun VkFactsScreen(config: CoreConfig, modifier: Modifier = Modifier, guardReset:
             }.getOrElse { listOf("text.rounding: unavailable: $it") }
             for (l in text) Log.i(MapEngine.TAG, "vkfacts $l")
             Log.i(MapEngine.TAG, "vkfacts done")
-            lines + pymath + sun + fields + ground + twin + text
+            lines + pymath + sun + fields + ground + twin + frame + text
         }
         status = if (core == null) VK_HONEST else "Done: ${report.size} lines."
     }

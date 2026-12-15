@@ -190,6 +190,11 @@ class MapCore private constructor(handle: Long, private val config: CoreConfig) 
         assets.openFd("tiles/amsterdam.atlas").use { Native.twinLine(h, it.parcelFileDescriptor.fd, it.startOffset, it.length) }
     }
 
+    /** The core's frame line ([Native.frameLine]) over the APK's bundled Westerkerk; off the main thread, about a second. */
+    fun frameLine(assets: AssetManager): String = core.call("frame unavailable: the core is closed") { h ->
+        assets.openFd("tiles/amsterdam.atlas").use { Native.frameLine(h, it.parcelFileDescriptor.fd, it.startOffset, it.length) }
+    }
+
     /** The core's composite check line ([Native.compositeLine]); off the main thread, a few small frames. */
     fun compositeLine(): String = core.call("composite.check: not run (the core is closed)") { Native.compositeLine(it) }
 
