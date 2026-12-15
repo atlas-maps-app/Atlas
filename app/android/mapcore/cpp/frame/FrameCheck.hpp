@@ -8,10 +8,9 @@
 // in, every fade over).
 //
 // What is hashed (SHA-256), each part apart, so that a difference says where it lies:
-//   - stage T's, a part a pass: for every tile drawn, the heaps' bytes the GPU reads, exactly as many as the pass
-//   packed
-//     (the buildings' with the light the frame wrote over them, but for the rows their items took in the item table,
-//     which follow the order the workers finish in), and the pass's cells, numbers and triangles;
+//   - stage T's, a part a pass: for every tile drawn, the heaps' bytes the GPU reads, as many as the pass packed (the
+//     buildings' with the light the frame wrote over them, but for the rows their items took in the item table, which
+//     follow the order the workers finish in), and the pass's cells, numbers and triangles;
 //   - stage F's: `block`, the frame's block, but for the frame's number and the item table's length, which follow how
 //     the world settled; `tiles`, the tiles drawn with their cells, fades, places and sun bits; `order`, the painter's
 //     order, each item by what it is (its tile, its kind, its place in the gather order, its owner, its building) with
