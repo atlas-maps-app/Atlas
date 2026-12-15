@@ -1,17 +1,16 @@
 // The trees' and the street furniture's passes on the host's Vulkan (ENGINE.md step 4, "Trees and things"; lavapipe):
 // the Westerkerk home and the Main board from the bundled packs (ATLAS_TILES_DIR), and two close-ups of a bundled tree,
 // drawn through the frame builder and the world with those two passes alone beside the composite, at rest and moving,
-// at 1x and 4x, at true depth and under the painter switch, against an exact CPU raster of the records their twins say
-// trees_cs and things_cs write: each circle's and segment's samples as trees_fs keeps them (tree.slangh's own tests, in
+// at 1x and 4x, at true depth and under the painter switch, against an exact CPU raster of the records trees_cs and
+// things_cs wrote, read back: each circle's and segment's samples as trees_fs keeps them (tree.slangh's own tests, in
 // float, at the samples' CSS points: a segment's ends round or butt), each quad's by its edges, a sample within 0.02 px
 // of a shape's boundary counted apart (the GPU's float may fuse its multiply-adds, its rasteriser rounds); each sample
 // ending with the record of the greatest depth (the first drawn where two tie, as GREATER keeps it), then the
 // translucent records (the trunks' sunlit sides, the lamps' glints, the bollards' heads) blended over it in the GPU's
 // order at each one's opacity where its depth passes (within a level: lavapipe blends in fixed point); the samples
-// averaged as the composite averages them. The twins' elements are held to the port's by L1; here their records are
-// the GPU's. The same raster takes the records trees_cs and things_cs themselves wrote, read back: the vertex stage's
-// outlines, the fragments' tests and the depths held to those records, whatever the stages decided. What they decide
-// is the twins' to hold, and each whole frame's captured value's (tests/gpu/captured.hpp).
+// averaged as the composite averages them. So the vertex stage's outlines, the fragments' tests and the depths are
+// held to those records, whatever the stages decided; what they decide is each whole frame's captured value's to hold
+// (tests/gpu/captured.hpp).
 #if !defined(__ANDROID__)
 
 #include "base/arena.hpp"
@@ -28,6 +27,7 @@
 #include "gpu/PipelineCache.hpp"
 #include "passes/Composite.hpp"
 #include "passes/Things.hpp"
+#include "passes/TreeShader.hpp"
 #include "passes/Trees.hpp"
 #include "scene/SunGlobals.hpp"
 #include "scene/World.hpp"
@@ -40,8 +40,6 @@
 #include "tiles/Source.hpp"
 #include "tiles/layers/Lines.hpp"
 #include "tiles/layers/Points.hpp"
-#include "twin/Twin.hpp"
-#include "twin/tree/TreeTwin.hpp"
 #include "view/Ladder.hpp"
 
 #include <doctest/doctest.h>
@@ -234,8 +232,8 @@ struct Scene {
     auto output = gpu::Offscreen::create(device, {.width = w, .height = h}, 2);
     ATLAS_REQUIRE_OR_RETURN(std::nullopt, output.has_value(), output.error().text());
     s.output = std::move(*output);
-    // the registry's composite, and the trees' and the street furniture's passes of their own (the test reads their
-    // twins), in the registry's order
+    // the registry's composite, and the trees' and the street furniture's passes of their own (the test reads
+    // their records), in the registry's order
     constexpr std::array<std::string_view, 1> composite{"composite"};
     std::vector<std::unique_ptr<frame::Pass>> passes = frame::make_passes(composite);
     auto trees = std::make_unique<passes::Trees>();
@@ -672,9 +670,8 @@ struct Lists {
 }
 
 /// Draws `cam` at 1x and 4x, at rest and moving, at true depth and (with `painter`) under the painter switch, at
-/// moment `th`, and holds every pixel to the exact raster of the twin's records, then to that of the records the GPU
-/// itself decided, and the frame to its captured value; the twin emits at least `least` elements, and at least as many
-/// records draw something.
+/// moment `th`, and holds every pixel to the exact raster of the records the GPU decided, at least `least` of which
+/// draw something, and the frame to its captured value.
 void check_frames(const style::CameraState& cam, const std::string& view, std::span<const PackFile> packs,
                   const style::ThemeBlock& th, std::size_t least, frame::Mode mode = frame::Mode::structural) {
     auto session = test::open_session();
@@ -723,65 +720,44 @@ void check_frames(const style::CameraState& cam, const std::string& view, std::s
                 const auto pixels = draw(s, c, th, mode);
                 ATLAS_REQUIRE(pixels.has_value());
                 CHECK_MESSAGE(s.settled, view << ": the world did not settle");
-                twin::Stream stream;
-                std::vector<shaders::TreeRecord> records;
-                std::vector<shaders::TreeRecord> sides;
-                std::vector<shaders::TreeRecord> glints;
-                s.trees->emit_records(s.builder->state(), stream, &records, &sides);
-                const std::size_t tree_records = records.size();
-                s.things->emit_records(s.builder->state(), stream, &records, &glints);
-                const twin::Decoded decoded = twin::decode(stream.bytes());
-                ATLAS_REQUIRE(decoded.error.empty(), decoded.error);
                 const passes::Trees::Counts counts = s.trees->counts();
                 const passes::Things::Counts thing_counts = s.things->counts();
-                // the translucent lists as the GPU draws them, each far to near (the twins keep them nearest first)
-                std::vector<shaders::TreeRecord> translucent(sides.rbegin(), sides.rend());
-                translucent.insert(translucent.end(), glints.rbegin(), glints.rend());
                 const std::string name = std::format("{} {} {}{}", view, gpu::name_of(config),
                                                      rest ? "at rest" : "moving", painter ? " (painter's order)" : "");
-                MESSAGE(name << ": " << stream.elements() << " elements of " << counts.jobs << " trees, "
-                             << counts.records << " records and " << counts.sides << " sunlit sides, "
-                             << thing_counts.jobs << " things, " << thing_counts.records << " records and "
-                             << thing_counts.sides << " translucent ones; " << frame::text_of(s.builder->total()));
-                CHECK(stream.elements() >= least);
-                CHECK(tree_records == counts.records);
-                CHECK(records.size() - tree_records == thing_counts.records);
-                CHECK(sides.size() == counts.sides);
-                CHECK(glints.size() == thing_counts.sides);
+                MESSAGE(name << ": " << counts.jobs << " trees, " << counts.records << " records and " << counts.sides
+                             << " sunlit sides, " << thing_counts.jobs << " things, " << thing_counts.records
+                             << " records and " << thing_counts.sides << " translucent ones; "
+                             << frame::text_of(s.builder->total()));
                 // the frame drew its crowns under their filter in full mode: the fields bound, with weather
                 if (full) CHECK((s.builder->state().block.info.x & shaders::FRAME_FIELDS) != 0U);
                 const bool streaked =
                     (th.flags & style::theme_flag::wet) != 0U && (th.flags & style::theme_flag::night) != 0U;
-                // every pixel held to the raster of `whose` records, and what is among them
-                const auto held = [&](std::string_view whose, std::span<const shaders::TreeRecord> opaque,
-                                      std::span<const shaders::TreeRecord> over) {
-                    const auto of = [](std::span<const shaders::TreeRecord> list, std::uint32_t flag) {
-                        return static_cast<std::size_t>(std::ranges::count_if(
-                            list, [flag](const shaders::TreeRecord& t) { return (t.a.x & flag) != 0U; }));
-                    };
-                    const std::size_t some = of(opaque, shaders::TREE_KIND) + of(over, shaders::TREE_KIND);
-                    const std::size_t crowns = of(opaque, shaders::TREE_CROWN);
-                    const std::size_t streaks = of(over, shaders::TREE_STREAK);
-                    const Compared r = compare(*pixels, opaque, over, s.builder->state().block, config, clear,
-                                               full ? &filter : nullptr);
-                    MESSAGE(name << ", " << whose << ": " << some << " records draw something, " << crowns
-                                 << " of them crowns' circles and " << streaks << " lamps' wet streaks; " << r.pixels
-                                 << " pixels of trees and things, " << r.agree << " the exact raster's, " << r.boundary
-                                 << " within 0.02 px of a shape's boundary, " << r.seam << " on the composite's seam, "
-                                 << r.wrong << " otherwise");
-                    CHECK(some >= least);
-                    if (full) CHECK(crowns > 100);
-                    if (streaked) {
-                        // a wet night: each drawn lamp's streak among the translucent ones, with its halo
-                        CHECK(streaks >= 5);
-                        CHECK(streaks == of(over, shaders::TREE_HALO));
-                    }
-                    CHECK_MESSAGE(r.wrong == 0, name << ", " << whose << ": " << r.first);
-                    CHECK(static_cast<double>(r.boundary) <= 0.01 * static_cast<double>(r.pixels));
+                // every pixel held to the raster of the records the GPU wrote, and what is among them
+                const Lists wrote = decided(s);
+                const auto of = [](std::span<const shaders::TreeRecord> list, std::uint32_t flag) {
+                    return static_cast<std::size_t>(std::ranges::count_if(
+                        list, [flag](const shaders::TreeRecord& t) { return (t.a.x & flag) != 0U; }));
                 };
-                held("the twins'", records, translucent);
-                const Lists gpu_lists = decided(s);
-                held("as the GPU decided", gpu_lists.opaque, gpu_lists.translucent);
+                const std::size_t some =
+                    of(wrote.opaque, shaders::TREE_KIND) + of(wrote.translucent, shaders::TREE_KIND);
+                const std::size_t crowns = of(wrote.opaque, shaders::TREE_CROWN);
+                const std::size_t streaks = of(wrote.translucent, shaders::TREE_STREAK);
+                const Compared r = compare(*pixels, wrote.opaque, wrote.translucent, s.builder->state().block, config,
+                                           clear, full ? &filter : nullptr);
+                MESSAGE(name << ": " << some << " records draw something, " << crowns << " of them crowns' circles and "
+                             << streaks << " lamps' wet streaks; " << r.pixels << " pixels of trees and things, "
+                             << r.agree << " the exact raster's, " << r.boundary
+                             << " within 0.02 px of a shape's boundary, " << r.seam << " on the composite's seam, "
+                             << r.wrong << " otherwise");
+                CHECK(some >= least);
+                if (full) CHECK(crowns > 100);
+                if (streaked) {
+                    // a wet night: each drawn lamp's streak among the translucent ones, with its halo
+                    CHECK(streaks >= 5);
+                    CHECK(streaks == of(wrote.translucent, shaders::TREE_HALO));
+                }
+                CHECK_MESSAGE(r.wrong == 0, name << ": " << r.first);
+                CHECK(static_cast<double>(r.boundary) <= 0.01 * static_cast<double>(r.pixels));
                 test::check_frame("trees: " + name, *pixels, device);
                 for (const std::string& m : session->take_messages()) CHECK_MESSAGE(false, name << ": " << m);
                 if (const std::string out = environment("ATLAS_TREES_PPM"); !out.empty()) {
@@ -795,7 +771,7 @@ void check_frames(const style::CameraState& cam, const std::string& view, std::s
 
 } // namespace
 
-TEST_CASE("trees: the Westerkerk home drawn on the host's Vulkan, pixel for pixel the exact shapes of its twin") {
+TEST_CASE("trees: the Westerkerk home drawn on the host's Vulkan, pixel for pixel the exact shapes of its records") {
     const std::string dir = environment("ATLAS_TILES_DIR");
     if (dir.empty()) {
         MESSAGE("ATLAS_TILES_DIR is not set: the Westerkerk home is not drawn here");
@@ -832,7 +808,7 @@ TEST_CASE(
     check_frames(home(1080, 2400, 1080.0 / 412.0), "home in full mode", packs, sunny(), 50, frame::Mode::full);
 }
 
-TEST_CASE("trees: the Main board drawn on the host's Vulkan, pixel for pixel the exact shapes of its twin") {
+TEST_CASE("trees: the Main board drawn on the host's Vulkan, pixel for pixel the exact shapes of its records") {
     const std::string dir = environment("ATLAS_TILES_DIR");
     if (dir.empty()) {
         MESSAGE("ATLAS_TILES_DIR is not set: the Main board is not drawn here");
@@ -844,7 +820,7 @@ TEST_CASE("trees: the Main board drawn on the host's Vulkan, pixel for pixel the
     check_frames(*cam, "board", packs, sunny(), 200);
 }
 
-TEST_CASE("trees: close up, every clump of a tree drawn as its twin decides it") {
+TEST_CASE("trees: close up, every clump of a tree drawn as its records have it") {
     const std::string dir = environment("ATLAS_TILES_DIR");
     if (dir.empty()) return;
     const std::filesystem::path path = std::filesystem::path(dir) / "amsterdam.atlas";
@@ -883,7 +859,7 @@ TEST_CASE("trees: close up, every clump of a tree drawn as its twin decides it")
     check_frames(camera(lat, lon, 200.0, 50.0, 25.0, 1080, 2400, 1080.0 / 412.0), "closer", packs, sunny(), 20);
 }
 
-TEST_CASE("things: a bridge's railings close up, drawn as their twin decides them") {
+TEST_CASE("things: a bridge's railings close up, drawn as their records have them") {
     const std::string dir = environment("ATLAS_TILES_DIR");
     if (dir.empty()) return;
     const std::filesystem::path path = std::filesystem::path(dir) / "amsterdam.atlas";

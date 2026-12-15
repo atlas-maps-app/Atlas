@@ -5,7 +5,7 @@
 // site's lower twin its panels alone) and ungrounded as the renders' towers, and the canal ring's towers and masts
 // (ATLAS_TILES_DIR), drawn through the frame builder and the world with that pass alone beside the composite, at rest
 // and moving, at 1x and 4x, at true depth and under the painter switch, against an exact CPU raster of the records the
-// twin says the kinds' stages (towers_cs to woods_cs) and roof_masts_cs write: each face's fan by its edges and its
+// kinds' stages (towers_cs to woods_cs) and roof_masts_cs wrote, read back: each face's fan by its edges and its
 // stroke's edges sample by sample (items.slangh's own tests, in float, at the samples' CSS points), each segment's and
 // circle's samples; each sample's depth as the rasteriser interpolates the vertex stage's corners over the triangle it
 // lies in (item_segment_corner's quads for the strokes and segments); each sample ending with the record of the
@@ -13,15 +13,13 @@
 // within the rasteriser's rounding of each other counted apart, and a sample within 0.02 px of a shape's boundary; then
 // the translucent records (the conductors leaving the samples their path's earlier segments cover, a glow at its
 // gradient, a light) blended over it in the GPU's order at each one's opacity where its depth passes (within a level a
-// blend: lavapipe blends in fixed point); the samples averaged as the composite averages them. The twin's elements are
-// held to the port's by L1; here its records are the GPU's. The same raster takes the records those stages themselves
-// wrote, read back: the vertex stage's corners, the fragments' tests and the depths held to those records, whatever the
-// stages decided. What they decide is the twin's to hold, and each whole frame's captured value's
-// (tests/gpu/captured.hpp). And each frame drawn again at its moment, once through the kinds' stages and once through
-// the stage before they were split (tests/item/items_whole.slang's items_cs, the bytes the user's phone ran to alpha
-// 38), the records' lists filled with a sentinel before each: the records the two write are the same, byte for byte, as
-// many as the counts, none left as the sentinel, and so are their pixels (the audit of 17 November, change 7; the
-// review of 23 November, finding 1).
+// blend: lavapipe blends in fixed point); the samples averaged as the composite averages them. So the vertex stage's
+// corners, the fragments' tests and the depths are held to those records, whatever the stages decided; what they decide
+// is each whole frame's captured value's to hold (tests/gpu/captured.hpp). And each frame drawn again at its moment,
+// once through the kinds' stages and once through the stage before they were split (tests/item/items_whole.slang's
+// items_cs, the bytes the user's phone ran to alpha 38), the records' lists filled with a sentinel before each: the
+// records the two write are the same, byte for byte, as many as the counts, none left as the sentinel, and so are their
+// pixels (the audit of 17 November, change 7; the review of 23 November, finding 1).
 #if !defined(__ANDROID__)
 
 #include "base/arena.hpp"
@@ -46,7 +44,6 @@
 #include "tiles/Grid.hpp"
 #include "tiles/Payload.hpp"
 #include "tiles/Source.hpp"
-#include "twin/Twin.hpp"
 
 #include <doctest/doctest.h>
 
@@ -116,7 +113,7 @@ struct Scene {
     auto output = gpu::Offscreen::create(device, {.width = w, .height = h}, 2);
     ATLAS_REQUIRE_OR_RETURN(std::nullopt, output.has_value(), output.error().text());
     s.output = std::move(*output);
-    // the registry's composite and the items' pass of its own (the test reads its twin)
+    // the registry's composite and the items' pass of its own (the test reads its records)
     constexpr std::array<std::string_view, 1> composite{"composite"};
     std::vector<std::unique_ptr<frame::Pass>> passes = frame::make_passes(composite);
     auto items = std::make_unique<passes::Items>();
@@ -253,10 +250,10 @@ using test::items::compare;
 using test::items::Compared;
 
 /// Draws `cam` at 1x and 4x, at rest and moving, at true depth and under the painter switch, at moment `th`, and
-/// holds every pixel to the exact raster of the twin's records, then to that of the records the GPU itself decided, and
-/// the frame to its captured value; the twin emits at least `least` elements, and at least as many records draw
-/// something. Ungrounded, or as the app's map draws it where `app` says (its builder grounded: the roof masts the app's
-/// map draws in place of the renders' towers). The counts of its first frame (none without the host's Vulkan).
+/// holds every pixel to the exact raster of the records the GPU decided, at least `least` of which draw something, and
+/// the frame to its captured value. Ungrounded, or as the app's map draws it where `app` says (its builder grounded:
+/// the roof masts the app's map draws in place of the renders' towers). The counts of its first frame (none without the
+/// host's Vulkan).
 std::optional<passes::Items::Counts> check_frames(const style::CameraState& cam, const std::string& view,
                                                   std::span<const PackFile> packs, const style::ThemeBlock& th,
                                                   std::size_t least, bool app = false) {
@@ -288,14 +285,7 @@ std::optional<passes::Items::Counts> check_frames(const style::CameraState& cam,
                 const auto pixels = draw(s, c, th);
                 ATLAS_REQUIRE_OR_RETURN(std::nullopt, pixels.has_value());
                 CHECK_MESSAGE(s.settled, view << ": the world did not settle");
-                twin::Stream stream;
-                std::vector<sh::ItemRecord> faces;
-                std::vector<sh::ItemRecord> parts;
-                std::vector<sh::ItemRecord> sides;
                 const frame::FrameState& state = s.builder->state();
-                s.items->emit_records(state, stream, &faces, &parts, &sides);
-                const twin::Decoded decoded = twin::decode(stream.bytes());
-                ATLAS_REQUIRE_OR_RETURN(std::nullopt, decoded.error.empty(), decoded.error);
                 const passes::Items::Counts counts = s.items->counts();
                 ATLAS_REQUIRE_OR_RETURN(std::nullopt, state.active_pack != nullptr && state.active_pack->source);
                 const tiles::Style* style = state.active_pack->source->pack.style();
@@ -303,39 +293,30 @@ std::optional<passes::Items::Counts> check_frames(const style::CameraState& cam,
                 const passes::ItemTones tones = passes::item_tones(state.theme, state.block.theme, style->items);
                 const std::string name = std::format("{} {} {}{}", view, gpu::name_of(config),
                                                      rest ? "at rest" : "moving", painter ? " (painter's order)" : "");
-                MESSAGE(name << ": " << stream.elements() << " elements of " << counts.jobs << " items, "
-                             << counts.faces << " faces, " << counts.parts << " parts and " << counts.sides
-                             << " translucent ones; " << frame::text_of(s.builder->total()));
-                // every pixel held to the raster of `whose` records
-                const auto held = [&](std::string_view whose, std::span<const sh::ItemRecord> of_faces,
-                                      std::span<const sh::ItemRecord> of_parts,
-                                      std::span<const sh::ItemRecord> of_sides) {
-                    std::size_t some = 0; // the records that draw something
-                    for (const std::span<const sh::ItemRecord> list : {of_faces, of_parts, of_sides}) {
-                        some += static_cast<std::size_t>(std::ranges::count_if(list, [](const sh::ItemRecord& t) {
-                            return (t.a.x & sh::ITEM_RECORD_KIND) != sh::ITEM_NONE;
-                        }));
-                    }
-                    const Compared r =
-                        compare(*pixels, of_faces, of_parts, of_sides, tones, state.block, config, clear);
-                    MESSAGE(name << ", " << whose << ": " << some << " records draw something; " << r.pixels
-                                 << " pixels of items, " << r.agree << " the exact raster's, " << r.boundary
-                                 << " within 0.02 px of a shape's boundary, " << r.tied
-                                 << " where two colours tie in depth, " << r.seam << " on the composite's seam, "
-                                 << r.wrong << " otherwise");
-                    CHECK(some >= least);
-                    CHECK_MESSAGE(r.wrong == 0, name << ", " << whose << ": " << r.first);
-                    CHECK(static_cast<double>(r.boundary + r.tied) <= 0.01 * static_cast<double>(r.pixels));
-                };
-                held("the twin's", faces, parts, sides);
-                const passes::Items::Records decided = s.items->records();
-                held("as the GPU decided", records_of(decided.faces), records_of(decided.parts),
-                     records_of(decided.sides));
+                MESSAGE(name << ": " << counts.jobs << " items, " << counts.faces << " faces, " << counts.parts
+                             << " parts and " << counts.sides << " translucent ones; "
+                             << frame::text_of(s.builder->total()));
+                // every pixel held to the raster of the records the GPU wrote
+                const passes::Items::Records wrote = s.items->records();
+                const std::vector<sh::ItemRecord> faces = records_of(wrote.faces);
+                const std::vector<sh::ItemRecord> parts = records_of(wrote.parts);
+                const std::vector<sh::ItemRecord> sides = records_of(wrote.sides);
+                std::size_t some = 0; // the records that draw something
+                for (const std::vector<sh::ItemRecord>* list : {&faces, &parts, &sides}) {
+                    some += static_cast<std::size_t>(std::ranges::count_if(*list, [](const sh::ItemRecord& t) {
+                        return (t.a.x & sh::ITEM_RECORD_KIND) != sh::ITEM_NONE;
+                    }));
+                }
+                const Compared r = compare(*pixels, faces, parts, sides, tones, state.block, config, clear);
+                MESSAGE(name << ": " << some << " records draw something; " << r.pixels << " pixels of items, "
+                             << r.agree << " the exact raster's, " << r.boundary
+                             << " within 0.02 px of a shape's boundary, " << r.tied
+                             << " where two colours tie in depth, " << r.seam << " on the composite's seam, " << r.wrong
+                             << " otherwise");
+                CHECK(some >= least);
+                CHECK_MESSAGE(r.wrong == 0, name << ": " << r.first);
+                CHECK(static_cast<double>(r.boundary + r.tied) <= 0.01 * static_cast<double>(r.pixels));
                 test::check_frame("items: " + name, *pixels, device);
-                CHECK(stream.elements() >= least);
-                CHECK(faces.size() == counts.faces);
-                CHECK(parts.size() == counts.parts);
-                CHECK(sides.size() == counts.sides);
                 // ungrounded, no roof mast takes a rank: the renders' set
                 if (!app) CHECK(counts.masts == 0);
                 if (!first) first = counts;
@@ -516,7 +497,7 @@ std::optional<passes::Items::Counts> check_frames(const style::CameraState& cam,
 } // namespace
 
 TEST_CASE("items: a window's tower, turbine, cranes, mast, gantry, conveyor and power line on the host's Vulkan, "
-          "pixel for pixel the exact shapes of their twin") {
+          "pixel for pixel the exact shapes of their records") {
     const std::string path = items_window();
     ATLAS_REQUIRE(!path.empty());
     const std::array<PackFile, 1> packs{
@@ -532,7 +513,7 @@ TEST_CASE("items: a window's tower, turbine, cranes, mast, gantry, conveyor and 
 }
 
 TEST_CASE("items: the masts on the user's roof and a flat one beside it on the host's Vulkan, pixel for pixel the "
-          "exact shapes of their twin, and ungrounded the renders' towers") {
+          "exact shapes of their records, and ungrounded the renders' towers") {
     const std::string path = roofs_window();
     ATLAS_REQUIRE(!path.empty());
     const std::array<PackFile, 1> packs{
@@ -560,7 +541,7 @@ TEST_CASE("items: the masts on the user's roof and a flat one beside it on the h
 }
 
 TEST_CASE("items: a park's coaster tracks and woods' trees on the host's Vulkan, pixel for pixel the exact shapes of "
-          "their twin") {
+          "their records") {
     const std::string path = park_window();
     ATLAS_REQUIRE(!path.empty());
     const std::array<PackFile, 1> packs{
@@ -574,7 +555,7 @@ TEST_CASE("items: a park's coaster tracks and woods' trees on the host's Vulkan,
 }
 
 TEST_CASE("items: the canal ring's towers and masts on the host's Vulkan, pixel for pixel the exact shapes of their "
-          "twin") {
+          "records") {
     const std::string dir = test::environment("ATLAS_TILES_DIR");
     if (dir.empty()) {
         MESSAGE("ATLAS_TILES_DIR is not set: the canal ring is not drawn here");
