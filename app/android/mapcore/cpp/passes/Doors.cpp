@@ -69,6 +69,9 @@ constexpr std::uint32_t stoop_slot = 2;
 constexpr std::uint32_t plate_slot = 3;
 constexpr std::uint32_t number_slot = 4;
 
+/// The family the renders name for a door's number.
+constexpr std::string_view door_number_family = "Georgia, serif";
+
 /// The door kind's detail thresholds: two that never split, so every door's item has detail bits 0 and 1, but the
 /// items of the building the app asks about, which the ranks leave bit 0 alone (plain, without their facade's detail).
 constexpr std::uint32_t facade_detail = 2;
@@ -508,7 +511,7 @@ text::TextRun door_number_run(const DoorShape& d, const tiles::DoorsStyle& style
     text::TextRun run;
     run.text = d.number;
     run.matrix = {1.0, 0.0, 0.0, 1.0, at(d.text_x), at(d.text_y)};
-    run.family = twin::door_number_family;
+    run.family = door_number_family;
     run.size = static_cast<double>(text::printed_float(d.size, 1)); // shaped at the size the SVG prints
     run.weight = 400;
     run.spacing = 0.0;
