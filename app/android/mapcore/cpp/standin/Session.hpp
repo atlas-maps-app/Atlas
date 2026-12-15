@@ -146,6 +146,8 @@ struct Drawn {
     bool drawn = false;   // a frame went out: `record` is it
     bool stale = false;   // the output asks to be made again (remake, after the frame's upcalls)
     bool rebuilt = false; // the device was lost and made again: another frame is wanted
+    bool again = false;   // a try at this frame left the output at another size than the window's, tries left: the
+                          // next frame is wanted (Session::remake_misfit), as after a skipped one
     FrameRecord record{};
     /// Of the record's start to its end, the render thread's waits: for the frame slot's previous frame (the GPU) and
     /// the swapchain's image (the display). The rest is its own work (the ADPF hint's).
@@ -350,6 +352,17 @@ private:
     /// frame afresh at the next frame into an output, once (renderer_due_). Nothing while the window is going
     /// (leave): the detach behind it lets go of the output, the app's map keeping its frame for the next window.
     void remake_output();
+    /// Logs the output made again, as the window sees it (gpu::window_extent), and the size the window was last given
+    /// (`vk output remade …`).
+    void log_remade() const;
+    /// Whether the output is to be made again before a frame: its size as the window sees it (gpu::window_extent: the
+    /// quarter turn of its transform undone) is not the window's (`wanted_`), as where a phone's surface still reported
+    /// its last size when the window changed (D9, the emulator's quests card: a swapchain takes the surface's
+    /// currentExtent), and fewer than `misfit_remakes` were made for this size.
+    [[nodiscard]] bool misfits() const noexcept;
+    /// Where the output misfits: makes it again (remake_output), counts the try, and logs it with the remake's time
+    /// and the last for the size. Whether it tried.
+    [[nodiscard]] bool remake_misfit();
     /// The frame drawn is about to change (another configuration, its output made again, a new renderer): the frames
     /// stage ends with the old frame (its marker taken by the stage entered next, which behind does not leave for the
     /// frames stage again), and the next draw opens it under the new frame's name, its first 120 frames guarded.
@@ -423,6 +436,10 @@ private:
     std::unique_ptr<gpu::PipelineCache> colour_cache_; // the colour stage's, while it is open
     std::vector<gpu::PresentedTiming> timings_;
     vk::Extent2D wanted_{};
+    /// The outputs made again for `wanted_` at a frame because theirs was another size (remake_misfit): none at each
+    /// new size (resize, attach), so a surface whose size never comes right (a clamp) costs a few remakes, not one a
+    /// frame.
+    int misfit_remakes_ = 0;
     gpu::Configuration config_{};
     /// The output's colour: the frame's 8 bits, or in VK bench's colour stage as deep as the surface allows.
     gpu::Depth depth_ = gpu::default_depth;
