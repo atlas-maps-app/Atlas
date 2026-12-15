@@ -277,6 +277,10 @@ The seven steps and the account of what was done in each moved, as they were, to
 - **No specialization constants in shaders.** PowerVR's compiler crashed on one; a variant is its own module.
 - **Use `SV_VulkanVertexID` and `SV_VulkanInstanceID`,** never `SV_VertexID` or `SV_InstanceID`: Slang's x86_64 build emitted different bytes for those.
 - **Announce each driver call that can crash** to the crash guard (`gpu::announce`), for that call alone.
+- **An index past a range's end stops the core,** in every build: libc++'s hardening, fast in bench and release, extensive in debug (`cmake/Toolchains.cmake`; `base/std_check.hpp` refuses any other mode).
+  - Never index around a stop (`data()[i]`, a raw pointer): the index is the bug.
+  - A stop is a trap (SIGTRAP on arm64, SIGILL on x86_64) and logs nothing: its trace is read with that build's own symbols.
+  - In a guarded stage the crash guard counts a stop as the driver's: a retry, then Vulkan off for that driver and build. `atlas.vk.plant frames:index` shows one.
 - **No blend reads the destination's alpha,** because colour attachments may be 10-bit.
 - **Timing gates hold only with `ATLAS_TIMED=1`** on a quiet machine.
 - **`cache/render` is the user's own renders:** never write there. Until 16 November a fresh run of `render/*.py` was the engine's reference; it is no longer (What it is).
