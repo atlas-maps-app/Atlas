@@ -37,8 +37,8 @@
 #include "gen/layouts.hpp"
 #include "passes/Ground.hpp"
 #include "passes/LinePieces.hpp"
+#include "passes/LineShader.hpp"
 #include "scene/Residency.hpp"
-#include "twin/ground/LineShader.hpp"
 
 #include <algorithm>
 #include <bit>

@@ -1,14 +1,14 @@
 // A sett road's courses (ENGINE.md step 4, "Trees and things"; amsterdam.py's road loop): stage T's lines on the
 // bundled packs (ATLAS_TILES_DIR), each across its road every 0.6 m with its reach back, and the line stage's layer
-// (shaders/ground/setts.slangh, run as C++ by twin/ground/LineShader.hpp): along the bundled Westerkerk's sett roads,
+// (shaders/ground/setts.slangh, run as C++ by passes/LineShader.hpp): along the bundled Westerkerk's sett roads,
 // far, close and at their sharpest bends, in the three widths' modes (a hairline, the exact area, the samples), the
 // shares the shader's own look back gives each line compose, pixel by pixel, the path's exact layer over every line;
 // and the canal ring's alike.
 #include "base/pymath/PyMath.hpp"
 #include "geometry/Ground.hpp"
+#include "passes/LineShader.hpp"
 #include "tests/base/require.hpp"
 #include "tests/tiles/support.hpp"
-#include "twin/ground/LineShader.hpp"
 #include "view/Camera.hpp"
 
 #include <doctest/doctest.h>

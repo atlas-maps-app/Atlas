@@ -1,5 +1,5 @@
 // The ground's lines' coverage (passes/Lines.cpp), shared by the GPU (shaders/ground/ground.slang's stroke_vs and
-// stroke_fs) and the tests (CP/twin/ground/LineShader.hpp compiles it as C++ after frame/FrameBlock.hpp): a segment's
+// stroke_fs) and the tests (CP/passes/LineShader.hpp compiles it as C++ after frame/FrameBlock.hpp): a segment's
 // shape as RefRaster's SegGeom has it (anchor/src/testFixtures/.../RefRaster.kt, Strokes.kt) and its coverage of a
 // pixel, as Skia's anti-aliased hairline, G1's exact area or the samples inside it. Not a module: ground.slang includes
 // it.

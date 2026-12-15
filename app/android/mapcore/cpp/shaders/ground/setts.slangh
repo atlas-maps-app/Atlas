@@ -1,6 +1,6 @@
 // A sett road's courses as one layer (ENGINE.md step 4, "Trees and things"; amsterdam.py's road loop draws them as one
 // path at opacity .6: inside it the lines blend over each other, the path over the ground at .6), shared by the GPU
-// (shaders/ground/ground.slang's stroke_vs and stroke_fs) and the tests (CP/twin/ground/LineShader.hpp). Not a module:
+// (shaders/ground/ground.slang's stroke_vs and stroke_fs) and the tests (CP/passes/LineShader.hpp). Not a module:
 // it needs, before it, lines.slangh, a SettRun and `SettLine sett_line(SettRun r, uint i)`, line i of the run.
 //
 // The GPU blends a run's lines in their order (the primitives' order), each with its paint (alpha op) scaled by its
