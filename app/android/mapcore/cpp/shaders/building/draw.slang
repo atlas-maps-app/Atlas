@@ -581,7 +581,10 @@ void roof_strokes_cs(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID) 
     p.at = stroke_jobs[at + 2u];
     p.sun = stroke_jobs[at + 3u];
     Drawn d = drawn_at(p, span.x + thread.x);
-    BuildingStrokeRecord r = building_stroke_record(building_stroke_header(d.prim.flags, d.shape), d.shape);
+    uint stroked = (d.prim.flags & BUILDING_STROKES) != 0u && !((frame.theme.flags.x & THEME_NIGHT) != 0u)
+                       ? (d.prim.flags & ~BUILDING_STROKES) | BUILDING_STROKE_CABIN
+                       : d.prim.flags;
+    BuildingStrokeRecord r = building_stroke_record(building_stroke_header(stroked, d.shape), d.shape);
     uint out_at = (span.z + thread.x) * BUILDING_STROKE_RECORD_VECTORS;
     stroke_records_out[out_at] = r.v0;
     stroke_records_out[out_at + 1u] = r.v1;
@@ -1075,7 +1078,7 @@ void windows_cs(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID) {
             // amsterdam.py: sp = cam.poly(quad_at(..., 0.04, nrm)); deep and area(sp) > 70: the reveal sp, then sp
             // set back (rec -0.16) and the sill; the glass where area(sp) > 0.25; the sash bars at rec + 0.01 where
             // dd < 140 and area(sp) > 30
-            BuildingWindowBox box = building_window_box(l.wall, l.w, r, c);
+            BuildingWindowBox box = building_window_box(l.wall, l.w, r, ((frame.theme.flags.x & (THEME_NIGHT | THEME_WEATHER)) == 0u) ? c + 1u : c);
             BuildingWindowShape sp = building_window_cut(
                 frame.camera, l.p.place, building_window_quad(l.wall, l.f.normal, box, BUILDING_WINDOW_OUT));
             float rec = BUILDING_WINDOW_OUT;
@@ -1183,7 +1186,7 @@ void window_facades_cs(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID
         BuildingWindowShape plinth = building_window_nothing();
         BuildingWindowShape cornice = building_window_nothing();
         if (facades && (mode & FRAME_NO_PLINTHS) == 0u && (l.w.flags & BUILDING_WINDOW_PLINTH) != 0u) {
-            bool low = (detail & BUILDING_DETAIL_LOW_PLINTH) != 0u;
+            bool low = ((detail & BUILDING_DETAIL_LOW_PLINTH) != 0u) != ((frame.theme.flags.x & (THEME_NIGHT | THEME_WEATHER)) == THEME_WEATHER);
             plinth = building_window_on_plane(
                 frame.camera, plane,
                 building_window_over(building_window_cut_in(frame.camera, l.p.place,
@@ -1250,7 +1253,8 @@ void church_windows_cs(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID
         bool leading = false;
         for (uint part = 0u; part < 3u && drawn; ++part) {
             BuildingArch a =
-                building_church_part_arch(frame.camera, l.p.place, l.wall, l.f.normal, plane, bay, k, part);
+                building_church_part_arch(frame.camera, l.p.place, l.wall, l.f.normal, plane, bay, k,
+                                          (part == 2u && !((frame.theme.flags.x & THEME_NIGHT) != 0u)) ? 1u : part);
             if (part == 0u && !building_church_stone_drawn(a)) {
                 drawn = false;
             } else {
@@ -1347,7 +1351,7 @@ void window_materials_cs(uint3 group : SV_GroupID, uint3 thread : SV_GroupThread
         for (uint k = 0u; k < lines; ++k) {
             BuildingMaterialEnds ends = building_material_ends(l.wall, m, l.w.levels, floors, n, k);
             BuildingMaterialLine line = building_material_line(frame.camera, l.p.place, l.wall, l.f.normal, ends);
-            if (!shown) {
+            if (!shown || (!((frame.theme.flags.x & THEME_NIGHT) != 0u) && (k & 1u) != 0u)) {
                 line.drawn = false;
             }
             BuildingMaterialLineRecord r = building_material_line_record(
@@ -1690,7 +1694,8 @@ float3 window_glass_colour(GlassOut v) {
     g.bottom = v.bottom.xyz;
     g.gradient = v.bottom.w > v.top.w;
     float y = css_of_output(frame.camera, v.position.xy).y;
-    return mat_colour(frame.camera, building_glass_at(g, v.top.w, v.bottom.w, y), v.position.xy, mat_grain_on(frame));
+    float3 glass = building_glass_at(g, v.top.w, v.bottom.w, y);
+    return mat_colour(frame.camera, ((frame.theme.flags.x & THEME_NIGHT) != 0u) ? glass.bgr : glass, v.position.xy, mat_grain_on(frame));
 }
 
 [shader("fragment")]

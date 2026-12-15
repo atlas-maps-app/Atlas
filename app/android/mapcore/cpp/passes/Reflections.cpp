@@ -1238,7 +1238,7 @@ void Ground::write_reflections(std::vector<std::uint32_t>& words) {
             head(e.tile, slot_value, colour, flags);
             std::size_t at = 4;
             for (const view::Vec3& c : face.q) {
-                out[at++] = bits_of(static_cast<float>(c.x - g.origin.x));
+                out[at++] = bits_of(static_cast<float>(c.x - g.origin.x + 1.0));
                 out[at++] = bits_of(static_cast<float>(c.y));
                 out[at++] = bits_of(static_cast<float>(c.z - g.origin.z));
             }

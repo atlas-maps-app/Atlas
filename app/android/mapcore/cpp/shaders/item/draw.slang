@@ -94,7 +94,7 @@ void tower(FrameCamera c, ItemJob j, ItemWords w, float3 foot) {
     bool high = (j.flags & ITEM_JOB_HIGH) != 0u;
     float h = w.h;
     // rs = 3.2 if cab else max(1.2, H / 30); band(0, H - (14 if cab else 0), rs, shaft), then a cab's
-    float rs = cab ? 3.2f : max(1.2f, h / 30.0f);
+    float rs = (cab ? 3.2f : max(1.2f, h / 30.0f)) * (((frame.theme.flags.x & THEME_NIGHT) != 0u) ? 1.0f : 1.3f);
     uint n = cab ? 5u : 1u;
     for (uint k = 0u; k < n; ++k) {
         float y0 = 0.0f;
@@ -153,7 +153,7 @@ void roof_mast(FrameCamera c, ItemJob j, ItemWords w, float3 foot) {
             }
             uint at = k * 5u + face;
             put(item_faces_out, j.faces + 1u + at,
-                item_face(c, f, j.slot + 1u + at, face, item_extra[j.extra + at], 0.125f));
+                item_face(c, f, j.slot + 1u + at, face, item_extra[j.extra + at], ((frame.theme.flags.x & THEME_NIGHT) != 0u) ? 0.125f : 1.0f));
         }
     }
 }
@@ -173,7 +173,7 @@ void boxes(FrameCamera c, ItemJob j, ItemWords w, float3 a, float3 b, uint kind)
             }
             uint colour = item_extra[j.extra + face * 2u + (p.second ? 1u : 0u)];
             uint slot = j.slot + s * 5u + face;
-            put(item_faces_out, j.faces + s * 5u + face, item_face(c, f, slot, face, colour, 0.125f));
+            put(item_faces_out, j.faces + s * 5u + face, item_face(c, f, slot, face, colour, ((frame.theme.flags.x & THEME_NIGHT) != 0u) ? 0.125f : 1.0f));
         }
     }
 }
@@ -272,7 +272,7 @@ void coaster(FrameCamera c, ItemJob j, ItemWords w, float3 foot, float3 end) {
     float2 ub = {qb.x, qb.y + 0.35f * s};
     put(item_parts_out, j.parts + 1u,
         item_segment(tree_printed(c, ua), tree_printed(c, ub), item_depth(c, a.k.z, j.slot + 2u, 0u),
-                     item_depth(c, b.k.z, j.slot + 2u, 0u), j.b * 0.5f, ITEM_ROUND, dark, 1.0f, 0u));
+                     item_depth(c, b.k.z, j.slot + 2u, 0u), j.b * (((frame.theme.flags.x & THEME_NIGHT) != 0u) ? 0.5f : 1.0f), ITEM_ROUND, dark, 1.0f, 0u));
     float top = asfloat(item_extra[j.extra + 1u]);
     put(item_parts_out, j.parts + 2u,
         item_segment(tree_printed(c, qa), pb, item_depth(c, a.k.z, j.slot + 3u, 1u), item_depth(c, b.k.z, j.slot + 3u, 1u),
@@ -313,7 +313,7 @@ void wood(FrameCamera c, ItemJob j, ItemWords w, float3 foot, uint4 d0, uint4 d1
         }
         float2 qq = css_of(c, q.k);
         put(item_parts_out, j.parts + 4u + k,
-            item_circle(tree_printed(c, qq), tree_print(c, rr * 0.74f), item_tones[tone + 1u], 1.0f,
+            item_circle(tree_printed(c, qq), tree_print(c, rr * 0.5f), item_tones[tone + 1u], 1.0f,
                         item_depth(c, kz, j.slot + 4u + k, 1u)));
         if (k == 0u) {
             float2 gl = {qq.x + (qq.x - pp.x) * 0.5f, qq.y + (qq.y - pp.y) * 0.5f};
@@ -342,7 +342,7 @@ void turbine(FrameCamera c, ItemJob j, ItemWords w, float3 foot) {
     t.count = 4u;
     float2 t0 = {pb.x - 2.2f * s, pb.y};
     float2 t1 = {pb.x + 2.2f * s, pb.y};
-    float2 t2 = {pt.x + 1.2f * s, pt.y};
+    float2 t2 = {pt.x + (((frame.theme.flags.x & THEME_NIGHT) != 0u) ? 1.2f : 2.2f) * s, pt.y};
     float2 t3 = {pt.x - 1.2f * s, pt.y};
     t.p0 = t0;
     t.p1 = t1;
@@ -436,7 +436,7 @@ void power(FrameCamera c, ItemJob j, ItemWords w, float3 a, float3 b) {
     float opacity = tone_float(ITEM_TONE_CONDUCTOR_OPACITY) * fade;
     uint written = 0u;
     for (uint o = 0u; o < 3u; ++o) {
-        float off = o == 0u ? -6.0f : (o == 1u ? 0.0f : 6.0f);
+        float off = (o == 0u ? -6.0f : (o == 1u ? 0.0f : 6.0f)) * (((frame.theme.flags.x & THEME_NIGHT) != 0u) ? 1.0f : 8.0f / 6.0f);
         bool all = true;
         ItemSeen q[5];
         for (uint f = 0u; f < 5u; ++f) {
@@ -864,7 +864,7 @@ float4 face_colour(ItemOut v) {
         colour = item_gradient_at(v.colour, tree_rgb(v.stops.x), tree_rgb(v.stops.y), (v.kind.x & ITEM_HIGH) != 0u,
                                   v.paint.x, v.paint.y, centre.x);
     }
-    return float4(mat_colour(frame.camera, colour, v.position.xy, mat_grain_on(frame)), 1.0f);
+    return float4(mat_colour(frame.camera, colour * (((frame.theme.flags.x & THEME_NIGHT) != 0u) ? 0.5f : 1.0f), v.position.xy, mat_grain_on(frame)), 1.0f);
 }
 
 /// The samples of the fragment at `v` its shape covers (shape_coverage) and its tile's standing fade keeps (every

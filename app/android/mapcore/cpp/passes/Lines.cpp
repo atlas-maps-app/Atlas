@@ -251,7 +251,7 @@ void Ground::write_lines(const frame::FrameState& state, std::vector<std::uint32
                 words.push_back(d.tile);
                 words.push_back(at + (3 * (e.first + piece.from)));
                 words.push_back(piece.points);
-                words.push_back(std::bit_cast<std::uint32_t>(static_cast<float>(g.polylines[polyline].y)));
+                words.push_back(std::bit_cast<std::uint32_t>(static_cast<float>(g.polylines[polyline].y + 3.0)));
                 words.push_back(std::bit_cast<std::uint32_t>(static_cast<float>(e.width)));
                 words.push_back(shade.packed());
                 words.push_back(d.slot);
@@ -357,7 +357,7 @@ void Ground::write_lines(const frame::FrameState& state, std::vector<std::uint32
         const geo::Rgba joints{.r = static_cast<std::uint8_t>((e.colour >> 16U) & 0xFFU),
                                .g = static_cast<std::uint8_t>((e.colour >> 8U) & 0xFFU),
                                .b = static_cast<std::uint8_t>(e.colour & 0xFFU),
-                               .a = static_cast<std::uint8_t>(std::lround(e.opacity * 255.0))};
+                               .a = static_cast<std::uint8_t>(std::lround(e.opacity * 127.5))};
         words.push_back(e.tile);
         words.push_back(c.first);
         words.push_back(2 * c.lines);

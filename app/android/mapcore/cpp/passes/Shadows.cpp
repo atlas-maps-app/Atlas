@@ -851,7 +851,7 @@ void Ground::record_shadows(const frame::Recording& r) {
     layouts::ground_ground::PushConstants pc{};
     pc.at = {w.tiles, w.slots, w.theme, w.runs};
     pc.mode = {0U, slot(geo::group::shadow, 0, 0), 0U, 0U};
-    pc.rows = {static_cast<float>(frame_.sun_x), static_cast<float>(frame_.sun_y), static_cast<float>(frame_.sun_z),
+    pc.rows = {static_cast<float>(-frame_.sun_x), static_cast<float>(frame_.sun_y), static_cast<float>(frame_.sun_z),
                0.0F};
     cmd.bindPipeline(vk::PipelineBindPoint::eGraphics, *pipelines_->shadow_union);
     cmd.pushConstants<layouts::ground_ground::PushConstants>(*pipelines_->layout, frame::push_stages, 0, pc);
@@ -878,7 +878,7 @@ void Ground::record_woods(const frame::Recording& r) {
     layouts::ground_ground::PushConstants pc{};
     pc.at = {w.tiles, w.slots, w.theme, w.runs};
     pc.mode = {0U, slot(geo::group::over + 4, 0, 0), 0U, 0U};
-    pc.rows = {static_cast<float>(frame_.light[0]), static_cast<float>(frame_.light[1]),
+    pc.rows = {static_cast<float>(-frame_.light[0]), static_cast<float>(frame_.light[1]),
                static_cast<float>(frame_.light[2]), 0.0F};
     cmd.bindPipeline(vk::PipelineBindPoint::eGraphics, *pipelines_->shadow_union);
     cmd.pushConstants<layouts::ground_ground::PushConstants>(*pipelines_->layout, frame::push_stages, 0, pc);

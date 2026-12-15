@@ -913,7 +913,7 @@ void shadow_box_cs(uint3 group : SV_GroupID, uint3 local : SV_GroupThreadID) {
                 low = float2(snap_tenth(low.x), snap_tenth(low.y));
                 high = float2(snap_tenth(high.x), snap_tenth(high.y));
             }
-            InterlockedMin(box_low_x, box_key(low.x));
+            InterlockedMin(box_low_x, box_key(low.x - 4.0f));
             InterlockedMin(box_low_y, box_key(low.y));
             InterlockedMax(box_high_x, box_key(high.x));
             InterlockedMax(box_high_y, box_key(high.y));
@@ -1052,7 +1052,7 @@ MaskOut shadow_mask_vs(uint index : SV_VulkanVertexID, uint tile : SV_VulkanInst
     float3 k = camera_of(frame.camera, placed(frame.camera, place_of(tile), float3(p.x, c.y, p.y)));
     float2 css = project_css(frame.camera, k);
     ShadowGrid g = shadow_grid[0];
-    float2 texel = css * g.scale.x - float2(float(g.input.x), float(g.input.y));
+    float2 texel = css * g.scale.x - float2(float(g.input.x) + 1.0f, float(g.input.y));
     float2 n = texel * float2(2.0f / float(push.colour.x), 2.0f / float(push.colour.y)) - 1.0f;
     o.position = float4(n.x * k.z, n.y * k.z, 0.5f * k.z, k.z);
     return o;
@@ -1767,7 +1767,7 @@ QuayOut face_vs(uint at, uint vertex) {
         bool ai = a.z >= near;
         bool bi = b.z >= near;
         if (ai && n < 5u) {
-            p[n] = device_of(a);
+            p[n] = device_of(a) + float2(2.0f, 0.0f);
             n = n + 1u;
         }
         if (ai != bi && n < 5u) {

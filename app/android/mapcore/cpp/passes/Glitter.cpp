@@ -103,7 +103,7 @@ void Ground::write_glitter(std::vector<std::uint32_t>& words) {
             if (j == i || std::abs(a.cx - b.cx) > a.rx + b.rx || std::abs(a.cy - b.cy) > a.ry + b.ry) continue;
             neighbours.push_back(static_cast<std::uint32_t>(j));
         }
-        for (const double v : {a.cx, a.cy, a.rx, a.ry, a.opacity}) words.push_back(bits_of(static_cast<float>(v)));
+        for (const double v : {a.cx, a.cy, a.ry, a.rx, a.opacity}) words.push_back(bits_of(static_cast<float>(v)));
         words.push_back(first);
         words.push_back(static_cast<std::uint32_t>(lists + neighbours.size()) - first);
         words.push_back(0U);

@@ -314,7 +314,7 @@ void generic_tree(FrameCamera c, TreeJob j, TreeHeader t) {
             if (tree_ahead(c, m)) {
                 float2 sx = css_of(c, m);
                 float2 o = {at.x + (sx.x - at.x) * 0.3f, at.y + (sx.y - at.y) * 0.3f};
-                put(pair, tree_circle(tree_printed(c, o), tree_print(c, rr * 0.78f), mid, 1.0f,
+                put(pair, tree_circle(tree_printed(c, o), tree_print(c, rr * 0.6f), mid, 1.0f,
                                       tree_depth(c, kz, j.slot, 2u)));
             }
         }
@@ -396,7 +396,8 @@ void thing_lamp(FrameCamera c, ThingJob j, float3 foot, float kz) {
         float2 at = {p0.x, p0.y + j.drop};
         put_side(j.side, tree_streak(tree_printed(c, at), j.rx, j.ry, 0.75f, tree_depth(c, kz, j.slot, 0u)));
     }
-    put(j.first + 2u, tree_segment(tree_printed(c, p0), tree_printed(c, p1), 0.5f * j.a, TREE_ROUND,
+    put(j.first + 2u, tree_segment(tree_printed(c, p0), tree_printed(c, p1),
+                                   (((frame.theme.flags.x & (THEME_NIGHT | THEME_WEATHER)) == THEME_WEATHER) ? 1.5f : 0.5f) * j.a, TREE_ROUND,
                                    tree_tones[THING_TONE_MAST], 1.0f, tree_depth(c, kz, j.slot, 1u)));
     float2 l0 = {p1.x - hw, p1.y};
     float2 l1 = {p1.x + hw, p1.y};
@@ -758,7 +759,7 @@ TreeTarget trees_fs(TreeOut v) {
     if (mask == 0u) {
         discard;
     }
-    float3 colour = crown ? crown_colour(v.colour.rgb, k.z) : v.colour.rgb;
+    float3 colour = (crown ? crown_colour(v.colour.rgb, k.z) : v.colour.rgb) * (((frame.theme.flags.x & THEME_NIGHT) != 0u) ? 0.5f : 1.0f);
     TreeTarget o;
     o.colour = float4(mat_colour(frame.camera, colour, v.position.xy, mat_grain_on(frame)), 1.0f);
     o.coverage = mask;
