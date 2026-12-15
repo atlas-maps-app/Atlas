@@ -2,7 +2,7 @@
 // Overpass's JSON with a tower and its cab, a turbine, a crane on a quay and one in a yard, a lighting mast, a gantry,
 // a goods conveyor and a power line, by day and at night, near and where the power line fades, the communication towers
 // on the user's roof by Amsterdam's central station and on a flat roof beside it as the app's map's roof masts (a
-// site's lower twin its panels alone) and in engine mode as the renders' towers, and the canal ring's towers and masts
+// site's lower twin its panels alone) and ungrounded as the renders' towers, and the canal ring's towers and masts
 // (ATLAS_TILES_DIR), drawn through the frame builder and the world with that pass alone beside the composite, at rest
 // and moving, at 1x and 4x, at true depth and under the painter switch, against an exact CPU raster of the records the
 // twin says the kinds' stages (towers_cs to woods_cs) and roof_masts_cs write: each face's fan by its edges and its
@@ -16,11 +16,12 @@
 // blend: lavapipe blends in fixed point); the samples averaged as the composite averages them. The twin's elements are
 // held to the port's by L1; here its records are the GPU's. The same raster takes the records those stages themselves
 // wrote, read back: the vertex stage's corners, the fragments' tests and the depths held to those records, whatever the
-// stages decided. And each frame drawn again at its moment, once through the
-// kinds' stages and once through the stage before they were split (tests/item/items_whole.slang's items_cs, the bytes
-// the user's phone ran to alpha 38), the records' lists filled with a sentinel before each: the records the two write
-// are the same, byte for byte, as many as the counts, none left as the sentinel, and so are their pixels (the audit of
-// 17 November, change 7; the review of 23 November, finding 1).
+// stages decided. What they decide is the twin's to hold, and each whole frame's captured value's
+// (tests/gpu/captured.hpp). And each frame drawn again at its moment, once through the kinds' stages and once through
+// the stage before they were split (tests/item/items_whole.slang's items_cs, the bytes the user's phone ran to alpha
+// 38), the records' lists filled with a sentinel before each: the records the two write are the same, byte for byte, as
+// many as the counts, none left as the sentinel, and so are their pixels (the audit of 17 November, change 7; the
+// review of 23 November, finding 1).
 #if !defined(__ANDROID__)
 
 #include "base/arena.hpp"
@@ -38,6 +39,7 @@
 #include "passes/Items.hpp"
 #include "scene/World.hpp"
 #include "style/Theme.hpp"
+#include "tests/gpu/captured.hpp"
 #include "tests/gpu/gpu_fixture.hpp"
 #include "tests/ground/ground_support.hpp"
 #include "tests/item/item_raster.hpp"
@@ -251,10 +253,10 @@ using test::items::compare;
 using test::items::Compared;
 
 /// Draws `cam` at 1x and 4x, at rest and moving, at true depth and under the painter switch, at moment `th`, and
-/// holds every pixel to the exact raster of the twin's records, then to that of the records the GPU itself decided; the
-/// twin emits at least `least` elements, and at least as many records draw something. In engine mode, or as the app's
-/// map draws it where `app` says (its builder grounded, its camera not in engine mode: the roof masts the app's map
-/// draws in place of the renders' towers). The counts of its first frame (none without the host's Vulkan).
+/// holds every pixel to the exact raster of the twin's records, then to that of the records the GPU itself decided, and
+/// the frame to its captured value; the twin emits at least `least` elements, and at least as many records draw
+/// something. Ungrounded, or as the app's map draws it where `app` says (its builder grounded: the roof masts the app's
+/// map draws in place of the renders' towers). The counts of its first frame (none without the host's Vulkan).
 std::optional<passes::Items::Counts> check_frames(const style::CameraState& cam, const std::string& view,
                                                   std::span<const PackFile> packs, const style::ThemeBlock& th,
                                                   std::size_t least, bool app = false) {
@@ -279,7 +281,6 @@ std::optional<passes::Items::Counts> check_frames(const style::CameraState& cam,
             for (const bool rest : {true, false}) {
                 style::CameraState c = cam;
                 c.flags = rest ? (c.flags | style::camera_flag::rest) : (c.flags & ~style::camera_flag::rest);
-                if (app) c.flags &= ~style::camera_flag::engine_mode;
                 auto made = make_scene(*session, *cache, config, c.width_px, c.height_px, packs, clear, app);
                 ATLAS_REQUIRE_OR_RETURN(std::nullopt, made.has_value());
                 Scene& s = *made;
@@ -330,11 +331,12 @@ std::optional<passes::Items::Counts> check_frames(const style::CameraState& cam,
                 const passes::Items::Records decided = s.items->records();
                 held("as the GPU decided", records_of(decided.faces), records_of(decided.parts),
                      records_of(decided.sides));
+                test::check_frame("items: " + name, *pixels, device);
                 CHECK(stream.elements() >= least);
                 CHECK(faces.size() == counts.faces);
                 CHECK(parts.size() == counts.parts);
                 CHECK(sides.size() == counts.sides);
-                // engine mode ranks no roof mast: the renders' set
+                // ungrounded, no roof mast takes a rank: the renders' set
                 if (!app) CHECK(counts.masts == 0);
                 if (!first) first = counts;
                 // the same moment again through the kinds' stages, then through the stage before the split, each
@@ -507,7 +509,7 @@ std::optional<passes::Items::Counts> check_frames(const style::CameraState& cam,
     c.width_px = 540;
     c.height_px = 1200;
     c.density = 540.0 / 412.0;
-    c.flags = style::camera_flag::engine_mode;
+    c.flags = 0;
     return c;
 }
 
@@ -530,7 +532,7 @@ TEST_CASE("items: a window's tower, turbine, cranes, mast, gantry, conveyor and 
 }
 
 TEST_CASE("items: the masts on the user's roof and a flat one beside it on the host's Vulkan, pixel for pixel the "
-          "exact shapes of their twin, and in engine mode the renders' towers") {
+          "exact shapes of their twin, and ungrounded the renders' towers") {
     const std::string path = roofs_window();
     ATLAS_REQUIRE(!path.empty());
     const std::array<PackFile, 1> packs{
@@ -552,8 +554,8 @@ TEST_CASE("items: the masts on the user's roof and a flat one beside it on the h
     // far: the poles at their least width, the panels a pixel or less; the free-standing mast's shaft
     masts(check_frames(camera(52.37572, 4.90190, 120.0, 40.0, 700.0), "the roofs' masts far off", packs, test::sunny(),
                        30, true));
-    // engine mode, as the renders draw them: the towers' shafts from the ground, the five on the roofs among them
-    const auto towers = check_frames(east, "the roofs' towers in engine mode", packs, test::sunny(), 5);
+    // ungrounded, as the renders draw them: the towers' shafts from the ground, the five on the roofs among them
+    const auto towers = check_frames(east, "the roofs' towers, ungrounded", packs, test::sunny(), 5);
     if (towers) CHECK(towers->jobs >= 5);
 }
 

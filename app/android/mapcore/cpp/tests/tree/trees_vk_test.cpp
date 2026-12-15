@@ -10,7 +10,8 @@
 // order at each one's opacity where its depth passes (within a level: lavapipe blends in fixed point); the samples
 // averaged as the composite averages them. The twins' elements are held to the port's by L1; here their records are
 // the GPU's. The same raster takes the records trees_cs and things_cs themselves wrote, read back: the vertex stage's
-// outlines, the fragments' tests and the depths held to those records, whatever the stages decided.
+// outlines, the fragments' tests and the depths held to those records, whatever the stages decided. What they decide
+// is the twins' to hold, and each whole frame's captured value's (tests/gpu/captured.hpp).
 #if !defined(__ANDROID__)
 
 #include "base/arena.hpp"
@@ -32,6 +33,7 @@
 #include "scene/World.hpp"
 #include "style/Theme.hpp"
 #include "sun/Buckets.hpp"
+#include "tests/gpu/captured.hpp"
 #include "tests/gpu/gpu_fixture.hpp"
 #include "tiles/Container.hpp"
 #include "tiles/Payload.hpp"
@@ -175,7 +177,6 @@ namespace {
     c.height_dp = static_cast<std::uint32_t>(std::lround(h / d));
     c.principal_x = c.width_dp / 2.0;
     c.principal_y = c.height_dp * 0.48;
-    c.flags = style::camera_flag::engine_mode;
     return c;
 }
 
@@ -672,7 +673,8 @@ struct Lists {
 
 /// Draws `cam` at 1x and 4x, at rest and moving, at true depth and (with `painter`) under the painter switch, at
 /// moment `th`, and holds every pixel to the exact raster of the twin's records, then to that of the records the GPU
-/// itself decided; the twin emits at least `least` elements, and at least as many records draw something.
+/// itself decided, and the frame to its captured value; the twin emits at least `least` elements, and at least as many
+/// records draw something.
 void check_frames(const style::CameraState& cam, const std::string& view, std::span<const PackFile> packs,
                   const style::ThemeBlock& th, std::size_t least, frame::Mode mode = frame::Mode::structural) {
     auto session = test::open_session();
@@ -780,6 +782,7 @@ void check_frames(const style::CameraState& cam, const std::string& view, std::s
                 held("the twins'", records, translucent);
                 const Lists gpu_lists = decided(s);
                 held("as the GPU decided", gpu_lists.opaque, gpu_lists.translucent);
+                test::check_frame("trees: " + name, *pixels, device);
                 for (const std::string& m : session->take_messages()) CHECK_MESSAGE(false, name << ": " << m);
                 if (const std::string out = environment("ATLAS_TREES_PPM"); !out.empty()) {
                     CHECK(gpu::write_ppm(*pixels, std::format("{}/{}.ppm", out, name)));
