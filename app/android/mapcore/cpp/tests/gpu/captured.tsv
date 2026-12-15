@@ -1,2 +1,156 @@
 # The captured values (tests/gpu/captured.hpp): platform, the frame's name, the value of its pixels; sorted. Platform
 # lavapipe: both of CI's, lavapipe-x86_64 and lavapipe-arm64. Written by tools/ctest/captured.py from a Core run.
+lavapipe	items: the canal ring's tallest tower 1x renderpass composite direct at rest	c53086bc49f45c22
+lavapipe	items: the canal ring's tallest tower 1x renderpass composite direct at rest (painter's order)	c53086bc49f45c22
+lavapipe	items: the canal ring's tallest tower 1x renderpass composite direct moving	830416fc88613160
+lavapipe	items: the canal ring's tallest tower 1x renderpass composite direct moving (painter's order)	830416fc88613160
+lavapipe	items: the canal ring's tallest tower C renderpass composite resolve at rest	7e11fe03f04ad7fc
+lavapipe	items: the canal ring's tallest tower C renderpass composite resolve at rest (painter's order)	7e11fe03f04ad7fc
+lavapipe	items: the canal ring's tallest tower C renderpass composite resolve moving	c787c7f063d3b246
+lavapipe	items: the canal ring's tallest tower C renderpass composite resolve moving (painter's order)	c787c7f063d3b246
+lavapipe	items: the park at night 1x renderpass composite direct at rest	71f24122707497eb
+lavapipe	items: the park at night 1x renderpass composite direct at rest (painter's order)	f1779bfc503d53bf
+lavapipe	items: the park at night 1x renderpass composite direct moving	fa54f93059a41233
+lavapipe	items: the park at night 1x renderpass composite direct moving (painter's order)	f782e0d6a8d24a4b
+lavapipe	items: the park at night C renderpass composite resolve at rest	d6062059503cbd5e
+lavapipe	items: the park at night C renderpass composite resolve at rest (painter's order)	7e6358fc27263740
+lavapipe	items: the park at night C renderpass composite resolve moving	20fdc1d8e095d6bf
+lavapipe	items: the park at night C renderpass composite resolve moving (painter's order)	b9bebe2a7ae8dd1f
+lavapipe	items: the park by day 1x renderpass composite direct at rest	57ef8450b069007f
+lavapipe	items: the park by day 1x renderpass composite direct at rest (painter's order)	9afb6fe15c65f265
+lavapipe	items: the park by day 1x renderpass composite direct moving	89ad4684b465c542
+lavapipe	items: the park by day 1x renderpass composite direct moving (painter's order)	2c80cd1acf53ea4a
+lavapipe	items: the park by day C renderpass composite resolve at rest	0f0d330cc1a5cca6
+lavapipe	items: the park by day C renderpass composite resolve at rest (painter's order)	51a670b0324615fb
+lavapipe	items: the park by day C renderpass composite resolve moving	548eae5acad09c82
+lavapipe	items: the park by day C renderpass composite resolve moving (painter's order)	a263be864dada38e
+lavapipe	items: the roofs' masts at night 1x renderpass composite direct at rest	82a88a647e16beb3
+lavapipe	items: the roofs' masts at night 1x renderpass composite direct at rest (painter's order)	6014fd40bf24cd7a
+lavapipe	items: the roofs' masts at night 1x renderpass composite direct moving	8b0e06ecdd73923c
+lavapipe	items: the roofs' masts at night 1x renderpass composite direct moving (painter's order)	8d16612380fda028
+lavapipe	items: the roofs' masts at night C renderpass composite resolve at rest	a364a005c2b9cda3
+lavapipe	items: the roofs' masts at night C renderpass composite resolve at rest (painter's order)	54e301a9134cb660
+lavapipe	items: the roofs' masts at night C renderpass composite resolve moving	ff4521728617de72
+lavapipe	items: the roofs' masts at night C renderpass composite resolve moving (painter's order)	144e5bdce8b5cec4
+lavapipe	items: the roofs' masts by day 1x renderpass composite direct at rest	171965b500f7d45a
+lavapipe	items: the roofs' masts by day 1x renderpass composite direct at rest (painter's order)	942e266e14da05c8
+lavapipe	items: the roofs' masts by day 1x renderpass composite direct moving	8b1e8a4e31338b9a
+lavapipe	items: the roofs' masts by day 1x renderpass composite direct moving (painter's order)	95232401b1a8540b
+lavapipe	items: the roofs' masts by day C renderpass composite resolve at rest	99a4da61c206e168
+lavapipe	items: the roofs' masts by day C renderpass composite resolve at rest (painter's order)	5021fa4f0a8f729d
+lavapipe	items: the roofs' masts by day C renderpass composite resolve moving	569ef2501e8c62bc
+lavapipe	items: the roofs' masts by day C renderpass composite resolve moving (painter's order)	2a051a390ef5baaa
+lavapipe	items: the roofs' masts far off 1x renderpass composite direct at rest	d55e7ebac490238d
+lavapipe	items: the roofs' masts far off 1x renderpass composite direct at rest (painter's order)	3b9fb77b77bb6962
+lavapipe	items: the roofs' masts far off 1x renderpass composite direct moving	f5f34bbeff5dc99b
+lavapipe	items: the roofs' masts far off 1x renderpass composite direct moving (painter's order)	bfc3a9b2ef8860a5
+lavapipe	items: the roofs' masts far off C renderpass composite resolve at rest	8643d5e742bf2207
+lavapipe	items: the roofs' masts far off C renderpass composite resolve at rest (painter's order)	aea2bd7175cb9896
+lavapipe	items: the roofs' masts far off C renderpass composite resolve moving	7bd4c5b9ed7a35fc
+lavapipe	items: the roofs' masts far off C renderpass composite resolve moving (painter's order)	ab6dbca6a5847568
+lavapipe	items: the roofs' towers, ungrounded 1x renderpass composite direct at rest	f809efe5dcc96db3
+lavapipe	items: the roofs' towers, ungrounded 1x renderpass composite direct at rest (painter's order)	681423e267834f96
+lavapipe	items: the roofs' towers, ungrounded 1x renderpass composite direct moving	a6002b92555c0f45
+lavapipe	items: the roofs' towers, ungrounded 1x renderpass composite direct moving (painter's order)	94c6b4f501e9d6d7
+lavapipe	items: the roofs' towers, ungrounded C renderpass composite resolve at rest	1cc6cf4f01425b21
+lavapipe	items: the roofs' towers, ungrounded C renderpass composite resolve at rest (painter's order)	44b42217aec21285
+lavapipe	items: the roofs' towers, ungrounded C renderpass composite resolve moving	a4e1dec13857520b
+lavapipe	items: the roofs' towers, ungrounded C renderpass composite resolve moving (painter's order)	3809237e25a22d28
+lavapipe	items: the window's items at night 1x renderpass composite direct at rest	381a204cce8e159c
+lavapipe	items: the window's items at night 1x renderpass composite direct at rest (painter's order)	1b2f2a395b277991
+lavapipe	items: the window's items at night 1x renderpass composite direct moving	4f107490d0ed0c16
+lavapipe	items: the window's items at night 1x renderpass composite direct moving (painter's order)	f97605fd5cfe2fbe
+lavapipe	items: the window's items at night C renderpass composite resolve at rest	2583bf8432999f54
+lavapipe	items: the window's items at night C renderpass composite resolve at rest (painter's order)	58f9d4a888d47db9
+lavapipe	items: the window's items at night C renderpass composite resolve moving	514345602a81a189
+lavapipe	items: the window's items at night C renderpass composite resolve moving (painter's order)	b47ab3d4f6d11c46
+lavapipe	items: the window's items by day 1x renderpass composite direct at rest	377a8656fda0b964
+lavapipe	items: the window's items by day 1x renderpass composite direct at rest (painter's order)	70f03616ff285384
+lavapipe	items: the window's items by day 1x renderpass composite direct moving	8a8c68ac1e9f0cb5
+lavapipe	items: the window's items by day 1x renderpass composite direct moving (painter's order)	abe4998cd4c20372
+lavapipe	items: the window's items by day C renderpass composite resolve at rest	523f3dc65042103d
+lavapipe	items: the window's items by day C renderpass composite resolve at rest (painter's order)	34cf53367f295c60
+lavapipe	items: the window's items by day C renderpass composite resolve moving	8b4e51cc549c49e1
+lavapipe	items: the window's items by day C renderpass composite resolve moving (painter's order)	eb547406c9f04926
+lavapipe	items: the window's items far off 1x renderpass composite direct at rest	5ebe8634050cd200
+lavapipe	items: the window's items far off 1x renderpass composite direct at rest (painter's order)	a32d22b233891bc6
+lavapipe	items: the window's items far off 1x renderpass composite direct moving	b6fe459fecd15435
+lavapipe	items: the window's items far off 1x renderpass composite direct moving (painter's order)	6c46ac734603d1c0
+lavapipe	items: the window's items far off C renderpass composite resolve at rest	8f8e4740ab162083
+lavapipe	items: the window's items far off C renderpass composite resolve at rest (painter's order)	114358d13289bbda
+lavapipe	items: the window's items far off C renderpass composite resolve moving	36597aea52bef63a
+lavapipe	items: the window's items far off C renderpass composite resolve moving (painter's order)	47118e6edc7a363d
+lavapipe	trees: board 1x renderpass composite direct at rest	aeb940a03aaa5d68
+lavapipe	trees: board 1x renderpass composite direct at rest (painter's order)	aeb940a03aaa5d68
+lavapipe	trees: board 1x renderpass composite direct moving	40b29cb171d85cf4
+lavapipe	trees: board 1x renderpass composite direct moving (painter's order)	40b29cb171d85cf4
+lavapipe	trees: board C renderpass composite resolve at rest	5179847a6b2d9fa9
+lavapipe	trees: board C renderpass composite resolve at rest (painter's order)	5179847a6b2d9fa9
+lavapipe	trees: board C renderpass composite resolve moving	c1313497612cd5bd
+lavapipe	trees: board C renderpass composite resolve moving (painter's order)	c1313497612cd5bd
+lavapipe	trees: bridge 1x renderpass composite direct at rest	53f916dea78a1b7e
+lavapipe	trees: bridge 1x renderpass composite direct at rest (painter's order)	53f916dea78a1b7e
+lavapipe	trees: bridge 1x renderpass composite direct moving	1e896f17c6d5df24
+lavapipe	trees: bridge 1x renderpass composite direct moving (painter's order)	1e896f17c6d5df24
+lavapipe	trees: bridge C renderpass composite resolve at rest	067a4229f60ab9ae
+lavapipe	trees: bridge C renderpass composite resolve at rest (painter's order)	067a4229f60ab9ae
+lavapipe	trees: bridge C renderpass composite resolve moving	1cd59ecbc47b251d
+lavapipe	trees: bridge C renderpass composite resolve moving (painter's order)	1cd59ecbc47b251d
+lavapipe	trees: bridge without weather 1x renderpass composite direct at rest	11c291606f091990
+lavapipe	trees: bridge without weather 1x renderpass composite direct at rest (painter's order)	11c291606f091990
+lavapipe	trees: bridge without weather 1x renderpass composite direct moving	504348282bceebad
+lavapipe	trees: bridge without weather 1x renderpass composite direct moving (painter's order)	504348282bceebad
+lavapipe	trees: bridge without weather C renderpass composite resolve at rest	2457599281e17a77
+lavapipe	trees: bridge without weather C renderpass composite resolve at rest (painter's order)	2457599281e17a77
+lavapipe	trees: bridge without weather C renderpass composite resolve moving	97aec609be0dd73c
+lavapipe	trees: bridge without weather C renderpass composite resolve moving (painter's order)	97aec609be0dd73c
+lavapipe	trees: close 1x renderpass composite direct at rest	64e34e57e87ec1d2
+lavapipe	trees: close 1x renderpass composite direct at rest (painter's order)	64e34e57e87ec1d2
+lavapipe	trees: close 1x renderpass composite direct moving	f3e7f68385030060
+lavapipe	trees: close 1x renderpass composite direct moving (painter's order)	f3e7f68385030060
+lavapipe	trees: close C renderpass composite resolve at rest	96ace032600bc373
+lavapipe	trees: close C renderpass composite resolve at rest (painter's order)	96ace032600bc373
+lavapipe	trees: close C renderpass composite resolve moving	083a18f7084821a8
+lavapipe	trees: close C renderpass composite resolve moving (painter's order)	083a18f7084821a8
+lavapipe	trees: closer 1x renderpass composite direct at rest	9c7a6b2faa506a41
+lavapipe	trees: closer 1x renderpass composite direct at rest (painter's order)	9c7a6b2faa506a41
+lavapipe	trees: closer 1x renderpass composite direct moving	e45af03e688f4c03
+lavapipe	trees: closer 1x renderpass composite direct moving (painter's order)	e45af03e688f4c03
+lavapipe	trees: closer C renderpass composite resolve at rest	e9ea9ec7d61a39a6
+lavapipe	trees: closer C renderpass composite resolve at rest (painter's order)	e9ea9ec7d61a39a6
+lavapipe	trees: closer C renderpass composite resolve moving	07c94c40ef1a0315
+lavapipe	trees: closer C renderpass composite resolve moving (painter's order)	07c94c40ef1a0315
+lavapipe	trees: home 1x renderpass composite direct at rest	7a50ce50882634ad
+lavapipe	trees: home 1x renderpass composite direct at rest (painter's order)	95745d2a9f49c72e
+lavapipe	trees: home 1x renderpass composite direct moving	0f3f518094d76ab6
+lavapipe	trees: home 1x renderpass composite direct moving (painter's order)	9b2992eb3533ca87
+lavapipe	trees: home C renderpass composite resolve at rest	889e07e0324c5a18
+lavapipe	trees: home C renderpass composite resolve at rest (painter's order)	50e3c64bb622575f
+lavapipe	trees: home C renderpass composite resolve moving	f5bba0f7077a04a6
+lavapipe	trees: home C renderpass composite resolve moving (painter's order)	496da4977727dcd3
+lavapipe	trees: home at night 1x renderpass composite direct at rest	96009948333ec07a
+lavapipe	trees: home at night 1x renderpass composite direct at rest (painter's order)	b65210cfd6227974
+lavapipe	trees: home at night 1x renderpass composite direct moving	b35e9ececd50c475
+lavapipe	trees: home at night 1x renderpass composite direct moving (painter's order)	32aa0747ee018ce7
+lavapipe	trees: home at night C renderpass composite resolve at rest	0c22fbd848db6277
+lavapipe	trees: home at night C renderpass composite resolve at rest (painter's order)	efc77529a1729345
+lavapipe	trees: home at night C renderpass composite resolve moving	d3904c2ed6792ba7
+lavapipe	trees: home at night C renderpass composite resolve moving (painter's order)	e38b1d2db8011766
+lavapipe	trees: home in full mode 1x renderpass composite direct at rest	02d629a9c49f4f70
+lavapipe	trees: home in full mode C renderpass composite resolve at rest	d9c894bb6f092852
+lavapipe	trees: home on a wet night 1x renderpass composite direct at rest	ea216c5778fbbbda
+lavapipe	trees: home on a wet night 1x renderpass composite direct at rest (painter's order)	aa707f82ffa47cb8
+lavapipe	trees: home on a wet night 1x renderpass composite direct moving	f3cd08d3c3fa459c
+lavapipe	trees: home on a wet night 1x renderpass composite direct moving (painter's order)	85bfc7f3986c1aad
+lavapipe	trees: home on a wet night C renderpass composite resolve at rest	67e21672f7653096
+lavapipe	trees: home on a wet night C renderpass composite resolve at rest (painter's order)	da11611c5f81a20d
+lavapipe	trees: home on a wet night C renderpass composite resolve moving	ab4f98443af3dc3d
+lavapipe	trees: home on a wet night C renderpass composite resolve moving (painter's order)	4cc0a3a24629eba7
+lavapipe	trees: home without weather 1x renderpass composite direct at rest	f4d724eddff8d67b
+lavapipe	trees: home without weather 1x renderpass composite direct at rest (painter's order)	bf0d344e20eb972c
+lavapipe	trees: home without weather 1x renderpass composite direct moving	8496f48e987fa0a7
+lavapipe	trees: home without weather 1x renderpass composite direct moving (painter's order)	90f8affe63ba6b51
+lavapipe	trees: home without weather C renderpass composite resolve at rest	5c48a8e6fc456391
+lavapipe	trees: home without weather C renderpass composite resolve at rest (painter's order)	f2541988d6b4ca17
+lavapipe	trees: home without weather C renderpass composite resolve moving	0976038610a62868
+lavapipe	trees: home without weather C renderpass composite resolve moving (painter's order)	ec86335b9df1b5fa
