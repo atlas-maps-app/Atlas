@@ -1,10 +1,12 @@
 // draw_over's park shadows on the host's Vulkan (passes/Shadows.cpp's woods and tracks): a theme park's window drawn by
 // the ground alone with the sun up and with it set, which differ only by the woods' and the coaster tracks' shadows.
 // Away from the tracks' shadows the difference is the woods' union (th['shadow'] over the ground at shadow_op), held to
-// a CPU raster of the twin's woods path (each tree's 12-gon as the port projects it) at the standard 4x sample
-// positions; the tracks' shadows darken the ground along their paths. Drawn in runs of 5 segments
-// (Ground::cut_lines_at), the tracks' shadows give the bytes they give whole, in the renders' frame and in the app's
-// map.
+// a CPU raster of the trees' 12-gons at the standard 4x sample positions; the tracks' shadows darken the ground along
+// their paths. Held so to the trees and the tracks the frame decided, their points moved by the light
+// (passes::shadow_step) where the vertex stage places them (ground_places.hpp): a tree's 12-gon as its tile's words
+// hold it (park_shadows_test.cpp holds those), a track's points from its tile; and to the twin's paths, as the port
+// projects them. Drawn in runs of 5 segments (Ground::cut_lines_at), the tracks' shadows give the bytes they give
+// whole, in the renders' frame and in the app's map.
 #if !defined(__ANDROID__)
 
 #include "base/pymath/PyMath.hpp"
@@ -16,8 +18,10 @@
 #include "passes/Ground.hpp"
 #include "passes/LinePieces.hpp"
 #include "scene/Cover.hpp"
+#include "scene/Heaps.hpp"
 #include "scene/World.hpp"
 #include "tests/ground/ground_draw.hpp"
+#include "tests/ground/ground_places.hpp"
 #include "tests/ground/ground_support.hpp"
 #include "tests/ground/park_window.hpp"
 #include "twin/Twin.hpp"
@@ -30,8 +34,10 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <format>
 #include <optional>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -60,17 +66,77 @@ bool inside(const std::vector<std::array<double, 2>>& poly, double x, double y) 
     return w != 0;
 }
 
+/// The park's shadows in device px: each drawn tree's 12-gon, each track's shadow's path with its width.
+struct ParkShadows {
+    std::vector<test::Path> woods;
+    std::vector<test::Path> tracks;
+    std::vector<double> widths;
+};
+
 /// What a frame of the park drew: its pixels as the image holds them and in RGBA8, the runs of its lines, the ground's
-/// decisions, the twin's woods' subpaths and the tracks' shadows' paths (device px), with their widths.
+/// decisions, its shadows as the twin has them and, in the renders' frame, as the frame decided them (the app's map's
+/// tracks are metres wide).
 struct ParkDraw {
     gpu::Packed packed;
     gpu::Pixels pixels;
     std::uint32_t runs = 0;
     passes::GroundFrame decided;
-    std::vector<std::vector<std::array<double, 2>>> woods;
-    std::vector<std::vector<std::array<double, 2>>> tracks;
-    std::vector<double> widths;
+    ParkShadows twins;
+    ParkShadows as_decided;
 };
+
+/// The park's shadows the frame decided. A drawn tree's 12-gon is its shadow's points as its tile's words hold them (x,
+/// z in f32 from the tile's origin), moved by the light's step times its height; a track's shadow its points (a post's
+/// its foot and its top) moved so, at its line's height.
+ParkShadows decided_shadows(const passes::GroundFrame& f, const frame::FrameState& state) {
+    const test::Places places(state);
+    const auto density = static_cast<double>(state.block.camera.frame.z);
+    const geometry::P2 step = passes::shadow_step(f.light);
+    ParkShadows out;
+    std::vector<view::Vec3> corners;
+    for (const passes::DrawnTile& t : f.tiles) {
+        const geometry::GroundTile& g = *t.ground;
+        if (!f.woods || g.woods.empty()) continue;
+        const scene::Heaps::Writer held = state.heaps->writer(t.pass->ranges[0]);
+        const std::span<const std::byte> words = held.bytes();
+        for (std::uint32_t i = g.woods_first(); i < g.shadows.size(); ++i) {
+            if (f.shadow_drawn[t.shadows + i] == 0) continue;
+            const geometry::Shadow& sh = g.shadows[i];
+            corners.clear();
+            for (std::uint32_t k = 0; k < sh.count; ++k) {
+                std::array<float, 2> at{};
+                const std::size_t word = g.layout.shadow_points.first + (std::size_t{2} * (sh.first + k));
+                std::memcpy(at.data(), words.subspan(word * 4, sizeof at).data(), sizeof at);
+                corners.push_back({g.origin.x + static_cast<double>(at[0]) + (step.x * sh.h), sh.y,
+                                   g.origin.z + static_cast<double>(at[1]) + (step.z * sh.h)});
+            }
+            const std::vector<view::Point> ring = places.face(t, corners);
+            if (!ring.empty()) out.woods.push_back(places.device(ring));
+        }
+    }
+    for (const passes::TrackShadow& e : f.track_shadows) {
+        const passes::DrawnTile& t = f.tiles[e.tile];
+        const geometry::GroundTile& g = *t.ground;
+        const geometry::Polyline& pl = g.polylines[g.tracks[e.track].polyline];
+        std::vector<view::Point> path;
+        const auto add = [&](std::uint32_t k, double height) {
+            const geometry::P2& b = g.points[pl.first + k];
+            if (const auto q = places.point(t, {b.x + (step.x * height), pl.y, b.z + (step.z * height)})) {
+                path.push_back(*q);
+            }
+        };
+        if (e.post) {
+            add(e.first, 0.0);
+            add(e.first, g.heights[pl.height + e.first]);
+        } else {
+            for (std::uint32_t k = e.first; k < e.first + e.count; ++k) add(k, g.heights[pl.height + k]);
+        }
+        if (path.size() < 2) continue;
+        out.tracks.push_back(places.device(path));
+        out.widths.push_back(e.width * density);
+    }
+    return out;
+}
 
 /// How the park is drawn besides its camera and theme; by default as its woods' case draws it.
 struct ParkWay {
@@ -158,7 +224,7 @@ std::optional<ParkDraw> draw_park(const test::Session& session, const std::strin
                     p.push_back(
                         {static_cast<double>(e.points[k].x * density), static_cast<double>(e.points[k].y * density)});
                 }
-                d.woods.push_back(std::move(p));
+                d.twins.woods.push_back(std::move(p));
                 start = end;
             }
         } else if (e.slot > woods && e.slot <= woods + d.decided.track_shadows.size()) {
@@ -167,10 +233,11 @@ std::optional<ParkDraw> draw_park(const test::Session& session, const std::strin
             for (const twin::Point& q : e.points) {
                 p.push_back({static_cast<double>(q.x * density), static_cast<double>(q.y * density)});
             }
-            d.tracks.push_back(std::move(p));
-            d.widths.push_back(static_cast<double>(e.style.stroke_width * density));
+            d.twins.tracks.push_back(std::move(p));
+            d.twins.widths.push_back(static_cast<double>(e.style.stroke_width * density));
         }
     }
+    if (!way.grounded) d.as_decided = decided_shadows(g->decided(), state);
     for (const std::string& m : session.take_messages()) CHECK_MESSAGE(false, m);
     renderer->reset();
     return d;
@@ -187,7 +254,7 @@ double distance(const std::array<double, 2>& a, const std::array<double, 2>& b, 
 
 } // namespace
 
-TEST_CASE("ground: a park's woods' shadows are the union of the twin's 12-gons, sample for sample, under its tracks' "
+TEST_CASE("ground: a park's woods' shadows are the union of its trees' 12-gons, sample for sample, under its tracks' "
           "shadows") {
     auto session = test::open_session();
     if (!session) return;
@@ -217,107 +284,113 @@ TEST_CASE("ground: a park's woods' shadows are the union of the twin's 12-gons, 
     CHECK_FALSE(without->decided.woods);
     CHECK(without->decided.track_shadows.empty());
     CHECK(without->decided.shadows == a->decided.shadows);
-    REQUIRE(a->woods.size() > 20);
-    REQUIRE(!a->tracks.empty());
     const std::uint32_t w = a->pixels.width;
     const std::uint32_t h = a->pixels.height;
-    // the woods' union at the four samples of each pixel, and the pixels the tracks' shadows reach
-    std::vector<std::uint8_t> cpu(std::size_t{w} * h, 0);
-    std::vector<std::uint8_t> tracked(std::size_t{w} * h, 0);
-    for (const auto& p : a->woods) {
-        double x0 = p[0][0];
-        double x1 = x0;
-        double y0 = p[0][1];
-        double y1 = y0;
-        for (const auto& q : p) {
-            x0 = std::min(x0, q[0]);
-            x1 = std::max(x1, q[0]);
-            y0 = std::min(y0, q[1]);
-            y1 = std::max(y1, q[1]);
-        }
-        for (auto y = static_cast<std::int64_t>(std::max(0.0, std::floor(y0)));
-             y <= static_cast<std::int64_t>(std::min(static_cast<double>(h) - 1, std::floor(y1))); ++y) {
-            for (auto x = static_cast<std::int64_t>(std::max(0.0, std::floor(x0)));
-                 x <= static_cast<std::int64_t>(std::min(static_cast<double>(w) - 1, std::floor(x1))); ++x) {
-                std::uint8_t& c = cpu[(static_cast<std::size_t>(y) * w) + static_cast<std::size_t>(x)];
-                for (std::size_t k = 0; k < samples.size(); ++k) {
-                    if (inside(p, static_cast<double>(x) + samples[k][0], static_cast<double>(y) + samples[k][1])) {
-                        c = static_cast<std::uint8_t>(c | (1U << k));
-                    }
-                }
+    const auto op = static_cast<double>(static_cast<float>(passes::printed(up.shadow_opacity, 2)));
+    const std::array<double, 3> shadow{static_cast<double>(up.shadow.r), static_cast<double>(up.shadow.g),
+                                       static_cast<double>(up.shadow.b)};
+    const auto darken = [&](const std::string& whose, const ParkShadows& cast) {
+        CAPTURE(whose);
+        REQUIRE(cast.woods.size() > 20);
+        REQUIRE(!cast.tracks.empty());
+        // the woods' union at the four samples of each pixel, and the pixels the tracks' shadows reach
+        std::vector<std::uint8_t> cpu(std::size_t{w} * h, 0);
+        std::vector<std::uint8_t> tracked(std::size_t{w} * h, 0);
+        for (const test::Path& p : cast.woods) {
+            double x0 = p[0][0];
+            double x1 = x0;
+            double y0 = p[0][1];
+            double y1 = y0;
+            for (const auto& q : p) {
+                x0 = std::min(x0, q[0]);
+                x1 = std::max(x1, q[0]);
+                y0 = std::min(y0, q[1]);
+                y1 = std::max(y1, q[1]);
             }
-        }
-    }
-    std::size_t darkened = 0;
-    std::size_t along = 0;
-    for (std::size_t t = 0; t < a->tracks.size(); ++t) {
-        const auto& p = a->tracks[t];
-        const double reach = (a->widths[t] / 2) + 2.0;
-        for (std::size_t k = 0; k + 1 < p.size(); ++k) {
-            const double x0 = std::min(p[k][0], p[k + 1][0]) - reach;
-            const double x1 = std::max(p[k][0], p[k + 1][0]) + reach;
-            const double y0 = std::min(p[k][1], p[k + 1][1]) - reach;
-            const double y1 = std::max(p[k][1], p[k + 1][1]) + reach;
             for (auto y = static_cast<std::int64_t>(std::max(0.0, std::floor(y0)));
                  y <= static_cast<std::int64_t>(std::min(static_cast<double>(h) - 1, std::floor(y1))); ++y) {
                 for (auto x = static_cast<std::int64_t>(std::max(0.0, std::floor(x0)));
                      x <= static_cast<std::int64_t>(std::min(static_cast<double>(w) - 1, std::floor(x1))); ++x) {
-                    const double d =
-                        distance(p[k], p[k + 1], static_cast<double>(x) + 0.5, static_cast<double>(y) + 0.5);
-                    if (d > reach) continue;
-                    const std::size_t i = (static_cast<std::size_t>(y) * w) + static_cast<std::size_t>(x);
-                    tracked[i] = 1;
-                    // a pixel the shadow wholly covers, away from the woods': darker with the sun up
-                    if (d + 0.75 < a->widths[t] / 2 && cpu[i] == 0) {
-                        ++along;
-                        const std::uint8_t* pa = &a->pixels.rgba[i * 4];
-                        const std::uint8_t* pb = &b->pixels.rgba[i * 4];
-                        if (pa[0] + pa[1] + pa[2] + 3 < pb[0] + pb[1] + pb[2]) ++darkened;
+                    std::uint8_t& c = cpu[(static_cast<std::size_t>(y) * w) + static_cast<std::size_t>(x)];
+                    for (std::size_t k = 0; k < samples.size(); ++k) {
+                        if (inside(p, static_cast<double>(x) + samples[k][0], static_cast<double>(y) + samples[k][1])) {
+                            c = static_cast<std::uint8_t>(c | (1U << k));
+                        }
                     }
                 }
             }
         }
-    }
-    // the GPU's coverage away from the tracks' shadows: (without - with) / (shadow_op · (without - shadow))
-    const auto op = static_cast<double>(static_cast<float>(passes::printed(up.shadow_opacity, 2)));
-    const std::array<double, 3> shadow{static_cast<double>(up.shadow.r), static_cast<double>(up.shadow.g),
-                                       static_cast<double>(up.shadow.b)};
-    std::size_t told = 0;
-    std::size_t off = 0;
-    std::size_t covered = 0;
-    double worst = 0;
-    for (std::size_t i = 0; i < std::size_t{w} * h; ++i) {
-        if (tracked[i] != 0) continue;
-        const std::uint8_t* pa = &a->pixels.rgba[i * 4];
-        const std::uint8_t* pb = &b->pixels.rgba[i * 4];
-        int best = 0;
-        double span = 0;
-        for (int k = 0; k < 3; ++k) {
-            const double s = std::abs(static_cast<double>(pb[k]) - shadow[static_cast<std::size_t>(k)]);
-            if (s > span) {
-                span = s;
-                best = k;
+        std::size_t darkened = 0;
+        std::size_t along = 0;
+        for (std::size_t t = 0; t < cast.tracks.size(); ++t) {
+            const test::Path& p = cast.tracks[t];
+            const double reach = (cast.widths[t] / 2) + 2.0;
+            for (std::size_t k = 0; k + 1 < p.size(); ++k) {
+                const double x0 = std::min(p[k][0], p[k + 1][0]) - reach;
+                const double x1 = std::max(p[k][0], p[k + 1][0]) + reach;
+                const double y0 = std::min(p[k][1], p[k + 1][1]) - reach;
+                const double y1 = std::max(p[k][1], p[k + 1][1]) + reach;
+                for (auto y = static_cast<std::int64_t>(std::max(0.0, std::floor(y0)));
+                     y <= static_cast<std::int64_t>(std::min(static_cast<double>(h) - 1, std::floor(y1))); ++y) {
+                    for (auto x = static_cast<std::int64_t>(std::max(0.0, std::floor(x0)));
+                         x <= static_cast<std::int64_t>(std::min(static_cast<double>(w) - 1, std::floor(x1))); ++x) {
+                        const double d =
+                            distance(p[k], p[k + 1], static_cast<double>(x) + 0.5, static_cast<double>(y) + 0.5);
+                        if (d > reach) continue;
+                        const std::size_t i = (static_cast<std::size_t>(y) * w) + static_cast<std::size_t>(x);
+                        tracked[i] = 1;
+                        // a pixel the shadow wholly covers, away from the woods': darker with the sun up
+                        if (d + 0.75 < cast.widths[t] / 2 && cpu[i] == 0) {
+                            ++along;
+                            const std::uint8_t* pa = &a->pixels.rgba[i * 4];
+                            const std::uint8_t* pb = &b->pixels.rgba[i * 4];
+                            if (pa[0] + pa[1] + pa[2] + 3 < pb[0] + pb[1] + pb[2]) ++darkened;
+                        }
+                    }
+                }
             }
         }
-        const double want = static_cast<double>(std::popcount(cpu[i])) / 4;
-        if (want == 1.0) ++covered;
-        if (span < 24) continue;
-        ++told;
-        const double got = (static_cast<double>(pb[best]) - static_cast<double>(pa[best])) /
-                           (op * (static_cast<double>(pb[best]) - shadow[static_cast<std::size_t>(best)]));
-        const double d = std::abs(got - want);
-        worst = std::max(worst, d);
-        if (d > 0.25 + 0.05) ++off;
-    }
-    MESSAGE("the park by day: " << a->woods.size() << " trees' shadows, " << a->tracks.size()
-                                << " tracks' shadows' paths (" << a->decided.track_shadows.size() << " elements); "
-                                << covered << " pixels wholly in the woods' shadow; of " << told
-                                << " pixels that tell, " << off << " off by more than a sample, the worst by " << worst
-                                << "; " << darkened << " of " << along << " pixels along the tracks' shadows darker");
-    CHECK(covered > 1000);
-    CHECK(off <= told / 20000);
-    CHECK(along > 50);
-    CHECK(static_cast<double>(darkened) >= 0.95 * static_cast<double>(along));
+        // the GPU's coverage away from the tracks' shadows: (without - with) / (shadow_op · (without - shadow))
+        std::size_t told = 0;
+        std::size_t off = 0;
+        std::size_t covered = 0;
+        double worst = 0;
+        for (std::size_t i = 0; i < std::size_t{w} * h; ++i) {
+            if (tracked[i] != 0) continue;
+            const std::uint8_t* pa = &a->pixels.rgba[i * 4];
+            const std::uint8_t* pb = &b->pixels.rgba[i * 4];
+            int best = 0;
+            double span = 0;
+            for (int k = 0; k < 3; ++k) {
+                const double s = std::abs(static_cast<double>(pb[k]) - shadow[static_cast<std::size_t>(k)]);
+                if (s > span) {
+                    span = s;
+                    best = k;
+                }
+            }
+            const double want = static_cast<double>(std::popcount(cpu[i])) / 4;
+            if (want == 1.0) ++covered;
+            if (span < 24) continue;
+            ++told;
+            const double got = (static_cast<double>(pb[best]) - static_cast<double>(pa[best])) /
+                               (op * (static_cast<double>(pb[best]) - shadow[static_cast<std::size_t>(best)]));
+            const double d = std::abs(got - want);
+            worst = std::max(worst, d);
+            if (d > 0.25 + 0.05) ++off;
+        }
+        MESSAGE("the park by day: " << cast.woods.size() << " trees' shadows and " << cast.tracks.size()
+                                    << " tracks' shadows' paths (" << a->decided.track_shadows.size() << " elements), "
+                                    << whose << "; " << covered << " pixels wholly in the woods' shadow; of " << told
+                                    << " pixels that tell, " << off << " off by more than a sample, the worst by "
+                                    << worst << "; " << darkened << " of " << along
+                                    << " pixels along the tracks' shadows darker");
+        CHECK(covered > 1000);
+        CHECK(off <= told / 20000);
+        CHECK(along > 50);
+        CHECK(static_cast<double>(darkened) >= 0.95 * static_cast<double>(along));
+    };
+    darken("the twin's", a->twins);
+    darken("as decided", a->as_decided);
 }
 
 TEST_CASE("ground: a park's tracks' shadows drawn in runs of 5 segments give the bytes they give whole, in the "
