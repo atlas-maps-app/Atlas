@@ -14,7 +14,6 @@
 #include "tests/load/corner.hpp"
 #include "tests/tiles/support.hpp"
 #include "tiles/Style.hpp"
-#include "twin/Twin.hpp"
 #include "view/Frames.hpp"
 
 #include <doctest/doctest.h>
@@ -324,7 +323,6 @@ TEST_CASE("ground: a neighbouring frame cell's tiles are decided in their own fr
     w.set_active(m.windows.back().first);
     style::CameraState c = test::s1_camera(m.at(1.0, -1.0)[0], m.at(1.0, -1.0)[1], 0.0, 60.0, 400.0);
     std::uint64_t n = 0;
-    twin::Stream stream;
     const auto frames = [&](int count) {
         for (int k = 0; k < count; ++k) {
             now += 0.016;
@@ -335,7 +333,7 @@ TEST_CASE("ground: a neighbouring frame cell's tiles are decided in their own fr
         }
         now += 1.0; // past every fade
         (*builder)->set_inputs({.camera = c, .theme = test::sunny(), .seconds = now, .scene = &w});
-        (*builder)->emit(stream, ++n);
+        CHECK((*builder)->decide(++n));
     };
     const auto check = [&](bool rest) {
         c.flags = rest ? style::camera_flag::rest : 0U;

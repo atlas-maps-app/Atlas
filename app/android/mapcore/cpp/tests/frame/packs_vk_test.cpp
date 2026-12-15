@@ -18,7 +18,6 @@
 #include "tests/gpu/gpu_fixture.hpp"
 #include "tests/load/corner.hpp"
 #include "tiles/Container.hpp"
-#include "twin/Twin.hpp"
 
 #include <doctest/doctest.h>
 
@@ -312,10 +311,10 @@ TEST_CASE("a pack's own stage T: built once when it is drawn, published to the f
     MESSAGE("the synthetic pack's stage T: " << seen->tiles << " tile, " << seen->features << " features, in "
                                              << built->build_ms << " ms");
 
-    // The frame builder's own stage F hands it to the passes (FrameState::active_pack), as it records or emits a frame.
+    // The frame builder's own stage F hands it to the passes (FrameState::active_pack), as it records a frame or
+    // decides one.
     const std::weak_ptr<const void> kept = built->passes[0].cpu;
-    twin::Stream stream;
-    fb.emit(stream, 5);
+    CHECK(fb.decide(5));
     CHECK(fb.state().active_pack == built);
     CHECK(fb.state().coarser_pack == nullptr);
     // More frames of the same pack: built once.
@@ -413,9 +412,8 @@ TEST_CASE("a pack's own stage T builds no pass whose parts are all left out, and
     CHECK(seen->tiles == 1);
     CHECK(seen->features == test::building::tile_features);
     CHECK(joined->source.get() == w.active());
-    // the frame builder's own stage F hands the joined pack to the passes, as it emits a frame
-    twin::Stream stream;
-    fb.emit(stream, ++n);
+    // the frame builder's own stage F hands the joined pack to the passes, as it decides a frame
+    CHECK(fb.decide(++n));
     CHECK(fb.state().active_pack == joined);
     // Left out and drawn again: nothing is built again; what was built stays while the pack does.
     frames(style::camera_part::ground_text, 3);
@@ -605,14 +603,13 @@ TEST_CASE("a frame cell composed again under its id is drawn with a stage T on e
     camera.latitude = house[0];
     camera.longitude = house[1];
     fb.set_inputs({.camera = camera, .scene = &w});
-    // a frame as the loop draws it: derived, the world updated, every pass's stage F (FrameBuilder::emit)
-    twin::Stream stream;
+    // a frame as the loop draws it: derived, the world updated, every pass's stage F (FrameBuilder::decide)
     std::uint64_t n = 0;
     const auto frame = [&] {
         const std::size_t before = probe.handed().size();
         ++n;
         now = static_cast<double>(n) * 0.016;
-        fb.emit(stream, n);
+        CHECK(fb.decide(n));
         ATLAS_REQUIRE(probe.handed().size() == before + 1, "the frame was derived and its stage F ran");
         w.residency().wait_idle();
     };
@@ -700,13 +697,12 @@ TEST_CASE("a frame cell composed again beside the one drawn keeps its stage T fo
     camera.longitude = m.lon0 + (1.0 / m.kx);
     fb.set_inputs({.camera = camera, .scene = &w});
     w.set_active(m.windows.back().first);
-    twin::Stream stream;
     std::uint64_t n = 0;
     const auto frame = [&] {
         const std::size_t before = probe.handed().size();
         ++n;
         now = static_cast<double>(n) * 0.016;
-        fb.emit(stream, n);
+        CHECK(fb.decide(n));
         ATLAS_REQUIRE(probe.handed().size() == before + 1, "the frame was derived and its stage F ran");
         w.residency().wait_idle();
     };
@@ -809,13 +805,12 @@ TEST_CASE("a frame cell composed again stays the pack drawn where another pack h
     ATLAS_REQUIRE(!first.path.empty() && !second.path.empty());
     ATLAS_REQUIRE(w.store().add(first).has_value());
     fb.set_inputs({.camera = camera, .scene = &w});
-    twin::Stream stream;
     std::uint64_t n = 0;
     std::vector<std::string> drawn; // the pack drawn by each frame
     const auto frame = [&] {
         ++n;
         now = static_cast<double>(n) * 0.016;
-        fb.emit(stream, n);
+        CHECK(fb.decide(n));
         w.residency().wait_idle();
         drawn.push_back(w.active() != nullptr ? w.active()->id : std::string());
     };
@@ -901,14 +896,13 @@ TEST_CASE("a pack added again whole under its id in another style is drawn with 
     const std::string id = "styled";
     ATLAS_REQUIRE(w.store().add({.id = id, .kind = tiles::PackKind::bundled, .path = first}).has_value());
     fb.set_inputs({.camera = over_the_tile(), .scene = &w});
-    // a frame as the loop draws it: derived, the world updated, every pass's stage F (FrameBuilder::emit)
-    twin::Stream stream;
+    // a frame as the loop draws it: derived, the world updated, every pass's stage F (FrameBuilder::decide)
     std::uint64_t n = 0;
     const auto frame = [&] {
         const std::size_t before = probe.handed().size();
         ++n;
         now = static_cast<double>(n) * 0.016;
-        fb.emit(stream, n);
+        CHECK(fb.decide(n));
         ATLAS_REQUIRE(probe.handed().size() == before + 1, "the frame was derived and its stage F ran");
         w.residency().wait_idle();
     };

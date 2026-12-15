@@ -2,8 +2,8 @@
 // output shows a moment the inputs bring once every pass is ready for it, the frames before it showing the moment they
 // showed; every pass is asked about it each frame until then, with the frame before's state and the moment's shaders'
 // Theme; a moment asked about stays asked about until it is shown, though the inputs move on, and the frame that shows
-// it after they have calls the wake; back at the moment shown, nothing is asked about; the first frame and the twin's,
-// which draws nothing, take the inputs' moment at once.
+// it after they have calls the wake; back at the moment shown, nothing is asked about; the first frame and one
+// derived without an output, which draws nothing, take the inputs' moment at once.
 #if !defined(__ANDROID__)
 
 #include "frame/FrameBuilder.hpp"
@@ -13,7 +13,6 @@
 #include "standin/View.hpp"
 #include "style/Theme.hpp"
 #include "tests/gpu/gpu_fixture.hpp"
-#include "twin/Twin.hpp"
 
 #include <doctest/doctest.h>
 
@@ -161,10 +160,10 @@ TEST_CASE("frame: a new moment is shown once every pass is ready for it, the fra
     frame_at(c);
     CHECK(showing(c));
     CHECK(waiting.asked.size() == 6);
-    // the twin, which has no frames to keep even, takes the inputs' moment at once; a frame at it asks nothing
+    // a frame derived without an output has no frames to keep even: it takes the inputs' moment at once, and a frame at
+    // it asks nothing
     (*builder)->set_inputs({.camera = camera, .theme = a});
-    twin::Stream out;
-    (*builder)->emit(out, 99);
+    CHECK((*builder)->derive(99, 0, nullptr));
     CHECK(showing(a));
     frame_at(a);
     CHECK(showing(a));
