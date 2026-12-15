@@ -2,16 +2,18 @@
 // Westerkerk home, the frame drawn with the sun up and with it set differ only by the shadows.
 //
 // Drawn sharp (the moments without a blur: golden and noon), their difference is the shadows' coverage per pixel
-// (th['shadow'] over the ground at shadow_op). It is held to a CPU raster of the twin's shadow paths (the port's own
-// polygons: K8's hull2 of each footprint and its moved top, each raised outline moved, each crown's 16-gon), their
-// union at the standard 4x sample positions: the vertex stage's swept hulls (passes/Shadows.cpp) cover what the port's
-// hulls cover, sample for sample but where an edge passes within float rounding of a sample.
+// (th['shadow'] over the ground at shadow_op). It is held to a CPU raster of the shadows' outlines (the sun's own,
+// sun::shadows_of: K8's hull2 of each footprint and its moved top, each raised outline moved, each crown's 16-gon),
+// their union at the standard 4x sample positions: the vertex stage's swept hulls (passes/Shadows.cpp) cover what those
+// hulls cover, sample for sample but where an edge passes within float rounding of a sample. Held so to the casters
+// the frame decided, their outlines' points where the vertex stage places them (ground_places.hpp), and to the twin's
+// shadow paths.
 //
 // Drawn soft (the sunny moment's 0.6 CSS px, in full mode: structural mode turns the renders' filters off), each step
-// is held to the CPU's: the box the GPU measured to the twin's
-// paths' (one print step at most), the grid it worked out to fx::blur_grid's from that box, its mask to the twin's
-// paths rastered on that grid (sample for sample, as above), its blur of that mask to fx::square_blur_cpu's and the
-// fade bit for bit, and the frame to the result drawn back as soft_fs draws it.
+// is held to the CPU's: the box the GPU measured to the same outlines' (one print step at most), the grid it worked out
+// to fx::blur_grid's from that box, its mask to the outlines rastered on that grid (sample for sample, as above), its
+// blur of that mask to fx::square_blur_cpu's and the fade bit for bit, and the frame to the result drawn back as
+// soft_fs draws it.
 //
 // And the soft shadows' kept mask (passes/Shadows.cpp's key_shadow_mask): the same frames drawn with the mask made
 // every frame (make_mask_always) and kept where nothing it reads moved are the same pixels, frame for frame, and a
@@ -23,7 +25,9 @@
 #include "fx/BlurGrid.hpp"
 #include "gen/layouts.hpp"
 #include "passes/Ground.hpp"
+#include "sun/Hulls.hpp"
 #include "tests/ground/ground_draw.hpp"
+#include "tests/ground/ground_places.hpp"
 #include "tests/ground/ground_support.hpp"
 #include "twin/Twin.hpp"
 
@@ -38,7 +42,9 @@
 #include <filesystem>
 #include <limits>
 #include <optional>
+#include <span>
 #include <string>
+#include <utility>
 #include <vector>
 
 using namespace atlas;
@@ -66,69 +72,10 @@ bool inside(const std::vector<std::array<double, 2>>& poly, double x, double y) 
     return w != 0;
 }
 
-/// The frames without their quay walls and the walls' reflections: their light changes with the sun's too, as the
-/// ground's world has no sun bits and a wall facing the sun is lit by day without them.
-void no_walls(passes::Ground& g) {
-    g.draw_quays(false);
-    g.draw_reflections(false);
-}
-
-} // namespace
-
-TEST_CASE("ground: the shadows' union covers the twin's shadow paths, sample for sample") {
-    const std::string dir = test::environment("ATLAS_TILES_DIR");
-    if (dir.empty()) {
-        MESSAGE("ATLAS_TILES_DIR is not set: the shadows are not drawn over the bundled packs here");
-        return;
-    }
-    auto session = test::open_session();
-    if (!session) return;
-    const style::CameraState camera = test::home_camera();
-    // the sunny moment's light with the sharp shadows of a moment without a blur
-    style::ThemeBlock up = test::sunny();
-    up.flags &= ~style::theme_flag::shadow_blur;
-    up.shadow_blur = 0.0;
-    style::ThemeBlock set = up;
-    set.sun_vector = {0.0, -1.0, 0.0};
-    set.sun_elevation = -5.0;
-    // the frame with the sun up, and its twin's shadow paths in device px
-    std::vector<std::vector<std::array<double, 2>>> polys;
-    std::size_t tiles = 0;
-    const auto a = test::draw_ground(
-        *session, camera, up, dir, "amsterdam",
-        [&](passes::Ground& g, const frame::FrameState& state) {
-            twin::Stream s;
-            g.emit(state, s, passes::Ground::phase_opaque);
-            const twin::Decoded d = twin::decode(s.bytes());
-            REQUIRE(d.error.empty());
-            const std::uint32_t slot = g.slot(geometry::group::shadow, 0, 0);
-            // device px as the vertex stage finds them: CSS px times the density, f32
-            const float density = state.block.camera.frame.z;
-            for (const twin::Element& e : d.document.elements) {
-                if (e.layer != twin::Layer::ground || e.slot != slot) continue;
-                if (e.kind != twin::Op::path || e.clip != twin::none) continue;
-                std::vector<std::array<double, 2>> p;
-                p.reserve(e.points.size());
-                for (const twin::Point& q : e.points) {
-                    p.push_back({static_cast<double>(q.x * density), static_cast<double>(q.y * density)});
-                }
-                polys.push_back(std::move(p));
-            }
-            tiles = g.decided().tiles.size();
-        },
-        40, no_walls);
-    ATLAS_REQUIRE(a.has_value(), "the frame with the sun up was not drawn");
-    CHECK(a->decided.shadows);
-    const auto b = test::draw_ground(*session, camera, set, dir, "amsterdam", {}, 40, no_walls);
-    ATLAS_REQUIRE(b.has_value(), "the frame with the sun set was not drawn");
-    CHECK_FALSE(b->decided.shadows);
-    for (const std::string& m : session->take_messages()) CHECK_MESSAGE(false, m);
-    REQUIRE(polys.size() > 100);
-    // the union of the paths at the four samples of each pixel
-    const std::uint32_t w = a->pixels.width;
-    const std::uint32_t h = a->pixels.height;
-    std::vector<std::uint8_t> cpu(std::size_t{w} * h, 0);
-    for (const auto& p : polys) {
+/// The union of `paths` (in the pixels of a w × h raster) at the four samples of each pixel: a bit a sample.
+std::vector<std::uint8_t> union_of(const std::vector<test::Path>& paths, std::size_t w, std::size_t h) {
+    std::vector<std::uint8_t> out(w * h, 0);
+    for (const test::Path& p : paths) {
         double x0 = p[0][0];
         double x1 = x0;
         double y0 = p[0][1];
@@ -145,7 +92,7 @@ TEST_CASE("ground: the shadows' union covers the twin's shadow paths, sample for
         const auto py1 = static_cast<std::int64_t>(std::min(static_cast<double>(h) - 1, std::floor(y1)));
         for (std::int64_t y = py0; y <= py1; ++y) {
             for (std::int64_t x = px0; x <= px1; ++x) {
-                std::uint8_t& c = cpu[(static_cast<std::size_t>(y) * w) + static_cast<std::size_t>(x)];
+                std::uint8_t& c = out[(static_cast<std::size_t>(y) * w) + static_cast<std::size_t>(x)];
                 for (std::size_t k = 0; k < samples.size(); ++k) {
                     if ((c & (1U << k)) != 0) continue;
                     if (inside(p, static_cast<double>(x) + samples[k][0], static_cast<double>(y) + samples[k][1])) {
@@ -155,64 +102,158 @@ TEST_CASE("ground: the shadows' union covers the twin's shadow paths, sample for
             }
         }
     }
-    // the GPU's coverage: (without - with) / (shadow_op · (without - shadow)), on the channel that tells it best
-    const double op = up.shadow_opacity;
-    const std::array<double, 3> shadow{static_cast<double>(up.shadow.r), static_cast<double>(up.shadow.g),
-                                       static_cast<double>(up.shadow.b)};
-    std::size_t off = 0;
-    std::size_t covered = 0;
-    std::size_t told = 0;
-    double worst = 0;
-    for (std::size_t i = 0; i < std::size_t{w} * h; ++i) {
-        const std::uint8_t* pa = &a->pixels.rgba[i * 4];
-        const std::uint8_t* pb = &b->pixels.rgba[i * 4];
-        int best = 0;
-        double span = 0;
-        for (int k = 0; k < 3; ++k) {
-            const double s = std::abs(static_cast<double>(pb[k]) - shadow[static_cast<std::size_t>(k)]);
-            if (s > span) {
-                span = s;
-                best = k;
-            }
-        }
-        const double want = static_cast<double>(std::popcount(cpu[i])) / 4;
-        if (want == 1.0) ++covered;
-        if (span < 24) continue; // the ground's colour too near the shadow's to tell
-        ++told;
-        const double got = (static_cast<double>(pb[best]) - static_cast<double>(pa[best])) /
-                           (op * (static_cast<double>(pb[best]) - shadow[static_cast<std::size_t>(best)]));
-        const double d = std::abs(got - want);
-        worst = std::max(worst, d);
-        // a sample may flip where an edge passes within float rounding of it: a quarter, and the 8 bits' rounding
-        if (d > 0.25 + 0.05) ++off;
-    }
-    MESSAGE("home sunny: " << tiles << " tiles, " << polys.size() << " shadow paths in the twin; " << covered
-                           << " pixels wholly in shadow; of " << told << " pixels that tell, " << off
-                           << " off by more than a sample, the worst by " << worst);
-    CHECK(static_cast<double>(covered) > 0.2 * static_cast<double>(w) * h);
-    CHECK(off <= told / 20000);
+    return out;
 }
 
-namespace {
-
 /// The twin's shadow paths at the frame `g` last drew, CSS px as the SVG prints them.
-std::vector<std::vector<std::array<float, 2>>> twin_paths(passes::Ground& g, const frame::FrameState& state) {
+std::vector<std::vector<view::Point>> twin_paths(passes::Ground& g, const frame::FrameState& state) {
     twin::Stream s;
     g.emit(state, s, passes::Ground::phase_opaque);
     const twin::Decoded d = twin::decode(s.bytes());
     REQUIRE(d.error.empty());
     const std::uint32_t slot = g.slot(geometry::group::shadow, 0, 0);
-    std::vector<std::vector<std::array<float, 2>>> out;
+    std::vector<std::vector<view::Point>> out;
     for (const twin::Element& e : d.document.elements) {
         if (e.layer != twin::Layer::ground || e.slot != slot) continue;
         if (e.kind != twin::Op::path || e.clip != twin::none) continue;
-        std::vector<std::array<float, 2>> p;
-        p.reserve(e.points.size());
-        for (const twin::Point& q : e.points) p.push_back({q.x, q.y});
-        out.push_back(std::move(p));
+        out.emplace_back(e.points.begin(), e.points.end());
     }
     return out;
 }
+
+/// The shadows the frame decided, CSS px: for each drawn tile's casters but those whose shadow it leaves out, the
+/// outline their shadow covers under the frame's sun (sun::shadows_of), kept as Camera.poly keeps it (within 900 px of
+/// the picture, a tree's within 40), where the vertex stage places its points.
+std::vector<std::vector<view::Point>> decided_paths(const passes::GroundFrame& f, const test::Places& places) {
+    const sun::Sun light{.x = f.sun_x, .y = f.sun_y, .z = f.sun_z};
+    std::vector<std::vector<view::Point>> out;
+    std::vector<geometry::P2> ring;
+    std::vector<view::Vec3> corners;
+    passes::PolyScratch scratch;
+    for (const passes::DrawnTile& t : f.tiles) {
+        const geometry::GroundTile& g = *t.ground;
+        if (g.casters == nullptr || g.no_shadows) continue;
+        std::vector<std::uint8_t> solid_out(g.casters->solids.size(), 0);
+        std::vector<std::uint8_t> tree_out(g.casters->trees.x.size(), 0);
+        for (std::uint32_t i = 0; i < g.woods_first(); ++i) {
+            if (f.shadow_drawn[t.shadows + i] != 0) continue;
+            (g.shadows[i].tree ? tree_out : solid_out).at(g.shadows[i].owner) = 1;
+        }
+        const sun::TileShadows s = sun::shadows_of(g.casters->solids, g.casters->trees, light, {});
+        for (std::uint32_t p = 0; p < s.size(); ++p) {
+            const bool tree = s.kind[p] == sun::ShadowKind::tree;
+            if ((tree ? tree_out : solid_out).at(s.owner[p]) != 0) continue;
+            const std::span<const double> xs = s.xs(p);
+            const std::span<const double> zs = s.zs(p);
+            ring.clear();
+            corners.clear();
+            for (std::size_t k = 0; k < xs.size(); ++k) {
+                ring.push_back({.x = xs[k], .z = zs[k]});
+                corners.push_back({xs[k], s.y[p], zs[k]});
+            }
+            const passes::ProjectedPoly kept =
+                passes::project_poly(*t.cam, ring, s.y[p], tree ? 40.0 : 900.0, scratch.cs, scratch.sp);
+            if (kept.points < 3 || !kept.inside) continue;
+            std::vector<view::Point> at = places.face(t, corners);
+            if (!at.empty()) out.push_back(std::move(at));
+        }
+    }
+    return out;
+}
+
+/// The frames without their quay walls and the walls' reflections: their light changes with the sun's too, as the
+/// ground's world has no sun bits and a wall facing the sun is lit by day without them.
+void no_walls(passes::Ground& g) {
+    g.draw_quays(false);
+    g.draw_reflections(false);
+}
+
+} // namespace
+
+TEST_CASE("ground: the shadows' union covers the decided casters' outlines, sample for sample") {
+    const std::string dir = test::environment("ATLAS_TILES_DIR");
+    if (dir.empty()) {
+        MESSAGE("ATLAS_TILES_DIR is not set: the shadows are not drawn over the bundled packs here");
+        return;
+    }
+    auto session = test::open_session();
+    if (!session) return;
+    const style::CameraState camera = test::home_camera();
+    // the sunny moment's light with the sharp shadows of a moment without a blur
+    style::ThemeBlock up = test::sunny();
+    up.flags &= ~style::theme_flag::shadow_blur;
+    up.shadow_blur = 0.0;
+    style::ThemeBlock set = up;
+    set.sun_vector = {0.0, -1.0, 0.0};
+    set.sun_elevation = -5.0;
+    // the frame with the sun up, and its shadows' outlines in device px
+    std::vector<test::Path> twins;
+    std::vector<test::Path> decided;
+    std::size_t tiles = 0;
+    const auto a = test::draw_ground(
+        *session, camera, up, dir, "amsterdam",
+        [&](passes::Ground& g, const frame::FrameState& state) {
+            const test::Places places(state);
+            for (const auto& p : twin_paths(g, state)) twins.push_back(places.device(p));
+            for (const auto& p : decided_paths(g.decided(), places)) decided.push_back(places.device(p));
+            tiles = g.decided().tiles.size();
+        },
+        40, no_walls);
+    ATLAS_REQUIRE(a.has_value(), "the frame with the sun up was not drawn");
+    CHECK(a->decided.shadows);
+    const auto b = test::draw_ground(*session, camera, set, dir, "amsterdam", {}, 40, no_walls);
+    ATLAS_REQUIRE(b.has_value(), "the frame with the sun set was not drawn");
+    CHECK_FALSE(b->decided.shadows);
+    for (const std::string& m : session->take_messages()) CHECK_MESSAGE(false, m);
+    const std::uint32_t w = a->pixels.width;
+    const std::uint32_t h = a->pixels.height;
+    const double op = up.shadow_opacity;
+    const std::array<double, 3> shadow{static_cast<double>(up.shadow.r), static_cast<double>(up.shadow.g),
+                                       static_cast<double>(up.shadow.b)};
+    const auto covers = [&](const std::string& whose, const std::vector<test::Path>& polys) {
+        CAPTURE(whose);
+        REQUIRE(polys.size() > 100);
+        // the union of the paths at the four samples of each pixel
+        const std::vector<std::uint8_t> cpu = union_of(polys, w, h);
+        // the GPU's coverage: (without - with) / (shadow_op · (without - shadow)), on the channel that tells it best
+        std::size_t off = 0;
+        std::size_t covered = 0;
+        std::size_t told = 0;
+        double worst = 0;
+        for (std::size_t i = 0; i < std::size_t{w} * h; ++i) {
+            const std::uint8_t* pa = &a->pixels.rgba[i * 4];
+            const std::uint8_t* pb = &b->pixels.rgba[i * 4];
+            int best = 0;
+            double span = 0;
+            for (int k = 0; k < 3; ++k) {
+                const double s = std::abs(static_cast<double>(pb[k]) - shadow[static_cast<std::size_t>(k)]);
+                if (s > span) {
+                    span = s;
+                    best = k;
+                }
+            }
+            const double want = static_cast<double>(std::popcount(cpu[i])) / 4;
+            if (want == 1.0) ++covered;
+            if (span < 24) continue; // the ground's colour too near the shadow's to tell
+            ++told;
+            const double got = (static_cast<double>(pb[best]) - static_cast<double>(pa[best])) /
+                               (op * (static_cast<double>(pb[best]) - shadow[static_cast<std::size_t>(best)]));
+            const double d = std::abs(got - want);
+            worst = std::max(worst, d);
+            // a sample may flip where an edge passes within float rounding of it: a quarter, and the 8 bits' rounding
+            if (d > 0.25 + 0.05) ++off;
+        }
+        MESSAGE("home sunny: " << tiles << " tiles, " << polys.size() << " shadow paths, " << whose << "; " << covered
+                               << " pixels wholly in shadow; of " << told << " pixels that tell, " << off
+                               << " off by more than a sample, the worst by " << worst);
+        CHECK(static_cast<double>(covered) > 0.2 * static_cast<double>(w) * h);
+        CHECK(off <= told / 20000);
+    };
+    covers("the twin's", twins);
+    covers("as decided", decided);
+}
+
+namespace {
 
 /// A ShadowGrid key's float (shared/shadow_grid.slang's box_value).
 [[nodiscard]] float box_value(std::uint32_t k) noexcept {
@@ -235,10 +276,11 @@ TEST_CASE("ground: the soft shadows are the port's grid, its three boxes and its
     style::ThemeBlock set = up;
     set.sun_vector = {0.0, -1.0, 0.0};
     set.sun_elevation = -5.0;
-    // the frame with the sun up: the twin's paths, and the soft shadows' grid, mask and blurred mask as the GPU left
-    // them in the last frame's entry, and in the other entry, the frame before it's (at rest, the same frame; each
+    // the frame with the sun up: its shadows' outlines, and the soft shadows' grid, mask and blurred mask as the GPU
+    // left them in the last frame's entry, and in the other entry, the frame before it's (at rest, the same frame; each
     // frame makes its mask here, none standing: make_mask_always)
-    std::vector<std::vector<std::array<float, 2>>> paths;
+    std::vector<std::vector<view::Point>> twins;
+    std::vector<std::vector<view::Point>> decided;
     layouts::ground_ground::ShadowGrid grid{};
     using GridBytes = std::array<std::uint8_t, sizeof grid>;
     GridBytes grid_bytes{};
@@ -262,7 +304,8 @@ TEST_CASE("ground: the soft shadows are the port's grid, its three boxes and its
             density = state.block.camera.frame.z;
             clip_w = static_cast<std::int32_t>(std::ceil(state.block.camera.frame.x));
             clip_h = static_cast<std::int32_t>(std::ceil(state.block.camera.frame.y));
-            paths = twin_paths(g, state);
+            twins = twin_paths(g, state);
+            decided = decided_paths(g.decided(), test::Places(state));
             const passes::SoftShadows* s = g.soft_shadows();
             REQUIRE(s != nullptr);
             REQUIRE(s->kept);
@@ -299,7 +342,8 @@ TEST_CASE("ground: the soft shadows are the port's grid, its three boxes and its
     ATLAS_REQUIRE(b.has_value(), "the frame with the sun set was not drawn");
     for (const std::string& m : session->take_messages()) CHECK_MESSAGE(false, m);
     REQUIRE(soft);
-    REQUIRE(paths.size() > 100);
+    REQUIRE(twins.size() > 100);
+    REQUIRE(decided.size() > 100);
     // each entry its own grid, mask and blur, and the last two frames', at rest, the same in both
     MESSAGE("a frame slot's soft shadows at " << a->pixels.width << " x " << a->pixels.height << ": " << slot_bytes
                                               << " bytes (the " << extent.width << " x " << extent.height
@@ -319,23 +363,28 @@ TEST_CASE("ground: the soft shadows are the port's grid, its three boxes and its
     }
     CHECK_MESSAGE(slots_differ == 0, slots_differ << " texels of the two slots' blurs differ");
 
-    // 1. the box: the twin's paths' (SvgBounds over their printed points), within a print step of the GPU's
-    std::array<float, 4> box{std::numeric_limits<float>::infinity(), std::numeric_limits<float>::infinity(),
-                             -std::numeric_limits<float>::infinity(), -std::numeric_limits<float>::infinity()};
-    for (const auto& p : paths) {
-        for (const auto& q : p) {
-            box[0] = std::min(box[0], q[0]);
-            box[1] = std::min(box[1], q[1]);
-            box[2] = std::max(box[2], q[0]);
-            box[3] = std::max(box[3], q[1]);
-        }
-    }
+    // 1. the box: the outlines' (SvgBounds over their printed points), within a print step of the GPU's
     const std::array<float, 4> measured{box_value(grid.box[0]), box_value(grid.box[1]), box_value(grid.box[2]),
                                         box_value(grid.box[3])};
-    MESSAGE("home sunny: the twin's box " << box[0] << " " << box[1] << " " << box[2] << " " << box[3] << ", the GPU's "
-                                          << measured[0] << " " << measured[1] << " " << measured[2] << " "
-                                          << measured[3]);
-    for (std::size_t k = 0; k < 4; ++k) CHECK(std::abs(measured[k] - box[k]) <= 0.1001F);
+    const auto measures_their_box = [&](const std::string& whose, const std::vector<std::vector<view::Point>>& paths) {
+        CAPTURE(whose);
+        std::array<float, 4> box{std::numeric_limits<float>::infinity(), std::numeric_limits<float>::infinity(),
+                                 -std::numeric_limits<float>::infinity(), -std::numeric_limits<float>::infinity()};
+        for (const auto& p : paths) {
+            for (const view::Point& q : p) {
+                box[0] = std::min(box[0], q.x);
+                box[1] = std::min(box[1], q.y);
+                box[2] = std::max(box[2], q.x);
+                box[3] = std::max(box[3], q.y);
+            }
+        }
+        MESSAGE("home sunny: the box of " << paths.size() << " shadow paths, " << whose << ": " << box[0] << " "
+                                          << box[1] << " " << box[2] << " " << box[3] << ", the GPU's " << measured[0]
+                                          << " " << measured[1] << " " << measured[2] << " " << measured[3]);
+        for (std::size_t k = 0; k < 4; ++k) CHECK(std::abs(measured[k] - box[k]) <= 0.1001F);
+    };
+    measures_their_box("the twin's", twins);
+    measures_their_box("as decided", decided);
 
     // 2. the grid: fx::blur_grid's from the GPU's own box
     const auto sigma = static_cast<float>(passes::printed(up.shadow_blur, 1));
@@ -358,66 +407,56 @@ TEST_CASE("ground: the soft shadows are the port's grid, its three boxes and its
     CHECK(grid.blur[0] == want.box);
     CHECK(grid.blur[2] == (want.box * want.box) / 2);
 
-    // 3. the mask: the twin's paths on the grid at the standard samples, sample for sample but where an edge passes
-    // within float rounding of one; each texel a whole 63 for each sample covered
+    // 3. the mask: the outlines on the grid at the standard samples, sample for sample but where an edge passes within
+    // float rounding of one; each texel a whole 63 for each sample covered
     const auto w = static_cast<std::size_t>(grid.input[2]);
     const auto h = static_cast<std::size_t>(grid.input[3]);
     REQUIRE(w <= extent.width);
     REQUIRE(h <= extent.height);
     const auto scale = static_cast<double>(grid.scale[0]);
-    std::vector<std::uint8_t> cpu(w * h, 0);
-    for (const auto& p : paths) {
-        std::vector<std::array<double, 2>> m;
-        m.reserve(p.size());
-        double x0 = 1e30;
-        double x1 = -1e30;
-        double y0 = 1e30;
-        double y1 = -1e30;
-        for (const auto& q : p) {
-            const double x = (static_cast<double>(q[0]) * scale) - grid.input[0];
-            const double y = (static_cast<double>(q[1]) * scale) - grid.input[1];
-            m.push_back({x, y});
-            x0 = std::min(x0, x);
-            x1 = std::max(x1, x);
-            y0 = std::min(y0, y);
-            y1 = std::max(y1, y);
-        }
-        const auto px0 = static_cast<std::int64_t>(std::max(0.0, std::floor(x0)));
-        const auto px1 = static_cast<std::int64_t>(std::min(static_cast<double>(w) - 1, std::floor(x1)));
-        const auto py0 = static_cast<std::int64_t>(std::max(0.0, std::floor(y0)));
-        const auto py1 = static_cast<std::int64_t>(std::min(static_cast<double>(h) - 1, std::floor(y1)));
-        for (std::int64_t y = py0; y <= py1; ++y) {
-            for (std::int64_t x = px0; x <= px1; ++x) {
-                std::uint8_t& c = cpu[(static_cast<std::size_t>(y) * w) + static_cast<std::size_t>(x)];
-                for (std::size_t k = 0; k < samples.size(); ++k) {
-                    if ((c & (1U << k)) != 0) continue;
-                    if (inside(m, static_cast<double>(x) + samples[k][0], static_cast<double>(y) + samples[k][1])) {
-                        c = static_cast<std::uint8_t>(c | (1U << k));
-                    }
-                }
-            }
-        }
-    }
     std::size_t whole = 0;
-    std::size_t off = 0;
     std::size_t covered = 0;
+    std::vector<std::uint8_t> levels(w * h); // the samples each texel's level says are covered
     std::vector<std::uint8_t> coverage(w * h);
     for (std::size_t y = 0; y < h; ++y) {
         for (std::size_t x = 0; x < w; ++x) {
             const std::uint8_t v = mask[(y * extent.width) + x];
             if (v % 63 == 0) ++whole;
             const auto n = static_cast<std::uint32_t>((v + 31) / 63);
-            const auto want_n = static_cast<std::uint32_t>(std::popcount(cpu[(y * w) + x]));
             if (n == 4) ++covered;
-            if ((n > want_n ? n - want_n : want_n - n) > 1) ++off;
+            levels[(y * w) + x] = static_cast<std::uint8_t>(n);
             coverage[(y * w) + x] = static_cast<std::uint8_t>(((n * 255) + 2) / 4);
         }
     }
-    MESSAGE("the mask: " << w << " x " << h << " texels, " << covered << " wholly in shadow, " << off
-                         << " off by more than a sample, " << (w * h - whole) << " not a whole level");
     CHECK(whole == w * h);
     CHECK(static_cast<double>(covered) > 0.2 * static_cast<double>(w * h));
-    CHECK(off <= (w * h) / 20000);
+    const auto masks = [&](const std::string& whose, const std::vector<std::vector<view::Point>>& paths) {
+        CAPTURE(whose);
+        std::vector<test::Path> on_grid;
+        on_grid.reserve(paths.size());
+        for (const auto& p : paths) {
+            test::Path m;
+            m.reserve(p.size());
+            for (const view::Point& q : p) {
+                m.push_back({(static_cast<double>(q.x) * scale) - grid.input[0],
+                             (static_cast<double>(q.y) * scale) - grid.input[1]});
+            }
+            on_grid.push_back(std::move(m));
+        }
+        const std::vector<std::uint8_t> cpu = union_of(on_grid, w, h);
+        std::size_t off = 0;
+        for (std::size_t i = 0; i < w * h; ++i) {
+            const std::uint32_t n = levels[i];
+            const auto want_n = static_cast<std::uint32_t>(std::popcount(cpu[i]));
+            if ((n > want_n ? n - want_n : want_n - n) > 1) ++off;
+        }
+        MESSAGE("the mask: " << w << " x " << h << " texels, " << covered << " wholly in shadow; against the outlines "
+                             << whose << ", " << off << " off by more than a sample; " << ((w * h) - whole)
+                             << " not a whole level");
+        CHECK(off <= (w * h) / 20000);
+    };
+    masks("the twin's", twins);
+    masks("as decided", decided);
 
     // 4. the blur: vImage's three boxes over the GPU's own mask, the last faded as the port fades its bitmap, bit for
     // bit
