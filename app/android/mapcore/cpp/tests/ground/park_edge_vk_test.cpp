@@ -179,11 +179,12 @@ struct DrawnLine {
     std::vector<std::uint32_t> free_ends;   ///< its segments whose end lies behind the near plane, their start ahead
 };
 
-/// The park's edge as a frame placed it: its polyline's points in its tile's metres at its height, its tile's place
-/// relative to the eye (TilePlace, whose scale along x is the frame drawn's metres a tile metre) and the frame's view,
-/// so a point along it lies on the frame where stroke_vs puts it (unsnapped); each point's metres from the first along
-/// them (the tile's, as dash_table counts them) and, where every one lies ahead of the near plane (`whole`), its device
-/// px; the dash and the period (metres: passes::ground_dash's at the metres a CSS px takes at the target).
+/// The park's edge as a frame placed it: its polyline's points in its tile's metres (from its south-west corner) at its
+/// height, its tile's place relative to the eye (TilePlace, whose scale along x is the frame drawn's metres a tile
+/// metre) and the frame's view, so a point along it lies on the frame where stroke_vs puts it (unsnapped); each point's
+/// metres from the first along them (the tile's, as dash_table counts them) and, where every one lies ahead of the near
+/// plane (`whole`), its device px; the dash and the period (metres: passes::ground_dash's at the metres a CSS px takes
+/// at the target).
 struct PlacedEdge {
     std::vector<geometry::P2> points;
     double y = 0;
@@ -225,7 +226,9 @@ struct PlacedEdge {
             e.dash = passes::ground_dash(view.camera().spec().dist / view.camera().focal(), s.dash);
             double along = 0;
             for (std::uint32_t k = 0; k < pl.count; ++k) {
-                const geometry::P2 q = tile.points[pl.first + k];
+                // stage T's points are the frame's metres; the tile's place takes them from its corner (ground.slang)
+                const geometry::P2& at = tile.points[pl.first + k];
+                const geometry::P2 q{.x = at.x - tile.origin.x, .z = at.z - tile.origin.z};
                 if (k > 0) along += pm::hypot(q.x - e.points.back().x, q.z - e.points.back().z);
                 const std::optional<std::array<double, 2>> px = e.at(q.x, q.z);
                 e.whole = e.whole && px.has_value();
@@ -914,8 +917,8 @@ namespace {
 constexpr std::array<std::array<double, 2>, 7> corner_park{
     {{60.0, 20.0}, {760.0, 30.0}, {1420.0, 20.0}, {1420.0, 80.0}, {900.0, 70.0}, {60.0, 80.0}, {60.0, 20.0}}};
 
-/// A frame of the corner's park: its pixels in RGBA8, its edge as the frame placed it, the blend of frames' weight, the
-/// validation layer's messages.
+/// A frame of the corner's park: its pixels in RGBA8, its edge as the frame placed it (none where the lines are left
+/// out), the blend of frames' weight, the validation layer's messages.
 struct CornerDraw {
     gpu::Pixels pixels;
     PlacedEdge edge;
@@ -980,11 +983,13 @@ struct CornerDraw {
         d.pixels = gpu::to_rgba8(*packed);
         const frame::FrameState& state = (*builder)->state();
         ATLAS_REQUIRE_OR_RETURN(std::nullopt, state.view.has_value());
-        std::optional<PlacedEdge> edge = placed_park(g->decided(), *state.view);
-        ATLAS_REQUIRE_OR_RETURN(std::nullopt, edge.has_value() && edge->whole,
-                                "the park's edge drawn once, ahead of the near plane");
-        ATLAS_REQUIRE_OR_RETURN(std::nullopt, edge->points.size() == corner_park.size(), "the park's edge whole");
-        d.edge = std::move(*edge);
+        if ((camera.parts & style::camera_part::ground_lines) == 0) {
+            std::optional<PlacedEdge> edge = placed_park(g->decided(), *state.view);
+            ATLAS_REQUIRE_OR_RETURN(std::nullopt, edge.has_value() && edge->whole,
+                                    "the park's edge drawn once, ahead of the near plane");
+            ATLAS_REQUIRE_OR_RETURN(std::nullopt, edge->points.size() == corner_park.size(), "the park's edge whole");
+            d.edge = std::move(*edge);
+        }
         d.weight = (*world)->frames().weight(now);
         d.messages = session.take_messages();
         return d;
