@@ -107,8 +107,8 @@ ParkShadows decided_shadows(const passes::GroundFrame& f, const frame::FrameStat
                 std::array<float, 2> at{};
                 const std::size_t word = g.layout.shadow_points.first + (std::size_t{2} * (sh.first + k));
                 std::memcpy(at.data(), words.subspan(word * 4, sizeof at).data(), sizeof at);
-                corners.push_back({g.origin.x + static_cast<double>(at[0]) + (step.x * sh.h), sh.y,
-                                   g.origin.z + static_cast<double>(at[1]) + (step.z * sh.h)});
+                corners.emplace_back(g.origin.x + static_cast<double>(at[0]) + (step.x * sh.h), sh.y,
+                                     g.origin.z + static_cast<double>(at[1]) + (step.z * sh.h));
             }
             const std::vector<view::Point> ring = places.face(t, corners);
             if (!ring.empty()) out.woods.push_back(places.device(ring));

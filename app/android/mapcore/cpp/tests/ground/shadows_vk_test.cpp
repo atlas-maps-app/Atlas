@@ -149,7 +149,7 @@ std::vector<std::vector<view::Point>> decided_paths(const passes::GroundFrame& f
             corners.clear();
             for (std::size_t k = 0; k < xs.size(); ++k) {
                 ring.push_back({.x = xs[k], .z = zs[k]});
-                corners.push_back({xs[k], s.y[p], zs[k]});
+                corners.emplace_back(xs[k], s.y[p], zs[k]);
             }
             const passes::ProjectedPoly kept =
                 passes::project_poly(*t.cam, ring, s.y[p], tree ? 40.0 : 900.0, scratch.cs, scratch.sp);
