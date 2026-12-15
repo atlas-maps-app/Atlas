@@ -116,14 +116,14 @@ std::array<double, 2> ground_dash(double metres_per_px, const std::array<double,
     // but within the band about the threshold the finer, the doubled pattern drawn with it by dash_twice's share
     int e = 0;
     const double m = std::frexp(std::max(metres_per_px, 1e-6), &e);
-    const double step = std::ldexp(1.0, dash_band(m) < 1.0 ? e - 1 : e);
+    const double step = std::ldexp(1.0, m < 0.70710678118654752 ? e - 1 : e); // RED (mend 3): the step flips
     return {dash[0] * step, (dash[0] + dash[1]) * step};
 }
 
 double dash_twice(double metres_per_px) noexcept {
     int e = 0;
     const double u = dash_band(std::frexp(std::max(metres_per_px, 1e-6), &e));
-    return u > 0.0 && u < 1.0 ? u : 0.0;
+    return 0.0 * u; // RED (mend 3): no dissolve
 }
 
 void Ground::decide_strokes(const view::Camera& cam, const DrawnTile& t, TileDecisions& d) const {

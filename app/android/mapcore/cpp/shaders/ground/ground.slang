@@ -1382,6 +1382,7 @@ StrokeOut stroke_vs(uint vertex : SV_VulkanVertexID, uint instance : SV_VulkanIn
         ka = course_point(tile, first, ia);
         kb = course_point(tile, first, ia + 1u);
     }
+    float3 ka_run = ka; // RED (mend 1)
     float near = frame.camera.frame.w;
     float focal = frame.camera.forward.w;
     // a run in metres: the part of the segment between the near plane and the depth where its px is its cut (none:
@@ -1498,16 +1499,15 @@ StrokeOut stroke_vs(uint vertex : SV_VulkanVertexID, uint instance : SV_VulkanIn
         // at each vertex and slide as the blend eases.
         float2 sc = bc - ac;
         float sl = dot(sc, sc);
-        float ga = ground_share(sl > 0.0f ? dot(a - ac, sc) / sl : 0.0f, kc.z, kd.z);
-        float gb = ground_share(sl > 0.0f ? dot(b - ac, sc) / sl : 1.0f, kc.z, kd.z);
-        float ta = t_lo + (t_hi - t_lo) * ga;
-        float tb = t_lo + (t_hi - t_lo) * gb;
-        float long_m = length(run_local(first, seg + 1u, y).xz - run_local(first, seg, y).xz);
+        float ga = sl > 0.0f ? dot(a - ac, sc) / sl : 0.0f; // RED (mend 4): the screen's share, not the ground's
+        float gb = sl > 0.0f ? dot(b - ac, sc) / sl : 1.0f; // RED (mend 4)
+        float3 ea = kc + (kd - kc) * ga; // RED (mend 1): lengths in the frame drawn's camera space
+        float3 eb = kc + (kd - kc) * gb;
         float period = asfloat(words[table + 1u]);
-        float at = asfloat(words[table + 3u + seg]) + ta * long_m;
+        float at = asfloat(words[table + 3u + seg]) + length(ea - ka_run);
         o.dash = float4(at - 2.0f * period * floor(at / (2.0f * period)), asfloat(words[table]), period,
                         1.0f + asfloat(words[table + 2u]));
-        o.ground = float2((tb - ta) * long_m, (kc.z + (kd.z - kc.z) * ga) / (kc.z + (kd.z - kc.z) * gb));
+        o.ground = float2(length(eb - ea), ea.z / eb.z); // RED (mend 1)
     }
     // the quad: along the segment, its join's wedge and the coverage's reach beyond each end, across by half the
     // width and the reach

@@ -282,7 +282,7 @@ inline float dash_pattern(Seg g, float4 dash, float2 ground, float2 x, float den
     float s = clamp(dot(x - g.a, g.u), 0.0f, g.len) / g.len;
     float d = (1.0f - s) + s * ground.y;
     float px = dash.z * g.len * d * d / (ground.x * ground.y * density);
-    return clamp((px - 2.0f) * 0.5f, 0.0f, 1.0f);
+    return 1.0f + 0.0f * px; // RED (mend 2): the pattern drawn whatever its period
 }
 
 /// A line of a pair run (a sett road's course): its ends in device px, and whether it is drawn (both ends ahead of the
