@@ -1624,9 +1624,11 @@ struct Compared {
             // an n-gon's pieces over one another under the sample, their depths further apart than its slack
             if (exact[k] != uncovered && !shapes[static_cast<std::size_t>(exact[k])].depth.pieces.empty()) {
                 const Shape& top = shapes[static_cast<std::size_t>(exact[k])];
+                const std::size_t across = i % w;
+                const std::size_t down = i / w;
                 Lapped lapped;
-                (void)depth_at(cam, top, (static_cast<double>(i % w) + samples[s].x) / density,
-                               (static_cast<double>(i / w) + samples[s].y) / density, nullptr, &lapped);
+                (void)depth_at(cam, top, (static_cast<double>(across) + samples[s].x) / density,
+                               (static_cast<double>(down) + samples[s].y) / density, nullptr, &lapped);
                 if (lapped.count > 1 && lapped.apart > top.slack) ++c.lapped;
             }
         }
