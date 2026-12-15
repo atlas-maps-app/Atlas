@@ -139,6 +139,7 @@ static const float BUILDING_SASH_LEAD = 2.899169921875e-4f;
 static const float BUILDING_SILL_LEAD = 3.0517578125e-4f;
 static const float BUILDING_GLAZING_GLASS_LEAD = BUILDING_GLASS_LEAD;
 static const float BUILDING_GLAZING_FRAME_LEAD = BUILDING_WINDOW_LEAD;
+static const float BUILDING_FACADE_LEAD = BUILDING_SILL_LEAD;
 
 // The vertices each window draws: its frame (10 triangles at most, a polygon holding its band, which the fragments trim
 // to the band: building_window_frame_point) and its glass (as a plain polygon's, through the roofs' fans); each near
@@ -1269,6 +1270,108 @@ inline float3 building_glass_at(BuildingGlass g, float top, float bottom, float 
     return g.top + (g.bottom - g.top) * t;
 }
 
+// What a wall's records are drawn with: each one's lead over its wall's cells, its painter slot, its frame's half width,
+// its colour or its glass, for the stages that draw them and for a raster of the same records.
+
+/// A window's (or a part's) shape on its wall's plane `plane` with its lead and painter slot (the depth building_depth
+/// gives its points).
+inline BuildingShape building_window_on_wall(FrameCamera cam, float4 plane, BuildingWindowShape s, float lead,
+                                             uint slot) {
+    BuildingShape shape = building_window_as_shape(s, plane, lead);
+    shape.slot = slot;
+    shape.depth = painter_depth(cam, slot);
+    return shape;
+}
+
+/// The leads of a window's record's frame and glass: a shop's glazing's (`shop`), or the windows'.
+inline float building_record_frame_lead(bool shop) {
+    return shop ? BUILDING_GLAZING_FRAME_LEAD : BUILDING_WINDOW_LEAD;
+}
+
+inline float building_record_glass_lead(bool shop) {
+    return shop ? BUILDING_GLAZING_GLASS_LEAD : BUILDING_GLASS_LEAD;
+}
+
+/// Half the width of a window's record's frame (CSS px): a shop's glazing's, or its wall's windows'.
+inline float building_record_frame_half(FrameWindows w, BuildingWallRecord wall, bool shop) {
+    return shop ? 0.5f * building_shop_frame_width(w) : wall.frame_half;
+}
+
+/// A window's record's frame's colour at the moment: a shop's glazing's, a houseboat cabin's, or the windows'.
+inline float3 building_record_frame(FrameWindows w, Theme theme, uint header, bool shop) {
+    bool cabin = ((header >> BUILDING_WINDOW_RECORD_STYLE_SHIFT) & 3u) == BUILDING_WINDOW_CABIN;
+    return shop    ? building_shop_frame(w, theme.flags.x)
+           : cabin ? building_cabin_frame(w, theme.flags.x)
+                   : building_window_frame(w, theme.flags.x);
+}
+
+/// A window's record's glass at the moment, lit or not: a shop's glazing's (its wall's record's at night), or its
+/// style's and its wall's flags'.
+inline BuildingGlass building_record_glass(FrameWindows w, Theme theme, uint header, BuildingWallRecord wall, bool shop,
+                                           bool lit) {
+    uint style = (header >> BUILDING_WINDOW_RECORD_STYLE_SHIFT) & 3u;
+    uint flags = (header & BUILDING_WINDOW_RECORD_WAREHOUSE) != 0u ? BUILDING_WINDOW_WAREHOUSE : 0u;
+    return shop ? building_shop_glass(w, theme.flags.x, wall.glazing)
+                : building_glass(w, theme.flags.x, style, flags, lit);
+}
+
+/// The box (CSS y: top, bottom) the gradient of a window's record's glass spans: its wall's lit windows' or its dark
+/// ones', or of a shop's glazing, a path of its own, its shape `s`'s.
+inline float2 building_record_box(BuildingWallRecord wall, BuildingWindowShape s, bool shop, bool lit) {
+    float2 box = lit ? wall.lit : wall.dark;
+    if (shop) {
+        box.x = s.p0.y;
+        box.y = s.p0.y;
+        for (uint i = 1u; i < s.count; ++i) {
+            float y = building_window_corner(s, i).y;
+            box.x = min(box.x, y);
+            box.y = max(box.y, y);
+        }
+    }
+    return box;
+}
+
+/// What a part of a near window is drawn with: its lead, its painter slot and its colour.
+struct BuildingNearPaint {
+    float lead;
+    uint slot;
+    float3 colour;
+};
+
+/// Part `part` of a near window (building_near_part's: its reveal, its sill, its sash bars) of wall `wall`, whose
+/// windows' first slot is `first`: the reveal in its wall's reveals' colour, the sill in the sills', the bars in the
+/// frames'.
+inline BuildingNearPaint building_near_paint(FrameWindows w, uint theme_flags, BuildingWallRecord wall, uint first,
+                                             uint part) {
+    float lead = BUILDING_SASH_LEAD;
+    uint slot = first + BUILDING_WINDOW_SASHES;
+    float3 colour = building_window_frame(w, theme_flags);
+    if (part == 0u) {
+        lead = BUILDING_REVEAL_LEAD;
+        slot = first + BUILDING_WINDOW_REVEALS;
+        colour = building_bgr(wall.reveal);
+    } else if (part == 1u) {
+        lead = BUILDING_SILL_LEAD;
+        slot = first + BUILDING_WINDOW_SILLS;
+        colour = building_window_sill_colour(w, theme_flags);
+    }
+    BuildingNearPaint p;
+    p.lead = lead;
+    p.slot = slot;
+    p.colour = colour;
+    return p;
+}
+
+/// The painter slot and the colour of a facade's plinth (part 0) or cornice (part 1), its building's plinth's slot
+/// `first`.
+inline uint building_facade_slot(uint first, uint part) {
+    return first + part;
+}
+
+inline float3 building_facade_colour(FrameWindows w, uint theme_flags, uint part) {
+    return part == 0u ? building_plinth_colour(w, theme_flags) : building_cornice_colour(w, theme_flags);
+}
+
 // A church's own windows (render/closeup.py's church_windows; CP/geometry/ChurchWindows.hpp, by which the tile's build
 // counts each wall's): a church (building=church, its parts too) draws with weather nearer than 520 m, on each wall
 // turned to the eye at least 6 m tall and 3 m long, tall round-arched windows instead of its rows of plain ones, one a
@@ -1778,6 +1881,23 @@ inline uint building_church_part(uint v) {
     return v < BUILDING_CHURCH_ARCH_VERTICES ? v / BUILDING_ARCH_VERTICES : 3u;
 }
 
+/// The lead of arch `part` of a church window's record (0 its stone, 1 its reveal, 2 its glass).
+inline float building_church_lead(uint part) {
+    return part == 0u ? BUILDING_REVEAL_LEAD : (part == 1u ? BUILDING_GLASS_LEAD : BUILDING_WINDOW_LEAD);
+}
+
+/// The painter slot of part `part` of a church window's record, its path's (the stones', the reveals', the glass's, the
+/// veil's, which the glass holds, the leading's), of its wall's first.
+inline uint building_church_slot(uint first, uint part) {
+    return first + (part < 3u ? part : 4u);
+}
+
+/// Segment j of a church window's record's leading (building_church_segment) as its bar, of its wall's leading's width.
+inline BuildingWindowShape building_church_bar(FrameCamera cam, BuildingWallRecord wall, BuildingChurchRecord r,
+                                               uint j) {
+    return building_sash_bar(building_church_segment(cam, wall.plane, r, j), 0u, 0.5f * wall.leading);
+}
+
 /// The corner (0 to 3) of a bar's quad that vertex i (0 to 5: its triangles (0, 1, 2), (0, 2, 3)) takes.
 inline uint building_bar_corner(uint i) {
     return i == 0u || i == 3u ? 0u : (i == 1u ? 1u : (i == 2u || i == 4u ? 2u : 3u));
@@ -2149,6 +2269,11 @@ inline float building_material_width(uint material, uint width) {
 static const uint BUILDING_MATERIAL_FILL_VECTORS = 4u;
 static const uint BUILDING_MATERIAL_LINE_VECTORS = 3u;
 
+/// A fill's or a line's record's wall's material face, of its header.
+inline uint building_record_material(uint header) {
+    return (header >> 4u) & 7u;
+}
+
 struct BuildingMaterialFillRecord {
     uint4 v0;
     uint4 v1;
@@ -2189,6 +2314,19 @@ inline BuildingWindowShape building_material_fill_shape(BuildingMaterialFillReco
     return s;
 }
 
+/// The box (CSS y: top, bottom) a fill's gradient spans: its shape `s`'s.
+inline float2 building_fill_box(BuildingWindowShape s) {
+    float top = s.p0.y;
+    float bottom = s.p0.y;
+    for (uint i = 1u; i < s.count; ++i) {
+        float y = building_window_corner(s, i).y;
+        top = min(top, y);
+        bottom = max(bottom, y);
+    }
+    float2 box = {top, bottom};
+    return box;
+}
+
 struct BuildingMaterialLineRecord {
     uint4 v0;
     uint4 v1;
@@ -2219,6 +2357,12 @@ inline BuildingMaterialLine building_material_line_of(BuildingMaterialLineRecord
     return l;
 }
 
+/// A line record's bar: its line stroked its material's width (a balcony's its record's), butt-capped.
+inline BuildingWindowShape building_material_line_shape(BuildingMaterialLineRecord r) {
+    uint material = building_record_material(r.v0.x);
+    return building_material_bar(building_material_line_of(r), 0.5f * building_material_width(material, r.v0.w));
+}
+
 // ---------------------------------------------------------------------------------------------- hoist beams
 
 // A hoist beam under an old gable (geometry/Walls.hpp's RoofBeam; render/amsterdam.py's _draw_building): with weather,
@@ -2231,6 +2375,7 @@ inline BuildingMaterialLine building_material_line_of(BuildingMaterialLineRecord
 // its painter slot; v1 its end and its width in hundredths; v2 and v3 its gable's normal and test point (its turn); v4
 // and v5 its tile's place.
 static const uint BUILDING_BEAM_RGB = 0x2A221Cu;
+static const float BUILDING_BEAM_LEAD = BUILDING_SILL_LEAD;
 static const uint BUILDING_BEAM_VECTORS = 6u;
 static const uint BUILDING_BEAM_VERTICES = 6u;
 

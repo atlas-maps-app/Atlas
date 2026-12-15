@@ -800,6 +800,21 @@ inline float building_stroke_face_lead(uint header) {
     return ((header >> 30u) & 1u) != 0u ? BUILDING_EAVES_LEAD : BUILDING_ROOF_LEAD;
 }
 
+/// The width (CSS px) and the colour of a roof's thin stroke of style `style`, of the frame's strokes (FrameStrokes:
+/// their widths, and the roofs' edges by day and at night and a houseboat cabin's roof's).
+inline float building_stroke_width(float4 widths, uint style) {
+    return style == BUILDING_STROKE_STYLE_FINE ? widths.x : (style == BUILDING_STROKE_STYLE_WIDE ? widths.y : widths.z);
+}
+
+inline float4 building_stroke_colour(float4 day, float4 night, float4 cabin, Theme theme, uint style) {
+    return style == BUILDING_STROKE_STYLE_CABIN ? cabin : ((theme.flags.x & THEME_NIGHT) != 0u ? night : day);
+}
+
+/// How far a wall's same-colour edge reaches about its polygon (CSS px): half its width of the frame's strokes'.
+inline float building_edge_half(float4 widths) {
+    return 0.5f * widths.w;
+}
+
 /// The record of header `header` and shape `s`.
 inline BuildingStrokeRecord building_stroke_record(uint header, BuildingShape s) {
     BuildingStrokeRecord r;

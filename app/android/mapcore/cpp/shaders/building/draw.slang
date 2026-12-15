@@ -229,7 +229,7 @@ BuildingOut wall_vertex(BuildingPush p, uint index, uint corner) {
         return o;
     }
     // the outline of the wall's same-colour stroke, half its width out (the style's)
-    float2 css = building_outline(d.shape, corner, 0.5f * frame.strokes.widths.w);
+    float2 css = building_outline(d.shape, corner, building_edge_half(frame.strokes.widths));
     float depth = building_depth(frame.camera, d.shape, building_plane_recip(frame.camera, d.shape, css));
     o.position = clip_of(frame.camera, css, 1.0f, depth);
     o.colour = colour_at(p, d);
@@ -332,7 +332,7 @@ BuildingOut wall_shape_vertex(uint vertex) {
     }
     BuildingShapeRecord r = shape_record_at(slot);
     BuildingShape s = building_outline_shape(frame.camera, r);
-    float2 css = building_outline(s, corner, 0.5f * frame.strokes.widths.w);
+    float2 css = building_outline(s, corner, building_edge_half(frame.strokes.widths));
     float depth = building_depth(frame.camera, s, building_plane_recip(frame.camera, s, css));
     o.position = clip_of(frame.camera, css, 1.0f, depth);
     o.colour = building_shape_colour(r);
@@ -823,12 +823,8 @@ StrokeVertex roof_stroke_vertex(uint vertex) {
     // the stroke's width and colour, the style's (draw_building's `edge`, a houseboat cabin roof's)
     uint style = building_stroke_style(header);
     FrameStrokes strokes = frame.strokes;
-    float width = style == BUILDING_STROKE_STYLE_FINE
-                      ? strokes.widths.x
-                      : (style == BUILDING_STROKE_STYLE_WIDE ? strokes.widths.y : strokes.widths.z);
-    float4 colour = style == BUILDING_STROKE_STYLE_CABIN
-                        ? strokes.cabin
-                        : ((frame.theme.flags.x & THEME_NIGHT) != 0u ? strokes.roof_night : strokes.roof_day);
+    float width = building_stroke_width(strokes.widths, style);
+    float4 colour = building_stroke_colour(strokes.roof_day, strokes.roof_night, strokes.cabin, frame.theme, style);
     float2 pa = {a.x, a.y};
     float2 pb = {b.x, b.y};
     float2 pc = {c.x, c.y};
@@ -1385,15 +1381,6 @@ BuildingWallRecord window_wall_at(uint index) {
                                    window_walls[at + 3u]);
 }
 
-/// A window's (or a part's) shape on its wall's plane with its lead and painter slot (the depth building_depth gives
-/// its points).
-BuildingShape window_shape_on(BuildingWallRecord wall, BuildingWindowShape s, float lead, uint slot) {
-    BuildingShape shape = building_window_as_shape(s, wall.plane, lead);
-    shape.slot = slot;
-    shape.depth = painter_depth(frame.camera, slot);
-    return shape;
-}
-
 /// The frames' fragments: the frame's colour, and the window's shape and its frame's half width (CSS px), with which
 /// window_frames_fs keeps the samples the stroke covers.
 struct FrameOut {
@@ -1425,16 +1412,14 @@ FrameOut window_frames_vs(uint vertex : SV_VulkanVertexID) {
     }
     BuildingWallRecord wall = window_wall_at(r.v0.y);
     bool shop = (r.v0.x & BUILDING_WINDOW_RECORD_SHOP) != 0u;
-    BuildingShape shape = window_shape_on(wall, s, shop ? BUILDING_GLAZING_FRAME_LEAD : BUILDING_WINDOW_LEAD, r.v0.z);
-    float half = shop ? 0.5f * building_shop_frame_width(frame.windows) : wall.frame_half;
+    BuildingShape shape =
+        building_window_on_wall(frame.camera, wall.plane, s, building_record_frame_lead(shop), r.v0.z);
+    float half = building_record_frame_half(frame.windows, wall, shop);
     bool glass = (r.v0.x & BUILDING_WINDOW_RECORD_GLASS) != 0u;
     float2 css = building_window_frame_point(s, vertex - index * BUILDING_WINDOW_FRAME_VERTICES, half, glass);
     float depth = building_depth(frame.camera, shape, building_plane_recip(frame.camera, shape, css));
     o.position = clip_of(frame.camera, css, 1.0f, depth);
-    bool cabin = ((r.v0.x >> BUILDING_WINDOW_RECORD_STYLE_SHIFT) & 3u) == BUILDING_WINDOW_CABIN;
-    o.colour = shop    ? building_shop_frame(frame.windows, frame.theme.flags.x)
-               : cabin ? building_cabin_frame(frame.windows, frame.theme.flags.x)
-                       : building_window_frame(frame.windows, frame.theme.flags.x);
+    o.colour = building_record_frame(frame.windows, frame.theme, r.v0.x, shop);
     o.a = float4(s.p0, s.p1);
     o.b = float4(s.p2, s.p3);
     o.c = float4(s.p4, float(s.count), half);
@@ -1476,28 +1461,16 @@ GlassOut window_glass_at(uint vertex, out uint fade) {
     }
     BuildingWallRecord wall = window_wall_at(r.v0.y);
     bool shop = (r.v0.x & BUILDING_WINDOW_RECORD_SHOP) != 0u;
-    float half = shop ? 0.5f * building_shop_frame_width(frame.windows) : wall.frame_half;
+    float half = building_record_frame_half(frame.windows, wall, shop);
     uint v = vertex - index * BUILDING_WINDOW_GLASS_VERTICES;
     float2 css = building_glass_corner(s, v < s.count ? v : s.count - 1u, half);
-    BuildingShape shape = window_shape_on(wall, s, shop ? BUILDING_GLAZING_GLASS_LEAD : BUILDING_GLASS_LEAD, r.v0.z);
+    BuildingShape shape =
+        building_window_on_wall(frame.camera, wall.plane, s, building_record_glass_lead(shop), r.v0.z);
     float depth = building_depth(frame.camera, shape, building_plane_recip(frame.camera, shape, css));
     o.position = clip_of(frame.camera, css, 1.0f, depth);
     bool lit = (r.v0.x & BUILDING_WINDOW_LIT) != 0u;
-    uint style = (r.v0.x >> BUILDING_WINDOW_RECORD_STYLE_SHIFT) & 3u;
-    uint flags = (r.v0.x & BUILDING_WINDOW_RECORD_WAREHOUSE) != 0u ? BUILDING_WINDOW_WAREHOUSE : 0u;
-    BuildingGlass g = shop ? building_shop_glass(frame.windows, frame.theme.flags.x, wall.glazing)
-                           : building_glass(frame.windows, frame.theme.flags.x, style, flags, lit);
-    float2 box = lit ? wall.lit : wall.dark;
-    if (shop) {
-        // a shop's glazing is a path of its own: its gradient spans its own box
-        box.x = s.p0.y;
-        box.y = s.p0.y;
-        for (uint i = 1u; i < s.count; ++i) {
-            float y = building_window_corner(s, i).y;
-            box.x = min(box.x, y);
-            box.y = max(box.y, y);
-        }
-    }
+    BuildingGlass g = building_record_glass(frame.windows, frame.theme, r.v0.x, wall, shop, lit);
+    float2 box = building_record_box(wall, s, shop, lit);
     o.top = float4(g.top, box.x);
     o.bottom = g.gradient ? float4(g.bottom, box.y) : float4(g.top, box.x);
     fade = wall.fade;
@@ -1563,20 +1536,9 @@ BuildingOut window_near_vs(uint v : SV_VulkanVertexID, uint index : SV_VulkanIns
         o.position = NOWHERE;
         return o;
     }
-    uint theme_flags = frame.theme.flags.x;
-    float lead = BUILDING_SASH_LEAD;
-    uint slot = r.v0.z + BUILDING_WINDOW_SASHES;
-    o.colour = building_window_frame(frame.windows, theme_flags);
-    if (part == 0u) {
-        lead = BUILDING_REVEAL_LEAD;
-        slot = r.v0.z + BUILDING_WINDOW_REVEALS;
-        o.colour = building_bgr(wall.reveal);
-    } else if (part == 1u) {
-        lead = BUILDING_SILL_LEAD;
-        slot = r.v0.z + BUILDING_WINDOW_SILLS;
-        o.colour = building_window_sill_colour(frame.windows, theme_flags);
-    }
-    BuildingShape shape = window_shape_on(wall, s, lead, slot);
+    BuildingNearPaint p = building_near_paint(frame.windows, frame.theme.flags.x, wall, r.v0.z, part);
+    o.colour = p.colour;
+    BuildingShape shape = building_window_on_wall(frame.camera, wall.plane, s, p.lead, p.slot);
     float2 css = building_near_point(r, v, wall.sash_half);
     float depth = building_depth(frame.camera, shape, building_plane_recip(frame.camera, shape, css));
     o.position = clip_of(frame.camera, css, 1.0f, depth);
@@ -1614,13 +1576,12 @@ BuildingOut window_facade_vs(uint v : SV_VulkanVertexID, uint index : SV_VulkanI
         return o;
     }
     BuildingWallRecord wall = window_wall_at(r.v0.y);
-    BuildingShape shape = window_shape_on(wall, s, BUILDING_SILL_LEAD, r.v0.z + part);
+    BuildingShape shape = building_window_on_wall(frame.camera, wall.plane, s, BUILDING_FACADE_LEAD,
+                                                  building_facade_slot(r.v0.z, part));
     float2 css = building_facade_point(r, v);
     float depth = building_depth(frame.camera, shape, building_plane_recip(frame.camera, shape, css));
     o.position = clip_of(frame.camera, css, 1.0f, depth);
-    uint theme_flags = frame.theme.flags.x;
-    o.colour = part == 0u ? building_plinth_colour(frame.windows, theme_flags)
-                          : building_cornice_colour(frame.windows, theme_flags);
+    o.colour = building_facade_colour(frame.windows, frame.theme.flags.x, part);
     o.asked = wall.fade; // its wall's standing fade, no hatch
     return o;
 }
@@ -1668,8 +1629,7 @@ GlassOut church_window_at(uint v, uint index, out uint fade) {
             o.position = NOWHERE;
             return o;
         }
-        float lead = part == 0u ? BUILDING_REVEAL_LEAD : (part == 1u ? BUILDING_GLASS_LEAD : BUILDING_WINDOW_LEAD);
-        shape = building_arch_as_shape(a, wall.plane, lead);
+        shape = building_arch_as_shape(a, wall.plane, building_church_lead(part));
         css = building_arch_fan_point(a, v - part * BUILDING_ARCH_VERTICES);
         if (part == 1u) {
             colour = building_bgr(wall.reveal);
@@ -1681,8 +1641,7 @@ GlassOut church_window_at(uint v, uint index, out uint fade) {
             o.position = NOWHERE;
             return o;
         }
-        BuildingWindowShape bar = building_sash_bar(building_church_segment(frame.camera, wall.plane, r, j), 0u,
-                                                    0.5f * wall.leading);
+        BuildingWindowShape bar = building_church_bar(frame.camera, wall, r, j);
         if (bar.count == 0u) {
             o.position = NOWHERE;
             return o;
@@ -1691,8 +1650,7 @@ GlassOut church_window_at(uint v, uint index, out uint fade) {
         css = building_window_corner(bar, building_bar_corner(i - j * BUILDING_CHURCH_SEGMENT_VERTICES));
         colour = building_church_leading(theme_flags);
     }
-    // the paths' slots: the stones', the reveals', the glass's, (the veil's), the leading's
-    shape.slot = r.v[0].z + (part < 3u ? part : 4u);
+    shape.slot = building_church_slot(r.v[0].z, part);
     shape.depth = painter_depth(frame.camera, shape.slot);
     float depth = building_depth(frame.camera, shape, building_plane_recip(frame.camera, shape, css));
     o.position = clip_of(frame.camera, css, 1.0f, depth);
@@ -1915,23 +1873,18 @@ MaterialOut material_fill_vs(uint v : SV_VulkanVertexID, uint index : SV_VulkanI
         return o;
     }
     BuildingWallRecord wall = window_wall_at(r.v0.y);
-    BuildingShape shape = window_shape_on(wall, s, building_material_lead((r.v0.x >> 4u) & 7u), r.v0.z);
+    uint material = building_record_material(r.v0.x);
+    BuildingShape shape = building_window_on_wall(frame.camera, wall.plane, s, building_material_lead(material), r.v0.z);
     uint t = v / 3u;
     uint c = v - t * 3u;
     uint corner = c == 0u ? 0u : t + c;
     float2 css = building_window_corner(s, corner < s.count ? corner : s.count - 1u);
     float depth = building_depth(frame.camera, shape, building_plane_recip(frame.camera, shape, css));
     o.position = clip_of(frame.camera, css, 1.0f, depth);
-    BuildingMaterialPaint p = building_material_fill(frame.windows, frame.theme.flags.x, (r.v0.x >> 4u) & 7u);
-    float top = s.p0.y;
-    float bottom = s.p0.y;
-    for (uint i = 1u; i < s.count; ++i) {
-        float y = building_window_corner(s, i).y;
-        top = min(top, y);
-        bottom = max(bottom, y);
-    }
-    o.top = float4(p.paint.top, top);
-    o.bottom = p.paint.gradient ? float4(p.paint.bottom, bottom) : o.top;
+    BuildingMaterialPaint p = building_material_fill(frame.windows, frame.theme.flags.x, material);
+    float2 box = building_fill_box(s);
+    o.top = float4(p.paint.top, box.x);
+    o.bottom = p.paint.gradient ? float4(p.paint.bottom, box.y) : o.top;
     o.opacity = float2(p.opacity, fade_lane(wall.fade));
     return o;
 }
@@ -1946,15 +1899,15 @@ MaterialOut material_line_vs(uint v : SV_VulkanVertexID, uint index : SV_VulkanI
     o.top = float4(0.0f);
     o.bottom = float4(0.0f);
     o.opacity = float2(0.0f);
-    uint material = (r.v0.x >> 4u) & 7u;
-    BuildingWindowShape bar =
-        building_material_bar(building_material_line_of(r), 0.5f * building_material_width(material, r.v0.w));
+    uint material = building_record_material(r.v0.x);
+    BuildingWindowShape bar = building_material_line_shape(r);
     if (bar.count == 0u) {
         o.position = NOWHERE;
         return o;
     }
     BuildingWallRecord wall = window_wall_at(r.v0.y);
-    BuildingShape shape = window_shape_on(wall, bar, building_material_lead(material), r.v0.z);
+    BuildingShape shape =
+        building_window_on_wall(frame.camera, wall.plane, bar, building_material_lead(material), r.v0.z);
     uint corner = v < 3u ? v : (v == 3u ? 0u : v - 2u);
     float2 css = building_window_corner(bar, corner);
     float depth = building_depth(frame.camera, shape, building_plane_recip(frame.camera, shape, css));
@@ -2025,7 +1978,7 @@ BeamOut beam_vs(uint v : SV_VulkanVertexID, uint index : SV_VulkanInstanceID) {
     float recip = building_beam_recip(b, css);
     float depth = (frame.camera.flags.x & CAMERA_PAINTER) != 0u
                       ? painter_depth(frame.camera, b.slot)
-                      : true_depth(frame.camera, recip + recip * BUILDING_SILL_LEAD);
+                      : true_depth(frame.camera, recip + recip * BUILDING_BEAM_LEAD);
     o.position = clip_of(frame.camera, css, 1.0f, depth);
     o.ends = float4(b.p0, b.p1);
     o.half = b.half;
