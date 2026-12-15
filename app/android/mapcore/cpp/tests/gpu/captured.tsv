@@ -1,0 +1,2 @@
+# The captured values (tests/gpu/captured.hpp): platform, the frame's name, the value of its pixels; sorted. Platform
+# lavapipe: both of CI's, lavapipe-x86_64 and lavapipe-arm64. Written by tools/ctest/captured.py from a Core run.

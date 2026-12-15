@@ -145,6 +145,9 @@ def main():
                     labels.add(rel.parts[1])
                 if rel.suffix in (".hpp", ".h"):
                     names.update(users(path))
+                # the captured values: every test that holds a frame to one
+                if rel == Path("tests/gpu/captured.tsv"):
+                    names.update(users(str(p.with_suffix(".hpp"))))
                 continue
             if top in ("CMakeLists.txt", "CMakePresets.json", "cmake", "third_party") or top.startswith("."):
                 everything = True
