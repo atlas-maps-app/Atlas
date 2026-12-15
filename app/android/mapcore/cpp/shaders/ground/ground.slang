@@ -57,7 +57,7 @@
 //
 // Colours are the renders' 8-bit sRGB values, blended as the renders composite encoded values (D7, "Gamma"); a
 // translucent colour is premultiplied. Not an exact module: positions are the vertex stage's float maths, held to the
-// twin's (twin/Emit.hpp) by L2.
+// twin's (view/Projector.hpp) by L2.
 
 #include "shared/frame.slang"
 #include "shared/heaps.slang"

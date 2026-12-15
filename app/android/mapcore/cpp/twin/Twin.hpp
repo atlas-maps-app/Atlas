@@ -7,7 +7,7 @@
 //
 // What a pass emits, in the port's terms:
 //   - shapes and text runs (path, rect, circle, ellipse, text): an SVG element each, every coordinate in the frame's
-//     CSS px as the GPU draws it (the vertex stage's float maths, snapped at rest: twin/Emit.hpp's Projector), with its
+//     CSS px as the GPU draws it (the vertex stage's float maths, snapped at rest: view/Projector.hpp), with its
 //     style (fill and stroke, their paints and opacities, the fill rule, the stroke's width, caps, joins and dashes)
 //     and its node's own properties (opacity, blend, filter, clip, transform: what an SVG element carries itself);
 //   - the definitions they refer to, once a frame: gradients, filters, patterns, clip paths, by the SVG's ids;
@@ -24,6 +24,8 @@
 // the fill's paint, f32 fill opacity, u8 even-odd, the stroke's paint, f32 stroke opacity, f32 width, u8 cap, u8 join,
 // f32 miter limit, u32 dash count and the dashes (f32), f32 dash offset.
 #pragma once
+
+#include "view/Projector.hpp"
 
 #include <array>
 #include <cstddef>
@@ -188,11 +190,10 @@ enum class Op : std::uint8_t {
     text = 14,
 };
 
-/// A point of the frame, CSS px.
-struct Point {
-    float x = 0;
-    float y = 0;
-};
+/// A point of the frame, CSS px, and the vertex stage's projector: view/Projector.hpp's, by the names the twin's code
+/// has.
+using Point = view::Point;
+using Projector = view::Projector;
 
 /// One subpath of a path: its points and whether it closes.
 struct Subpath {

@@ -40,10 +40,10 @@
 #include "style/Palette.hpp"
 #include "style/Theme.hpp"
 #include "sun/BitTiles.hpp"
-#include "twin/Emit.hpp"
 #include "twin/Twin.hpp"
 #include "view/Camera.hpp"
 #include "view/Ladder.hpp"
+#include "view/Projector.hpp"
 
 #include <array>
 #include <atomic>

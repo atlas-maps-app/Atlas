@@ -1,16 +1,22 @@
-// The vertex stage on the CPU, for the passes' twins (plan-vector T6): where the GPU draws a point, computed with the
-// shaders' own code compiled as C++ (shaders/shared/camera.slang, by frame/FrameBlock.hpp), from the frame block's
-// float camera, so a pass's emit (frame::Pass::emit) writes into the twin's stream (twin/Twin.hpp) the CSS px its
-// vertex stage computes: a tile-local point placed relative to the eye (the tile's TilePlace, composed in double),
-// projected in float, snapped to the SVG's print precision when the camera rests.
+// The vertex stage on the CPU (plan-vector T6): where the GPU draws a point, computed with the shaders' own code
+// compiled as C++ (shaders/shared/camera.slang, by frame/FrameBlock.hpp) from the frame block's float camera: a
+// tile-local point placed relative to the eye (the tile's TilePlace, composed in double), projected in float, snapped
+// to the SVG's print precision when the camera rests. What needs the GPU's own points on the CPU takes them from here:
+// the ground's placer (passes/Ground.hpp), the tests, and the passes' twins, whose emit (frame::Pass::emit) writes into
+// the twin's stream (twin/Twin.hpp) the CSS px its vertex stage computes.
 #pragma once
 
 #include "frame/FrameBlock.hpp"
-#include "twin/Twin.hpp"
 
 #include <optional>
 
-namespace atlas::twin {
+namespace atlas::view {
+
+/// A point of the frame, CSS px.
+struct Point {
+    float x = 0;
+    float y = 0;
+};
 
 /// Projects points as the frame's vertex stage does.
 class Projector {
@@ -43,4 +49,4 @@ private:
     shaders::FrameCamera camera_;
 };
 
-} // namespace atlas::twin
+} // namespace atlas::view
