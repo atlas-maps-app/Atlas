@@ -1,3 +1,4 @@
+import java.util.Properties
 import javax.inject.Inject
 
 plugins {
@@ -6,9 +7,17 @@ plugins {
     alias(libs.plugins.roborazzi)
 }
 
+val pins = Properties().apply {
+    load(providers.fileContents(rootProject.layout.projectDirectory.file("mapcore/tools.properties")).asText.get().reader())
+}
+
 android {
     namespace = "app.atlas"
     compileSdk = 37
+    // :app compiles no C++, but its packaging strips the map core's library, with this NDK's llvm-strip. Without the line
+    // the plugin looks for its own default NDK, and where that is not installed packages the library as it is, symbols
+    // and all (alpha 45: 333 MB).
+    ndkVersion = pins.getProperty("ndk.version") ?: error("mapcore/tools.properties has no ndk.version")
 
     defaultConfig {
         applicationId = "app.atlas"
