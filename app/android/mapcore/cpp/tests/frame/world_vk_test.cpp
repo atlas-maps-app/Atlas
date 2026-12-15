@@ -3568,20 +3568,33 @@ constexpr std::uint8_t globe_resident = 3;
     return s;
 }
 
-/// The map's world tiles, which the first frame drawn with a world pack open makes (World::update_world): drawn here
-/// from 60,000 km, whose view wants nothing finer than the globe's resident levels. Those are whole whatever the clock,
-/// so no tile's fade starts before the test's clock and hold are in place. Null where eight frames made none.
+/// The map's world tiles, which the first frame drawn with a world pack open makes (World::update_world), the globe's
+/// resident levels in: drawn here from 60,000 km, whose view wants nothing finer than those. The worker is waited for
+/// after each frame, as the sweep waits for it at the start: the levels are asked for in one frame alone, and the next
+/// one clears the worker's queue. They are whole whatever the clock, so no tile's fade starts before the test's clock
+/// and hold are in place. Null where eight frames made none.
 [[nodiscard]] scene::WorldTiles* first_world_tiles(standin::Session& session, frame::MapFrame& map) {
     style::CameraState cam = camera(52.37, 4.89, 0.0, 0.0, 60'000'000.0);
     cam.pack_id = 0;
     cam.flags = 0;
+    scene::WorldTiles* tiles = nullptr;
     for (int i = 0; i < 8; ++i) {
         const standin::Drawn s = session.draw(cam, {});
         if (s.stale) session.remake();
-        scene::WorldTiles* tiles = map.world() != nullptr ? map.world()->world_tiles() : nullptr;
-        if (tiles != nullptr) return tiles;
+        tiles = map.world() != nullptr ? map.world()->world_tiles() : nullptr;
+        if (tiles == nullptr) continue;
+        if (tiles->globe_missing_for_tests().empty()) break;
+        tiles->wait_idle(); // the next frame takes in what it built
     }
-    return nullptr;
+    return tiles;
+}
+
+/// The tiles of the globe's resident levels the store holds and `world` has not, by name: the floor under the sweep's
+/// frames is whole where there is none.
+[[nodiscard]] std::string globe_missing(const scene::WorldTiles& world) {
+    std::string names;
+    for (const tiles::TileKey& k : world.globe_missing_for_tests()) names += std::format(" {}/{}/{}", k.z, k.x, k.y);
+    return names;
 }
 
 /// draw_world_complete with the tiles' fades on a test's clock (WorldTiles::clock_for_tests): `clock` a second on at
@@ -3639,6 +3652,7 @@ TEST_CASE("the bend's pixel: from 4,605,208 m over Amsterdam, the world held as 
         // levels held, from the frame that makes them on
         scene::WorldTiles* world = first_world_tiles(session, map);
         ATLAS_REQUIRE(world != nullptr);
+        ATLAS_REQUIRE(globe_missing(*world).empty(), globe_missing(*world));
         double clock = 0.0;
         world->clock_for_tests(clock);
         // the tiles that may come: the globe's resident levels and `keys`
@@ -3784,6 +3798,7 @@ TEST_CASE("the bend with the loads a step behind: the sweep from 1 km to 60,000 
         // at 0 in the first frame that draws it and whole in the next
         scene::WorldTiles* world = first_world_tiles(session, map);
         ATLAS_REQUIRE(world != nullptr);
+        ATLAS_REQUIRE(globe_missing(*world).empty(), globe_missing(*world));
         double clock = 0.0;
         std::size_t red = 0;
         std::string reds;

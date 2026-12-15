@@ -916,6 +916,20 @@ void WorldTiles::hold_for_tests(std::function<bool(const tl::TileKey&)> comes) {
     wake_worker_.notify_one();
     idle_cv_.notify_all();
 }
+
+std::vector<tl::TileKey> WorldTiles::globe_missing_for_tests() const {
+    std::vector<tl::TileKey> missing;
+    for (std::uint8_t z = 0; z <= pinned_last; ++z) {
+        const std::uint32_t n = 1U << z;
+        for (std::uint32_t y = 0; y < n; ++y) {
+            for (std::uint32_t x = 0; x < n; ++x) {
+                const tl::TileKey key(z, x, y);
+                if (!resident_.contains(key.packed()) && world_hit(store_, key)) missing.push_back(key);
+            }
+        }
+    }
+    return missing;
+}
 #endif
 
 void WorldTiles::end_budget() { heaps_->end_budget(); }

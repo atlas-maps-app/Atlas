@@ -403,6 +403,9 @@ public:
     /// A test's: the clock of the tiles' fades instead of update's `seconds` (none: update's), so each tile's fade is
     /// where the test puts it: 0 in the first frame that draws it, whole world_fade_seconds later (render thread).
     void clock_for_tests(std::optional<double> seconds) noexcept { clock_for_tests_ = seconds; }
+    /// A test's: the tiles of the globe's resident levels (L0 to L3) the store holds that were not resident as the last
+    /// update ended, in the keys' order (render thread).
+    [[nodiscard]] std::vector<tiles::TileKey> globe_missing_for_tests() const;
 #endif
 
 private:
