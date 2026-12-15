@@ -3,6 +3,7 @@
 #include "base/pymath/PyMath.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <limits>
 
@@ -27,6 +28,11 @@ namespace {
     if (d <= lo) return std::numeric_limits<std::int32_t>::min();
     if (d >= hi) return std::numeric_limits<std::int32_t>::max();
     return static_cast<std::int32_t>(d);
+}
+
+/// Kotlin's Float.roundToInt: Math.round of the value (halves up).
+[[nodiscard]] std::int32_t round_px(float v) noexcept {
+    return static_cast<std::int32_t>(pymath::java::round(static_cast<double>(v)));
 }
 
 } // namespace
@@ -103,10 +109,24 @@ labels::Box Metrics::name_box(const Marker& m, float x, float y, float width) co
 }
 
 Metrics::Worn Metrics::worn(const Marker& m, std::uint64_t count, bool left) const noexcept {
-    (void)m;
-    (void)count;
-    (void)left;
-    return {}; // not yet
+    // by the text's length, 1 to 4 characters: 14 dp figures for two, 12 dp for more (MarkerPainter.drawCount)
+    constexpr std::array<float, 4> widths{20.0F, 27.0F, 32.0F, 36.0F};
+    const float w = widths.at(count_length(count_key(count)) - 1U) * density;
+    const float half = (w - badge()) / 2.0F;
+    // how far left of the place; a wider pill grows outwards more than over the marker, above a name outwards alone
+    float reach = 0.0F;
+    float dy = 0.0F;
+    if (m.style == Style::brand) {
+        const float corner = (brand_side(m.selected) / 2.0F) - border();
+        reach = corner + (half / 2.0F);
+        dy = -corner;
+    } else {
+        const float r = pin_diameter(m.selected) / 2.0F;
+        const float centre = m.selected ? -pin_foot(true) - pin_stem(true) - r : 0.0F;
+        reach = left ? (r * 0.55F) + half : (r * 0.8F) + (half / 2.0F);
+        dy = centre - (left ? (name_size() * 0.7F) + (badge() / 2.0F) : r * 0.6F);
+    }
+    return {.x = round_px(-reach), .y = round_px(dy), .half = round_px(half), .radius = badge() / 2.0F};
 }
 
 labels::Box Metrics::worn_box(const Marker& m, float x, float y, std::uint64_t count, float width) const noexcept {

@@ -6,7 +6,8 @@
 // pin's name) go to the labels, which update after the markers and keep clear of them (FrameState::marker_boxes).
 // Drawn in the composite subpass after the labels and before the location's puck, as the canvas draws them
 // (shaders/overlay/marker.slang): a marker as itself its look's sprite, its place on a whole pixel and copied texel for
-// texel; a cluster its bubble, drawn by the shader at the place's pixel, and its count's sprite centred on it.
+// texel; a cluster its bubble, drawn by the shader at the place's pixel, and its count's sprite centred on it; a pin or
+// a brand's sign that hides others their count at its corner over it, the same bubble drawn out to a pill.
 //
 // The pass's own set (2) holds a frame slot's draws and the slot's copy of the set's texels, copied when the slot first
 // draws a new set (its previous frame has finished with the old one).
@@ -28,7 +29,7 @@ namespace atlas::passes {
 /// The markers pass.
 class Markers final : public frame::Pass {
 public:
-    /// What a frame draws at most: a marker's sprite, or a cluster's bubble and count.
+    /// What a frame draws at most: a marker's sprite, or a cluster's or a worn count's bubble and count.
     static constexpr std::uint32_t max_draws = 4096;
 
     Markers() = default;

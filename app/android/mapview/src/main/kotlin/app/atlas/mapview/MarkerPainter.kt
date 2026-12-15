@@ -300,7 +300,21 @@ class MarkerPainter(val density: Float) {
      * its corner ([MarkerMetrics.wornAt]): a cluster's bubble in its colour, ring, shadow and ink, as a pill.
      */
     fun drawWorn(canvas: Canvas, m: Marker, x: Float, y: Float, count: Int) {
-        wornAt(m, x, count) // not yet
+        val own = m.colour.toInt() or (0xFF shl 24)
+        wornAt(m, x, count)
+        val cx = x + wornBuf[0]
+        val cy = y + wornBuf[1]
+        val half = wornBuf[2]
+        val r = metrics.badge / 2
+        border.color = inkOf(m, Color.WHITE, night)
+        border.setShadowLayer(shadow(10f), 0f, 4f * density, shade(m, 0.25f))
+        rect.set(cx - half - r, cy - r, cx + half + r, cy + r)
+        canvas.drawRoundRect(rect, r, r, border)
+        border.clearShadowLayer()
+        fill.color = bodyOf(m, own, night)
+        rect.inset(metrics.border, metrics.border)
+        canvas.drawRoundRect(rect, r - metrics.border, r - metrics.border, fill)
+        drawCount(canvas, count, cx, cy, inkOf(m, onColour(own), night))
     }
 
     /**

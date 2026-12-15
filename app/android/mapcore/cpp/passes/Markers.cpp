@@ -103,7 +103,8 @@ void Markers::update(const frame::FrameState& state) {
     layout_.place(all, xs_, ys_, visible_, metrics, width, height);
     const auto placed = layout_.placed();
     const auto clusters = layout_.clusters();
-    // What the labels keep clear of: each placed marker's box, and a named pin's name beside it.
+    const auto worn = layout_.worn();
+    // What the labels keep clear of: each placed marker's box, a named pin's name beside it, and a worn count's pill.
     if (state.marker_boxes != nullptr) {
         std::vector<labels::Box>& boxes = state.marker_boxes->boxes;
         for (std::size_t j = 0; j < placed.size(); ++j) {
@@ -113,10 +114,12 @@ void Markers::update(const frame::FrameState& state) {
             if (m.style == markers::Style::pin && m.name >= 0.0F && clusters[j] == 0) {
                 boxes.push_back(metrics.name_box(m, xs_[i], ys_[i], width));
             }
+            if (worn[j] > 0) boxes.push_back(metrics.worn_box(m, xs_[i], ys_[i], worn[j], width));
         }
     }
     // The draws, the lowest priority first: a marker as itself its look (a named pin's with its name on the side
-    // MarkerPainter writes it); a cluster its bubble and its count. Each on the pixel its place lands on.
+    // MarkerPainter writes it), then the count of what it hides, a bubble drawn out to a pill, at its corner; a cluster
+    // its bubble and its count. Each on the pixel its place lands on.
     for (std::size_t j = 0; j < placed.size(); ++j) {
         const std::uint32_t i = placed[j];
         const markers::Marker& m = all[i];
@@ -136,6 +139,14 @@ void Markers::update(const frame::FrameState& state) {
         const std::uint32_t look = left ? m.look_left : m.look;
         if (look == markers::no_look || draws_.size() + 1 > max_draws) continue;
         draws_.push_back(sprite_draw(set->looks()[look], set->look_offsets()[look], x, y));
+        if (worn[j] == 0 || draws_.size() + 2 > max_draws) continue;
+        const markers::Metrics::Worn pill = metrics.worn(m, worn[j], left);
+        draws_.push_back(
+            {.target = {static_cast<float>(x + pill.x), static_cast<float>(y + pill.y), pill.radius, metrics.density},
+             .source = {m.colour, static_cast<std::uint32_t>(pill.half), 0U, bubble_kind}});
+        if (const auto c = set->count_of(m.ink, worn[j])) {
+            draws_.push_back(sprite_draw(set->counts()[*c].image, set->count_offsets()[*c], x + pill.x, y + pill.y));
+        }
     }
     if (draws_.empty() || !draw_buffer_ || device_ == nullptr) return;
     // The slot's copy of the set's texels, made when it first draws this set (its previous frame has finished with

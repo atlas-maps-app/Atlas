@@ -7,7 +7,9 @@
 //   - a cluster is its bubble, drawn here as MarkerPainter.cluster draws it (its look depends on how many it holds,
 //     which changes as the map moves): a white disc of its diameter over its shadow (the boards' ink at 25 %, 4 dp
 //     lower, blurred as the canvas's shadow layer blurs it, a Gaussian of 5 dp), and the disc of its colour 2 dp inside
-//     the white; then its count, a sprite the app drew, centred on it.
+//     the white; then its count, a sprite the app drew, centred on it;
+//   - the count a pin or a brand's sign wears for the markers it hides is the same bubble drawn out to a pill
+//     (MarkerPainter.drawWorn), with its count's sprite.
 // The draws go in order, each over the ones before it: the markers the lowest priority first, a cluster's count after
 // its bubble. An edge's coverage is the pixel's distance from it, as Skia's antialiased circles; the colours are sRGB
 // values over sRGB values, premultiplied, as the canvas blends them. The output's pre-rotation turns the quad, and the
@@ -32,7 +34,8 @@ struct MarkerDraw {
     float4 target; // a sprite: its top-left corner (x, y) and its size (z, w), whole device px of the view; a bubble:
                    // its centre (x, y) and radius (z) in the view's device px, and the density (w, px per dp)
     uint4 source;  // a sprite: its first texel (x), its width (y) and height (z); a bubble: its colour (x, opaque
-                   // ARGB); w: the kind (MARKER_SPRITE, MARKER_BUBBLE)
+                   // ARGB) and half the length of a pill's straight part (y, device px; 0: a disc); w: the kind
+                   // (MARKER_SPRITE, MARKER_BUBBLE)
 };
 
 [[vk::binding(0, 0)]] ConstantBuffer<FrameBlock> frame;
@@ -63,9 +66,10 @@ MarkerOut marker_vs(uint vertex : SV_VulkanVertexID, uint instance : SV_VulkanIn
     float2 lo = d.target.xy;
     float2 size = d.target.zw;
     if (d.source.w == MARKER_BUBBLE) {
-        float reach = d.target.z + marker_shadow_reach * d.target.w;
+        float2 reach = float2(d.target.z + marker_shadow_reach * d.target.w);
+        reach.x += float(d.source.y);
         lo = d.target.xy - reach;
-        size = float2(2.0f * reach);
+        size = 2.0f * reach;
     }
     float2 px = lo + marker_corners[vertex] * size;
     // The view's device px to its normalised coordinates, then the output's pre-rotation, as the labels' sprites.
@@ -98,9 +102,12 @@ float4 marker_texel(MarkerDraw d, float2 view) {
     return float4(float(t & 0xFFu), float((t >> 8u) & 0xFFu), float((t >> 16u) & 0xFFu), float(t >> 24u)) / 255.0f;
 }
 
-/// A cluster's bubble at the view's point `view`: its shadow, the white disc over it, the disc of its colour inside.
+/// A cluster's bubble at the view's point `view`: its shadow, the white disc over it, the disc of its colour inside. A
+/// pill's: its ends' discs, and between them what their centres' column has.
 float4 marker_bubble(MarkerDraw d, float2 view) {
     float2 p = view - d.target.xy;
+    float straight = float(d.source.y);
+    p.x -= clamp(p.x, -straight, straight);
     float r = d.target.z;
     float dp = d.target.w;
     float a = marker_shadow_alpha * coverage_blurred_disc(length(p - float2(0.0f, 4.0f * dp)), r, 5.0f * dp);

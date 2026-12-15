@@ -15,7 +15,8 @@ import kotlin.math.max
  * pixels; once a look (markers that look alike share it), and a named pin's twice, its name right of the pin and left
  * of it (the core picks the side as the painter does, by where the pin stands). A cluster is the core's own bubble with
  * its count over it, the count drawn here by [MarkerPainter.drawCount] centred on a whole pixel, for each count the
- * markers can make (every count up to all of theirs, [MAX_COUNTS] at most) in each ink a cluster writes its count in;
+ * markers can make (every count up to all of theirs, [MAX_COUNTS] at most) in each ink a cluster writes its count in,
+ * and a pin's or a brand's sign's worn count alike;
  * a closed place's ([Marker.faded]) as the map's light has it ([MarkerPainter.night]), drawn again when that changes.
  * With them goes what the core places the markers by (MarkerLayout's inputs). Looks and counts are kept for the next
  * hand-over, so only those new to the map are drawn again. One thread at a time.
@@ -57,8 +58,10 @@ internal class MarkerSprites(val painter: MarkerPainter) {
                 painter.chipTextWidth(m), painter.nameWidth(m), MarkerPainter.bodyOf(m, own, night), inkOf(m, night), look, left,
             )
         }
-        // the clusters' counts: every count the markers can make, in each ink a dot or a cluster writes it in
-        val inks = markers.asSequence().filter { it.style == MarkerStyle.DOT || it.style == MarkerStyle.CLUSTER }
+        // the clusters' and the worn counts: every count the markers can make, in each ink one writes it in (a chip shows
+        // none, and a marker alone hides none)
+        val inks = markers.asSequence()
+            .filter { it.style == MarkerStyle.CLUSTER || (it.style != MarkerStyle.CHIP && markers.size > 1) }
             .map { inkOf(it, night) }.distinct().toList()
         val total = markers.sumOf { max(1, it.count ?: 1).toLong() }.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
         val keys = countKeys(total)

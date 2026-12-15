@@ -97,7 +97,7 @@ class OverlayPainter(val density: Float) {
         layout.layout(list, xs, ys, visible, markers.metrics, g.width, g.height, markers.chipWidth)
         lastMarkers = list
         val placed = layout.placedCount
-        if (blocked.size < 8 * placed) blocked = FloatArray(8 * placed)
+        if (blocked.size < 12 * placed) blocked = FloatArray(12 * placed)
         var k = 0
         for (j in 0 until placed) {
             for (q in 0 until 4) blocked[4 * k + q] = layout.boxes[4 * j + q]
@@ -105,6 +105,10 @@ class OverlayPainter(val density: Float) {
             val m = list[layout.placed[j]]
             if (m.style == MarkerStyle.PIN && m.label != null && layout.clusterCount[j] == 0) {
                 markers.labelBox(m, xs[layout.placed[j]], ys[layout.placed[j]], blocked, 4 * k)
+                k++
+            }
+            if (layout.worn[j] > 0) {
+                markers.wornBox(m, xs[layout.placed[j]], ys[layout.placed[j]], layout.worn[j], blocked, 4 * k)
                 k++
             }
         }
@@ -177,6 +181,7 @@ class OverlayPainter(val density: Float) {
         for (j in 0 until layout.placedCount) {
             val i = layout.placed[j]
             markers.draw(canvas, list[i], xs[i], ys[i], layout.clusterCount[j])
+            if (layout.worn[j] > 0) markers.drawWorn(canvas, list[i], xs[i], ys[i], layout.worn[j])
         }
     }
 

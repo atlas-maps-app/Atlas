@@ -3,6 +3,7 @@ package app.atlas.mapview
 import kotlin.math.log10
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.roundToInt
 
 /**
  * Sizes of the marker styles in board px (dp), scaled to pixels by [density], as the Main board draws its places: pins
@@ -50,7 +51,28 @@ class MarkerMetrics(val density: Float) {
      * view's right edge) it stands higher, just above the name.
      */
     fun wornAt(m: Marker, count: Int, nameLeft: Boolean, out: IntArray) {
-        out.fill(0) // not yet
+        val width = when (MarkerPainter.countLabel(count).length) {
+            1 -> 20f
+            2 -> 27f
+            3 -> 32f
+            else -> 36f
+        } * density
+        val half = (width - badge) / 2
+        // how far left of the place; a wider pill grows outwards more than over the marker, above a name outwards alone
+        val reach: Float
+        val dy: Float
+        if (m.style == MarkerStyle.BRAND) {
+            reach = brandSide(m.selected) / 2 - border + half / 2
+            dy = -(brandSide(m.selected) / 2 - border)
+        } else {
+            val r = pinDiameter(m.selected) / 2
+            val centre = if (m.selected) -pinFoot(true) - pinStem(true) - r else 0f
+            reach = if (nameLeft) r * 0.55f + half else r * 0.8f + half / 2
+            dy = centre - if (nameLeft) nameHalf + badge / 2 else r * 0.6f
+        }
+        out[0] = (-reach).roundToInt()
+        out[1] = dy.roundToInt()
+        out[2] = half.roundToInt()
     }
 
     /** The chip's width for a value [textWidth] pixels wide: padding, symbol disc, gap, value, end padding. */
