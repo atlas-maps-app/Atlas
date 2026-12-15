@@ -51,6 +51,29 @@ class CompareAndAreaTest {
         assertTrue(eval(places, "buildings taller than the eiffeltoren").isEmpty())
     }
 
+    /**
+     * Search's G7: a count of floors that is no number is no height. `building:levels` of "NaN", "Infinity" or "1e20"
+     * came first among the tallest, the last two taller than any place; "-5" stood 15 m below the ground, before the
+     * buildings that say none. Each is now a building of unknown height; 0 to 200 floors read three metres each as before.
+     */
+    @Test
+    fun aCountOfFloorsThatIsNoNumberIsNoHeight() {
+        val places = listOf(
+            place(east(50.0), "man_made" to "tower", "name" to "Westertoren", "height" to "87"),
+            place(east(100.0), "building" to "yes", "name" to "Ten", "building:levels" to "10"),
+            place(east(150.0), "building" to "yes", "name" to "Forty", "building:levels" to "40"),
+            place(east(200.0), "building" to "yes", "name" to "Levels NaN", "building:levels" to "NaN"),
+            place(east(250.0), "building" to "yes", "name" to "Levels Infinity", "building:levels" to "Infinity"),
+            place(east(300.0), "building" to "yes", "name" to "Levels 1e20", "building:levels" to "1e20"),
+            place(east(350.0), "building" to "yes", "name" to "Levels -5", "building:levels" to "-5"),
+            place(east(400.0), "building" to "yes", "name" to "Unsaid"),
+        )
+        val tallest = eval(places, "tallest buildings").map { it.place.tags["name"] }
+        assertEquals(listOf("Forty", "Ten"), tallest.take(2))
+        assertEquals(setOf("Levels NaN", "Levels Infinity", "Levels 1e20", "Levels -5", "Unsaid"), tallest.drop(2).toSet())
+        assertEquals(setOf("Forty"), ids(eval(places, "buildings taller than the westertoren")))
+    }
+
     @Test
     fun theCentreIsTheTownsQuarterCalledSo() {
         val places = listOf(
