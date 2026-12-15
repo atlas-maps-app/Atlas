@@ -1,6 +1,6 @@
 # :search — licences
 
-The code of this module is Atlas's own (MIT, as the repository). Nothing third-party is vendored here.
+The code of this module is Atlas's own, under the repository's licence (`LICENSE`; the README's Licence section). Nothing third-party is vendored here.
 
 What it builds on, through other modules:
 

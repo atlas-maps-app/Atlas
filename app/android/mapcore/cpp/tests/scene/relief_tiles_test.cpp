@@ -29,6 +29,7 @@
 #include <filesystem>
 #include <format>
 #include <fstream>
+#include <map>
 #include <memory>
 #include <numbers>
 #include <set>
@@ -463,8 +464,8 @@ TEST_CASE("the relief over its cap: the under whose nearest tile is farthest goe
     ATLAS_REQUIRE(f.wanted == 0, "rasters still wanted");
     CHECK(f.left == 0);
     CHECK(f.bare == 0);
-    // each tile's raster and under (0: none), and the unders that are not a tile's own raster, by their nearest tile
-    // (the draws are nearest first)
+    // each tile's raster and under (0: none), and the unders that are not a tile's own raster, by their nearest tile's
+    // distance (ReliefDraw::distance), nearest first
     std::set<std::uint64_t> own;
     for (const scene::ReliefDraw& d : f.draws) {
         if (d.own) own.insert(d.part.tile->key.packed());
@@ -475,17 +476,25 @@ TEST_CASE("the relief over its cap: the under whose nearest tile is farthest goe
         std::uint64_t under = 0;
     };
     std::vector<Was> before;
-    std::vector<std::uint64_t> unders;
+    std::map<std::uint64_t, double> nearest_of;
     for (const scene::ReliefDraw& d : f.draws) {
         const std::uint64_t u = d.under.tile != nullptr ? d.under.tile->key.packed() : 0;
         before.push_back({.key = d.key, .part = d.part.tile->serial, .under = u});
-        if (u != 0 && !own.contains(u) && std::ranges::find(unders, u) == unders.end()) unders.push_back(u);
+        if (u == 0 || own.contains(u)) continue;
+        const auto [at, made] = nearest_of.try_emplace(u, d.distance);
+        if (!made) at->second = std::min(at->second, d.distance);
     }
+    std::vector<std::uint64_t> unders;
+    unders.reserve(nearest_of.size());
+    for (const auto& [u, distance] : nearest_of) unders.push_back(u);
+    std::ranges::sort(unders, {}, [&](std::uint64_t u) { return nearest_of.at(u); });
     MESSAGE(std::format("{} tiles, {} rasters of their own, {} unders", f.draws.size(), own.size(), unders.size()));
     ATLAS_REQUIRE(unders.size() >= 4, "too few unders to let any go");
 
     // the cap at the tiles' own rasters and half the unders: the nearer half stays
     const std::size_t kept = unders.size() / 2;
+    ATLAS_REQUIRE(nearest_of.at(unders[kept - 1]) < nearest_of.at(unders[kept]),
+                  "the last under kept and the first let go are as near: which goes is not the distance's");
     relief.cap_to(own.size() + kept);
     relief.update(view, dunes_frame(), reaches_at(nearest), ++number);
     const scene::ReliefFrame& capped = relief.frame();
@@ -503,7 +512,7 @@ TEST_CASE("the relief over its cap: the under whose nearest tile is farthest goe
             CHECK(u == 0);
             continue;
         }
-        // its place among the unders by distance (unders.size() for a tile's own raster)
+        // its place among the unders by its nearest tile's distance (unders.size() for a tile's own raster)
         const auto rank = static_cast<std::size_t>(std::ranges::find(unders, was.under) - unders.begin());
         const bool stays = own.contains(was.under) || rank < kept;
         CHECK_MESSAGE(u == (stays ? was.under : 0), "tile " << i << ", its under the " << rank << "th by distance");
