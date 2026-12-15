@@ -3055,14 +3055,20 @@ TEST_CASE("buildings: a chosen building behind another still reads: its walls' t
     const gpu::Device& device = *session->device;
     auto cache = gpu::PipelineCache::open(device.handle(), device.facts(), {}, 0, false);
     ATLAS_REQUIRE(cache.has_value(), cache.error().text());
-    const std::string path = synthetic_pack();
+    // in a pack without views, so that the frame looks where the camera does (test::head_bytes; with its one view the
+    // frame looks at the Westerkerk, 46 m and more north of the row: CI's runs 48034301973 and 49373644436 drew none
+    // of it)
+    constexpr std::array<std::uint8_t, 1> levels{14};
+    const std::vector<tiles::HeadBand> bands{{.tolerance = 0, .up_to = std::nullopt}};
+    test::PackOptions viewless;
+    viewless.head = test::head_bytes(levels, tiles::Profile::living, 0, bands, false);
+    const std::string path = test::building::write_pack(test::building::tile(), test::building::tile_features,
+                                                        "buildings-test-behind", viewless);
     const std::array<PackFile, 1> packs{PackFile{.id = "synthetic", .path = path}};
     const double d = 1080.0 / 412.0;
     // along the row from its east end, looking west at the skillion (fixture.hpp's 104: two levels, its walls' tops
     // at 6 m) with the mansard (105: four levels, 12 m and more) 8.4 m in front of it: 20 degrees down, a 12 m edge
-    // hides 16 m behind it what stands 6 m high, the skillion's near wall top and half its sides. The pitch and the
-    // distance the melt test draws this tile at (70, 300 m). (From the west end 15 degrees down and 150 m off, CI's
-    // run 48034301973 drew none of the row: its rims changed no pixel, its grid of picks met none.)
+    // hides 16 m behind it what stands 6 m high, and so all of the skillion's walls' tops
     style::CameraState cam = camera(52.37405, 4.88529, 270.0, 70.0, 300.0, 1080, 2400, d);
     cam.flags |= style::camera_flag::rest;
     const gpu::Configuration config{.config = gpu::FrameConfig::x1,
@@ -3086,9 +3092,11 @@ TEST_CASE("buildings: a chosen building behind another still reads: its walls' t
         if (auto outline = scene::outline_of(s.world->store(), *from, id, false))
             outlines.push_back(std::move(outline));
     }
-    MESSAGE(std::format("the row's buildings drawn by a tile: {} of 6; the grid of picks meets {}", outlines.size(),
-                        outlines_under(s, cam).size()));
+    const std::size_t seen = outlines_under(s, cam).size();
+    MESSAGE(
+        std::format("the row's buildings drawn by a tile: {} of 6; the grid of picks meets {}", outlines.size(), seen));
     ATLAS_REQUIRE(outlines.size() >= 2);
+    ATLAS_REQUIRE(seen >= 2); // the frame looks at the row
     const double at = s.now + 1.0;
     ATLAS_REQUIRE(lit_as(s, cam, sunny(), at, false));
     const auto before = still(s, cam, sunny(), at);

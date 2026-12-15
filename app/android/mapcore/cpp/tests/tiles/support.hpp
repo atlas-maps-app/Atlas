@@ -544,11 +544,13 @@ struct ChunkBytes {
 };
 
 /// The `rhead` bytes for `levels` and the Westerkerk's frame, with one view, `home`, at ladder index `tolerance`, and
-/// `bands` (the living map's one band at index 0 by default).
+/// `bands` (the living map's one band at index 0 by default). That view holds a distance alone, which makes no ladder
+/// (view::Ladder::of): a frame of such a pack looks at the pack's origin, the Westerkerk, wherever its camera is.
+/// Without it (`home` false) the pack's frames look where their camera does (view::Ladder::bare).
 [[nodiscard]] inline std::vector<std::byte>
 head_bytes(std::span<const std::uint8_t> levels, tiles::Profile profile = tiles::Profile::living,
            std::uint8_t tolerance = 0,
-           const std::vector<tiles::HeadBand>& bands = {{.tolerance = 0, .up_to = std::nullopt}}) {
+           const std::vector<tiles::HeadBand>& bands = {{.tolerance = 0, .up_to = std::nullopt}}, bool home = true) {
     Sink h;
     h.u32(tiles::head_magic);
     h.u16(tiles::payload_version);
@@ -563,14 +565,16 @@ head_bytes(std::span<const std::uint8_t> levels, tiles::Profile profile = tiles:
     h.utf8("a1-test");
     h.utf8("s1.1-test");
     h.utf8("0123456789abcdef");
-    h.varu(1);
-    h.utf8("home");
-    h.u8(8); // a map of one entry: dist = 430.0
-    h.varu(1);
-    h.utf8("dist");
-    h.u8(5);
-    h.f64(430.0);
-    h.u8(tolerance);
+    h.varu(home ? 1U : 0U);
+    if (home) {
+        h.utf8("home");
+        h.u8(8); // a map of one entry: dist = 430.0
+        h.varu(1);
+        h.utf8("dist");
+        h.u8(5);
+        h.f64(430.0);
+        h.u8(tolerance);
+    }
     h.u8(bands.size());
     for (const tiles::HeadBand& b : bands) h.u8(b.tolerance);
     for (const tiles::HeadBand& b : bands) {
