@@ -223,7 +223,7 @@
     <string name="mine_about_s_places">Symbole, Vorlagen und Marken</string>
     <string name="mine_about_s_code">Schriften, übernommener Code und Daten</string>
     <string name="mine_about_s_libs">Bibliotheken</string>
-    <string name="mine_about_own_licence">Atlas ist freie Software unter der GNU General Public License: Alle dürfen es unter dieser Lizenz nutzen, ändern und weitergeben. Es kommt ohne jede Gewährleistung.</string>
+    <string name="mine_about_own_licence">Atlas ist freie Software unter der GNU General Public License: Alle dürfen es unter dieser Lizenz nutzen, ändern und weitergeben. Es wird ohne jede Gewährleistung bereitgestellt.</string>
     <string name="mine_about_licence">Lizenz</string>
     <string name="mine_about_read">Lizenz lesen</string>
     <string name="mine_phone_title">Neues Telefon</string>
