@@ -1052,13 +1052,29 @@ hidden_memory() {
 # killed the cached process in the background meanwhile (its pid before and after: a new process is no return), once
 # more on a launch of its own; killed twice is red, as the phase could not run.
 hidden_check() {
-  hidden_once mapwarm && return
+  hidden_once mapwarm && { hidden_table mapwarm; return; }
   vk_launch maphidden --es atlas.screen home --ez atlas.ci true --ez atlas.vk.ci true
   wait_line maphidden 60 "vk first frame" || { echo "MAP FAILED: no 'vk first frame' within 60 s (maphidden)"; FAIL=1; return; }
   vk_rest maphidden 4 60 || { echo "MAP FAILED: the home drew on for 60 s after its first frame (maphidden)"; FAIL=1; }
-  hidden_once maphidden && return
+  hidden_once maphidden && { hidden_table maphidden; return; }
   echo "MAP FAILED: the system killed the cached process in the background twice: the hidden phase could not run"
   FAIL=1
+}
+
+# hidetable-emu, a plant (Engine's hidetable review, 14 Dec, 1): VK bench opened in the process that just came back
+# (singleTask: no new start), run in CI's length, and its table's last hide line, which says kept where the return above
+# kept the frame. Its own surface is another return after the hide's first frame back.
+hidden_table() {
+  local m=$1 line
+  adb shell am start -W -n $PKG/.MainActivity --es atlas.screen vkbench --es atlas.vk.bench ci --ez atlas.vk.ci true > /dev/null
+  wait_line "$m" 900 "vkbench done" || { echo "MAP FAILED: no 'vkbench done' within 900 s of VK bench after the return"; FAIL=1; }
+  since_marker "$m" | grep -o 'vkbench table: .*' | sed 's/^vkbench table: //' > "$OUT/hidden-table.txt"
+  since_marker "$m" | grep -o 'vk hidden: back.*' > "$OUT/hidden-back.txt"
+  line=$(grep -E '^hidden [0-9]+ s: ' "$OUT/hidden-table.txt" | tail -1)
+  echo "map: VK bench after the return: $(grep -c . "$OUT/hidden-table.txt") table lines; $(grep -o '^Made afresh last.*' "$OUT/hidden-table.txt")"
+  echo "map: the last hide's line: ${line:-none}"
+  echo "map: the core's back line: $(tail -1 "$OUT/hidden-back.txt")"
+  echo "$line" | grep -q ' · back: kept, ' || { echo "MAP FAILED: the last hide's line does not say kept"; FAIL=1; }
 }
 
 # The home key, $HIDDEN_S s in the background, and back, since marker $1: no frame while hidden, the first frame back
