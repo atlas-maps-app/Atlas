@@ -19,6 +19,8 @@
 #include "load/Regions.hpp"
 #include "load/Window.hpp"
 #include "osm/Overpass.hpp"
+#include "scene/Cells.hpp"
+#include "scene/Cover.hpp"
 #include "scene/Heaps.hpp"
 #include "scene/World.hpp"
 #include "sun/BitTiles.hpp"
@@ -37,6 +39,7 @@
 #include "tiles/Source.hpp"
 #include "tiles/TileBox.hpp"
 #include "tiles/layers/Buildings.hpp"
+#include "view/Camera.hpp"
 #include "view/Frames.hpp"
 #include "view/Ladder.hpp"
 
@@ -5314,6 +5317,21 @@ namespace {
     return std::move(*out);
 }
 
+/// Whether the cover takes tile `tile` of window pack `pack` as in view from `camera` (Cover::walk: the view sees the
+/// box of the tile's features, with the renders' margin), the pack drawn in its own frame, as the world draws a pack
+/// without views (World::choose's ladder).
+[[nodiscard]] bool in_view(const tiles::Pack& pack, tiles::TileKey tile, const style::CameraState& camera) {
+    const tiles::ChunkRef* chunk = pack.chunks().find(tile);
+    if (chunk == nullptr || pack.head() == nullptr) return false;
+    const view::GroundFrame frame = view::frame_of(pack.head()->frame);
+    const view::Ladder ladder = view::Ladder::bare(frame, pack.head()->profile == tiles::Profile::living);
+    const view::View v(ladder.place(view::live_view(camera)).camera(),
+                       {.density = camera.density, .width_px = camera.width_px, .height_px = camera.height_px});
+    const scene::CoverInputs cover{}; // its margin and reach, the world's
+    const scene::Frustum frustum(v.camera(), cover.margin_px, cover.far, v.drop());
+    return frustum.sees(scene::box_of(chunk->reach.box, chunk->reach.top_cm, frame));
+}
+
 } // namespace
 
 TEST_CASE("a frame cell's windows built again in another region as a tile of the sun's halo comes resident: the sun's "
@@ -5322,13 +5340,13 @@ TEST_CASE("a frame cell's windows built again in another region as a tile of the
     // Two windows of one frame cell (10/526/337, by Amsterdam), side by side, each built once (load::build_window)
     // from the same made-up answer of Overpass's and written in two styles alike but for WIN_STYLE: none, and Paris's,
     // whose window bays on a stone front are 2.9 m apart where they are 2.1 m elsewhere (sun::Region::paris). In the
-    // west window a stone house of four storeys, 30 m square, 100 m west of the windows' edge: the tile the scene
-    // keeps; in the east window a house 100 m east of the edge, in the west tile's halo (220 m). The west tile drawn
-    // alone from 700 m west of the edge, its scene holding the east tile's solids; then the eye at the edge, the east
-    // tile drawn and resident. Three worlds: one in the first style throughout, one in the second, and one in the
-    // first whose cell's windows are built again in the second (the store held while they are replaced) as the eye
-    // comes to the edge: the cell's pack composed again under its id in another region, as where an update changes a
-    // style's values and not its tiles.
+    // west window a stone house of four storeys, 30 m square, 15 m west of the windows' edge: the tile the scene
+    // keeps; in the east window a house 15 m east of the edge, in the west tile's halo (220 m). The west tile drawn
+    // alone from over a point 70 m west of the edge, its scene holding the east tile's solids; then the eye over the
+    // edge, the east tile drawn and resident. Three worlds: one in the first style throughout, one in the second, and
+    // one in the first whose cell's windows are built again in the second (the store held while they are replaced) as
+    // the eye comes to the edge: the cell's pack composed again under its id in another region, as where an update
+    // changes a style's values and not its tiles.
     const tiles::TileKey west{14, 526U << 4U, 337U << 4U};
     const tiles::TileKey east{14, (526U << 4U) + 1U, 337U << 4U};
     test::CornerWindows c; // its corner the west window's north-west one, for made_building's metres
@@ -5341,10 +5359,10 @@ TEST_CASE("a frame cell's windows built again in another region as a tile of the
     constexpr double middle = -700.0;
     std::int64_t id = 1;
     const std::string stone = test::made_building(
-        id, R"("building":"yes","building:levels":"4","building:material":"stone","start_date":"1890")", edge - 115.0,
-        middle - 15.0, edge - 85.0, middle + 15.0, c);
-    const std::string house = test::made_building(id, R"("building":"yes","building:levels":"4")", edge + 85.0,
-                                                  middle - 15.0, edge + 115.0, middle + 15.0, c);
+        id, R"("building":"yes","building:levels":"4","building:material":"stone","start_date":"1890")", edge - 45.0,
+        middle - 15.0, edge - 15.0, middle + 15.0, c);
+    const std::string house = test::made_building(id, R"("building":"yes","building:levels":"4")", edge + 15.0,
+                                                  middle - 15.0, edge + 45.0, middle + 15.0, c);
     const std::string json = std::format(R"({{"version":0.6,"elements":[{},{}]}})", stone, house);
     const std::filesystem::path folder = std::filesystem::path(ATLAS_TEST_SCRATCH) / "world-cell-region";
     std::error_code ignored;
@@ -5375,10 +5393,28 @@ TEST_CASE("a frame cell's windows built again in another region as a tile of the
         }
     }
 
+    // straight down from 300 m over the houses' row, 88 m of it in view (105 m with the cover's margin)
+    const auto above = [&c](double metres_east) {
+        style::CameraState camera = home();
+        const std::array<double, 2> p = c.at(metres_east, middle);
+        camera.latitude = p[0];
+        camera.longitude = p[1];
+        camera.bearing = 0.0;
+        camera.pitch = 0.0;
+        camera.distance = 300.0;
+        camera.flags = 0;
+        return camera;
+    };
+    const style::CameraState west_alone = above(edge - 70.0);
+    const style::CameraState at_edge = above(edge);
+
     // Its premises, without each of which it would pass for another reason than the scene built again in the region:
     // each tile's chunk the same in either style (the east tile made whole from the chunk the scene was built from, and
     // a scene built again for another chunk); the regions other in WIN_STYLE alone; and the west tile's samples other
-    // in the two (Paris's bays on its stone front), so that its bits made over the one's are not the other's.
+    // in the two (Paris's bays on its stone front), so that its bits made over the one's are not the other's. And the
+    // two views: the west window's house in both, the east one's from over the edge alone (a window holds its house and
+    // nothing else, and a tile none of whose features is in view is not asked for: no tile drawn, no scene of the
+    // sun's).
     const auto read_pack = [](const std::vector<std::byte>& bytes) {
         return tiles::Pack::open(std::make_unique<tiles::MemorySource>(std::span<const std::byte>(bytes)));
     };
@@ -5392,6 +5428,8 @@ TEST_CASE("a frame cell's windows built again in another region as a tile of the
         const tiles::ChunkRef* paris_chunk = in_paris->chunks().find(places[i]);
         ATLAS_REQUIRE(plain_chunk != nullptr && paris_chunk != nullptr);
         REQUIRE(plain_chunk->sha256 == paris_chunk->sha256);
+        REQUIRE(in_view(*in_plain, places[i], west_alone) == (i == 0));
+        REQUIRE(in_view(*in_plain, places[i], at_edge));
         ATLAS_REQUIRE(in_plain->style() != nullptr && in_paris->style() != nullptr);
         sun::Region region = sun::region_of(*in_paris->style());
         REQUIRE(region.paris);
@@ -5415,18 +5453,6 @@ TEST_CASE("a frame cell's windows built again in another region as a tile of the
     if (!session) return;
     auto cache = gpu::PipelineCache::open(session->device->handle(), session->device->facts(), {}, 0, false);
     ATLAS_REQUIRE(cache.has_value(), cache.error().text());
-    // straight down from 300 m over the houses' row: 700 m west of the edge (the west tile alone in view), then on it
-    const auto above = [&c](double metres_east) {
-        style::CameraState camera = home();
-        const std::array<double, 2> p = c.at(metres_east, middle);
-        camera.latitude = p[0];
-        camera.longitude = p[1];
-        camera.bearing = 0.0;
-        camera.pitch = 0.0;
-        camera.distance = 300.0;
-        camera.flags = 0;
-        return camera;
-    };
     const style::ThemeBlock afternoon = sun_at(215.0, 20.0);
     struct Run {
         bool east_alone = false;                // the east tile resident with the west one drawn alone
@@ -5448,7 +5474,7 @@ TEST_CASE("a frame cell's windows built again in another region as a tile of the
         join(0, first);
         join(1, first);
         w.set_active(ids[0]);
-        cw.settle(above(edge - 700.0), afternoon);
+        cw.settle(west_alone, afternoon);
         out.east_alone =
             std::ranges::any_of(w.residency().resident(), [&east](const std::shared_ptr<const scene::ResidentTile>& t) {
                 return t->key == east;
@@ -5460,7 +5486,7 @@ TEST_CASE("a frame cell's windows built again in another region as a tile of the
             join(1, then);
             w.store().release();
         }
-        cw.settle(above(edge), afternoon);
+        cw.settle(at_edge, afternoon);
         out.both = w.sun()->stats();
         out.bits = cw.bits();
     };
@@ -5471,20 +5497,32 @@ TEST_CASE("a frame cell's windows built again in another region as a tile of the
     run(1, 1, paris);
     run(0, 1, again);
 
-    // The east tile in the west one's halo, not resident while the west one is drawn alone; where the style stays, it
-    // comes resident at the edge and is made whole into the scene kept (the third premise: a scene kept over the
-    // windows' new region would make it whole there, but for make_whole's return).
+    // The west tile drawn alone has its scene, the east tile in its halo and not resident; where the style stays, the
+    // east tile comes resident at the edge and is made whole into the scene kept (the last premise: a scene kept over
+    // the windows' new region would make it whole there, but for make_whole's return).
+    REQUIRE(plain.alone.scenes > 0);
+    CHECK(paris.alone.scenes > 0);
+    CHECK(again.alone.scenes > 0);
     REQUIRE_FALSE(plain.east_alone);
     CHECK_FALSE(paris.east_alone);
     CHECK_FALSE(again.east_alone);
     REQUIRE(plain.both.wholes > plain.alone.wholes);
     REQUIRE(plain.both.scenes == plain.alone.scenes);
+    // the west tile's bits of other samples in the two styles' worlds too, at the level it is drawn at
+    const auto west_count = [&west](const Run& r) {
+        const auto it = r.bits.find(west.packed());
+        return it != r.bits.end() ? it->second.count : std::uint32_t{0};
+    };
+    REQUIRE(west_count(plain) > 0);
+    REQUIRE(west_count(paris) > 0);
+    REQUIRE(west_count(plain) != west_count(paris));
     // Built again in the second style, the scene is built again, and every resident tile's bits are the world's in
     // that style throughout: the kept tile's made again over its samples in the new region, the east tile's in it.
     CHECK(again.both.scenes > again.alone.scenes);
     CHECK(again.bits.contains(west.packed()));
     CHECK(again.bits.contains(east.packed()));
     const std::size_t held = hold_steps(HeldSteps{again.bits}, HeldSteps{paris.bits});
+    CHECK(held == places.size());
     MESSAGE(std::format("the west tile's samples {} in the first style, {} in Paris's; {} resident tiles' bits as the "
                         "second style's throughout; built again: {} then {} scenes, {} then {} made whole; the style "
                         "kept: {} then {} scenes, {} then {} made whole",
