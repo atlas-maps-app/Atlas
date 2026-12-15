@@ -74,11 +74,11 @@ Atlas comes with no warranty, as far as the law allows (sections 15 and 16 of th
 
 Up to the commit that put the GNU General Public License in `LICENSE`, Atlas was published under the MIT License. What is Atlas's own in the repository's history before that commit, and in every release tagged before it, stays under the MIT License.
 
-Those earlier versions also held code of other projects without its authors' notices. Some of it was never under the MIT License: the packer's port of Overpass API's code (GNU Affero GPL), there since 28 Oct 2026, and code derived from WebKit's filters (GNU LGPL): lines of the core's blur and ripple since 20 Oct 2026, and files in the repository from 14 Oct to 16 Nov 2026. The rest was under licences that ask for a notice: the W3C's reference code for feTurbulence, and lines from libc++, Skia, WebKit and Android's text library. All of it was and is under its authors' licences; what is still in the tree is named in its module's `LICENSES.md`.
+Those earlier versions also held code of other projects without its authors' notices. Some of it was never under the MIT License: the packer's port of Overpass API's code (GNU Affero GPL), there since 28 Oct 2026, and code derived from WebKit's filters (GNU LGPL): lines of the core's blur since 20 Oct 2026 and of its ripple since 25 Oct 2026, and files in the repository from 14 Oct to 16 Nov 2026. The rest was under licences that ask for a notice: the W3C's reference code for feTurbulence, and lines from libc++, Skia, WebKit and Android's text library. All of it was and is under its authors' licences; what is still in the tree is named in its module's `LICENSES.md`.
 
 Bundled libraries, fonts and data keep their own licences. Each module's `LICENSES.md` lists them, and the app shows them under About & licences. Data keeps the terms of its sources:
 - Map data © OpenStreetMap contributors, under the ODbL.
 - Routing data is BRouter's, from OpenStreetMap.
 - The other open datasets carry their own open licences: PDOK, Open-Meteo, Wikidata, NDW, OVapi and Open Food Facts.
 
-One file has a licence of its own: `app/android/packer/src/main/kotlin/app/atlas/packer/windows/OverpassBox.kt` is ported from Overpass API and is under the GNU Affero General Public License, version 3 or any later version, as Overpass API is. It is part of the packer, the tool that makes the map packs, and not of the app.
+One of Atlas's own files is under another licence: `app/android/packer/src/main/kotlin/app/atlas/packer/windows/OverpassBox.kt` is ported from Overpass API and is under the GNU Affero General Public License, version 3 or any later version, as Overpass API is. It is part of the packer, the tool that makes the map packs, and not of the app.
