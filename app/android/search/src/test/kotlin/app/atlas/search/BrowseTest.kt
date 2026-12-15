@@ -127,6 +127,102 @@ class BrowseTest {
         assertNull(pulse.closes)
     }
 
+    /**
+     * A tile names the nearest open place whenever one is open, whatever its kind weighs being open (Search's G2): a
+     * museum shut since noon, nearer than an open one, does not stand for the museums; with none open the nearest does.
+     */
+    @Test
+    fun aTileNamesTheNearestOpenWheneverOneIsOpen() {
+        val museums = CategoryTree.category("museums")!!
+        fun museum(id: Long, dLat: Double, hours: String) = PlaceRecord.of(
+            Place(OsmId(OsmType.NODE, id), LatLon(here.lat + dLat, here.lon), mapOf("tourism" to "museum", "name" to "Museum $id", "opening_hours" to hours)), country = null,
+        )
+        val shut = museum(930_001L, 0.001, "Mo-Su 09:00-12:00")
+        val open = museum(930_002L, 0.003, "Mo-Su 10:00-18:00")
+        val later = museum(930_003L, 0.004, "Mo-Su 18:00-20:00")
+        fun pulse(places: List<PlaceRecord>) = Browse.pulses(listOf(museums), places, here, Moment(Fixtures.saturday.withHour(15).withMinute(0), hours = Nowhere), HoursBook(places)).single()
+        val both = pulse(listOf(shut, open))
+        assertEquals(2 to 1, both.count to both.open)
+        assertEquals(open.name("en"), both.nearest?.name("en"))
+        assertEquals(Travel.minutes(open.distanceTo(here), TravelMode.WALK), both.minutes)
+        // none open: the nearest stands, as before
+        assertEquals(shut.name("en"), pulse(listOf(shut, later)).nearest?.name("en"))
+    }
+
+    /**
+     * A place whose hours say nothing is not shut (Search's H1, G2 mended). While any is open, a kind that weighs being
+     * open under 1.5 (a museum) names the nearest place not shut, open or of hours unknown, with the metres and minutes
+     * to it; a kind that weighs it at 1.5 or more (a pharmacy) the nearest open one, as with G2 and before it.
+     */
+    @Test
+    fun aPlaceOfUnknownHoursIsNotShut() {
+        val museums = CategoryTree.category("museums")!!
+        val health = CategoryTree.category("health")!!
+        fun place(id: Long, dLat: Double, kind: Pair<String, String>, hours: String?) = PlaceRecord.of(
+            Place(OsmId(OsmType.NODE, id), LatLon(here.lat + dLat, here.lon), listOfNotNull(kind, "name" to "Place $id", hours?.let { "opening_hours" to it }).toMap()), country = null,
+        )
+        val at = Moment(Fixtures.saturday.withHour(15).withMinute(0), hours = Nowhere)
+        fun pulse(node: CategoryNode, places: List<PlaceRecord>) = Browse.pulses(listOf(node), places, here, at, HoursBook(places)).single()
+        val shut = place(931_001L, 0.0005, "tourism" to "museum", "Mo-Su 09:00-12:00")
+        val gallery = place(931_002L, 0.001, "tourism" to "gallery", null)
+        val appointment = place(931_003L, 0.002, "tourism" to "museum", "\"by appointment\"")
+        val open = place(931_004L, 0.003, "tourism" to "museum", "Mo-Su 10:00-18:00")
+        // 1. the nearest, of hours unknown (none of its kind around says any), stands before a farther one open by its hours
+        assertNull(HoursBook(listOf(gallery, open)).of(gallery))
+        val one = pulse(museums, listOf(gallery, open))
+        assertEquals(2 to 1, one.count to one.open)
+        assertEquals(gallery.name("en"), one.nearest?.name("en"))
+        assertEquals(gallery.distanceTo(here), one.metres!!, 1e-9)
+        assertEquals(Travel.minutes(gallery.distanceTo(here), TravelMode.WALK), one.minutes)
+        // 2. the nearest shut, the second of hours unknown, the third open: the second
+        assertEquals(gallery.name("en"), pulse(museums, listOf(shut, gallery, open)).nearest?.name("en"))
+        // hours that say nothing now ("by appointment") say it is not shut either
+        assertEquals(appointment.name("en"), pulse(museums, listOf(shut, appointment, open)).nearest?.name("en"))
+        // none open: the nearest, shut or not, as before
+        assertEquals(shut.name("en"), pulse(museums, listOf(shut, gallery)).nearest?.name("en"))
+        // 3. where being open is the point, the nearest open one, past a nearer one of hours unknown, as with G2 and before
+        val pharmacy = place(931_011L, 0.001, "amenity" to "pharmacy", null)
+        val openPharmacy = place(931_012L, 0.003, "amenity" to "pharmacy", "Mo-Su 08:00-20:00")
+        assertNull(HoursBook(listOf(pharmacy, openPharmacy)).of(pharmacy))
+        val urgent = pulse(health, listOf(pharmacy, openPharmacy))
+        assertEquals(2 to 1, urgent.count to urgent.open)
+        assertEquals(openPharmacy.name("en"), urgent.nearest?.name("en"))
+    }
+
+    /** Every kind's results offer "Best rated" once three of them are rated (Search's G3), and while it is the order chosen. */
+    @Test
+    fun bestRatedIsOfferedOnceThreeAreRated() {
+        val toilets = CategoryTree.category("toilets")!!
+        val restaurants = CategoryTree.category("restaurants")!!
+        assertFalse(Order.RATING in Purposes.of(toilets).orders)
+        fun place(id: Long, kind: Pair<String, String>, rating: String?) = PlaceRecord.of(
+            Place(OsmId(OsmType.NODE, id), LatLon(here.lat + (id % 100) * 0.0005, here.lon), mapOf(kind), extra = listOfNotNull(rating?.let { "rating" to it }).toMap()), country = null,
+        )
+        fun rated(vararg ratings: String?) = ratings.mapIndexed { i, r -> place(950_001L + i, "amenity" to "toilets", r) }
+        val two = rated("4.0", "3.5", null, "NaN")
+        assertEquals(Purposes.of(toilets).orders, Browse.results(toilets, two, here, saturday).purpose.orders)
+        assertEquals(Purposes.of(toilets).orders + Order.RATING, Browse.results(toilets, two, here, saturday, order = Order.RATING).purpose.orders)
+        val three = Browse.results(toilets, rated("4.0", "3.5", null, "NaN", "2.0"), here, saturday)
+        assertEquals(Purposes.of(toilets).orders + Order.RATING, three.purpose.orders)
+        assertEquals(Purposes.of(toilets).order, three.order)
+        // a kind that offers it already offers it once
+        val eat = listOf("4.0", "3.5", "2.0").mapIndexed { i, r -> place(950_101L + i, "amenity" to "restaurant", r) }
+        assertEquals(Purposes.of(restaurants).orders, Browse.results(restaurants, eat, here, saturday).purpose.orders)
+    }
+
+    /** A rating that is no rating weighs as none in a kind's ranking (Search's G4); one of "4.5" as before. */
+    @Test
+    fun aRatingThatIsNoRatingWeighsAsNone() {
+        val restaurants = CategoryTree.category("restaurants")!!
+        fun hit(rating: String?) = ResultHit(
+            PlaceRecord.of(Place(OsmId(OsmType.NODE, 940_001L), here, mapOf("amenity" to "restaurant"), extra = listOfNotNull(rating?.let { "rating" to it }).toMap()), country = null),
+            100.0, 2, TravelMode.WALK, null, true, false, null, 0.0,
+        )
+        val none = Ranking.score(restaurants, hit(null), saturday)
+        for (v in listOf("Infinity", "NaN", "1e20", "-1", "37")) assertEquals(v, none, Ranking.score(restaurants, hit(v), saturday), 1e-9)
+        assertEquals(none + Ranking.weights("restaurants").rating * (4.5 / 5 - 0.5), Ranking.score(restaurants, hit("4.5"), saturday), 1e-9)
+    }
+
     /** The time picker's curve: how many are open each hour of the day asked about, over what the other filters keep. */
     @Test
     fun theFiltersCountWhatIsOpenEachHour() {
@@ -318,6 +414,40 @@ class BrowseTest {
         val sunset = Intents.byId("sunset")!!
         val evening = Moment(Fixtures.saturday.withHour(18).withMinute(0), sunset = java.time.LocalTime.of(18, 50), hours = Nowhere)
         assertEquals(FitReason.SUNSET, sunset.fit(evening).second)
+    }
+
+    /**
+     * A temperature that is no number is unknown (Search's G6): an intent that wants a warm day or a cold one fits as on
+     * a day of no known temperature, not as no number, nor as the warmest or the coldest day there is.
+     */
+    @Test
+    fun aTemperatureThatIsNoNumberIsUnknown() {
+        val july = Moment(ZonedDateTime.of(2026, 7, 18, 15, 0, 0, 0, Fixtures.amsterdam), WeatherNow(), hours = Nowhere)
+        for (id in listOf("ice_cream", "sauna")) {
+            val intent = Intents.byId(id)!!
+            assertEquals(id, 0.4 to FitReason.TIME, intent.fit(july))
+            for (t in listOf(Double.NaN, Double.POSITIVE_INFINITY, Double.NEGATIVE_INFINITY)) {
+                assertEquals("$id at $t", 0.4 to FitReason.TIME, intent.fit(july.copy(weather = WeatherNow(tempC = t))))
+            }
+        }
+    }
+
+    /**
+     * A narrower kind calls up only the intents that are its own (Search's G1): one that names it or a kind above it,
+     * or whose filter holds its tags, not one that names only its family; a category keeps every intent naming it.
+     */
+    @Test
+    fun aNarrowerKindCallsUpOnlyItsOwnIntents() {
+        fun ids(node: CategoryNode) = Intents.of(node).map { it.id }
+        fun preset(id: String) = CategoryTree.preset(id) ?: error("no preset $id in the tree")
+        for (id in listOf("leisure/pitch/american_football", "leisure/golf_course")) {
+            assertFalse("$id: ${ids(preset(id))}", "run" in ids(preset(id)))
+            assertFalse("$id: ${ids(preset(id))}", "ice_skate" in ids(preset(id)))
+        }
+        assertTrue(ids(preset("leisure/track/running")).toString(), "run" in ids(preset("leisure/track/running")))
+        assertTrue(ids(preset("leisure/ice_rink")).toString(), "ice_skate" in ids(preset("leisure/ice_rink")))
+        assertTrue(ids(CategoryTree.category("sports")!!).containsAll(listOf("run", "ice_skate")))
+        assertTrue(ids(preset("natural/water/lake")).containsAll(listOf("swim", "sunset")))
     }
 
     @Test

@@ -47,7 +47,8 @@ class PurposeTest {
         val lake = CategoryTree.preset("natural/water/lake")!!
         assertEquals(Layout.WINDOW, Purposes.of(lake).layout)
         assertEquals("swim", Purposes.of(lake).parts)
-        assertEquals(TellKey.SWIM, Purposes.of(lake).tells.first())
+        // a lake offers "Best rated", so a rating comes first where it has one, then whether one may swim (Search's G3)
+        assertEquals(listOf(TellKey.RATING, TellKey.SWIM), Purposes.of(lake).tells.take(2))
         // every kind, shelf to preset, has one, and its words are filters ("facet=value")
         for (n in CategoryTree.all()) {
             val p = Purposes.of(n)
@@ -169,6 +170,69 @@ class PurposeTest {
         assertTrue(free.hits.single().tells.none { it.key == TellKey.FEE })
         // the kind's own order by default
         assertEquals(Purposes.of(toilets).order, Browse.results(toilets, pool, here, saturday).order)
+    }
+
+    /**
+     * A row's height is read as the peaks' board reads it, to the nearest metre (Search's G5): a decimal or a thousands
+     * comma, the first of a list; none for a number that is no height above the sea, or one in feet.
+     */
+    @Test
+    fun aRowsHeightIsReadAsThePeaksAre() {
+        fun said(ele: String) = Tells.of(listOf(TellKey.ELEVATION), mapOf("natural" to "peak", "ele" to ele), "en", now).map { it.text }
+        assertEquals(listOf("1235 m"), said("1234,5"))
+        assertEquals(listOf("2052 m"), said("2052;2050"))
+        assertEquals(listOf("1235 m"), said("1,234.5"))
+        assertEquals(listOf("712 m"), said("712 m"))
+        assertEquals(listOf("2052 m"), said("2052"))
+        for (v in listOf("NaN", "Infinity", "-Infinity", "1e20", "4000 ft", "99999", "abc")) assertEquals(v, emptyList<String?>(), said(v))
+    }
+
+    /** Every kind's rows can say a place's rating (Search's G3): first where the kind offers "Best rated", else last. */
+    @Test
+    fun everyKindsRowsCanSayARating() {
+        for (n in CategoryTree.all()) {
+            val p = Purposes.of(n)
+            assertEquals(n.id, 1, p.tells.count { it == TellKey.RATING })
+            assertEquals(n.id, if (Order.RATING in p.orders) 0 else p.tells.lastIndex, p.tells.indexOf(TellKey.RATING))
+        }
+        assertEquals(TellKey.RATING, Purposes.of(CategoryTree.category("restaurants")!!).tells.first())
+        val toilets = Purposes.of(CategoryTree.category("toilets")!!).tells
+        assertEquals(TellKey.FEE to TellKey.RATING, toilets.first() to toilets.last())
+        assertEquals(TellKey.RATING, Purposes.LIST.tells.last())
+    }
+
+    /** A row says a rating from 0 to 5 alone (Search's G4): none for one that is no rating, "4.5" as before. */
+    @Test
+    fun aRowSaysNoRatingThatIsNoRating() {
+        fun said(v: String) = Tells.of(listOf(TellKey.RATING), mapOf("amenity" to "restaurant"), "en", now, extra = mapOf("rating" to v)).map { it.text }
+        for (v in listOf("Infinity", "NaN", "1e20", "-1", "37")) assertEquals(v, emptyList<String?>(), said(v))
+        assertEquals(listOf("4.5"), said("4.5"))
+        assertEquals(listOf("4.5"), said(" 4.5 "))
+    }
+
+    /** "Best rated" orders the places rated from 0 to 5 (Search's G4): one rated "Infinity" or "NaN" is unrated, after them. */
+    @Test
+    fun bestRatedOrdersOnlyRatings() {
+        fun hit(id: Long, rating: String?) = ResultHit(
+            PlaceRecord.of(Place(OsmId(OsmType.NODE, id), here, mapOf("amenity" to "restaurant"), extra = listOfNotNull(rating?.let { "rating" to it }).toMap()), country = null),
+            100.0, 2, TravelMode.WALK, null, true, false, null, 0.0,
+        )
+        val hits = listOf(hit(1, "4.5"), hit(2, "Infinity"), hit(3, "NaN"), hit(4, "1e20"), hit(5, "-1"), hit(6, "37"), hit(7, "3.0"), hit(8, null))
+        assertEquals(listOf(1L, 7L, 2L, 3L, 4L, 5L, 6L, 8L), hits.inOrder(Order.RATING, now).map { it.record.id!!.id })
+    }
+
+    /** The warmest hour ahead is one the forecast gives a temperature for (Search's G6): an hour of none (NaN) is not it. */
+    @Test
+    fun theWarmestHourAheadHasATemperature() {
+        val start = Fixtures.saturday.withMinute(0)
+        fun hour(h: Int, t: Double) = WeatherHour(
+            start.plusHours(h.toLong()).toInstant(), t, t, 5.0, 0.0, Sky.PARTLY_CLOUDY, null, 40.0, 10.0, 180.0, 20.0, 3.0, true, 1015.0, 20_000.0,
+        )
+        val day = WeatherDay(start.toLocalDate(), Sky.PARTLY_CLOUDY, null, 23.0, 14.0, 6.0, 80.0, 2.0, 20.0, 80.0, 180.0, 4.0, null, start.withHour(19).withMinute(5).toInstant(), 40_000.0)
+        val f = Forecast(here, 0.0, "Europe/Amsterdam", 7200, null, emptyList(), listOf(hour(0, 18.0), hour(1, Double.NaN), hour(2, 22.0), hour(3, 20.0)), listOf(day), start.toInstant())
+        val o = Outlook.of(f, Fixtures.saturday)!!
+        assertTrue(o.hours[1].tempC.isNaN())
+        assertEquals(22.0, o.warmest!!.tempC, 0.0)
     }
 
     @Test

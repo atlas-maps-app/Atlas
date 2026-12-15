@@ -36,6 +36,10 @@ import java.time.LocalDate
 import java.time.ZoneId
 import java.util.Collections
 import java.util.Locale
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import kotlin.concurrent.thread
 
 /**
  * Near a border the country is the pack's that holds the point, before the boxes' (the app maintainer, 18 November 2026,
@@ -444,6 +448,225 @@ class PackCountryTest {
     }
 
     /**
+     * A downloaded Dutch region whose [places] places name no country, around Maastricht, Venlo and Eindhoven (each
+     * test its own count: what the regions said is kept for the whole JVM by it), on a phone whose country's box holds
+     * none of them; its file names no pack, its time long ago, so that each write after it reads as one.
+     */
+    private inner class Region(name: String, first: Int, places: Int) {
+        val root: File = TempFiles.dir(name)
+        val dirs = Dirs(root, File(root, "cache"))
+        val store: PlaceStore = PlaceStore.open(File(dirs.places.apply { mkdirs() }, "netherlands.db")).apply {
+            val near = listOf(maastricht, venlo, eindhoven)
+            importPlaces(
+                (0 until places).map { i ->
+                    val at = near[i % 3]
+                    Place(OsmId.parse("n${first + i}")!!, LatLon(at.lat + 0.001 * (i % 4), at.lon - 0.001 * (i % 2)), mapOf("shop" to "bakery", "name" to "Bakker $i"))
+                },
+                regionName = "Netherlands",
+            )
+        }
+        val s = run {
+            File(dirs.regions.apply { mkdirs() }, "packs-latest.json").writeText(published)
+            testServices(root = root, stores = listOf(store))
+        }
+        val files = RegionFiles(dirs.regions, dirs.places, dirs.segments)
+        val file: File = files.meta("netherlands")
+        val countries: PackCountries get() = s.packCountries
+
+        init {
+            Locale.setDefault(Locale.US)
+            save(null)
+            assertTrue(file.setLastModified(1_700_000_000_000L))
+        }
+
+        /** Writes the region's file, naming [pack]. */
+        fun save(pack: String?) = files.save(RegionMeta("netherlands", "Netherlands", box, 0L, 0L, packId = pack))
+
+        fun close() {
+            s.close()
+            store.close()
+        }
+    }
+
+    /**
+     * Two asks of [r]'s pack at once, each on a thread of its own, its file written since naming the Netherlands' pack:
+     * the first's read fails where [firstFails] (the file away for a moment) and reads the file where not; the second's
+     * reads the file. Where [secondHeld], the second's read is held till the first ask is done; else the first's read
+     * is held till the second ask is done.
+     */
+    private fun twoAsks(r: Region, firstFails: Boolean, secondHeld: Boolean) {
+        val countries = r.countries
+        val real = countries.read
+        val firstReads = CountDownLatch(1)
+        val secondReads = CountDownLatch(1)
+        val firstDone = CountDownLatch(1)
+        val secondDone = CountDownLatch(1)
+        val calls = AtomicInteger()
+        countries.read = { id ->
+            when (calls.incrementAndGet()) {
+                1 -> {
+                    firstReads.countDown()
+                    (if (secondHeld) secondReads else secondDone).await(10, TimeUnit.SECONDS)
+                    if (firstFails) null else real(id)
+                }
+                2 -> {
+                    secondReads.countDown()
+                    if (secondHeld) firstDone.await(10, TimeUnit.SECONDS)
+                    real(id)
+                }
+                else -> real(id)
+            }
+        }
+        try {
+            val first = thread {
+                try {
+                    countries.ofStore(r.store)
+                } finally {
+                    firstDone.countDown()
+                }
+            }
+            assertTrue("the first ask reads", firstReads.await(10, TimeUnit.SECONDS))
+            val second = thread {
+                try {
+                    countries.ofStore(r.store)
+                } finally {
+                    secondDone.countDown()
+                }
+            }
+            first.join(20_000)
+            second.join(20_000)
+            assertEquals("the second ask read", 0L, secondReads.count)
+        } finally {
+            countries.read = real
+        }
+    }
+
+    /**
+     * A region's pack named since it was kept is counted once, though another ask's read failed meanwhile and that ask
+     * was done first (the app maintainer, 30 November 2026, batch 8 point 3, reader R1's 1a): the first ask took the
+     * kept pack out for its read and put it back on the failure, so the second, finding nothing kept, had nothing to
+     * compare what it read with, and counted nothing; every kilometre asked before kept the box's country for the run.
+     * The second's read is held till the first ask is done.
+     */
+    @Test
+    fun aPackReadAfterAFailedReadPutBackWhatWasKeptIsCounted() {
+        val r = Region("atlas-asks-after", 9_800, 11)
+        assertNull(r.countries.ofStore(r.store))
+        assertEquals("the box's, no pack named", "BE", HereContext.region(r.s, maastricht).country)
+        val before = r.countries.generation
+        r.save("netherlands")
+        twoAsks(r, firstFails = true, secondHeld = true)
+        assertEquals("counted once", before + 1, r.countries.generation)
+        assertEquals("NL", r.countries.ofStore(r.store))
+        assertEquals("the kilometre asked before", "NL", HereContext.region(r.s, maastricht).country)
+        r.close()
+    }
+
+    /**
+     * The other order: the pack named since is kept while another ask's read fails, before that ask is done, and is
+     * counted once (batch 7 point 4's own concurrent case; reader R1's WV4a, the failing ask not counting what it found
+     * kept, passed every test).
+     */
+    @Test
+    fun aPackReadBeforeAFailedReadIsDoneIsCounted() {
+        val r = Region("atlas-asks-before", 9_820, 12)
+        assertNull(r.countries.ofStore(r.store))
+        assertEquals("the box's, no pack named", "BE", HereContext.region(r.s, maastricht).country)
+        val before = r.countries.generation
+        r.save("netherlands")
+        twoAsks(r, firstFails = true, secondHeld = false)
+        assertEquals("counted once", before + 1, r.countries.generation)
+        assertEquals("NL", r.countries.ofStore(r.store))
+        assertEquals("the kilometre asked before", "NL", HereContext.region(r.s, maastricht).country)
+        r.close()
+    }
+
+    /** Two asks that both read the pack named since count it once: the second compares with what the first kept. */
+    @Test
+    fun aPackTwoAsksReadIsCountedOnce() {
+        val r = Region("atlas-asks-both", 9_840, 13)
+        assertNull(r.countries.ofStore(r.store))
+        val before = r.countries.generation
+        r.save("netherlands")
+        twoAsks(r, firstFails = false, secondHeld = false)
+        assertEquals("counted once", before + 1, r.countries.generation)
+        assertEquals("NL", r.countries.ofStore(r.store))
+        r.close()
+    }
+
+    /**
+     * A kilometre asked for the first time while another ask's read of the region's file fails keeps the region's pack
+     * (the app maintainer, 30 November 2026, batch 8 point 3, reader R1's 1b): the other ask had taken the kept pack
+     * out for its read, so the kilometre found none kept, read the file cut short too, and kept the box's country for
+     * the run, the file whole again naming the same pack counting nothing. One ask is held in its read of the file cut
+     * short; the store's pack and Venlo are asked meanwhile, and Venlo once the file is whole again.
+     */
+    @Test
+    fun aKilometreAskedWhileAnotherAsksReadFailsKeepsThePack() {
+        val r = Region("atlas-held-read", 9_860, 14)
+        r.save("netherlands")
+        assertEquals("NL", r.countries.ofStore(r.store))
+        val whole = r.file.readText()
+        r.file.writeText(whole.take(whole.length / 2))
+        assertNull(r.files.get("netherlands"))
+        val countries = r.countries
+        val real = countries.read
+        val reading = CountDownLatch(1)
+        val letGo = CountDownLatch(1)
+        val held = Thread { countries.ofStore(r.store) }
+        countries.read = { id ->
+            if (Thread.currentThread() === held && reading.count > 0L) {
+                reading.countDown()
+                letGo.await(10, TimeUnit.SECONDS)
+            }
+            real(id)
+        }
+        held.start()
+        val meanwhile = try {
+            assertTrue("an ask reads the file", reading.await(10, TimeUnit.SECONDS))
+            listOf(countries.ofStore(r.store), HereContext.region(r.s, venlo).country)
+        } finally {
+            letGo.countDown()
+            held.join(10_000)
+        }
+        // whole again, naming the same pack
+        r.file.writeText(whole)
+        val after = HereContext.region(r.s, venlo).country
+        countries.read = real
+        assertEquals("the store's pack and Venlo, asked while the read was held, and Venlo once the file was whole", listOf("NL", "NL", "NL"), meanwhile + after)
+        r.close()
+    }
+
+    /**
+     * A read of a region's file that failed is tried again at the next ask, though the file was not written after (the
+     * app maintainer, 30 November 2026, batch 8 point 3, reader R1's WV4b): a failure that kept the file's new stamp
+     * kept the old pack for the run, as after an I/O error on a whole file. The first read after the pack was named
+     * fails.
+     */
+    @Test
+    fun aReadThatFailedIsTriedAgainThoughTheFileIsNotWrittenAfter() {
+        val r = Region("atlas-read-again", 9_880, 15)
+        assertNull(r.countries.ofStore(r.store))
+        assertEquals("the box's, no pack named", "BE", HereContext.region(r.s, maastricht).country)
+        val before = r.countries.generation
+        r.save("netherlands")
+        val countries = r.countries
+        val real = countries.read
+        val reads = AtomicInteger()
+        countries.read = { id -> if (reads.incrementAndGet() == 1) null else real(id) }
+        try {
+            assertNull("the read failed: what was kept says", countries.ofStore(r.store))
+            assertEquals("read again", "NL", countries.ofStore(r.store))
+            assertEquals(2, reads.get())
+        } finally {
+            countries.read = real
+        }
+        assertEquals("counted", before + 1, countries.generation)
+        assertEquals("the kilometre asked before", "NL", HereContext.region(r.s, maastricht).country)
+        r.close()
+    }
+
+    /**
      * Where neither a region nor an index in memory says, the phone's country says where its box holds the point,
      * before the smallest box (the app maintainer, 19 November 2026, batch 6 A2): the smallest box put Maastricht,
      * Eindhoven and Terneuzen in Belgium on a Dutch phone at each cold start, till the camera had read the Netherlands'
@@ -562,6 +785,36 @@ class PackCountryTest {
             }
         }
         bare.close()
+    }
+
+    /**
+     * The phone's country gives way where its own index in memory lists nothing, the map listing other countries too,
+     * as the app's always does ([app.atlas.services.MapData]: each published country with tiles): Antwerp on a Dutch
+     * phone, the Netherlands' index read, Belgium's not yet, reads Belgium (the app maintainer, 30 November 2026, batch
+     * 8 point 4: every test that came to the question listed one country, where "an index of the phone's country lists
+     * nothing" and "every country's index does" agree, so reader R2's W7a, `all` for `any`, passed them all).
+     */
+    @Test
+    fun thePhonesCountryGivesWayToItsIndexWhereTheMapListsTwoCountries() {
+        val root = TempFiles.dir("atlas-phone-two")
+        File(root, "engine/windows/index/packs-latest.json").apply { parentFile?.mkdirs() }.writeText(twoPublished)
+        val s = testServices(root = root)
+        s.packCountries.learn(PackCatalog.parse(twoPublished).packs)
+        MapEngine.countries = listOf(
+            CountryTiles("netherlands", "Netherlands", box, levels = true),
+            CountryTiles("belgium", "Belgium", belgiumBox, levels = true),
+        )
+        // the Netherlands' index in memory, Antwerp's windows not listed; Belgium's not read yet
+        s.packCountries.tiles = PackCountries.Tiles { id, lat, lon ->
+            if (id != "netherlands") null else if (towns.any { Geo.distance(it, LatLon(lat, lon)) < 5_000.0 }) 14 else 0
+        }
+        onPhone("nl-NL")
+        assertTrue("the Netherlands' box holds Antwerp", Countries.holds("NL", antwerp))
+        assertEquals("BE", HereContext.region(s, antwerp).country)
+        assertEquals("BE", HereContext.regionNow(s, antwerp).country)
+        // and the towns its index lists stay the phone's country's
+        assertEquals("NL", HereContext.region(s, maastricht).country)
+        s.close()
     }
 
     /**
