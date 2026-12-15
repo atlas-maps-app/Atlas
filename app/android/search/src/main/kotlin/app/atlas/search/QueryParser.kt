@@ -63,6 +63,13 @@ data class ParsedQuery(
     val guessedArea: String? = null,
     /** What a count is told by place ("how many bars per neighbourhood"): `neighbourhood` or `town`; null for one total. */
     val per: String? = null,
+    /**
+     * Whether it reads a kind (or a property, a condition, a near row, an aim) and one at least of its kinds' words as
+     * written, not each one only a guess at a typo: "Hague" read as French "bague" is no sure kind, "train staton" is
+     * the station. A distance's target that is not is a name (`PowerParser`, Search's M9 and F3). Only the natural
+     * parser guesses.
+     */
+    val sureKind: Boolean = true,
 ) {
     /** The query, or the first step of a plan. */
     val query: Query get() = steps.firstOrNull() ?: Query.All

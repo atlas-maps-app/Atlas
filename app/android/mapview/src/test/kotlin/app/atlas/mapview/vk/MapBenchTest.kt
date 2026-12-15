@@ -312,6 +312,17 @@ class MapBenchTest {
     }
 
     @Test
+    fun theHeadSaysTheScreensEffectsAndEachPartLeftOutByName() {
+        val off = MapParts.bits(setOf(MapPart.LIT_STREETS, MapPart.QUAYS))
+        assertEquals("haze off, vignette on, grain off; left out: quays, lit_streets", MapBench.lookWords(false, true, false, off))
+        assertEquals("haze on, vignette on, grain on; left out: none", MapBench.lookWords(true, true, true, 0L))
+        // the app's default leaves the lit streets' glow out (6 December), and the light cascades' trial is no part
+        val byDefault = MapBench.lookWords(false, false, false, MapParts.bits(MapParts.byDefault) or MapPart.LIGHT_CASCADES.bit)
+        assertTrue(byDefault, byDefault.contains("lit_streets"))
+        assertFalse(byDefault, byDefault.contains("light_cascades"))
+    }
+
+    @Test
     fun theLinesCiKeepsAreNamedBySetup() {
         // smoke.sh's checks: `vkbench real <key> lap: p50 `, `… rest: frames `, `… passes at street: every `
         val s = MapBench.Laps().apply { interval(0.5, 16.0) }.summary()

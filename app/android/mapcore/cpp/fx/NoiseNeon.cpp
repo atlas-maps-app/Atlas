@@ -1,3 +1,9 @@
+// This software or document includes material copied from or derived from Filter Effects Module Level 1,
+// https://www.w3.org/TR/filter-effects-1/. Copyright © 2018 World Wide Web Consortium.
+// https://www.w3.org/copyright/software-license-2023/
+// Changed for Atlas: feTurbulence's reference code in single precision, in C++ and Slang (shaders/fx/noise.slang),
+// without its discard of gradients longer than 1 (mapcore/cpp/LICENSES.md).
+//
 // WebKit's turbulence four pixels at a time (fx/Noise.hpp's fill_lanes, plan-vector T7, N17): clang's vector types,
 // NEON on arm64 (vfmaq_f32 where the port fuses) and SSE on x86_64 (FMA3 where the target has it, else libm's fmaf
 // per lane, correctly rounded too), every operation the scalar reference's in its order, so the bytes are the same.

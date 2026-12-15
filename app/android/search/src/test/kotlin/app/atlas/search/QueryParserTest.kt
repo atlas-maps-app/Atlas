@@ -260,6 +260,40 @@ class QueryParserTest {
         assertEquals(5, (limited as Query.Limit).count)
     }
 
+    /**
+     * Search's G7: a distance typed after tag syntax is a number as typed, and no farther than two places on Earth are
+     * apart. "NaN" threw from the chip (`roundToInt`), "Infinity" and "1e20" said "2147483647 m" or "2.147483647E8 km",
+     * "-5" said "-5000 m" and found nothing; each is now no distance, its words left as words. A run of digits beyond the
+     * Earth's farthest is that far, the whole Earth, and "2 km" reads as before.
+     */
+    @Test
+    fun aDistanceThatIsNoNumberIsNoDistance() {
+        val said = Regex("""(around me|[0-9]+ m|[0-9]+(\.[0-9])? km)( · .+)?""")
+        val huge = "99999999999999999999"
+        for (n in listOf("NaN", "Infinity", "-Infinity", "1e20", "-5", huge)) {
+            for (text in listOf(
+                "amenity=cafe within $n km", "amenity=cafe within ${n}km", "amenity=cafe near amenity=bench $n m",
+                "amenity=cafe not near amenity=bar $n m", "amenity=cafe around me $n m", "amenity=cafe around Jordaan $n km",
+                "amenity=cafe within $n km of Rijksmuseum",
+            )) {
+                val p = try { parse(text) } catch (e: Exception) { throw AssertionError("$text: $e", e) }
+                val q = p.query
+                val metres = find<Query.Within>(q).map { it.radius } + find<Query.Near>(q).map { it.maxDistance } + find<Query.NotNear>(q).map { it.minDistance }
+                assertTrue("$text: $metres", metres.all { it.isFinite() && it >= 0.0 })
+                val distances = p.chips.filter { it.kind == ChipKind.DISTANCE || it.symbol == "ui-locate" }
+                assertTrue("$text: ${distances.map { it.label }}", distances.all { said.matches(it.label) && "2147483647" !in it.label })
+            }
+        }
+        // the whole Earth: as far as two places on it are apart (pi times its mean radius, 6371.0088 km)
+        for (far in listOf("$huge km", "30000 km", "${huge}m")) assertEquals(far, 20_015_114.4, find<Query.Within>(parse("amenity=cafe within $far").query).single().radius, 1.0)
+        assertEquals(20_000_000.0, find<Query.Within>(parse("amenity=cafe within 20000 km").query).single().radius, 0.0)
+        assertEquals(2000.0, find<Query.Within>(parse("amenity=cafe within 2 km").query).single().radius, 0.0)
+        assertEquals(2500.0, find<Query.Within>(parse("amenity=cafe within 2,5km").query).single().radius, 0.0)
+        assertEquals(500.0, find<Query.Within>(parse("amenity=cafe within .5 km").query).single().radius, 0.0)
+        assertEquals(500.0, find<Query.Within>(parse("amenity=cafe around me 500 m").query).single().radius, 0.0)
+        assertEquals(150.0, (parse("amenity=cafe near amenity=bench 150 m").query as Query.Near).maxDistance, 0.0)
+    }
+
     @Test
     fun anIdTooLargeForOpenStreetMapIsNoId() {
         // OsmId.parse threw on it, which ended the Query screen as the digits were typed
@@ -465,6 +499,64 @@ class QueryParserTest {
             assertEquals("$line: asks the hours", Ask.HOURS, p.ask)
             assertEquals("$line: the library", listOf("amenity=library"), filters(p.query))
             assertTrue("$line: not open now: ${p.query}", find<Query.OpenAt>(p.query).isEmpty())
+        }
+    }
+
+    /**
+     * An "open now" said with a word of the moment or of duty stays where the hours are asked (Search's F2): "open now",
+     * "nog open", "jetzt geöffnet", "ouverte maintenant", "dienstdoende", "de garde" ask both, open now and its hours;
+     * the bare verb asks the hours alone, as M4 has it.
+     */
+    @Test
+    fun anOpenNowSaidWithAWordOfTheMomentStaysWhereTheHoursAreAsked() {
+        for ((line, lang) in listOf(
+            "which shops are open now and when do they close" to "en", "pharmacy open now closing time" to "en",
+            "apotheek nu open sluitingstijd" to "nl", "opening hours of pharmacies open now" to "en",
+            "Apotheke jetzt geöffnet bis wann" to "de", "pharmacie ouverte maintenant jusqu'à quelle heure" to "fr",
+            "pharmacy still open closing time" to "en", "pharmacy currently open closing time" to "en",
+            "apotheek nog open sluitingstijd" to "nl", "Apotheke noch geöffnet bis wann" to "de",
+            "pharmacie encore ouverte jusqu'à quelle heure" to "fr",
+            "dienstdoende apotheek openingstijden" to "nl", "Notdienst Apotheke Öffnungszeiten" to "de", "pharmacie de garde horaires" to "fr",
+        )) {
+            val p = parse(line, lang)
+            assertEquals("$line: asks the hours", Ask.HOURS, p.ask)
+            assertTrue("$line: open now: ${p.query}", find<Query.OpenAt>(p.query).any { it.time == OpenTime.Now })
+        }
+        for ((line, lang) in listOf(
+            "what time does the pharmacy open" to "en", "when is the pharmacy open" to "en", "when does the library open" to "en",
+            "hoe laat de bibliotheek opent" to "nl", "wann die Bibliothek öffnet" to "de", "wanneer gaat de supermarkt open" to "nl",
+        )) {
+            val p = parse(line, lang)
+            assertEquals("$line: asks the hours", Ask.HOURS, p.ask)
+            assertTrue("$line: not open now: ${p.query}", find<Query.OpenAt>(p.query).isEmpty())
+        }
+    }
+
+    /**
+     * The lexicon's two gaps at "open now" (Search's G9): French "actuellement ouverte", "ouverts" and "ouvertes" stand
+     * beside "actuellement ouvert" ("actuellement" was an area); German "Notdienstapotheke", the pharmacies on duty,
+     * names the pharmacy too, as the night pharmacies' names do (it read open now and no kind). Dutch "dienstdoende
+     * apotheek" and French "pharmacie de garde" read so already.
+     */
+    @Test
+    fun theWordsOfOpenNowAndOfDutyAreAllRead() {
+        for ((line, lang) in listOf(
+            "pharmacie actuellement ouverte horaires" to "fr", "pharmacies actuellement ouvertes horaires" to "fr",
+            "magasins actuellement ouverts horaires" to "fr", "Notdienstapotheke Öffnungszeiten" to "de",
+            "Notdienstapotheken Öffnungszeiten" to "de", "dienstdoende apotheek openingstijden" to "nl", "pharmacie de garde horaires" to "fr",
+        )) {
+            val p = parse(line, lang)
+            assertEquals("$line: asks the hours", Ask.HOURS, p.ask)
+            assertTrue("$line: open now: ${p.query}", find<Query.OpenAt>(p.query).any { it.time == OpenTime.Now })
+            assertTrue("$line: no area: ${p.query}", find<Query.InArea>(p.query).isEmpty())
+        }
+        for ((line, lang) in listOf(
+            "pharmacie actuellement ouverte horaires" to "fr", "Notdienstapotheke Öffnungszeiten" to "de", "Notdienstapotheke" to "de",
+            "Notdienstapotheken" to "de", "dienstdoende apotheek" to "nl", "pharmacie de garde" to "fr",
+        )) {
+            val p = parse(line, lang)
+            assertTrue("$line: the pharmacy: ${p.query}", "value=pharmacy" in "${p.query}")
+            assertTrue("$line: open now: ${p.query}", find<Query.OpenAt>(p.query).any { it.time == OpenTime.Now })
         }
     }
 

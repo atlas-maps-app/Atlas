@@ -1,7 +1,8 @@
 # Fuzz targets (plan-vector T10): one per decoder of bytes from outside the core, each fuzz/fuzz_<name>.cpp defining
 # LLVMFuzzerTestOneInput. On Linux (ATLAS_SANITIZE=fuzzer, the host-fuzz preset) they link libFuzzer; CI runs each for
-# 60 s on every push and 30 minutes nightly, starting from fuzz/corpus/<target>/. Elsewhere they link standalone.cpp,
-# which replays inputs and feeds random ones under the same sanitizers.
+# 60 s on every push, from fuzz/corpus/<target>/ less its inputs over 32 KiB (too slow for a minute's runs), and for 30
+# minutes nightly from all of it. Elsewhere they link standalone.cpp, which replays inputs and feeds random ones under
+# the same sanitizers.
 #
 # fuzz/corpus/<target>/ holds the seeds and every input that ever crashed the target (a crash from CI is added there
 # with its fix): CTest replays all of them on every host build, so each crash stays a regression test.

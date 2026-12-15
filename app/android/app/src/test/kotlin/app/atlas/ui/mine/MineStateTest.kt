@@ -330,6 +330,9 @@ class MineStateTest {
         "Tripadvisor" to "Tripadvisor terms",
         "NDW (Netherlands)" to "Open data, licence not stated by NDW",
         "OpenAddresses" to "Each source's own: CC0, CC BY, Licence Ouverte…", // each address carries its source's
+        "Point in polygon, in BRouter" to "softSurfer License", // its credit on the list is its notice and licence whole
+        // its credit says where the list's source form is and where the licence is (MPL 2.0 section 3.2); no MPL text
+        "Public Suffix List, in OkHttp and Guava" to "Mozilla Public License 2.0",
     )
 
     @Test
@@ -338,14 +341,42 @@ class MineStateTest {
         val texts = Licences.texts(licenceTexts())
         // the lines, the credits card's sources, Atlas at the top and the map data's card
         val rows = list.items.map { it.what to it.licence } + Licences.credits().map { it.name to it.licence } +
-            (Licences.ATLAS to "MIT License") + ("© OpenStreetMap contributors" to "ODbL")
+            (Licences.ATLAS to "GNU General Public License, version 3 only") + ("© OpenStreetMap contributors" to "ODbL")
         val none = rows.filter { Licences.line(list, it.first, it.second) == null }.toSet()
         assertEquals("open nothing", opensNothing, none)
         for ((what, licence) in rows - none) {
             val line = Licences.line(list, what, licence)!!
             for (id in line.texts) assertTrue("$what opens $id, which is not there", id in texts)
         }
-        assertTrue("Atlas opens its own MIT licence with its notice", list.atlas.notice!!.startsWith("Copyright (c) 2026 atlas-maps-app") && list.atlas.texts == listOf("mit"))
+        // Atlas's own licence, as the README's Licence section states it (the user, 14 Dec 2026: version 3 only), and its
+        // copyright line, opening the GPL's text cut from the repository's LICENSE
+        assertEquals("GNU General Public License, version 3 only", list.atlas.licence)
+        assertEquals("Copyright (c) 2026 atlas-maps-app", list.atlas.notice)
+        assertEquals(listOf("gpl-3.0"), list.atlas.texts)
+    }
+
+    @Test
+    fun atlasLicenceAndCopyrightLineAreTheOnesTheReadmesLicenceSectionStates() {
+        // The README's Licence section is the one place that states them. mine_licences.py reads them from it but
+        // keeps no hash of the README, so an edit elsewhere in it asks for no run; this reads the section itself, the
+        // line "## Licence" to the next line that starts "## " or the end. The words "GNU General Public License,
+        // version" once (the Affero sentence does not hold them), then "3 only"; one line that starts "Copyright";
+        // and both are what About shows.
+        val readme = File(System.getProperty("atlas.repo")!!, "README.md").readText().replace("\r\n", "\n").split("\n")
+        val start = readme.indexOfFirst { it.trimEnd() == "## Licence" }
+        assertTrue("README.md has no line \"## Licence\"", start >= 0)
+        val end = (start + 1 until readme.size).firstOrNull { readme[it].startsWith("## ") } ?: readme.size
+        val section = readme.subList(start + 1, end)
+        val words = section.joinToString(" ").trim().replace(Regex("""\s+"""), " ")
+        val name = "GNU General Public License, version"
+        val at = Regex(Regex.escape(name)).findAll(words).map { it.range.first }.toList()
+        assertEquals("\"$name\" in the README's Licence section", 1, at.size)
+        assertTrue(words.substring(at.single()).take(80), words.startsWith("$name 3 only", at.single()))
+        val copyright = section.map { it.trim() }.filter { it.startsWith("Copyright") }
+        assertEquals("lines that start \"Copyright\" in the README's Licence section: $copyright", 1, copyright.size)
+        val list = Licences.read(licenceList())
+        assertEquals("$name 3 only", list.atlas.licence)
+        assertEquals(copyright.single(), list.atlas.notice)
     }
 
     @Test
@@ -378,6 +409,50 @@ class MineStateTest {
     }
 
     @Test
+    fun theNoticesTheSwitchToTheGplFoundOwedStandWholeLineByLine() {
+        // The copyright lines and the statement the move from MIT to the GPL found owed (14 and 15 Dec 2026), each line
+        // whole and in its order: a line cut or changed in mine_licences.json alone is red, as it is not by the hashes.
+        val list = Licences.read(licenceList())
+        val owed = mapOf(
+            ("Turbulence noise (W3C Filter Effects)" to "W3C Software and Document License") to listOf(
+                "This software or document includes material copied from or derived from Filter Effects Module Level 1,",
+                "https://www.w3.org/TR/filter-effects-1/. Copyright © 2018 World Wide Web Consortium.",
+                "https://www.w3.org/copyright/software-license-2023/",
+            ),
+            ("Skia" to "BSD 3-Clause License") to listOf(
+                "Copyright (c) 2011 Google Inc. All rights reserved.",
+                "Copyright 2018 Google LLC",
+            ),
+            ("WebKit's composite and clamp" to "BSD 2-Clause License") to listOf(
+                "Copyright (C) 2011 University of Szeged",
+                "Copyright (C) 2011 Felician Marton",
+                "Copyright (C) 2022 Apple Inc. All rights reserved.",
+                "Copyright (C) 2009 Dirk Schulze <krit@webkit.org>",
+                "Copyright (C) Research In Motion Limited 2011. All rights reserved.",
+                "Copyright (C) 2016-2024 Apple Inc. All rights reserved.",
+            ),
+            ("WebKit's blur and displacement" to "GNU General Public License v3.0") to listOf(
+                "Copyright (C) 2004, 2005, 2006, 2007 Nikolas Zimmermann <zimmermann@kde.org>",
+                "Copyright (C) 2004, 2005 Rob Buis <buis@kde.org>",
+                "Copyright (C) 2005 Eric Seidel <eric@webkit.org>",
+                "Copyright (C) 2009 Dirk Schulze <krit@webkit.org>",
+                "Copyright (C) 2010 Igalia, S.L.",
+                "Copyright (C) Research In Motion Limited 2010. All rights reserved.",
+                "Copyright (C) 2015-2022 Apple, Inc. All rights reserved.",
+                "Copyright (C) 2021-2022 Apple Inc. All rights reserved.",
+            ),
+            ("cheap-ruler, in BRouter" to "ISC License") to listOf("Copyright (c) 2016, Mapbox"),
+            // the first line of protobuf's LICENSE, which the jar's copy leaves out: two spaces after "Inc."
+            ("Protocol Buffers, as DataStore carries them" to "BSD 3-Clause License") to listOf("Copyright 2008 Google Inc.  All rights reserved."),
+        )
+        for ((line, lines) in owed) {
+            val found = Licences.line(list, line.first, line.second)
+            assertNotNull("About lists ${line.first} under ${line.second}", found)
+            assertEquals("${line.first}'s notice, line by line", lines, found!!.notice.orEmpty().lines())
+        }
+    }
+
+    @Test
     fun eachTextIsStoredOnceAndWholeAsTheFileItIsTakenFromHoldsIt() {
         val texts = Licences.texts(licenceTexts())
         val android = File(System.getProperty("atlas.repo")!!, "app/android")
@@ -387,6 +462,7 @@ class MineStateTest {
         assertEquals("a text stored twice", texts.size, texts.values.map { words(it.text) }.toSet().size)
         // each from its first words to its last: none cut short
         val ends = mapOf(
+            "gpl-3.0" to ("GNU GENERAL PUBLIC LICENSE Version 3, 29 June 2007" to "<https://www.gnu.org/licenses/why-not-lgpl.html>."),
             "ofl-1.1" to ("----------------------------------------------------------- SIL OPEN FONT LICENSE Version 1.1" to "OTHER DEALINGS IN THE FONT SOFTWARE."),
             "apache-2.0" to ("Apache License Version 2.0, January 2004" to "limitations under the License."),
             "mit" to ("Permission is hereby granted, free of charge" to "OTHER DEALINGS IN THE SOFTWARE."),
@@ -405,6 +481,7 @@ class MineStateTest {
             "bsd-3-clause-mt" to ("Redistribution and use" to "POSSIBILITY OF SUCH DAMAGE."),
             "copernicus-worlddem-30" to ("Licence for Copernicus DEM instance COP-DEM-GLO-30-F" to "Commission Delegated Regulation (EU) No 1159/2013."),
             "copernicus-worlddem-90" to ("Licence for COP-DEM-GLO-90-F Global 90m Full, Free & Open" to "Commission Delegated Regulation (EU) No 1159/2013."),
+            "llvm-exceptions" to ("---- LLVM Exceptions to the Apache 2.0 License ----" to "only with respect to the Combined Software."),
             "mit-attribution" to ("MIT License with Attribution Requirement" to "OTHER DEALINGS IN THE SOFTWARE."),
             "cdla-permissive-2.0" to ("# Community Data License Agreement - Permissive - Version 2.0" to "machine learning models and models' insights."),
         )

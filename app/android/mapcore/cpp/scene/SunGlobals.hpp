@@ -20,9 +20,9 @@
 // drawn (the active pack's and the neighbours', not the coarser pack's, which lies under the active one) within the
 // march's reach of the lane's resident tiles, made in the lane's own frame (Other: a point of the grid is a place in
 // every frame), at places its own pack has no tile; their bridges are among its decks. A tile's bits record what they
-// were made against (sun::Scene::context: its chunk and the chunks within the march's reach of it, hashed), so a
-// neighbouring cell's tile coming into the scene, or a window joining near it, makes them again; and the disk cache
-// keeps them under that context.
+// were made against (sun::Scene::context: its chunk and level and the chunks within the march's reach of it, hashed),
+// so a neighbouring cell's tile coming into the scene, or a window joining near it, makes them again; and the disk
+// cache keeps them under that context.
 //
 // Each frame (prepare, from World::update after the cover) every tile the cover draws gets its bits: CPU-side
 // (CoverTile::sun, for the twin and the passes' own choices) and on the GPU, where its texels (BitTiles::texels: per 32
@@ -120,6 +120,9 @@ struct SunStats {
     /// publication) and the tiles their buckets computed.
     double runs_ms = 0;
     std::uint64_t run_tiles = 0;
+    /// What every lane's stale runs did (sun::Worker::stale): their counts summed, the longest wait the most of every
+    /// lane's.
+    sun::StaleStats stale;
     /// Whether the sun works (the last frame's parts: style::camera_part::sun_works).
     bool on = true;
 };
@@ -172,6 +175,26 @@ public:
     /// The tests' switch: every scene built whole, no tile's part taken from the scene before (the base its kept parts
     /// are held to).
     void keep_parts(bool keep) noexcept { keep_parts_.store(keep, std::memory_order_relaxed); }
+    /// The tests' switch: off, every lane's run under way goes to its end whatever is asked after it
+    /// (sun::Worker::stop_stale).
+    void stop_stale(bool on) noexcept {
+        for (Lane& l : lanes_) l.worker->stop_stale(on);
+    }
+    /// The tests' gate on every lane's worker (sun::Worker::hold_at): their runs wait before they take piece `piece` of
+    /// their tile `tile` until let_runs_go.
+    void hold_runs_at(std::size_t tile, std::uint32_t piece = 0) {
+        for (Lane& l : lanes_) l.worker->hold_at(tile, piece);
+    }
+    /// Whether a lane's run waits at the gate.
+    [[nodiscard]] bool runs_held() const {
+        bool held = false;
+        for (const Lane& l : lanes_) held = held || l.worker->held();
+        return held;
+    }
+    /// Opens every lane's gate (sun::Worker::let_go).
+    void let_runs_go() {
+        for (Lane& l : lanes_) l.worker->let_go();
+    }
     /// A lane as the tests see it (where a frame drifted: tests/frame/palette_vk_test.cpp): its pack, its runs so far
     /// and its scene's tiles (packed key and level, sorted).
     struct LaneSeen {
