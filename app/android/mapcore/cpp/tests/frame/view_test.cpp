@@ -8,6 +8,7 @@
 #include "frame/Ranks.hpp"
 #include "frame/Selectors.hpp"
 #include "scene/ItemTable.hpp"
+#include "tests/base/death.hpp"
 #include "view/Camera.hpp"
 #include "view/Frames.hpp"
 #include "view/Ladder.hpp"
@@ -418,6 +419,44 @@ TEST_CASE("ranks leave out an item whose cut point lies deeper than its most dep
     CHECK(std::ranges::equal(kept, b.order()));
     MESSAGE(a.order().size() << " items ranked without a most depth, " << b.order().size() << " with one, " << beyond
                              << " left out beyond it");
+}
+
+// What stops the ranks: a column a row short, before a row is ranked, and a row of the order that equals the table's
+// length (frame/Ranks.cpp checks each column's length once, and each row its last loop takes from the order once).
+TEST_CASE("ranks stop at a column a row shorter than the table, and at a row equal to its length") {
+    scene::ItemTable whole;
+    for (std::uint32_t i = 0; i < 3; ++i) {
+        whole.add({.order = scene::order_of(0, i), .slots = {10, 5, 2, 1}, .radius = 20.0F, .tile = 1});
+    }
+    whole.remove(2); // a free row: no loop reads its radius, so only a check of the column's length sees it missing
+    frame::Selectors selectors;
+    selectors.set(selectors.kind("building"), 300.0, 600.0, 1200.0);
+    const view::Camera camera({.target = {0, 0, 0},
+                               .yaw = 30.0,
+                               .pitch = 40.0,
+                               .dist = 900,
+                               .fov = 36,
+                               .width = 412,
+                               .height = 916,
+                               .cx = std::nullopt,
+                               .cy = 440});
+    const auto update = [&](const scene::ItemTable& items, std::uint32_t planted) {
+        return test::run_in_child([&, planted] {
+            frame::Ranks ranks;
+            ranks.plant_row(planted);
+            ranks.update(items, camera, selectors, {.ground_slots = 100});
+        });
+    };
+    CHECK(update(whole, frame::Ranks::none).signal == 0);
+    scene::ItemTable shortened = whole;
+    shortened.shorten_radii();
+    const auto column = update(shortened, frame::Ranks::none);
+    INFO("the column: signal " << column.signal << ", stderr: " << column.stderr_text);
+    CHECK(column.trapped());
+    CHECK(update(whole, 1).signal == 0);
+    const auto row = update(whole, static_cast<std::uint32_t>(whole.rows()));
+    INFO("the row: signal " << row.signal << ", stderr: " << row.stderr_text);
+    CHECK(row.trapped());
 }
 
 // The world's frames rank the rows of the tiles they draw alone (frame::RankOptions::by_tile: the cover's tiles and
@@ -1004,4 +1043,45 @@ TEST_CASE("the screen layers of a camera and a theme: the 17 stops, the eye-leve
     CHECK(shaders::composite_weather_kept(
               view::block_of(view::layers_of(cam, th, {.width = 412, .height = 916, .pitch = 38, .weather_gone = 3.0}),
                              th, ~0U, 255)) == 0);
+    // The clouds' shadows on the ground, which the ladder's caps take sooner (LayerSettings::clouds_gone): their own
+    // share in the block's vignette.z, none unless the setting says so; they keep what neither share takes, the larger;
+    // the rain and the wash keep the weather's alone.
+    const shaders::FrameLayers by_caps = view::block_of(
+        view::layers_of(cam, th,
+                        {.width = 412, .height = 916, .pitch = 38, .haze0 = 380, .haze1 = 800, .clouds_gone = 0.75}),
+        th, ~0U, 255);
+    CHECK(b.vignette.z == 0.0F);
+    CHECK(w.vignette.z == 0.0F);
+    CHECK(by_caps.vignette.y == 0.0F);
+    CHECK(by_caps.vignette.z == 0.75F);
+    CHECK(shaders::composite_clouds_kept(b) == 4096);
+    CHECK(shaders::composite_clouds_kept(w) == 2048);
+    CHECK(shaders::composite_weather_kept(by_caps) == 4096);
+    CHECK(shaders::composite_clouds_kept(by_caps) == 1024);
+    shaders::FrameLayers more_weather = by_caps;
+    more_weather.vignette.y = 0.875F;
+    CHECK(shaders::composite_clouds_kept(more_weather) == 512);
+    // with none of the weather gone: the clouds' share none, as the steps drew it; whole, a shadow as without its step
+    // and the rain and the wash as with none gone
+    const auto clouds_gone = [&](float gone, std::uint32_t steps) {
+        shaders::FrameLayers f = w;
+        f.vignette.y = 0.0F;
+        f.vignette.z = gone;
+        f.steps.x = steps;
+        f.haze.w = 0.0F;
+        return shaders::composite_steps_alphas(f, levels, cloud, 1500, 0, 600, 0, hlsl::uint3{0U, 0U, 0U});
+    };
+    const hlsl::float3 none_gone = clouds_gone(0.0F, weather);
+    const hlsl::float3 all_gone = clouds_gone(1.0F, shaders::COMPOSITE_CLOUD_SHADOWS);
+    const hlsl::float3 rain_and_wash = clouds_gone(1.0F, shaders::COMPOSITE_RAIN | shaders::COMPOSITE_WASH);
+    const hlsl::float3 whole_rain_and_wash = finished(0.0F, shaders::COMPOSITE_RAIN | shaders::COMPOSITE_WASH);
+    CHECK(none_gone.x == whole.x);
+    CHECK(none_gone.y == whole.y);
+    CHECK(none_gone.z == whole.z);
+    CHECK(all_gone.x == levels.x);
+    CHECK(all_gone.y == levels.y);
+    CHECK(all_gone.z == levels.z);
+    CHECK(rain_and_wash.x == whole_rain_and_wash.x);
+    CHECK(rain_and_wash.y == whole_rain_and_wash.y);
+    CHECK(rain_and_wash.z == whole_rain_and_wash.z);
 }

@@ -494,7 +494,7 @@ jobs:
       - name: A and B, built as they ship
         working-directory: .
         env:
-          A: 5c56038c5f6ba175a6ec6ac97cd2ed4e2ae94bd6
+          A: d2b7af52cce07fd519c637b8f30c776209327e10
         run: |
           git fetch -q --depth 1 origin "$A"
           git worktree add -q "$RUNNER_TEMP/A" FETCH_HEAD
@@ -506,6 +506,12 @@ jobs:
               -e 's/if (p.pass_ms\[i\] >= 0.1) out += std::format(", {} {:.1f}"/if (p.pass_ms[i] >= 0.0) out += std::format(", {} {:.3f}"/' \
               -e 's/(stage F {:.1f}, "/(stage F {:.3f}, "/' "$f"
             [ "$(grep -c '{:.3f}' "$f")" -ge 3 ] || { echo "::error::the audit's lines are not as expected in $f"; exit 1; }
+            # arm64's lavapipe has no window system (tests/gpu/gpu_fixture.hpp): its audit opens the device for offscreen
+            # work, which is all it draws (KeptWindow's images); one try of that
+            if [ "$(uname -m)" = aarch64 ]; then
+              sed -i -e 's/^\( *\)\.present = true,$/\1.present = false,/' "$f"
+              [ "$(grep -c '\.present = false,' "$f")" = 1 ] || { echo "::error::the audit's device options are not as expected in $f"; exit 1; }
+            fi
             git -C "$tree" diff | cat
             (cd "$tree/$CP" && cmake --preset host-release -DATLAS_TOOLS_DIR="$TOOLS" && cmake --build --preset host-release -j 4 --target atlas_tests)
             "$tree/$CP/build/host-release/atlas_tests" --version || true
@@ -517,3 +523,27 @@ jobs:
           echo "LP_NUM_THREADS=2" >> "$RUNNER_TEMP/vulkan.env"
           set -a; . "$RUNNER_TEMP/vulkan.env"; set +a
           python3 -I .github/scripts/pinch-ab.py "$RUNNER_TEMP/A/$CP/build/host-release" "$GITHUB_WORKSPACE/$CP/build/host-release" "$RUNNER_TEMP/pinch"
+      # Where stage F's two parts spend their time, a side once: samples of the CPU's clock in the pinch, the render
+      # thread's functions, then the lines of the two parts' own. After the numbers, which it does not touch.
+      - name: One profile a side
+        if: success()
+        continue-on-error: true
+        working-directory: .
+        run: |
+          sudo apt-get install -y -q --no-install-recommends linux-tools-common "linux-tools-$(uname -r)" > /dev/null
+          sudo sysctl -w kernel.perf_event_paranoid=-1 kernel.kptr_restrict=0
+          set -a; . "$RUNNER_TEMP/vulkan.env"; set +a
+          for side in A B; do
+            build=$([ "$side" = A ] && echo "$RUNNER_TEMP/A/$CP/build/host-release" || echo "$GITHUB_WORKSPACE/$CP/build/host-release")
+            mkdir -p "$RUNNER_TEMP/perf-$side"
+            (cd "$build" && ATLAS_PINCH_OUT="$RUNNER_TEMP/perf-$side" ATLAS_PINCH_WINDOWS="$RUNNER_TEMP/pinch/windows" \
+              perf record -q -e cpu-clock -F 5000 -o "$RUNNER_TEMP/$side.perf" ./atlas_tests "-tc=pinch audit: the app's pinch*" --no-colors=true > /dev/null 2>&1) || echo "the run under perf ended other than well"
+            echo "== $side: functions of stage F's parts, samples"
+            perf report -i "$RUNNER_TEMP/$side.perf" --stdio --no-children -n --sort symbol 2> /dev/null | grep -E "atlas::(frame|passes|scene)::" | head -40
+            for f in atlas::frame::Ranks::update atlas::passes::Buildings::update atlas::passes::near_tiles; do
+              echo "== $side: $f, its lines of 1 % and more"
+              s=$(perf report -i "$RUNNER_TEMP/$side.perf" --stdio --no-children --sort symbol 2> /dev/null | grep -oE "$f\(.*" | head -1)
+              [ -n "$s" ] || { echo "(no samples: inlined or not run)"; continue; }
+              perf annotate -i "$RUNNER_TEMP/$side.perf" --stdio -l "$s" 2> /dev/null | grep -E "^ +[0-9]+\.[0-9]+ " | awk '$1 >= 1.0' | sort -rn | head -45
+            done
+          done

@@ -101,6 +101,12 @@ public:
     /// masked, of the frame's kind; in view or not), or with rank_undrawn those of them it ranked (in view).
     [[nodiscard]] std::uint32_t undrawn() const noexcept { return undrawn_; }
 
+#if defined(ATLAS_TESTS)
+    /// A test's broken order: every update from now on has `row` after the rows it drew, past the test that a row is in
+    /// the table.
+    void plant_row(std::uint32_t row) noexcept { planted_ = row; }
+#endif
+
 private:
     std::vector<std::uint32_t> order_;
     std::vector<std::uint32_t> next_;
@@ -116,6 +122,9 @@ private:
     bool sorted_fully_ = false;
     std::uint32_t near_ = 0;
     std::uint32_t undrawn_ = 0;
+#if defined(ATLAS_TESTS)
+    std::uint32_t planted_ = none;
+#endif
 };
 
 } // namespace atlas::frame

@@ -452,11 +452,12 @@ inline constexpr std::array<double, 5> setts_tolerances{0.5, 1.0, 2.0, 4.0, 8.0}
 /// as a bridge's railings past most_tile_railing_pieces are (GroundTile::cut; the pass warns once a tile). Each is
 /// eight times the most a tile holds in the eleven regions (their windows as the phone builds them, the L13 and L12
 /// tiles the windows make, and each region's own cut; 1 Dec 2026), rounded up to a power of two: 38,724 sett lines
-/// (bergen's L12 tile 12/2108/1180), 13,762 lit points (paris's L13 tile 13/4149/2818). The dashes' most is 3,699
-/// (schiphol's L12 tile 12/2102/1346), but their bound is more than a frame draws runs of (passes/Lines.cpp's 2^18),
-/// so that one dense tile can still fill them (line_runs_vk_test's 345,000 lane dashes): some 64 MB a tile at most.
+/// (bergen's L12 tile 12/2108/1180), 3,699 dashes (schiphol's L12 tile 12/2102/1346), 13,762 lit points (paris's L13
+/// tile 13/4149/2818). The dashes take some 3 MB a tile at most (100 B a dash: its polyline, its two points, their
+/// words in the lines heap, its run's word). A frame's runs past passes/Lines.cpp's 2^18 come from many tiles
+/// together, not from one tile's dashes (line_runs_vk_test: ten windows' rails in one view).
 inline constexpr std::uint32_t most_tile_sett_lines = 1U << 19U;
-inline constexpr std::uint32_t most_tile_dashes = 1U << 19U;
+inline constexpr std::uint32_t most_tile_dashes = 1U << 15U;
 inline constexpr std::uint32_t most_tile_lit_points = 1U << 17U;
 
 /// What a tile left out past those bounds, in features: sett roads' lines, big roads' lane lines and runways' centre

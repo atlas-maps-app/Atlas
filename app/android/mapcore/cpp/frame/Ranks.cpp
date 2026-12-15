@@ -1,6 +1,7 @@
 // Painter ranks (frame/Ranks.hpp).
 #include "frame/Ranks.hpp"
 
+#include "base/column.hpp"
 #include "base/pymath/PyMath.hpp"
 #include "frame/FrameBlock.hpp"
 #include "view/Ladder.hpp"
@@ -60,27 +61,37 @@ void Ranks::update(const scene::ItemTable& items, const view::Camera& camera, co
     const double right_n = pymath::sqrt((focal * focal) + (right * right));
     const double top_n = pymath::sqrt((focal * focal) + (top * top));
     const double bottom_n = pymath::sqrt((focal * focal) + (bottom * bottom));
-    const auto x = items.x();
-    const auto y = items.y();
-    const auto z = items.z();
-    const auto offset = items.offset();
-    const auto alive = items.alive_rows();
-    const auto min_depth = items.min_depth();
-    const auto max_depth = items.max_depth();
-    const auto radius = items.radius();
-    const auto flags = items.flags();
-    const auto cut_x = items.cut_x();
-    const auto cut_z = items.cut_z();
-    const auto kind = items.kind();
-    const auto place = items.place();
-    const auto places = items.places();
-    const auto tile = items.tile();
+    // The columns, each one's length checked here, once: the loops below read them at rows under `rows`, how many the
+    // table has (the loops' own counters, and a row of the order once it is tested). What the data indexes otherwise
+    // (a row's place, its kind's selectors, its slots) keeps its check.
+    const double* const x = column(items.x(), rows);
+    const double* const y = column(items.y(), rows);
+    const double* const z = column(items.z(), rows);
+    const double* const offset = column(items.offset(), rows);
+    const std::uint8_t* const alive = column(items.alive_rows(), rows);
+    const float* const min_depth = column(items.min_depth(), rows);
+    const float* const max_depth = column(items.max_depth(), rows);
+    const float* const radius = column(items.radius(), rows);
+    const std::uint16_t* const flags = column(items.flags(), rows);
+    const double* const cut_x = column(items.cut_x(), rows);
+    const double* const cut_z = column(items.cut_z(), rows);
+    const std::uint16_t* const kind = column(items.kind(), rows);
+    const std::uint32_t* const place = column(items.place(), rows);
+    const std::uint32_t* const tile = column(items.tile(), rows);
+    const std::uint64_t* const building_of = column(items.building(), rows);
+    const std::uint64_t* const order_key = column(items.order(), rows);
+    double* const depth = column(std::span(depth_), rows);
+    std::uint8_t* const drawn = column(std::span(drawn_), rows);
+    std::uint8_t* const listed = column(std::span(listed_), rows);
+    std::uint32_t* const first_slots = column(std::span(first_), rows);
+    std::uint8_t* const bands = column(std::span(band_), rows);
+    std::uint32_t* const table = column(std::span(table_), rows);
+    const std::span<const scene::ItemPlace> places = items.places();
     // A row's points are its tile's, which its place maps into the frame drawn (x0 + sx·x, z0 + sz·z): the eye and the
     // camera's axes are taken into the place's frame instead (the eye's x as (c.x − x0) / sx and each axis's x times
     // sx, z alike), once for each run of rows of one place, as a tile's rows are added together. So a row costs what it
     // did in the frame drawn's own metres, and the frame drawn's own place, which moves nothing, ranks its rows to the
     // bit as then.
-    const auto building_of = items.building();
     std::uint32_t run = std::numeric_limits<std::uint32_t>::max();
     scene::ItemPlace run_place;
     double eye_x = 0;
@@ -132,7 +143,7 @@ void Ranks::update(const scene::ItemTable& items, const view::Camera& camera, co
         const double dy = y[i] - c.y;
         const double dz = z[i] - eye_z;
         const double kz = dx * f_in.x + dy * f_in.y + dz * f_in.z;
-        depth_[i] = kz + offset[i];
+        depth[i] = kz + offset[i];
         if (kz < static_cast<double>(min_depth[i])) continue;
         // a kind the frame leaves out (its parts left out of the map) takes no slot
         if (selectors.left_out(kind[i])) continue;
@@ -159,9 +170,9 @@ void Ranks::update(const scene::ItemTable& items, const view::Camera& camera, co
             // camera, across the city) takes no rank
             continue;
         }
-        drawn_[i] = 1;
+        drawn[i] = 1;
         if (kz - rad < near) {
-            drawn_[i] = 2;
+            drawn[i] = 2;
             ++near_;
         }
         if (options.by_tile && !tile_drawn) ++undrawn_; // ranked all the same (rank_undrawn)
@@ -171,25 +182,27 @@ void Ranks::update(const scene::ItemTable& items, const view::Camera& camera, co
     // sorted among itself and merged in.
     next_.clear();
     for (const std::uint32_t row : order_) {
-        if (row < rows && drawn_[row] != 0) {
+        if (row >= rows) continue; // the row's one check: the table was cleared since
+        if (drawn[row] != 0) {
             next_.push_back(row);
-        } else if (row < rows) {
-            listed_[row] = 0;
+        } else {
+            listed[row] = 0;
         }
     }
-    const Before before{.depth = depth_.data(), .order = items.order().data()};
+    const Before before{.depth = depth, .order = order_key};
     moves_ = 0;
     sorted_fully_ = false;
     const std::uint64_t budget = 8 * static_cast<std::uint64_t>(next_.size()) + 1024;
+    std::uint32_t* const next = next_.data(); // i and j stay under its size, which nothing here changes
     for (std::size_t i = 1; i < next_.size(); ++i) {
-        const std::uint32_t row = next_[i];
+        const std::uint32_t row = next[i];
         std::size_t j = i;
-        while (j > 0 && before(row, next_[j - 1])) {
-            next_[j] = next_[j - 1];
+        while (j > 0 && before(row, next[j - 1])) {
+            next[j] = next[j - 1];
             --j;
             ++moves_;
         }
-        next_[j] = row;
+        next[j] = row;
         if (moves_ > budget) {
             std::ranges::sort(next_, before); // the key is total: the stable sort's order
             sorted_fully_ = true;
@@ -202,9 +215,9 @@ void Ranks::update(const scene::ItemTable& items, const view::Camera& camera, co
     // key that were there, as it put them.
     const std::size_t kept = next_.size();
     for (std::uint32_t row = 0; row < rows; ++row) {
-        if (drawn_[row] != 0 && listed_[row] == 0) {
+        if (drawn[row] != 0 && listed[row] == 0) {
             next_.push_back(row);
-            listed_[row] = 1;
+            listed[row] = 1;
         }
     }
     if (next_.size() > kept) {
@@ -218,22 +231,25 @@ void Ranks::update(const scene::ItemTable& items, const view::Camera& camera, co
         }
     }
     order_.swap(next_);
+#if defined(ATLAS_TESTS)
+    if (planted_ != none) order_.push_back(planted_);
+#endif
 
     // The slots: the ground's, then each item's in painter's order, as many as its detail band at its depth needs.
     std::uint64_t at = options.ground_slots;
-    const auto building = items.building();
     for (const std::uint32_t row : order_) {
-        const std::size_t band = selectors.band(kind[row], depth_[row]);
+        const double row_depth = depth_[row]; // the row's one check: depth_ is as long as the table
+        const std::size_t band = selectors.band(kind[row], row_depth);
         // the last slot is never a first one, so no entry is RANK_NONE
         const auto first = static_cast<std::uint32_t>(std::min<std::uint64_t>(at, shaders::PAINTER_SLOTS - 2));
-        first_[row] = first;
-        band_[row] = static_cast<std::uint8_t>(band);
-        std::uint32_t detail = selectors.detail(kind[row], depth_[row]);
-        if (options.asked != 0 && building[row] == options.asked) {
+        first_slots[row] = first;
+        bands[row] = static_cast<std::uint8_t>(band);
+        std::uint32_t detail = selectors.detail(kind[row], row_depth);
+        if (options.asked != 0 && building_of[row] == options.asked) {
             // the building asked about: plain (its near cells alone), hatched before its answer
             detail = (detail & 1U) | (options.hatched ? (shaders::RANK_ASKED >> shaders::RANK_DETAIL_SHIFT) : 0U);
         }
-        table_[row] = shaders::rank_entry(first, detail);
+        table[row] = shaders::rank_entry(first, detail);
         at += items.slots(row, band);
     }
     slots_ = static_cast<std::uint32_t>(std::min<std::uint64_t>(at, shaders::PAINTER_SLOTS));

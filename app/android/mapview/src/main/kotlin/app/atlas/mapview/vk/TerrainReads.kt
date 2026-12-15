@@ -13,14 +13,15 @@ import java.util.concurrent.atomic.AtomicBoolean
  * nearest first; TerrainFetch.take), then the head of each of those blocks' packs that the cache does not hold, then the
  * chunks of the tiles the map wants that the cache lacks ([MapCore.terrainWants]), neighbours in a pack merged into one
  * range ([WorldReads.runsOf]): [WorldReads.REQUESTS_PER_STEP] requests a step at most and none begun after
- * [WorldReads.STEP_MS], and a pack whose range failed not asked for again until its wait is over ([WorldReads.chunks]).
+ * [WorldReads.STEP_MS], and a pack whose range failed not asked for again until its wait is over, then that range last
+ * among the pack's ([WorldReads.chunks]).
  * An index or a head kept makes the maps take their packs again (PackList lists a terrain pack once
  * its head is in the cache, so a place seen once has its relief offline); a chunk kept gives the core its tile's heights
  * with its next frame. Where none have come, the ground draws flat. [said] gets the `vk terrain` lines. Blocking: call
  * it off the main thread; a step asked for while one runs does nothing.
  */
-class TerrainReads(
-    private val fetch: TerrainFetch,
+class TerrainReads internal constructor(
+    private val fetch: Source,
     private val cache: File,
     private val budget: () -> Long,
     private val online: () -> Boolean = { true },
@@ -29,10 +30,43 @@ class TerrainReads(
     /** Whether the world's cache holds each pack's head, by their SHA-256s (MapCore.worldHeld). */
     private val held: (List<ByteArray>) -> BooleanArray = { ids -> MapCore.worldHeld(cache.path, budget(), ids) },
 ) {
+    /** The reads of [fetch]'s terrain (the app's). */
+    constructor(
+        fetch: TerrainFetch,
+        cache: File,
+        budget: () -> Long,
+        online: () -> Boolean = { true },
+        said: (String) -> Unit = {},
+        clock: () -> Long = { System.nanoTime() / 1_000_000L },
+        held: (List<ByteArray>) -> BooleanArray = { ids -> MapCore.worldHeld(cache.path, budget(), ids) },
+    ) : this(sourceOf(fetch), cache, budget, online, said, clock, held)
+
+    /** The terrain's packs as a step reads them: [TerrainFetch]'s (the app's), or a test's. */
+    internal interface Source {
+        /** The release of the terrain on the phone, or null before it is. */
+        val release: String?
+        fun take(blocks: List<Pair<Int, Int>>, said: (String) -> Unit): List<String>
+        fun packsAt(blocks: List<Pair<Int, Int>>): List<TerrainFetch.Pack>
+        fun head(p: TerrainFetch.Pack): List<Pair<Long, ByteArray>>
+        fun range(p: TerrainFetch.Pack, offset: Long, length: Int): ByteArray
+        fun creditsOf(sourceIds: List<String>): List<String>
+    }
+
+    /** The core's part of a step: [MapCore]'s calls (the app's), or a test's. */
+    internal interface Core {
+        fun worldCache(dir: String, budget: Long): String
+        fun terrainBlocks(): List<MapCore.Window>
+        fun terrainWants(): List<MapCore.WorldWant>
+        fun terrainKeep(identity: ByteArray, offset: Long, bytes: ByteArray): MapCore.WorldKept?
+        fun terrainSources(): List<String>
+        /** A head's ranges into the cache ([MapCore.worldHead], a terrain pack's). */
+        fun worldHead(dir: String, budget: Long, length: Long, identity: ByteArray, ranges: List<Pair<Long, ByteArray>>): String
+    }
+
     private val busy = AtomicBoolean(false)
 
-    // the core told of the cache, and the budget it was told
-    private var told: MapCore? = null
+    // the core told of the cache (the map's core, or a test's owner), and the budget it was told
+    private var told: Any? = null
     private var toldBudget = 0L
 
     // each head asked for, by its pack's id and release, and when: not again within HEAD_AGAIN_MS
@@ -41,14 +75,18 @@ class TerrainReads(
     // the chunks whose bytes the core refused, by pack identity and tile: not asked for again
     private val refused = HashSet<String>()
 
-    // the packs whose range failed, by id and release, and until when none of their ranges is asked for
+    // the packs whose range failed, by id and release, and until when none of their ranges is asked for; the ranges
+    // that failed, asked for last among their pack's
     private val waits = WorldReads.ChunkWaits()
 
     /** One step for [core]'s map; returns whether an index or a head came (the maps then take their packs again). */
-    fun step(core: MapCore): Boolean {
+    fun step(core: MapCore): Boolean = step(core, coreOf(core))
+
+    /** One step for the map of [core], which [owner] names (another owner: the core is told of the cache again). */
+    internal fun step(owner: Any, core: Core): Boolean {
         if (!busy.compareAndSet(false, true)) return false
         try {
-            return run(core)
+            return run(owner, core)
         } finally {
             busy.set(false)
         }
@@ -60,16 +98,16 @@ class TerrainReads(
      */
     fun credits(core: MapCore): List<String> = fetch.creditsOf(core.terrainSources())
 
-    private fun run(core: MapCore): Boolean {
-        val terrain = fetch.terrain ?: return false
+    private fun run(owner: Any, core: Core): Boolean {
+        val release = fetch.release ?: return false
         val b = budget()
-        if (told !== core || toldBudget != b) {
+        if (told !== owner || toldBudget != b) {
             val why = core.worldCache(cache.path, b)
             if (why.isNotEmpty()) {
                 said("the world's cache not opened: $why")
                 return false
             }
-            told = core
+            told = owner
             toldBudget = b
         }
         if (!online()) return false
@@ -81,7 +119,6 @@ class TerrainReads(
         var came = fetch.take(blocks, said).size
         requests += came
         val packs = fetch.packsAt(blocks)
-        val release = terrain.list.release
         val wanted = packs.filter { p ->
             val asked = heads["${p.id}@$release"]
             asked == null || clock() - asked >= HEAD_AGAIN_MS
@@ -96,7 +133,7 @@ class TerrainReads(
                 return came > 0
             }
             requests += ranges.size
-            val why = MapCore.worldHead(cache.path, b, MapCore.PackRef.TERRAIN_COUNTRY, p.entry.length, p.entry.sha256, ranges)
+            val why = core.worldHead(cache.path, b, p.entry.length, p.entry.sha256, ranges)
             if (why.isEmpty()) {
                 came++
                 said("the head of ${p.id} (${ranges.sumOf { it.second.size } / 1024} kB) on the phone")
@@ -111,7 +148,7 @@ class TerrainReads(
         var bytes = 0L
         var fetched = 0
         WorldReads.chunks(
-            runs, { (_, p) -> "${p.id}@$release" }, waits, clock, started, requests,
+            runs, { (_, p) -> packKey(p, release) }, { (r, p) -> WorldReads.rangeKey(packKey(p, release), r) }, waits, clock, started, requests,
             fetch = { (r, p) -> fetch.range(p, r.start, (r.end - r.start).toInt()) },
             keep = { (r, p), got ->
                 fetched++
@@ -131,6 +168,28 @@ class TerrainReads(
     companion object {
         /** A head asked for is not asked for again within this (its pack is listed once the head is kept), as the world's. */
         const val HEAD_AGAIN_MS = WorldReads.HEAD_AGAIN_MS
+
+        /** A pack's key in the waits: its id and its release (another release's pack of the same id waits apart). */
+        internal fun packKey(p: TerrainFetch.Pack, release: String): String = "${p.id}@$release"
+
+        private fun sourceOf(fetch: TerrainFetch) = object : Source {
+            override val release: String? get() = fetch.terrain?.list?.release
+            override fun take(blocks: List<Pair<Int, Int>>, said: (String) -> Unit) = fetch.take(blocks, said)
+            override fun packsAt(blocks: List<Pair<Int, Int>>) = fetch.packsAt(blocks)
+            override fun head(p: TerrainFetch.Pack) = fetch.head(p)
+            override fun range(p: TerrainFetch.Pack, offset: Long, length: Int) = fetch.range(p, offset, length)
+            override fun creditsOf(sourceIds: List<String>) = fetch.creditsOf(sourceIds)
+        }
+
+        private fun coreOf(core: MapCore) = object : Core {
+            override fun worldCache(dir: String, budget: Long) = core.worldCache(dir, budget)
+            override fun terrainBlocks() = core.terrainBlocks()
+            override fun terrainWants() = core.terrainWants()
+            override fun terrainKeep(identity: ByteArray, offset: Long, bytes: ByteArray) = core.terrainKeep(identity, offset, bytes)
+            override fun terrainSources() = core.terrainSources()
+            override fun worldHead(dir: String, budget: Long, length: Long, identity: ByteArray, ranges: List<Pair<Long, ByteArray>>) =
+                MapCore.worldHead(dir, budget, MapCore.PackRef.TERRAIN_COUNTRY, length, identity, ranges)
+        }
 
         /**
          * The ranges to fetch for [wants] (the core's order, nearest first), as [WorldReads.runsOf] merges them, each with

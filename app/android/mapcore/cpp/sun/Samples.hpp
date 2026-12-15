@@ -242,6 +242,11 @@ struct SunTile {
     std::shared_ptr<const std::vector<QuayPiece>> quays;
     /// Its quay edges left out past most_tile_quay_samples or most_tile_quay_steps (none in a tile the regions hold).
     std::uint32_t quays_cut = 0;
+#if defined(ATLAS_TESTS)
+    /// The tests' (only where the tests are built): the 2 m steps its quay edges near a deck took, each counted where
+    /// it is taken (fuzz_stage_t holds them to most_tile_quay_steps).
+    std::uint64_t quay_steps = 0;
+#endif
     /// Each mirror's first reflection sample (TileCasters::mirrors' order; null: none), which its published bits carry.
     std::shared_ptr<const std::vector<std::uint32_t>> reflections;
     /// Made whole (make_tile), or its solids alone (solids_tile: a tile of a scene whose bits no one asks for).

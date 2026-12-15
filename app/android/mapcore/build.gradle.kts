@@ -181,9 +181,10 @@ android {
             externalNativeBuild { cmake { arguments += listOf("-DATLAS_BUILD=debug", "-DATLAS_SANITIZE=ubsan-minimal") } }
             ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
         }
-        // Release: -O2, ThinLTO, hidden symbols, sections collected; arm64-v8a only. AGP strips the library in the APK;
-        // the unstripped one stays in the build folder (merged_native_libs) for ndk-stack. CI does not keep it yet:
-        // release.yml and android.yml upload only the APKs.
+        // Release: -O2, ThinLTO, hidden symbols, sections collected; arm64-v8a only. AGP strips the library in the APK
+        // where :app names this NDK (ndkVersion); the unstripped one stays in the build folder (merged_native_libs) for
+        // ndk-stack. release.yml keeps an alpha's (bench's, arm64-v8a) by its build ID for 90 days; android.yml uploads
+        // only the APKs.
         release {
             externalNativeBuild { cmake { arguments += "-DATLAS_BUILD=release" } }
             ndk { abiFilters += "arm64-v8a" }
