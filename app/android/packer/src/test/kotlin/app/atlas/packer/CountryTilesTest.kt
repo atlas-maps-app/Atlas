@@ -318,7 +318,7 @@ class CountryTilesTest {
                 """
                 #!/bin/sh
                 said=${'$'}("${tool.path}" "${'$'}@"); code=${'$'}?
-                [ -z "${'$'}said" ] || printf '%s\n' "${'$'}said" | sed 's/^\(${A.first} ${A.second} .*\) windows=[0-9]*${'$'}/\1 windows=1048577/; s/^\(${B.first} ${B.second} .*\) windows=[0-9]*${'$'}/\1 windows=1048600/'
+                [ -z "${'$'}said" ] || printf '%s\n' "${'$'}said" | sed 's/^\(${A.first} ${A.second} .*\) windows=[0-9]* /\1 windows=1048577 /; s/^\(${B.first} ${B.second} .*\) windows=[0-9]* /\1 windows=1048600 /'
                 exit ${'$'}code
                 """.trimIndent() + "\n",
             )
