@@ -1256,7 +1256,8 @@ struct StrokeOut {
                                             // (how many lines before it it looks back at); w: its instance word
                                             // (run << 14 | segment)
     nointerpolation float4 dash : TEXCOORD3; // a dashed run's (in_dash): its start's place in the pattern, the dash and
-                                             // the period (metres on the ground), 1; else 0
+                                             // the period (metres on the ground), 1 and the doubled pattern's share
+                                             // (dash_share); else 0
     nointerpolation float taper : TEXCOORD4; // a run in metres': how much the half width grows a device px along it
                                              // (Seg.dw); else 0
     nointerpolation float2 ground : TEXCOORD5; // a dashed run's (in_dash): its segment's metres as drawn and its ends'
@@ -1493,11 +1494,12 @@ StrokeOut stroke_vs(uint vertex : SV_VulkanVertexID, uint instance : SV_VulkanIn
     bool dashed = (flags & LINE_DASH) != 0u;
     info |= dashed ? LINE_SAMPLES : (wide <= 1.0f ? LINE_HAIR : (wide < 2.0f ? LINE_AREA : LINE_SAMPLES));
     if (dashed) {
-        // the table: the dash and the period (metres on the ground: G2), then each point's place in the pattern
-        // (Lines.cpp's dash_table). The ends as drawn on the ground: their places along the segment the near plane
-        // left, on the screen, taken back to the ground by its ends' depths, then to the whole segment's shares (the
-        // near plane's and the far depth's). a's place: point seg's, on by that share of the segment's metres, to
-        // where the drawn part begins (the near plane's, or the frame's reach's). Every length is the tile's metres,
+        // the table: the dash and the period (metres on the ground: G2), the doubled pattern's share, then each
+        // point's place, modulo twice the period (Lines.cpp's dash_table). The ends as drawn on the ground: their
+        // places along the segment the near plane left, on the screen, taken back to the ground by its ends' depths,
+        // then to the whole segment's shares (the near plane's and the far depth's). a's place: point seg's, on by
+        // that share of the segment's metres, to where the drawn part begins (the near plane's, or the frame's
+        // reach's). Every length is the tile's metres,
         // from the run's own points: a camera-space length would take the frame's scale along x (TilePlace.scale.x: a
         // neighbouring frame cell's tile, every tile during a blend of frames) into the pattern, which would then jump
         // at each vertex and slide as the blend eases.
@@ -1509,8 +1511,9 @@ StrokeOut stroke_vs(uint vertex : SV_VulkanVertexID, uint instance : SV_VulkanIn
         float tb = t_lo + (t_hi - t_lo) * gb;
         float long_m = length(run_local(first, seg + 1u, y).xz - run_local(first, seg, y).xz);
         float period = asfloat(words[table + 1u]);
-        float at = asfloat(words[table + 2u + seg]) + ta * long_m;
-        o.dash = float4(at - period * floor(at / period), asfloat(words[table]), period, 1.0f);
+        float at = asfloat(words[table + 3u + seg]) + ta * long_m;
+        o.dash = float4(at - 2.0f * period * floor(at / (2.0f * period)), asfloat(words[table]), period,
+                        1.0f + asfloat(words[table + 2u]));
         o.ground = float2((tb - ta) * long_m, (kc.z + (kd.z - kc.z) * ga) / (kc.z + (kd.z - kc.z) * gb));
     }
     // the quad: along the segment, its join's wedge and the coverage's reach beyond each end, across by half the
@@ -1698,26 +1701,30 @@ StrokeOutput stroke_fs(StrokeOut s) {
             points[i] = device_at(corner + at);
         }
         // a dashed run's pattern where a period spans 4 CSS px or more, its mean where 2 or less (dash_pattern); while
-        // it fades, every sample inside at the paint times the pattern's share of its samples in a dash and the mean's
+        // it fades, or two patterns dissolve about a step (dash_share), every sample inside at the paint times the
+        // samples' mean share of the dashes and the mean's
         float pattern = 1.0f;
         float shown = 0.0f;
+        bool mixed = false;
         if (g.len >= 1e-9f) {
             pattern = dash_pattern(g, s.dash, s.ground, device_at(corner + 0.5f), frame.camera.frame.z);
+            mixed = pattern < 1.0f || s.dash.w > 1.0f;
             uint inside = 0u;
             for (uint i = 0u; i < n; ++i) {
                 if (!seg_inside(g, points[i])) continue;
-                bool on = pattern > 0.0f && in_dash(g, s.dash, s.ground, points[i]);
-                if (on || pattern < 1.0f) mask |= 1u << i;
+                float on = pattern > 0.0f ? dash_share(g, s.dash, s.ground, points[i]) : 0.0f;
+                if (on > 0.0f || mixed) mask |= 1u << i;
                 inside += 1u;
-                shown += on ? 1.0f : 0.0f;
+                shown += on;
             }
             if (inside > 0u) shown /= float(inside);
         }
         if (layer && mask != 0u) {
             mask &= ~sett_before_mask(run, line, reach, g.hw, points[0], points[1], points[2], points[3], n);
         }
-        if (mask == 0u) discard;
-        o.colour = pattern < 1.0f ? s.colour * (pattern * shown + (1.0f - pattern) * s.dash.y / s.dash.z) : s.colour;
+        float k = mixed ? pattern * shown + (1.0f - pattern) * s.dash.y / s.dash.z : 1.0f;
+        if (mask == 0u || !(k > 0.0f)) discard;
+        o.colour = s.colour * k;
         o.coverage = mask;
         return o;
     }

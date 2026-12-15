@@ -46,7 +46,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <limits>
-#include <numbers>
 #include <optional>
 #include <utility>
 #include <vector>
@@ -84,32 +83,47 @@ namespace {
     return least;
 }
 
-/// A dashed polyline's dash table (stroke_vs reads it): its dash and the pattern's period (metres on the ground:
-/// ground_dash's), then each point's place in the pattern, its distance from the line's first point along its points
-/// (the tile's metres) modulo the period. The pattern is the ground's (G2): stroke_vs goes on from a point's place by
-/// the tile's metres too, from the run's own points (never a length in the frame drawn's, whose scale along x, a
+/// A dashed polyline's dash table (stroke_vs reads it; dash_head words, then one a point): its dash and the pattern's
+/// period (metres on the ground: ground_dash's), the doubled pattern's share (dash_twice's), then each point's place,
+/// its distance from the line's first point along its points (the tile's metres) modulo twice the period, so both
+/// patterns count from the line's first point. The pattern is the ground's (G2): stroke_vs goes on from a point's place
+/// by the tile's metres too, from the run's own points (never a length in the frame drawn's, whose scale along x, a
 /// neighbouring frame cell's or a blend's, would move it), so it lies still on the ground, runs on along the whole line
-/// wherever the near plane, the screen's edge or a cut into pieces ends a run, and changes with nothing but the zoom's
-/// step.
-void dash_table(std::span<const geo::P2> line, const std::array<double, 2>& dash, std::vector<std::uint32_t>& out) {
+/// wherever the near plane, the screen's edge or a cut into pieces ends a run, and changes with nothing but the zoom.
+void dash_table(std::span<const geo::P2> line, const std::array<double, 2>& dash, double twice,
+                std::vector<std::uint32_t>& out) {
     const double period = dash[1];
     out.push_back(std::bit_cast<std::uint32_t>(static_cast<float>(dash[0])));
     out.push_back(std::bit_cast<std::uint32_t>(static_cast<float>(period)));
+    out.push_back(std::bit_cast<std::uint32_t>(static_cast<float>(twice)));
     double along = 0.0;
     for (std::size_t i = 0; i < line.size(); ++i) {
-        if (i > 0) along = std::fmod(along + pm::hypot(line[i].x - line[i - 1].x, line[i].z - line[i - 1].z), period);
+        if (i > 0) {
+            along = std::fmod(along + pm::hypot(line[i].x - line[i - 1].x, line[i].z - line[i - 1].z), 2.0 * period);
+        }
         out.push_back(std::bit_cast<std::uint32_t>(static_cast<float>(along)));
     }
 }
 
+/// Where the zoom stands about a step's threshold, the mantissa 1/√2 (`m`, frexp's, in [0.5, 1)): 0 a twelfth of an
+/// octave below it, 1 a twelfth above, linear in log2 between (dash_twice's band).
+[[nodiscard]] double dash_band(double m) noexcept { return (pm::log2(m) + 0.5 + (1.0 / 12.0)) * 6.0; }
+
 } // namespace
 
 std::array<double, 2> ground_dash(double metres_per_px, const std::array<double, 2>& dash) noexcept {
-    // the power of two nearest in log2: 2^e where the mantissa is at least 1/√2, else 2^(e - 1) (exact, as frexp is)
+    // the power of two nearest in log2 (2^e where the mantissa is at least 1/√2, else 2^(e - 1): exact, as frexp is),
+    // but within the band about the threshold the finer, the doubled pattern drawn with it by dash_twice's share
     int e = 0;
     const double m = std::frexp(std::max(metres_per_px, 1e-6), &e);
-    const double step = std::ldexp(1.0, m < std::numbers::sqrt2 / 2.0 ? e - 1 : e);
+    const double step = std::ldexp(1.0, dash_band(m) < 1.0 ? e - 1 : e);
     return {dash[0] * step, (dash[0] + dash[1]) * step};
+}
+
+double dash_twice(double metres_per_px) noexcept {
+    int e = 0;
+    const double u = dash_band(std::frexp(std::max(metres_per_px, 1e-6), &e));
+    return u > 0.0 && u < 1.0 ? u : 0.0;
 }
 
 void Ground::decide_strokes(const view::Camera& cam, const DrawnTile& t, TileDecisions& d) const {
@@ -314,13 +328,14 @@ void Ground::write_lines(const frame::FrameState& state, std::vector<std::uint32
             if (dash) flags |= shaders::LINE_DASH;
             const std::array<double, 2> on_ground =
                 dash ? ground_dash(*metres_per_px, s.dash) : std::array<double, 2>{};
+            const double twice = dash ? dash_twice(*metres_per_px) : 0.0;
             // in pieces where it is longer than a run holds, each its own words (the mirror's offset is the same for
             // every piece, both lines as long) and its slice of the line's one dash table, so the dashes run on across
             // a cut; within it, one run of the whole line
             const bool cut = !pl.pairs && n > most;
             if (dash && cut) {
                 whole.clear();
-                dash_table(std::span(g.points).subspan(pl.first, pl.count), on_ground, whole);
+                dash_table(std::span(g.points).subspan(pl.first, pl.count), on_ground, twice, whole);
             }
             LinePiece piece = cut ? next_line_piece({}, n, most)
                                   : LinePiece{.from = 0, .points = pl.count, .first = 0, .segments = n};
@@ -335,13 +350,13 @@ void Ground::write_lines(const frame::FrameState& state, std::vector<std::uint32
                 if (dash) {
                     dashed.emplace_back(words.size(), tables.size());
                     if (cut) {
-                        // the dash and the period, then its points' places
-                        tables.insert(tables.end(), whole.begin(), whole.begin() + 2);
-                        const auto from = static_cast<std::ptrdiff_t>(piece.from) + 2;
+                        // the dash, the period and the doubled pattern's share, then its points' places
+                        tables.insert(tables.end(), whole.begin(), whole.begin() + dash_head);
+                        const auto from = static_cast<std::ptrdiff_t>(piece.from) + dash_head;
                         tables.insert(tables.end(), whole.begin() + from,
                                       whole.begin() + from + static_cast<std::ptrdiff_t>(piece.points));
                     } else {
-                        dash_table(std::span(g.points).subspan(pl.first, pl.count), on_ground, tables);
+                        dash_table(std::span(g.points).subspan(pl.first, pl.count), on_ground, twice, tables);
                     }
                 }
                 words.push_back(flags);

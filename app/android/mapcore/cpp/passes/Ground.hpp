@@ -354,9 +354,22 @@ struct WaterOctaves {
 /// A national park's edge's dashes on the ground (G2: the user asked why they moved in their line as the map moved):
 /// its dash and its pattern's period in metres, the style's dash and gap (`dash`, CSS px) at the zoom's step, the
 /// metres a CSS px takes at the camera's target (`metres_per_px`: its distance over the focal) rounded to a power of
-/// two. So at the target's depth a dash is between 1/√2 and √2 of its px, and the dashes change only at a step, where
+/// two. So at the target's depth a dash is about 1/√2 to √2 of its px, and the dashes change only at a step, where
 /// each period is two of the step before's (the dashes counted from the line's first point keep every second start).
+/// Within a twelfth of an octave of a step's threshold (the mantissa 1/√2) it is the finer of the two steps about it,
+/// the doubled pattern drawn with it by dash_twice's share, so a zoom resting there shows no flip between them: a dash
+/// is then 2^(-7/12) to 2^(5/12) of its px.
 [[nodiscard]] std::array<double, 2> ground_dash(double metres_per_px, const std::array<double, 2>& dash) noexcept;
+
+/// How much of the doubled pattern (twice ground_dash's dash in twice its period, counted from the same first point)
+/// is drawn with it at `metres_per_px`, the rest the pattern itself: 0 outside a twelfth of an octave of a step's
+/// threshold, rising linearly in log2 to 1 across it (where ground_dash takes the next step, the doubled pattern's
+/// own). A pure function of the zoom, with no memory of the frame before.
+[[nodiscard]] double dash_twice(double metres_per_px) noexcept;
+
+/// The words of a dashed run's table before its points' places (passes/Lines.cpp's dash_table): the dash, the period,
+/// the doubled pattern's share.
+inline constexpr std::uint32_t dash_head = 3;
 
 /// The fields' point (device px) of the water under upright device point (x, y) by map `m` (water_map's), in float as
 /// the shaders work it out (fx_water_point), and whether the water's plane lies there (below the horizon).

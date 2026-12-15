@@ -8,7 +8,7 @@
 // dashes' places on the ground as the camera comes nearer within a step and as the pitched map pans, and drawn in runs
 // of 97 segments (Ground::cut_lines_at) gives the same bytes as drawn whole. So do, in the app's map, a park of four
 // points drawn close up in runs of 2, the near plane cutting the start of a piece's one segment (whose place in the
-// dashes stroke_vs reads from its start's, table + 2 + seg, on by the ground's metres to the near plane), and a big
+// dashes stroke_vs reads from its start's, table + 3 + seg, on by the ground's metres to the near plane), and a big
 // road's edge lines and a taxiway's line, a line px wide in their metres there (LINE_METRES), drawn in runs of 2 from
 // near, the near plane cutting a piece's segment, and from far. A park in a neighbouring frame cell's window, drawn at
 // the frame drawn's scale along x and through a blend of frames, keeps its dashes where the ground has them.
@@ -642,8 +642,10 @@ TEST_CASE("ground: in the app's map a park's edge past a run's segments draws cl
     ATLAS_REQUIRE(edge_points(path) == long_ring.points + 1);
     auto session = test::open_session();
     if (!session) return;
-    // 60 m straight down over the cut, the edge's 16,384th point: some 400 of its segments on the frame
-    const style::CameraState camera = over(long_ring, passes::run_segments_most, 60.0, false);
+    // 56 m straight down over the cut, the edge's 16,384th point: some 390 of its segments on the frame. A CSS px is
+    // 0.040 m at the target there, a step's pattern alone (at 60 m, 0.043 m, the doubled pattern dissolves in at
+    // 17.5 %: passes::dash_twice; check_dashes reads one pattern)
+    const style::CameraState camera = over(long_ring, passes::run_segments_most, 56.0, false);
     const auto drawn = draw_edge(*session, path, camera, true, passes::run_segments_most);
     ATLAS_REQUIRE(drawn.has_value(), "the frame draws");
     const auto ground = draw_edge(*session, path, without_lines(camera), true, passes::run_segments_most);
@@ -667,7 +669,8 @@ TEST_CASE("ground: a park's edge past a run's segments, drawn for the renders, k
     ATLAS_REQUIRE(edge_points(path) == long_ring.points + 1);
     auto session = test::open_session();
     if (!session) return;
-    const style::CameraState camera = over(long_ring, passes::run_segments_most, 60.0, true);
+    // as close as the app's map's case, a step's pattern alone
+    const style::CameraState camera = over(long_ring, passes::run_segments_most, 56.0, true);
     const auto drawn = draw_edge(*session, path, camera, false, passes::run_segments_most);
     ATLAS_REQUIRE(drawn.has_value(), "the frame draws");
     const auto ground = draw_edge(*session, path, without_lines(camera), false, passes::run_segments_most);
@@ -1288,6 +1291,91 @@ TEST_CASE("ground: in the app's map a park's edge running to the horizon is draw
     MESSAGE(std::format("{} far rows in both frames, {} of them otherwise", compared, moved));
     CHECK(compared >= 100);
     CHECK(moved == 0);
+}
+
+namespace {
+
+/// The frame's ink (the greatest difference in a channel from the frame without the lines) every 0.25 CSS px along
+/// the park's edge as the frame placed it, by the two patterns the ground has there: the finer (EdgeDraw::dash) and
+/// the doubled (twice its dash in twice its period, counted from the same first point), each place 3 device px or more
+/// from either one's dash's ends; [0] in neither's dash, [1] in the finer's alone, [2] in the doubled's alone, [3] in
+/// both.
+[[nodiscard]] std::array<std::vector<double>, 4> inks_by_pattern(const EdgeDraw& drawn, const EdgeDraw& ground) {
+    std::array<std::vector<double>, 4> out;
+    ATLAS_REQUIRE_OR_RETURN(out, drawn.park.has_value());
+    const PlacedEdge& e = *drawn.park;
+    const gpu::Pixels& px = drawn.pixels;
+    for (std::size_t k = 0; k + 1 < e.path.size(); ++k) {
+        const std::array<double, 2>& a = e.path[k];
+        const std::array<double, 2>& b = e.path[k + 1];
+        const double span = pm::hypot(b[0] - a[0], b[1] - a[1]);
+        const double metres = e.metres[k + 1] - e.metres[k];
+        if (!(span > 0) || !(metres > 0)) continue;
+        const auto marks = static_cast<std::int64_t>(std::ceil(span / (0.25 * drawn.density)));
+        for (std::int64_t i = 0; i < marks; ++i) {
+            const double f = static_cast<double>(i) / static_cast<double>(marks);
+            const std::array<double, 2> p{a[0] + ((b[0] - a[0]) * f), a[1] + ((b[1] - a[1]) * f)};
+            if (p[0] < 4 || p[1] < 4 || p[0] > px.width - 4.0 || p[1] > px.height - 4.0) continue;
+            const double along = e.metres[k] + (f * metres);
+            const double fine = std::fmod(along, e.dash[1]);
+            const double wide = std::fmod(along, 2.0 * e.dash[1]);
+            const double end = std::min({fine, std::abs(fine - e.dash[0]), e.dash[1] - fine, wide,
+                                         std::abs(wide - (2.0 * e.dash[0])), (2.0 * e.dash[1]) - wide});
+            if (end * span / metres < 3.0) continue;
+            const auto x = static_cast<std::uint32_t>(p[0]);
+            const auto y = static_cast<std::uint32_t>(p[1]);
+            const std::size_t at = 4 * ((static_cast<std::size_t>(y) * px.width) + x);
+            int most = 0;
+            for (std::size_t c = 0; c < 3; ++c) {
+                most = std::max(
+                    most, std::abs(static_cast<int>(px.rgba[at + c]) - static_cast<int>(ground.pixels.rgba[at + c])));
+            }
+            out.at((fine < e.dash[0] ? 1U : 0U) + (wide < 2.0 * e.dash[0] ? 2U : 0U)).push_back(most);
+        }
+    }
+    return out;
+}
+
+} // namespace
+
+TEST_CASE("ground: in the app's map a park's edge at a step's threshold draws both patterns at their shares, and "
+          "nothing neither draws") {
+    // straight down over the middle at a CSS px 2^-1.5 m at the target (0.354 m: the threshold between the steps 0.25
+    // and 0.5), the ring of 1,001 points whole on the frame: the finer pattern (dashes of 1.75 m in 3) and the doubled
+    // (3.5 m in 6) each drawn at half (passes::dash_twice). Every dash the finer has alone, and every one the doubled
+    // has alone, shows at half the ink of a place in both (within 0.15 of it); where neither has a dash the ground is
+    // left as it is, by 2 levels in a channel at most. Before, at the threshold one pattern alone was drawn, the other
+    // flipping in at once as the zoom crossed it
+    const std::string path = park_window(small_ring, "park-edge-band");
+    ATLAS_REQUIRE(!path.empty());
+    auto session = test::open_session();
+    if (!session) return;
+    const double focal = (916.0 / 2.0) / pm::tan(pm::radians(view::field_of_view) / 2.0);
+    style::CameraState camera = test::s1_camera(middle()[0], middle()[1], 0.0, 0.0, pm::pow(2.0, -1.5) * focal);
+    camera.flags &= static_cast<std::uint32_t>(~style::camera_flag::engine_mode);
+    const auto drawn = draw_edge(*session, path, camera, true, passes::run_segments_most);
+    ATLAS_REQUIRE(drawn.has_value(), "the frame draws");
+    const auto ground = draw_edge(*session, path, without_lines(camera), true, passes::run_segments_most);
+    ATLAS_REQUIRE(ground.has_value(), "the frame without the lines draws");
+    for (const std::string& m : drawn->messages) CHECK_MESSAGE(false, m);
+    CHECK(drawn->metres_per_px == doctest::Approx(pm::pow(2.0, -1.5)));
+    CHECK(drawn->dash == std::array<double, 2>{1.75, 3.0});
+    CHECK(passes::dash_twice(drawn->metres_per_px) == doctest::Approx(0.5).epsilon(0.01));
+    const std::array<std::vector<double>, 4> inks = inks_by_pattern(*drawn, *ground);
+    const auto mean = [](const std::vector<double>& v) {
+        double sum = 0;
+        for (const double x : v) sum += x;
+        return v.empty() ? 0.0 : sum / static_cast<double>(v.size());
+    };
+    MESSAGE(std::format("places: {} in neither's dash, {} in the finer's alone, {} in the doubled's alone, {} in both; "
+                        "their mean ink {:.1f}, {:.1f}, {:.1f}, {:.1f}",
+                        inks[0].size(), inks[1].size(), inks[2].size(), inks[3].size(), mean(inks[0]), mean(inks[1]),
+                        mean(inks[2]), mean(inks[3])));
+    for (const std::vector<double>& v : inks) CHECK(v.size() >= 100);
+    ATLAS_REQUIRE(mean(inks[3]) > 10, "a place in both patterns' dashes drawn");
+    CHECK(std::ranges::count_if(inks[0], [](double x) { return x > 2; }) == 0);
+    CHECK(std::abs((mean(inks[1]) / mean(inks[3])) - 0.5) <= 0.15);
+    CHECK(std::abs((mean(inks[2]) / mean(inks[3])) - 0.5) <= 0.15);
 }
 
 #endif
