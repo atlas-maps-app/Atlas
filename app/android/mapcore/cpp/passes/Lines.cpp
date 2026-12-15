@@ -86,8 +86,11 @@ namespace {
 
 /// A dashed polyline's dash table (stroke_vs reads it): its dash and the pattern's period (metres on the ground:
 /// ground_dash's), then each point's place in the pattern, its distance from the line's first point along its points
-/// (the tile's metres) modulo the period. The pattern is the ground's (G2): it runs on along the whole line wherever
-/// the near plane, the screen's edge or a cut into pieces ends a run, and changes with nothing but the zoom's step.
+/// (the tile's metres) modulo the period. The pattern is the ground's (G2): stroke_vs goes on from a point's place by
+/// the tile's metres too, from the run's own points (never a length in the frame drawn's, whose scale along x, a
+/// neighbouring frame cell's or a blend's, would move it), so it lies still on the ground, runs on along the whole line
+/// wherever the near plane, the screen's edge or a cut into pieces ends a run, and changes with nothing but the zoom's
+/// step.
 void dash_table(std::span<const geo::P2> line, const std::array<double, 2>& dash, std::vector<std::uint32_t>& out) {
     const double period = dash[1];
     out.push_back(std::bit_cast<std::uint32_t>(static_cast<float>(dash[0])));

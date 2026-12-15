@@ -1388,7 +1388,6 @@ StrokeOut stroke_vs(uint vertex : SV_VulkanVertexID, uint instance : SV_VulkanIn
         ka = course_point(tile, first, ia);
         kb = course_point(tile, first, ia + 1u);
     }
-    float3 ka_run = ka; // the segment's start before the near plane moves it (a dashed run's place in the pattern)
     float near = frame.camera.frame.w;
     float focal = frame.camera.forward.w;
     // a run in metres: the part of the segment between the near plane and the depth where its px is its cut (none:
@@ -1401,6 +1400,9 @@ StrokeOut stroke_vs(uint vertex : SV_VulkanVertexID, uint instance : SV_VulkanIn
     float far = metres && cut > 0.0f ? width * focal / cut : 3.0e38f;
     bool free_a = false;
     bool free_b = false;
+    // the part drawn, as shares of the segment from its start (a dashed run's places along it: the tile's metres)
+    float t_lo = 0.0f;
+    float t_hi = 1.0f;
     if (clipped) {
         float lo = 0.0f;
         float hi = 1.0f;
@@ -1417,6 +1419,8 @@ StrokeOut stroke_vs(uint vertex : SV_VulkanVertexID, uint instance : SV_VulkanIn
             o.position = FOLDED;
             return o;
         }
+        t_lo = lo;
+        t_hi = hi;
         float3 k0 = ka;
         if (lo > 0.0f) {
             ka = k0 + (kb - k0) * lo;
@@ -1491,16 +1495,23 @@ StrokeOut stroke_vs(uint vertex : SV_VulkanVertexID, uint instance : SV_VulkanIn
     if (dashed) {
         // the table: the dash and the period (metres on the ground: G2), then each point's place in the pattern
         // (Lines.cpp's dash_table). The ends as drawn on the ground: their places along the segment the near plane
-        // left, on the screen, taken back to the ground by its ends' depths. a's place: point seg's, on by the metres
-        // from it to where the drawn part begins (the near plane's, or the frame's reach's), wherever the pattern runs.
+        // left, on the screen, taken back to the ground by its ends' depths, then to the whole segment's shares (the
+        // near plane's and the far depth's). a's place: point seg's, on by that share of the segment's metres, to
+        // where the drawn part begins (the near plane's, or the frame's reach's). Every length is the tile's metres,
+        // from the run's own points: a camera-space length would take the frame's scale along x (TilePlace.scale.x: a
+        // neighbouring frame cell's tile, every tile during a blend of frames) into the pattern, which would then jump
+        // at each vertex and slide as the blend eases.
         float2 sc = bc - ac;
         float sl = dot(sc, sc);
-        float3 ea = kc + (kd - kc) * ground_share(sl > 0.0f ? dot(a - ac, sc) / sl : 0.0f, kc.z, kd.z);
-        float3 eb = kc + (kd - kc) * ground_share(sl > 0.0f ? dot(b - ac, sc) / sl : 1.0f, kc.z, kd.z);
+        float ga = ground_share(sl > 0.0f ? dot(a - ac, sc) / sl : 0.0f, kc.z, kd.z);
+        float gb = ground_share(sl > 0.0f ? dot(b - ac, sc) / sl : 1.0f, kc.z, kd.z);
+        float ta = t_lo + (t_hi - t_lo) * ga;
+        float tb = t_lo + (t_hi - t_lo) * gb;
+        float long_m = length(run_local(first, seg + 1u, y).xz - run_local(first, seg, y).xz);
         float period = asfloat(words[table + 1u]);
-        float at = asfloat(words[table + 2u + seg]) + length(ea - ka_run);
+        float at = asfloat(words[table + 2u + seg]) + ta * long_m;
         o.dash = float4(at - period * floor(at / period), asfloat(words[table]), period, 1.0f);
-        o.ground = float2(length(eb - ea), ea.z / eb.z);
+        o.ground = float2((tb - ta) * long_m, (kc.z + (kd.z - kc.z) * ga) / (kc.z + (kd.z - kc.z) * gb));
     }
     // the quad: along the segment, its join's wedge and the coverage's reach beyond each end, across by half the
     // width and the reach

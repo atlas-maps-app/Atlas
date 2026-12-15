@@ -10,7 +10,8 @@
 // points drawn close up in runs of 2, the near plane cutting the start of a piece's one segment (whose place in the
 // dashes stroke_vs reads from its start's, table + 2 + seg, on by the ground's metres to the near plane), and a big
 // road's edge lines and a taxiway's line, a line px wide in their metres there (LINE_METRES), drawn in runs of 2 from
-// near, the near plane cutting a piece's segment, and from far.
+// near, the near plane cutting a piece's segment, and from far. A park in a neighbouring frame cell's window, drawn at
+// the frame drawn's scale along x and through a blend of frames, keeps its dashes where the ground has them.
 #if !defined(__ANDROID__)
 
 #include "base/arena.hpp"
@@ -32,11 +33,13 @@
 #include "tests/gpu/gpu_fixture.hpp"
 #include "tests/ground/ground_draw.hpp"
 #include "tests/ground/ground_support.hpp"
+#include "tests/load/corner.hpp"
 #include "tests/tiles/support.hpp"
 #include "tiles/Container.hpp"
 #include "tiles/Grid.hpp"
 #include "twin/Twin.hpp"
 #include "view/Camera.hpp"
+#include "view/Frames.hpp"
 
 #include <doctest/doctest.h>
 
@@ -171,6 +174,65 @@ struct DrawnLine {
     std::vector<std::uint32_t> free_starts; ///< its segments whose start lies behind the near plane, their end ahead
     std::vector<std::uint32_t> free_ends;   ///< its segments whose end lies behind the near plane, their start ahead
 };
+
+/// The park's edge as a frame placed it: its polyline's points in its tile's metres at its height, its tile's place
+/// relative to the eye (TilePlace, whose scale along x is the frame drawn's metres a tile metre) and the frame's view,
+/// so a point along it lies on the frame where stroke_vs puts it (unsnapped); each point's device px and its metres
+/// from the first along them (the tile's, as dash_table counts them); the dash and the period (metres:
+/// passes::ground_dash's at the metres a CSS px takes at the target).
+struct PlacedEdge {
+    std::vector<geometry::P2> points;
+    double y = 0;
+    shaders::TilePlace place{};
+    std::optional<view::View> view;
+    std::vector<std::array<double, 2>> path;
+    std::vector<double> metres;
+    std::array<double, 2> dash{};
+
+    /// The device px of the tile's point (x, z) at the edge's height; nothing nearer than the near plane.
+    [[nodiscard]] std::optional<std::array<double, 2>> at(double x, double z) const {
+        if (!view) return std::nullopt;
+        const view::Vec3& eye = view->camera().eye();
+        const view::Vec3 p{eye.x + static_cast<double>(place.offset.x) + (x * static_cast<double>(place.scale.x)),
+                           eye.y + static_cast<double>(place.offset.y) + y,
+                           eye.z + static_cast<double>(place.offset.z) + z};
+        const std::optional<view::Vec2> px = view->device_proj(p);
+        if (!px) return std::nullopt;
+        return std::array<double, 2>{px->x, px->y};
+    }
+};
+
+/// The park's edge as the frame `decided` in `view` placed it: its one polyline, drawn once; nothing where there is
+/// none, or more, or a point of it lies nearer than the near plane.
+[[nodiscard]] std::optional<PlacedEdge> placed_park(const passes::GroundFrame& decided, const view::View& view) {
+    std::optional<PlacedEdge> out;
+    for (const passes::DrawnTile& t : decided.tiles) {
+        const geometry::GroundTile& tile = *t.ground;
+        for (std::uint32_t i = 0; i < tile.strokes.size(); ++i) {
+            const geometry::Stroke& s = tile.strokes[i];
+            if (s.kind != geometry::StrokeKind::park || decided.stroke_drawn[t.strokes + i] == 0) continue;
+            if (out || s.count != 1) return std::nullopt;
+            const geometry::Polyline& pl = tile.polylines[s.first];
+            PlacedEdge e;
+            e.y = pl.y;
+            e.place = t.place;
+            e.view = view;
+            e.dash = passes::ground_dash(view.camera().spec().dist / view.camera().focal(), s.dash);
+            double along = 0;
+            for (std::uint32_t k = 0; k < pl.count; ++k) {
+                const geometry::P2 q = tile.points[pl.first + k];
+                if (k > 0) along += pm::hypot(q.x - e.points.back().x, q.z - e.points.back().z);
+                const std::optional<std::array<double, 2>> px = e.at(q.x, q.z);
+                if (!px) return std::nullopt;
+                e.points.push_back(q);
+                e.metres.push_back(along);
+                e.path.push_back(*px);
+            }
+            out = std::move(e);
+        }
+    }
+    return out;
+}
 
 /// A frame of a window drawn by the ground alone: its pixels as the image holds them and in RGBA8, the runs of its
 /// lines, the pair polylines left out, the twin's park edge (its subpaths in device px, the stroke's width there, the
@@ -826,6 +888,233 @@ TEST_CASE("ground: in the app's map a big road's and a taxiway's lines in metres
         ATLAS_REQUIRE(ground.has_value(), "the frame without the lines draws");
         CHECK(whole->pixels != ground->pixels);
         MESSAGE(std::format("{}: {} runs drawn whole, {} in pieces", v.name, whole->runs, cut->runs));
+    }
+}
+
+namespace {
+
+/// The park of the corner's windows (tests/load/corner.hpp), in the north-east frame cell's window: its edge's points
+/// metres east and north of the cells' corner, its first point again at its end. Its long sides run east-west 20 m
+/// and 80 m north of it, each bent 10 m toward the other at a vertex (760 m and 900 m east), which simplifying the
+/// way keeps.
+constexpr std::array<std::array<double, 2>, 7> corner_park{
+    {{60.0, 20.0}, {760.0, 30.0}, {1420.0, 20.0}, {1420.0, 80.0}, {900.0, 70.0}, {60.0, 80.0}, {60.0, 20.0}}};
+
+/// A frame of the corner's park: its pixels in RGBA8, its edge as the frame placed it, the blend of frames' weight, the
+/// validation layer's messages.
+struct CornerDraw {
+    gpu::Pixels pixels;
+    PlacedEdge edge;
+    double weight = 0;
+    std::vector<std::string> messages;
+};
+
+/// The corner's windows (`made`) drawn by the ground alone at `camera` (in the app's map), the south-east one named,
+/// whose frame cell's frame is then drawn (the park's tile at that frame's scale along x), until every tile is built
+/// and faded in: that frame; then the north-east one named, the frame drawn its cell's, the change blended over
+/// view::frame_blend_seconds, and a frame at each of `blend`'s weights of the blend. Empty where they do not draw.
+[[nodiscard]] std::vector<CornerDraw> corner_frames(const test::Session& session, const test::CornerWindows& made,
+                                                    const style::CameraState& camera, std::span<const double> blend) {
+    const gpu::Device& device = *session.device;
+    auto cache = gpu::PipelineCache::open(device.handle(), device.facts(), {}, 0, false);
+    if (!cache) return {};
+    constexpr std::array<std::string_view, 3> ground_only{"composite", "frosted", "ground"};
+    std::vector<std::unique_ptr<frame::Pass>> passes = frame::make_passes(ground_only);
+    passes::Ground* g = test::ground_of(passes);
+    if (g == nullptr) return {};
+    auto builder =
+        frame::FrameBuilder::create(device, *cache, std::move(passes), {.steps = 0, .grain = false, .grounded = true});
+    if (!builder) return {};
+    double now = 0;
+    auto world = scene::World::create(device, (*builder)->passes(),
+                                      {.workers = 3, .sun = {.enabled = false}, .clock = [&now] { return now; }});
+    if (!world) return {};
+    for (const auto& [id, file] : made.windows) {
+        if (!(*world)->store().add({.id = id, .kind = tiles::PackKind::window, .path = file.string()})) return {};
+    }
+    auto output = gpu::Offscreen::create(device, {.width = camera.width_px, .height = camera.height_px}, 2);
+    if (!output) return {};
+    const gpu::Configuration config{.config = gpu::FrameConfig::c,
+                                    .route = gpu::Route::renderpass,
+                                    .form = gpu::FrameForm::composite,
+                                    .target = gpu::CompositeTarget::resolve};
+    auto renderer = gpu::Renderer::create(device, **output, **builder, config);
+    if (!renderer) return {};
+    // sunny without the clouds' shadows, which move with the clock, or the haze
+    style::ThemeBlock theme = test::sunny();
+    theme.flags &= ~style::theme_flag::cloud_shadows;
+    theme.cloud_shadows = 0;
+    theme.haze_max = 0;
+    const auto draw = [&] {
+        (*builder)->set_inputs(
+            {.camera = camera, .theme = theme, .seconds = now, .mode = frame::Mode::structural, .scene = world->get()});
+        if (!(*renderer)->draw(0)) return false;
+        (*renderer)->drain();
+        (*world)->residency().wait_idle();
+        return true;
+    };
+    const auto settled = [&] {
+        const scene::Cover& cover = *(*world)->cover();
+        return cover.missing() == 0 && !cover.tiles().empty() &&
+               std::ranges::all_of(cover.tiles(), [](const scene::CoverTile& t) { return t.fade >= 1.0F; });
+    };
+    // the frame just drawn, the park's edge as it placed it
+    const auto capture = [&]() -> std::optional<CornerDraw> {
+        auto packed = (*output)->read_packed((*output)->latest());
+        if (!packed) return std::nullopt;
+        CornerDraw d;
+        d.pixels = gpu::to_rgba8(*packed);
+        const frame::FrameState& state = (*builder)->state();
+        ATLAS_REQUIRE_OR_RETURN(std::nullopt, state.view.has_value());
+        std::optional<PlacedEdge> edge = placed_park(g->decided(), *state.view);
+        ATLAS_REQUIRE_OR_RETURN(std::nullopt, edge.has_value(), "the park's edge drawn once, ahead of the near plane");
+        ATLAS_REQUIRE_OR_RETURN(std::nullopt, edge->points.size() == corner_park.size(), "the park's edge whole");
+        d.edge = std::move(*edge);
+        d.weight = (*world)->frames().weight(now);
+        d.messages = session.take_messages();
+        return d;
+    };
+    std::vector<CornerDraw> out;
+    (*world)->set_active(made.windows.back().first);
+    bool ready = false;
+    for (int f = 0; f < 61 && !ready; ++f) {
+        now = static_cast<double>(f) * 0.25;
+        if (!draw()) return {};
+        ready = f > 4 && settled();
+    }
+    ATLAS_REQUIRE_OR_RETURN({}, ready, "the south-east cell's frame drawn, every tile faded in");
+    now += 1.0;
+    if (!draw()) return {};
+    auto first = capture();
+    if (!first) return {};
+    out.push_back(std::move(*first));
+    if (blend.empty()) return out;
+    // the north-east window named: once its tiles in view are there, its cell's frame is drawn, blended from now on
+    (*world)->set_active(made.windows.at(1).first);
+    double changed = -1.0;
+    for (int f = 0; f < 120 && changed < 0; ++f) {
+        now += 0.016;
+        if (!draw()) return {};
+        const double w = (*world)->frames().weight(now);
+        if (w < 1.0) changed = now - (w * view::frame_blend_seconds);
+    }
+    ATLAS_REQUIRE_OR_RETURN({}, changed >= 0, "the frame drawn changes to the north-east cell's");
+    for (const double w : blend) {
+        now = changed + (w * view::frame_blend_seconds);
+        if (!draw()) return {};
+        ATLAS_REQUIRE_OR_RETURN({}, settled(), "every tile still faded in through the blend");
+        auto d = capture();
+        if (!d) return {};
+        out.push_back(std::move(*d));
+    }
+    renderer->reset();
+    return out;
+}
+
+/// How a frame of the corner's park (`drawn`; `ground`, the same frame without the lines) agrees with the dashes the
+/// ground has. Every 0.25 CSS px (`density` device px a CSS px) along its edge as the frame places it: the frame's mark
+/// there (mark_at), and the ground's, its metres from the edge's first point in a dash or a gap of the period. Each
+/// is taken where it is firm: the frame's where every mark within 3 device px of it along the edge is the same (the
+/// vertex stage snaps the points at rest, under 1.9 device px), the ground's 3 device px or more from a dash's end.
+/// How many places both mark firmly, and how many of those they mark otherwise.
+[[nodiscard]] Alike against_ground(const CornerDraw& drawn, const CornerDraw& ground, double density) {
+    const PlacedEdge& e = drawn.edge;
+    std::vector<std::array<double, 2>> at;
+    std::vector<int> frame;
+    std::vector<int> wanted;
+    for (std::size_t k = 0; k + 1 < e.path.size(); ++k) {
+        const std::array<double, 2>& a = e.path[k];
+        const std::array<double, 2>& b = e.path[k + 1];
+        const double px = pm::hypot(b[0] - a[0], b[1] - a[1]);
+        const double metres = e.metres[k + 1] - e.metres[k];
+        if (!(px > 0) || !(metres > 0)) continue;
+        const auto marks = static_cast<std::int64_t>(std::ceil(px / (0.25 * density)));
+        for (std::int64_t i = 0; i < marks; ++i) {
+            const double f = static_cast<double>(i) / static_cast<double>(marks);
+            const std::array<double, 2> p{a[0] + ((b[0] - a[0]) * f), a[1] + ((b[1] - a[1]) * f)};
+            if (p[0] < 4 || p[1] < 4 || p[0] > drawn.pixels.width - 4.0 || p[1] > drawn.pixels.height - 4.0) continue;
+            const double phase = std::fmod(e.metres[k] + (f * metres), e.dash[1]);
+            const double end = std::min({phase, std::abs(phase - e.dash[0]), e.dash[1] - phase});
+            at.push_back(p);
+            frame.push_back(mark_at(drawn.pixels, ground.pixels, p));
+            wanted.push_back(end * px / metres < 3.0 ? -1 : (phase < e.dash[0] ? 1 : 0));
+        }
+    }
+    const auto near = [&](std::size_t i, std::size_t j) {
+        return pm::hypot(at[i][0] - at[j][0], at[i][1] - at[j][1]) <= 3.0;
+    };
+    Alike out;
+    for (std::size_t i = 0; i < at.size(); ++i) {
+        if (frame[i] < 0 || wanted[i] < 0) continue;
+        bool firm = true;
+        for (std::size_t j = i; firm && j > 0 && near(i, j - 1); --j) firm = frame[j - 1] == frame[i];
+        for (std::size_t j = i + 1; firm && j < at.size() && near(i, j); ++j) firm = frame[j] == frame[i];
+        if (!firm) continue;
+        ++out.compared;
+        if (frame[i] != wanted[i] && ++out.differ <= 10) {
+            MESSAGE(std::format("at ({:.1f}, {:.1f}): the frame {}, the ground {}", at[i][0], at[i][1],
+                                frame[i] == 1 ? "draws" : "leaves it", wanted[i] == 1 ? "a dash" : "a gap"));
+        }
+    }
+    return out;
+}
+
+} // namespace
+
+TEST_CASE("ground: a park's edge drawn at another frame's scale along x, and through a blend of frames, keeps its "
+          "dashes on the ground") {
+    // The park in the north-east window of four around a corner of frame cells (tests/load/corner.hpp), its long sides
+    // east-west. Named, the south-east window's cell's frame is drawn, and the park's tile at its scale along x, that
+    // frame's kx over its own (about 1.005: the cells' latitudes differ); then the north-east one named, the change
+    // blends over 300 ms, every tile's scale easing to its own frame's (view::Frames::place). Along a segment stroke_vs
+    // took the metres on from its start's place in the camera's space, where x is scaled: at each vertex the dashes
+    // jumped by the scale's excess times the segment's length (some 3 m at the vertex 700 m along, half a period), and
+    // during the blend they slid along the ground. Every frame's firm marks are the ground's own pattern.
+    const auto made = test::corner_windows(
+        std::filesystem::path(ATLAS_TEST_SCRATCH) / "park-edge-corner",
+        [](std::size_t window, std::int64_t& id, const test::CornerWindows& c) -> std::string {
+            if (window != 1) return {};
+            return test::made_way(id, R"("boundary":"national_park","name":"Ring")", corner_park, c);
+        });
+    ATLAS_REQUIRE(made.has_value(), made.error());
+    const test::CornerWindows& m = *made;
+    const double scale = load::frame_of(m.places.back()).kx / load::frame_of(m.places.at(1)).kx;
+    ATLAS_REQUIRE(std::abs(scale - 1.0) > 0.003, std::format("the frames' scale {:.5f}", scale));
+    auto session = test::open_session();
+    if (!session) return;
+    // straight down from 700 m, the target a metre south of the corner and 760 m east of it (the south-east window's),
+    // turned to the east: the edge's long sides along the frame's height from some 520 m to 980 m east, both vertices
+    // on it; a CSS px some 0.5 m at the target, one step's (0.5 m: dashes of 3.5 m, a period of 6 m)
+    const std::array<double, 2> target = m.at(760.0, -1.0);
+    style::CameraState camera = test::s1_camera(target[0], target[1], 90.0, 0.0, 700.0);
+    camera.flags &= static_cast<std::uint32_t>(~style::camera_flag::engine_mode);
+    constexpr std::array<double, 2> blend{0.2, 0.6};
+    const std::vector<CornerDraw> drawn = corner_frames(*session, m, camera, blend);
+    ATLAS_REQUIRE(drawn.size() == 1 + blend.size(), "the frames draw");
+    const std::vector<CornerDraw> ground = corner_frames(*session, m, without_lines(camera), blend);
+    ATLAS_REQUIRE(ground.size() == 1 + blend.size(), "the frames without the lines draw");
+    for (std::size_t i = 0; i < drawn.size(); ++i) {
+        const CornerDraw& d = drawn[i];
+        const double wanted = i == 0 ? scale : scale + ((1.0 - scale) * blend.at(i - 1));
+        CAPTURE(i);
+        for (const std::string& message : d.messages) CHECK_MESSAGE(false, message);
+        CHECK(d.edge.dash == std::array<double, 2>{3.5, 6.0});
+        CHECK(std::abs(d.weight - (i == 0 ? 1.0 : blend.at(i - 1))) < 1e-9);
+        CHECK(std::abs(ground[i].weight - d.weight) < 1e-9);
+        CHECK(std::abs(static_cast<double>(d.edge.place.scale.x) - wanted) < 1e-6);
+        // both vertices on the frame
+        std::size_t vertices = 0;
+        for (std::size_t k = 1; k + 1 < d.edge.path.size(); ++k) {
+            const std::array<double, 2>& p = d.edge.path[k];
+            if (p[0] > 8 && p[1] > 8 && p[0] < d.pixels.width - 8.0 && p[1] < d.pixels.height - 8.0) ++vertices;
+        }
+        CHECK(vertices == 2);
+        const Alike a = against_ground(d, ground[i], camera.density);
+        MESSAGE(std::format("frame {} (the tile's scale along x {:.5f}, the blend's weight {:.2f}): {} places firm, {} "
+                            "marked otherwise than the ground",
+                            i, d.edge.place.scale.x, d.weight, a.compared, a.differ));
+        CHECK(a.compared > 1000);
+        CHECK(a.differ * 100 <= a.compared);
     }
 }
 
