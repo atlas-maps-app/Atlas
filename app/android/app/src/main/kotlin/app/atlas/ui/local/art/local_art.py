@@ -147,7 +147,7 @@ def main():
         entries.append({'id': 'glyph.' + key, 'vb': ' '.join(B.fmt(v) for v in conv.vb), 'p': [p if p[2] else p[:2] for p in conv.paths]})
     os.makedirs(os.path.join(RES, 'raw'), exist_ok=True)
     with open(os.path.join(RES, 'raw', 'local_art.json'), 'w', encoding='utf-8') as f:
-        json.dump({'source': 'Atlas boards (canvas/project) via places/tools/board_symbols.py; MIT', 'art': entries}, f, ensure_ascii=False, separators=(',', ':'))
+        json.dump({'source': 'Atlas boards (canvas/project) via places/tools/board_symbols.py; GNU GPL 3.0, as Atlas', 'art': entries}, f, ensure_ascii=False, separators=(',', ':'))
         f.write('\n')
     print('art', len(entries), 'drawings')
 

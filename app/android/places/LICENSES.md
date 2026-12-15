@@ -5,9 +5,7 @@
 `board_symbols.json` holds the symbols the Atlas boards draw (`canvas/project/*.dc.html`, `engine/project/*.dc.html`):
 every icon, pin, sign and small illustration on the boards, converted to path data by `tools/board_symbols.py` from the
 catalogue in `cache/look-ref/symbols/` and named by `tools/board_symbol_names.py`. They are Atlas's own drawings and
-come under the repository's MIT licence (`LICENSE` at the repository root):
-
-    MIT License, Copyright (c) 2026 atlas-maps-app
+come under the repository's licence (`LICENSE`; the README's Licence section).
 
 They come first: wherever the boards have a symbol for a meaning, Atlas draws it, and the open sets below fill the rest.
 
@@ -28,33 +26,16 @@ releases that `tools/fetch_sources.sh` downloads. Each source keeps its licence:
 
 A set the owner imports in the symbol manager (`tools/icon_sets/<prefix>/`) gets its row in the table above (its name, the holder its licence names, the licence, `symbols.json` `<prefix>-*`), and its licence's notice below, from `tools/build_places_data.py`, which writes and takes them out as `symbols.json` carries the set's drawings or not: change the set's `set.json` or `LICENSE`, not these lines.
 
-Atlas's own files beside them, under the repository's MIT licence:
+Atlas's own files beside them, under the repository's licence (`LICENSE`; the README's Licence section):
 
-<!-- not on About: Atlas's own work, under the MIT licence the top of About names -->
+<!-- not on About: Atlas's own work, under the licence the top of About names -->
 
 | Bundled file | Source | Licence |
 |---|---|---|
-| `board_symbols.json` (Atlas's symbols, from the boards) | the Atlas boards, `tools/board_symbols.py` | the repository's MIT licence |
-| `categories.json`, `cuisine.json`, the hand tables in `tools/` | Atlas, from the prototype (`fetch/categories_ams.py`, `render/poi_style.py`) | the repository's MIT licence |
+| `board_symbols.json` (Atlas's symbols, from the boards) | the Atlas boards, `tools/board_symbols.py` | the repository's licence |
+| `categories.json`, `cuisine.json`, the hand tables in `tools/` | Atlas, from the prototype (`fetch/categories_ams.py`, `render/poi_style.py`) | the repository's licence |
 
 Public holidays (`Holidays.kt`) are computed from rules written for Atlas; no holiday data is bundled.
-
-## MIT licence (Atlas: the board symbols, categories and tables)
-
-Copyright (c) 2026 atlas-maps-app
-
-Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated
-documentation files (the "Software"), to deal in the Software without restriction, including without limitation the
-rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit
-persons to whom the Software is furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all copies or substantial portions of the
-Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE
-WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
-COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
-OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ## ISC licence (id-tagging-schema)
 

@@ -1004,4 +1004,45 @@ TEST_CASE("the screen layers of a camera and a theme: the 17 stops, the eye-leve
     CHECK(shaders::composite_weather_kept(
               view::block_of(view::layers_of(cam, th, {.width = 412, .height = 916, .pitch = 38, .weather_gone = 3.0}),
                              th, ~0U, 255)) == 0);
+    // The clouds' shadows on the ground, which the ladder's caps take sooner (LayerSettings::clouds_gone): their own
+    // share in the block's vignette.z, none unless the setting says so; they keep what neither share takes, the larger;
+    // the rain and the wash keep the weather's alone.
+    const shaders::FrameLayers by_caps = view::block_of(
+        view::layers_of(cam, th,
+                        {.width = 412, .height = 916, .pitch = 38, .haze0 = 380, .haze1 = 800, .clouds_gone = 0.75}),
+        th, ~0U, 255);
+    CHECK(b.vignette.z == 0.0F);
+    CHECK(w.vignette.z == 0.0F);
+    CHECK(by_caps.vignette.y == 0.0F);
+    CHECK(by_caps.vignette.z == 0.75F);
+    CHECK(shaders::composite_clouds_kept(b) == 4096);
+    CHECK(shaders::composite_clouds_kept(w) == 2048);
+    CHECK(shaders::composite_weather_kept(by_caps) == 4096);
+    CHECK(shaders::composite_clouds_kept(by_caps) == 1024);
+    shaders::FrameLayers more_weather = by_caps;
+    more_weather.vignette.y = 0.875F;
+    CHECK(shaders::composite_clouds_kept(more_weather) == 512);
+    // with none of the weather gone: the clouds' share none, as the steps drew it; whole, a shadow as without its step
+    // and the rain and the wash as with none gone
+    const auto clouds_gone = [&](float gone, std::uint32_t steps) {
+        shaders::FrameLayers f = w;
+        f.vignette.y = 0.0F;
+        f.vignette.z = gone;
+        f.steps.x = steps;
+        f.haze.w = 0.0F;
+        return shaders::composite_steps_alphas(f, levels, cloud, 1500, 0, 600, 0, hlsl::uint3{0U, 0U, 0U});
+    };
+    const hlsl::float3 none_gone = clouds_gone(0.0F, weather);
+    const hlsl::float3 all_gone = clouds_gone(1.0F, shaders::COMPOSITE_CLOUD_SHADOWS);
+    const hlsl::float3 rain_and_wash = clouds_gone(1.0F, shaders::COMPOSITE_RAIN | shaders::COMPOSITE_WASH);
+    const hlsl::float3 whole_rain_and_wash = finished(0.0F, shaders::COMPOSITE_RAIN | shaders::COMPOSITE_WASH);
+    CHECK(none_gone.x == whole.x);
+    CHECK(none_gone.y == whole.y);
+    CHECK(none_gone.z == whole.z);
+    CHECK(all_gone.x == levels.x);
+    CHECK(all_gone.y == levels.y);
+    CHECK(all_gone.z == levels.z);
+    CHECK(rain_and_wash.x == whole_rain_and_wash.x);
+    CHECK(rain_and_wash.y == whole_rain_and_wash.y);
+    CHECK(rain_and_wash.z == whole_rain_and_wash.z);
 }

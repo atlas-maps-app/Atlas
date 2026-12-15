@@ -237,7 +237,7 @@ class WindowCut(private val e: Extract, windows: List<Window>, date: String, pri
         for (k in 0 until ways.size) {
             val way = ways[k]
             if (broken < 0 && e.wayBroken[way]) broken = way
-            if (meets(way, box)) {
+            if (box.meets(e, way)) {
                 ways.set(kept++, way)
                 val range = e.relationsOf(way)
                 for (j in (range ushr 32).toInt() until range.toInt()) relations.add(e.wayRelations[j].toInt())
@@ -285,24 +285,6 @@ class WindowCut(private val e: Extract, windows: List<Window>, date: String, pri
         val gz = gzip(out.bytes, out.size, work)
         work.sha.reset()
         return Answer(w, gz, work.sha.digest(gz), out.size, elements, null)
-    }
-
-    /** Bbox_Filter::matches: a way of one node by its point, any other by a pair of consecutive points meeting the box. */
-    internal fun meets(way: Int, box: OverpassBox): Boolean {
-        val from = e.wayStart[way]
-        val to = e.wayStart[way + 1]
-        if (to == from) return false
-        if (to - from == 1L) {
-            val node = e.wayRefs[from]
-            return node >= 0 && box.contains(e.nodeLat(node), e.nodeLon(node))
-        }
-        var prev = e.wayRefs[from]
-        for (i in from + 1 until to) {
-            val node = e.wayRefs[i]
-            if (prev >= 0 && node >= 0 && box.intersects(e.nodeLat(prev), e.nodeLon(prev), e.nodeLat(node), e.nodeLon(node))) return true
-            prev = node
-        }
-        return false
     }
 
     /** The bounds of way [way]'s points (calc_bounds of a Linestring_Geometry). */

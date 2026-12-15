@@ -988,6 +988,10 @@ private:
             requested_ = true; // the device was lost and rebuilt: draw again
             return;
         }
+        // The frame's try left the output at another size than the window's, with tries left (a surface more than one
+        // make behind, D9): the picture is due again, as after a skipped frame, so that the next try comes at the next
+        // vsync and not at the next touch.
+        if (d.again) due_.changed();
         if (!d.drawn) return;
         drew_since_rest_ = true;
         const FrameRecord& r = d.record;

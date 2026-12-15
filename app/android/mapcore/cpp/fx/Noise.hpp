@@ -1,3 +1,9 @@
+// This software or document includes material copied from or derived from Filter Effects Module Level 1,
+// https://www.w3.org/TR/filter-effects-1/. Copyright © 2018 World Wide Web Consortium.
+// https://www.w3.org/copyright/software-license-2023/
+// Changed for Atlas: feTurbulence's reference code's generator (random) and its lattice's constants (BSize, BM,
+// PerlinN), in C++ (mapcore/cpp/LICENSES.md).
+//
 // WebKit's turbulence on the CPU, exactly (plan-vector D10, N17, K17a): `feTurbulence` as the port computes it
 // (MV/svg/Turbulence.kt: init, colorWebKit, fillWebKit), in single precision as WebKit's FETurbulenceSoftwareApplier
 // does, every byte the port's. The port fuses four gradient products per channel per octave, `smooth` and libc++'s

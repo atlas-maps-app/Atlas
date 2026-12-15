@@ -12,12 +12,6 @@ namespace atlas::gpu {
 
 namespace {
 
-[[nodiscard]] bool quarter_turn(vk::SurfaceTransformFlagBitsKHR t) noexcept {
-    using T = vk::SurfaceTransformFlagBitsKHR;
-    return t == T::eRotate90 || t == T::eRotate270 || t == T::eHorizontalMirrorRotate90 ||
-           t == T::eHorizontalMirrorRotate270;
-}
-
 [[nodiscard]] vk::CompositeAlphaFlagBitsKHR pick_alpha(vk::CompositeAlphaFlagsKHR supported) noexcept {
     for (const auto a :
          {vk::CompositeAlphaFlagBitsKHR::eOpaque, vk::CompositeAlphaFlagBitsKHR::eInherit,

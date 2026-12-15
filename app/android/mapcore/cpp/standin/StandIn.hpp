@@ -163,7 +163,4 @@ private:
     std::uint32_t quarter_turns_ = 0;
 };
 
-/// How many quarter turns a surface transform is (the pre-rotation the frame applies).
-[[nodiscard]] std::uint32_t quarter_turns_of(vk::SurfaceTransformFlagBitsKHR transform) noexcept;
-
 } // namespace atlas::standin

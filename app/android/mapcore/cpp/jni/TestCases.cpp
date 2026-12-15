@@ -107,10 +107,12 @@ template <class T>
     return c;
 }
 
-/// The folder of render packs (TestCases.tiles), the last failure's words and the last device, per thread.
-thread_local std::string tiles_dir;   // NOLINT(cppcoreguidelines-avoid-non-const-global-variables): per thread
-thread_local std::string last_error;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables): per thread
-thread_local std::string last_device; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables): per thread
+/// The folder of render packs (TestCases.tiles), the last failure's words, the last device and the last frame's
+/// counts, per thread.
+thread_local std::string tiles_dir;     // NOLINT(cppcoreguidelines-avoid-non-const-global-variables): per thread
+thread_local std::string last_error;    // NOLINT(cppcoreguidelines-avoid-non-const-global-variables): per thread
+thread_local std::string last_device;   // NOLINT(cppcoreguidelines-avoid-non-const-global-variables): per thread
+thread_local std::string last_counters; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables): per thread
 
 /// A direct ByteBuffer's bytes, or an empty span.
 [[nodiscard]] std::span<std::byte> bytes_of(JNIEnv* env, jobject buffer) {
@@ -167,6 +169,12 @@ JNIEXPORT jstring JNICALL Java_app_atlas_mapcorecheck_likeness_TestCases_device(
     return env->NewStringUTF(last_device.c_str());
 }
 
+/// The counts of the last case drawn on this thread (host_frame::Result::counters: a `pass`, `kind` and `total` line
+/// each), empty after a failure.
+JNIEXPORT jstring JNICALL Java_app_atlas_mapcorecheck_likeness_TestCases_counters(JNIEnv* env, jclass /*unused*/) {
+    return env->NewStringUTF(last_counters.c_str());
+}
+
 /// Draws a case (`case_buffer`, with the camera state and theme block Kotlin wrote for it) into `pixels` (R, G, B, A
 /// rows) and, when given, its owner map into `owners` (a little-endian u64 a pixel); returns what it filled.
 JNIEXPORT jint JNICALL Java_app_atlas_mapcorecheck_likeness_TestCases_render(JNIEnv* env, jclass /*unused*/,
@@ -205,6 +213,7 @@ JNIEXPORT jint JNICALL Java_app_atlas_mapcorecheck_likeness_TestCases_render(JNI
     atlas::jni::host_frame::folders_from_jvm(env, request);
     const atlas::jni::host_frame::Result result = atlas::jni::host_frame::draw(request);
     last_device = result.device + "; " + result.notes;
+    last_counters.clear();
     if (!result.error.empty()) {
         const bool no_device = result.error.starts_with("no Vulkan") || result.error.starts_with("no device");
         return fail(no_device ? Failure::no_device : Failure::device, result.error);
@@ -222,6 +231,7 @@ JNIEXPORT jint JNICALL Java_app_atlas_mapcorecheck_likeness_TestCases_render(JNI
         }
         filled |= filled_owners;
     }
+    for (const std::string& line : result.counters) last_counters += line + "\n";
     last_error.clear();
     return filled;
 }
