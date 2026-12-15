@@ -317,13 +317,15 @@ struct KitWall {
 /// The most a tile takes of its kit walls' boards (KitWall::boards, a line between each two) and of its kit roofs'
 /// courses (RoofCourses::k, k - 1 lines a slope): each line is a record the frame lays where the view resolves it (96
 /// bytes; passes/Windows.cpp), and their counts follow a wall's length over the style's spacing and a slope's over its
-/// course, which only the tile's coordinates and a building's mapped height bound. Eight times the most a tile holds in
-/// the eleven regions (their windows as the phone builds them, the L13 and L12 tiles the windows make, and each
-/// region's own cut; 1 Dec 2026), rounded up to a power of two: 167,487 boards and 267,794 courses, both in bergen's
-/// window 14/8434/4721. A tile's walls and slopes keep theirs in the walk's order while they fit; from the first whose
-/// would take the tile past its bound, every one after it has none (TileBuildings' cuts; the pass warns once a tile).
-inline constexpr std::uint32_t most_tile_boards = 1U << 21U;
-inline constexpr std::uint32_t most_tile_courses = 1U << 22U;
+/// course, which only the tile's coordinates and a building's mapped height bound. 2^20 each (the engine maintainer, 14
+/// Dec 2026): 6.3 and 3.9 times the most a tile holds in the eleven regions (their windows as the phone builds them,
+/// the L13 and L12 tiles the windows make, and each region's own cut; 1 Dec 2026), 167,487 boards and 267,794 courses,
+/// both in bergen's window 14/8434/4721; 96 + 96 MiB of records at the two bounds. Not the bounds' rule of eight times
+/// the most, rounded up (2^21 and 2^22): 576 MiB at the two bounds, past what a phone gives one tile. A tile's walls
+/// and slopes keep theirs in the walk's order while they fit; from the first whose would take the tile past its bound,
+/// every one after it has none (bound_kit; the pass warns once a tile, kit_cut_warning).
+inline constexpr std::uint32_t most_tile_boards = 1U << 20U;
+inline constexpr std::uint32_t most_tile_courses = 1U << 20U;
 
 /// The most rows a facade wall's record holds (windows.slangh's BUILDING_WINDOW_LEVELS).
 inline constexpr std::uint16_t max_window_levels = 0x0FFF;
@@ -447,6 +449,18 @@ struct BuildingInput {
 
 /// The tile's buildings and parts at the input's level.
 [[nodiscard]] TileBuildings build_buildings(const BuildingInput& in);
+
+/// Keeps a tile's kit walls' boards and its kit roofs' courses within the most it takes (build_buildings' last step),
+/// in the walk's order: from the first wall whose boards (slope whose courses) would take the tile past
+/// most_tile_boards (most_tile_courses), every one after it has none, a wall keeping its record for its eaves' shadow
+/// (the frame lays no lines where a wall has fewer than 2 boards), a slope's record left out (no courses drawn). Counts
+/// the walls and the slopes cut in `boards_cut` and `courses_cut`.
+void bound_kit(std::vector<KitWall>& walls, std::vector<RoofCourses>& courses, std::uint32_t& boards_cut,
+               std::uint32_t& courses_cut);
+
+/// The warning the buildings' pass logs once for tile `level`/`x`/`y` where bound_kit cut any of its kit walls or
+/// slopes (`g`'s boards_cut and courses_cut); empty where it cut none.
+[[nodiscard]] std::string kit_cut_warning(std::uint8_t level, std::uint32_t x, std::uint32_t y, const TileBuildings& g);
 
 /// The roof shapes a house may be asked in (build_house): the plain box, and the two pitched shapes FillIn offers.
 inline constexpr std::array<std::string_view, 3> house_roofs = {"flat", "gabled", "hipped"};

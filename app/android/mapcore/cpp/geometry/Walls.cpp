@@ -20,6 +20,7 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <format>
 #include <memory>
 #include <span>
 #include <string>
@@ -808,33 +809,6 @@ struct Block {
     return n;
 }
 
-/// Keeps a tile's kit walls' boards and its kit roofs' courses within the most it takes, in the walk's order: from the
-/// first wall whose boards (slope whose courses) would take the tile past most_tile_boards (most_tile_courses), every
-/// one after it has none, a wall keeping its record for its eaves' shadow, a slope's record left out. Counts the walls
-/// and the slopes cut in `boards_cut` and `courses_cut`.
-void bound_kit(std::vector<KitWall>& walls, std::vector<RoofCourses>& courses, std::uint32_t& boards_cut,
-               std::uint32_t& courses_cut) {
-    std::uint64_t boards = 0;
-    for (KitWall& w : walls) {
-        if (w.boards == 0) continue;
-        if (boards_cut > 0 || w.boards > most_tile_boards - boards) {
-            w.boards = 0;
-            ++boards_cut;
-            continue;
-        }
-        boards += w.boards;
-    }
-    std::uint64_t k = 0;
-    std::erase_if(courses, [&](const RoofCourses& r) {
-        if (courses_cut > 0 || r.k > most_tile_courses - k) {
-            ++courses_cut;
-            return true;
-        }
-        k += r.k;
-        return false;
-    });
-}
-
 /// Lays `bl`'s roof `rh` high over its ring (0: flat): the walls' top, and a skillion's slope.
 void lay_roof(Building& bl, double rh) {
     bl.rh = rh;
@@ -1093,6 +1067,37 @@ void shop_hours(const Records& records, const tl::Layer* var,
 }
 
 } // namespace
+
+void bound_kit(std::vector<KitWall>& walls, std::vector<RoofCourses>& courses, std::uint32_t& boards_cut,
+               std::uint32_t& courses_cut) {
+    std::uint64_t boards = 0;
+    for (KitWall& w : walls) {
+        if (w.boards == 0) continue;
+        if (boards_cut > 0 || w.boards > most_tile_boards - boards) {
+            w.boards = 0;
+            ++boards_cut;
+            continue;
+        }
+        boards += w.boards;
+    }
+    std::uint64_t k = 0;
+    std::erase_if(courses, [&](const RoofCourses& r) {
+        if (courses_cut > 0 || r.k > most_tile_courses - k) {
+            ++courses_cut;
+            return true;
+        }
+        k += r.k;
+        return false;
+    });
+}
+
+std::string kit_cut_warning(std::uint8_t level, std::uint32_t x, std::uint32_t y, const TileBuildings& g) {
+    if (g.boards_cut == 0 && g.courses_cut == 0) return {};
+    return std::format(
+        "vk buildings: {}/{}/{} holds more kit boards ({}) or roof courses ({}) than a tile takes: {} walls "
+        "go without their boards' lines and {} slopes without their courses",
+        level, x, y, most_tile_boards, most_tile_courses, g.boards_cut, g.courses_cut);
+}
 
 double house_roof_height(double h, double shortest) noexcept {
     return pm::min(h * 0.4, pm::max(2.0, pm::min(5.0, shortest * 0.45)));

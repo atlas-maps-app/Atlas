@@ -73,7 +73,8 @@
 # ATLAS_TWIN_HASH (the twin check's hash the host build computes), ATLAS_FRAME_HASH (the frame check's hash the host
 # build computes): each as ci/hashes.env holds it, unless the environment sets another; ATLAS_PACKS (a folder of render
 # packs put on the device for the debug and bench builds to draw: the canal ring, android.yml's apk job's
-# :app:benchTiles, as no APK carries a map).
+# :app:benchTiles, as no APK carries a map), ATLAS_SYMBOLS (a folder that holds, at any depth, the builds' unstripped
+# libraries, for native_trace).
 # A run in parts, each on an emulator of its own (android.yml's emulator jobs): ATLAS_PHASES, the phases this part runs,
 # of "screens vk pills map world truth" (the default, all of them: the debug loop over the screens; VK facts, bench and
 # the crash guard; the frosted pills; the map drawn by the core; the world beyond the countries from world-latest; the
@@ -328,16 +329,32 @@ measure() {
   fi
 }
 
-# A native crash's trace (a tombstone in the crash buffer, $1), symbolised by the NDK's ndk-stack against the installed
-# APK's own libraries (debug and bench builds keep their symbols), into $2; nothing when the crash was Java's.
+# A native crash's trace (a tombstone in the crash buffer, $1), symbolised by the NDK's ndk-stack into $2; nothing when
+# the crash was Java's. The symbols are the unstripped libraries' in ATLAS_SYMBOLS (the APKs' own are stripped), in a
+# folder of the trace's own: those whose build ID a frame names (debug's or bench's), each under its own name, as not
+# every ndk-stack looks for another. NDK 30's goes by the build ID whatever a file is called; the one run here is the
+# runner image's newest, whose version no log of ours says (ubuntu-26.04, 20261129.15.1). Where the trace names none of
+# them, or there is no readelf, every one of them, numbered; without any, the debug APK's, which name little.
 native_trace() {
   grep -q -e "Fatal signal" -e "backtrace:" "$1" 2>/dev/null || return 0
   echo "NATIVE CRASH: $(grep -m1 -o 'Fatal signal [^,]*' "$1")"
-  local ndk=${ANDROID_NDK_LATEST_HOME:-${ANDROID_NDK_HOME:-}} abi dir
+  local ndk=${ANDROID_NDK_LATEST_HOME:-${ANDROID_NDK_HOME:-}} abi dir kept="" readelf so id n=0
   abi=$(adb shell getprop ro.product.cpu.abi | tr -d '\r')
-  dir="$OUT/.symbols/$abi"
+  dir="$OUT/.symbols/$(basename "$2" .txt)"
   mkdir -p "$dir"
-  [ -f "$dir/libatlasmap.so" ] || unzip -q -o -j "$APK" "lib/$abi/*.so" -d "$dir" 2>/dev/null
+  [ ! -d "${ATLAS_SYMBOLS:-}" ] || kept=$(find "$(cd "$ATLAS_SYMBOLS" && pwd)" -path "*/$abi/*.so")
+  readelf=$(ls "$ndk"/toolchains/llvm/prebuilt/*/bin/llvm-readelf 2>/dev/null | head -1)
+  [ -n "$readelf" ] || readelf=$(command -v readelf)
+  if [ -n "$kept" ] && [ -n "$readelf" ]; then
+    while read -r so; do
+      id=$("$readelf" -n "$so" 2>/dev/null | sed -n 's/^ *Build ID: //p')
+      [ -n "$id" ] && grep -q "BuildId: $id" "$1" && ln -sf "$so" "$dir/${so##*/}"
+    done <<< "$kept"
+  fi
+  if [ -n "$kept" ] && [ -z "$(ls "$dir")" ]; then
+    while read -r so; do n=$((n + 1)); ln -sf "$so" "$dir/$n-${so##*/}"; done <<< "$kept"
+  fi
+  [ -n "$(ls "$dir")" ] || unzip -q -o -j "$APK" "lib/$abi/*.so" -d "$dir" 2>/dev/null
   if [ -n "$ndk" ] && [ -x "$ndk/ndk-stack" ]; then
     "$ndk/ndk-stack" -sym "$dir" -i "$1" > "$2" 2>&1 && sed -n '1,40p' "$2"
   else

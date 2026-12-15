@@ -11,14 +11,21 @@
 // writer writes must open, and each tile in it decode. The walls and the sun's samples must count the same windows,
 // each window's sample where the walls number it (windows_agree); a tile's railings take at most
 // geometry::most_tile_railing_pieces, and what stage T makes a step at a time along a tile's lines or counts for the
-// frame takes at most its own bound (railcap.md's survey): the ground's sett lines, dashes and lit points, the coaster
-// pieces and conveyor gaps, the kit's boards and roofs' courses, a wall's columns of cells, the quay walls' samples,
-// and the sun grid's pairs a tile's solids make. Seeds: fuzz/corpus/fuzz_stage_t (fuzz_load's seeds, the five real
-// buildings among them, and crash inputs, a big road's lanes and widths, a bridge's railings, and every input that
-// crashed it).
+// frame takes at most its own bound (railcap.md's survey; loopbounds' thirteen): a church's windows as the frame's jobs
+// get them (1), the ground's sett lines, dashes and lit points (2, 3, 7), the coaster pieces and conveyor gaps (4, 10),
+// a wall's columns of cells (5), the quay walls' samples and steps (6), the kit's boards and roofs' courses (8, 9), the
+// sun grid's pairs (12) and the water grid's cells and entries (13), each grid's entries at most twice its solids or
+// banks where that is more (the sun grid's cells may end as coarse as they go). The quay steps and the water grid are
+// counted by the tests' hooks, so they are held where the tests are built (host-debug's replays of the corpus under
+// ASan, on every push), not in libFuzzer's runs (host-fuzz builds no tests). A world tile's triangles and segments (11)
+// are not: no scene here makes a world pack (the packer's world command does), and world_bounds_test builds tiles
+// within and past both. Seeds: fuzz/corpus/fuzz_stage_t (fuzz_load's seeds, the five real buildings among them, and
+// crash inputs, a big road's lanes and widths, a bridge's railings, and every input that crashed it).
 #include "base/arena.hpp"
 #include "base/assert.hpp"
+#include "base/pymath/PyMath.hpp"
 #include "fuzz/scenes.hpp"
+#include "geometry/ChurchWindows.hpp"
 #include "geometry/Doors.hpp"
 #include "geometry/Ground.hpp"
 #include "geometry/Items.hpp"
@@ -26,6 +33,7 @@
 #include "geometry/Things.hpp"
 #include "geometry/Trees.hpp"
 #include "geometry/Walls.hpp"
+#include "geometry/Water.hpp"
 #include "load/Amsterdam.hpp"
 #include "load/Cut.hpp"
 #include "load/PackHead.hpp"
@@ -61,6 +69,7 @@
 #include <vector>
 
 namespace geo = atlas::geometry;
+namespace pm = atlas::pymath;
 namespace tl = atlas::tiles;
 
 namespace {
@@ -137,6 +146,25 @@ void build_tile(const tl::Tile& tile, const tl::RenderHead& head, const tl::Styl
     }
     atlas::passes::prepare_reflections(ground);
     (void)geo::pack(ground);
+#if defined(ATLAS_TESTS)
+    {
+        // the grid the water's thin edges are sorted by, of the rings and box pack() gives thin_edges
+        std::vector<geo::ThinRing> rings;
+        for (std::uint32_t f = 0; f < ground.fills.size(); ++f) {
+            const geo::Fill& fill = ground.fills[f];
+            if (fill.kind == geo::FillKind::water) {
+                rings.push_back({.first = fill.first, .count = fill.count, .fill = f});
+            }
+        }
+        const geo::ThinGrid grid = geo::thin_grid(
+            ground.points, rings,
+            {.x = pm::min(ground.origin.x, ground.far_corner.x), .z = pm::min(ground.origin.z, ground.far_corner.z)},
+            {.x = pm::max(ground.origin.x, ground.far_corner.x), .z = pm::max(ground.origin.z, ground.far_corner.z)});
+        ATLAS_ASSERT(grid.cells <= geo::most_tile_thin_cells &&
+                         grid.entries <= std::max(geo::most_tile_thin_entries, 2 * grid.banks),
+                     "a tile's water grid past the most a tile takes");
+    }
+#endif
 
     const geo::TileBuildings buildings = geo::build_buildings(
         {.tile = &tile,
@@ -169,6 +197,12 @@ void build_tile(const tl::Tile& tile, const tl::RenderHead& head, const tl::Styl
     if (!buildings.items.empty()) {
         atlas::passes::BuildingTile layout;
         (void)atlas::passes::heap_words(buildings, ox, oz, layout);
+        // a church's windows: its record's counts are 16 bits each (most_church_count by their type), the frame's
+        // jobs' a byte
+        for (const std::uint32_t c : layout.window_churches) {
+            ATLAS_ASSERT((c & 0xFFFFU) <= geo::most_drawn_church_count && (c >> 16U) <= geo::most_drawn_church_count,
+                         "a wall's church windows past the most the frame draws");
+        }
     }
 
     const geo::TileTrees trees =
@@ -209,13 +243,19 @@ void build_tile(const tl::Tile& tile, const tl::RenderHead& head, const tl::Styl
             if (k == atlas::sun::Kind::quay || k == atlas::sun::Kind::quay_band) ++quays;
         }
         ATLAS_ASSERT(quays <= atlas::sun::most_tile_quay_samples, "a tile's quay samples past the most a tile takes");
+#if defined(ATLAS_TESTS)
+        ATLAS_ASSERT(st.quay_steps <= atlas::sun::most_tile_quay_steps,
+                     "a tile's quay steps past the most a tile takes");
+#endif
         // the grid the scene builds of the tile's solids (sun/Buckets.cpp's Scene): its pairs within the bound, or
-        // its cells as coarse as they go
+        // twice its solids where that is more, or its cells as coarse as they go (four pairs a solid at most there)
         atlas::sun::Grid::Builder b;
         for (std::uint32_t s = 0; s < st.solids.size(); ++s) b.add(st.solids.xs(s), st.solids.zs(s), st.solids.h[s]);
         const double maxh = b.maxh();
         const atlas::sun::Grid grid = std::move(b).build(maxh);
-        ATLAS_ASSERT(grid.entries() <= atlas::sun::most_tile_grid_pairs || grid.shift() == 63,
+        ATLAS_ASSERT(grid.entries() <=
+                             std::max(atlas::sun::most_tile_grid_pairs, 2 * std::uint64_t{st.solids.size()}) ||
+                         grid.shift() == 63,
                      "a tile's sun grid past the most a tile takes");
     }
     (void)atlas::sun::tile_tallest(tile, level);
