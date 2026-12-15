@@ -600,14 +600,27 @@ void add_arches(std::vector<Shape>& out, const twin::ArchesDepth& ad, double den
     return out;
 }
 
+/// Of a shape's triangles, those a point lies in: how many, and how far apart the nearest's and the farthest's
+/// reciprocal depths are there, a fraction of the nearest's.
+struct Lapped {
+    std::size_t count = 0;
+    double apart = 0;
+};
+
 /// The depth the vertex stage gives a shape at CSS point (x, y), as the rasteriser interpolates it: its corners'
 /// reciprocal depths over the triangle of its the point lies in (outside them, the one it lies least outside,
-/// extended); then its lead, or its painter depth under the switch. `inside`, when given, gets how far inside that
-/// triangle the point lies (its least barycentric weight).
+/// extended); then its lead, or its painter depth under the switch. Where several of an n-gon's pieces' triangles lie
+/// over the point, the nearest's: at rest each corner snaps to its tenth with the depth it had, so a piece a fraction
+/// of a pixel thin can come to lie over its neighbour, each on its own corners' plane, and the frame's depth test keeps
+/// the nearest. `inside`, when given, gets how far inside its triangle the point lies (its least barycentric weight),
+/// `lapped` the triangles it lies in.
 [[nodiscard]] double depth_at(const shaders::FrameCamera& cam, const Shape& sh, double x, double y,
-                              double* inside = nullptr) {
+                              double* inside = nullptr, Lapped* lapped = nullptr) {
     double best = -1e300;
     double recip = sh.triangles.empty() ? 0.0 : sh.triangles[0][0][2];
+    std::size_t over = 0;
+    double nearest = 0;
+    double farthest = 0;
     for (const std::array<Vertex, 3>& t : sh.triangles) {
         const Vertex& a = t[0];
         const Vertex& b = t[1];
@@ -618,12 +631,22 @@ void add_arches(std::vector<Shape>& out, const twin::ArchesDepth& ad, double den
         const double l2 = (((b[0] - a[0]) * (y - a[1])) - ((x - a[0]) * (b[1] - a[1]))) / det;
         const double l0 = 1.0 - l1 - l2;
         const double in = std::min({l0, l1, l2});
+        const double r = (l0 * a[2]) + (l1 * b[2]) + (l2 * c[2]);
         if (in > best) {
             best = in;
-            recip = (l0 * a[2]) + (l1 * b[2]) + (l2 * c[2]);
+            recip = r;
+        }
+        if (in >= 0.0) {
+            nearest = over == 0 ? r : std::max(nearest, r);
+            farthest = over == 0 ? r : std::min(farthest, r);
+            ++over;
         }
     }
+    if (over > 1 && !sh.depth.pieces.empty()) recip = nearest;
     if (inside != nullptr) *inside = best;
+    if (lapped != nullptr) {
+        *lapped = {.count = over, .apart = over > 1 && nearest > 0.0 ? (nearest - farthest) / nearest : 0.0};
+    }
     return static_cast<double>(shaders::building_depth(cam, sh.depth.shape, static_cast<float>(recip)));
 }
 
@@ -1515,6 +1538,7 @@ struct Compared {
     std::size_t wrong = 0;   ///< pixels that differ otherwise
     std::size_t slivers = 0; ///< such quads in the frame
     std::size_t ngons = 0;   ///< n-gons in the frame
+    std::size_t lapped = 0;  ///< samples an n-gon ends with where its pieces lie over one another, their depths apart
     std::size_t segments = 0; ///< the roofs' thin strokes' segments the twin's elements give
     double quads = 0;         ///< the area their quads cover, full frames (the fragments their draws shade)
     std::size_t stroked = 0;  ///< pixels a stroke reaches in the reference (held to it within the blends' rounding)
@@ -1597,6 +1621,14 @@ struct Compared {
                                     shapes[static_cast<std::size_t>(exact[k])].paint.gradient);
             blends = std::max({blends, std::uint32_t{exact_stroked.blends[k]}, std::uint32_t{grown_stroked.blends[k]},
                                std::uint32_t{shrunk_stroked.blends[k]}});
+            // an n-gon's pieces over one another under the sample, their depths further apart than its slack
+            if (exact[k] != uncovered && !shapes[static_cast<std::size_t>(exact[k])].depth.pieces.empty()) {
+                const Shape& top = shapes[static_cast<std::size_t>(exact[k])];
+                Lapped lapped;
+                (void)depth_at(cam, top, (static_cast<double>(i % w) + samples[s].x) / density,
+                               (static_cast<double>(i / w) + samples[s].y) / density, nullptr, &lapped);
+                if (lapped.count > 1 && lapped.apart > top.slack) ++c.lapped;
+            }
         }
         if (!covered && blends == 0) continue;
         ++c.pixels;
@@ -1668,15 +1700,40 @@ struct Compared {
                 }
                 if (d > 0.5 + shapes[k].stroke) continue;
                 double inside = 0;
-                const double z = depth_at(cam, shapes[k], (static_cast<double>(column) + samples[0].x) / density,
-                                          (static_cast<double>(row) + samples[0].y) / density, &inside);
-                covering += std::format("\n  shape {} colour {:06x} d {:.4f} stroke {:.4f} sliver {} n-gon {} loops {} "
-                                        "seams {} (the nearest {:.4f}) triangles {} depth {:.9g} "
-                                        "(inside its triangle by {:.4f}) slack {:.3g} points",
-                                        k, shapes[k].colour, d, shapes[k].stroke, shapes[k].sliver, shapes[k].ngon,
-                                        shapes[k].ends.size(), shapes[k].seams.size() / 2, std::min(seam, 9999.0),
-                                        shapes[k].triangles.size(), z, inside, shapes[k].slack);
+                Lapped lapped;
+                const double px = (static_cast<double>(column) + samples[0].x) / density;
+                const double py = (static_cast<double>(row) + samples[0].y) / density;
+                const double z = depth_at(cam, shapes[k], px, py, &inside, &lapped);
+                covering +=
+                    std::format("\n  shape {} colour {:06x} d {:.4f} stroke {:.4f} sliver {} n-gon {} loops {} "
+                                "seams {} (the nearest {:.4f}) triangles {} depth {:.9g} "
+                                "(inside its triangle by {:.4f}; in {} of them, their depths {:.3g} apart) "
+                                "slack {:.3g} points",
+                                k, shapes[k].colour, d, shapes[k].stroke, shapes[k].sliver, shapes[k].ngon,
+                                shapes[k].ends.size(), shapes[k].seams.size() / 2, std::min(seam, 9999.0),
+                                shapes[k].triangles.size(), z, inside, lapped.count, lapped.apart, shapes[k].slack);
                 for (const Pt& q : shapes[k].poly) covering += std::format(" ({:.3f}, {:.3f})", q.x, q.y);
+                // an n-gon's pieces' triangles at the first sample or near it (device px, each corner's reciprocal
+                // depth), with the point's least weight in each
+                for (std::size_t t = 0; t < shapes[k].triangles.size() && !shapes[k].depth.pieces.empty(); ++t) {
+                    const std::array<Vertex, 3>& tri = shapes[k].triangles[t];
+                    const double det = ((tri[1][0] - tri[0][0]) * (tri[2][1] - tri[0][1])) -
+                                       ((tri[2][0] - tri[0][0]) * (tri[1][1] - tri[0][1]));
+                    if (std::abs(det) < 1e-9) continue;
+                    const double l1 =
+                        (((px - tri[0][0]) * (tri[2][1] - tri[0][1])) - ((tri[2][0] - tri[0][0]) * (py - tri[0][1]))) /
+                        det;
+                    const double l2 =
+                        (((tri[1][0] - tri[0][0]) * (py - tri[0][1])) - ((px - tri[0][0]) * (tri[1][1] - tri[0][1]))) /
+                        det;
+                    const double in = std::min({1.0 - l1 - l2, l1, l2});
+                    if (in < -0.25) continue;
+                    covering += std::format("\n    triangle {} (weight {:.4f}, depth there {:.9g}):", t, in,
+                                            ((1.0 - l1 - l2) * tri[0][2]) + (l1 * tri[1][2]) + (l2 * tri[2][2]));
+                    for (const Vertex& v : tri) {
+                        covering += std::format(" ({:.3f}, {:.3f}; {:.9g})", v[0] * density, v[1] * density, v[2]);
+                    }
+                }
             }
             for (std::size_t q = 0; q < n; ++q) {
                 const std::size_t at = (i * n) + q;
@@ -1870,10 +1927,11 @@ void check_frames(const style::CameraState& cam, const std::string& view, std::s
                          << " reached by a stroke), " << r.agree << " the exact raster's, " << r.boundary
                          << " within 0.02 px of a shape's boundary, " << r.tie << " where two are tied in depth, "
                          << r.sliver << " near the " << r.slivers << " quads snapping made concave or crossed or the "
-                         << r.ngons << " n-gons' boundaries, " << r.seam << " on the composite's seam, " << r.wrong
-                         << " otherwise; " << s.world->tiles_line() << "; the walls heap "
-                         << static_cast<double>(heap.used[walls]) / (1 << 20) << " MB of the heaps' "
-                         << static_cast<double>(heap.total_used()) / (1 << 20) << " MB; "
+                         << r.ngons << " n-gons' boundaries (" << r.lapped
+                         << " samples where an n-gon's pieces lie over one another, their depths apart), " << r.seam
+                         << " on the composite's seam, " << r.wrong << " otherwise; " << s.world->tiles_line()
+                         << "; the walls heap " << static_cast<double>(heap.used[walls]) / (1 << 20)
+                         << " MB of the heaps' " << static_cast<double>(heap.total_used()) / (1 << 20) << " MB; "
                          << frame::text_of(s.builder->total()));
             // what the GPU's cull kept of the walls', near cells' and roofs' triangles (passes/Kept.cpp), the frame
             // done
