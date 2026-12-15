@@ -15,7 +15,7 @@
     <string name="home_need_food">À manger</string>
     <string name="home_need_toilet">Toilettes</string>
     <string name="home_location_title">Où êtes-vous ?</string>
-    <string name="home_location_text">Votre position reste sur ce téléphone. Elle vous place sur la carte et donne les temps de marche.</string>
+    <string name="home_location_text">Votre position vous place sur la carte et donne les temps de marche. Elle ne va qu\'aux sources qui en ont besoin, comme les prévisions.</string>
     <string name="home_location_allow">Autoriser</string>
     <string name="home_location_later">Plus tard</string>
     <string name="home_moment_rain">Pluie à %1$s</string>

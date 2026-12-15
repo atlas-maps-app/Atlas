@@ -13,6 +13,26 @@ import kotlin.random.Random
 
 /** The store's compact formats: varints, tag blobs, 1e-7 degree integers, Morton codes, keys, and what is kept. */
 class StoreFormatTest {
+    /**
+     * A length or a dictionary id read from a damaged blob is refused as such (the reviewer, 18 November, finding 9:
+     * `pos + length` wrapped past 2^31 and passed the check; a negative value id was taken as an index).
+     */
+    @Test
+    fun aLengthOrAnIdPastItsBlobIsRefused() {
+        for (read in listOf<(ByteSource) -> Unit>({ it.string(Int.MAX_VALUE) }, { it.skip(Int.MAX_VALUE) }, { it.string(-1) })) {
+            val thrown = runCatching { read(ByteSource(ByteArray(8), 4)) }.exceptionOrNull()
+            assertTrue("$thrown", thrown is IllegalStateException)
+        }
+        PlaceStore.inMemory().use { s ->
+            val blob = s.locked {
+                val key = s.dict.internKey("amenity")
+                ByteSink().apply { varint(key); varint(0xFFFFFFFFL shl 1) }.toByteArray()
+            }
+            val thrown = runCatching { s.locked { TagBlob.decode(blob, s.dict) } }.exceptionOrNull()
+            assertTrue("$thrown", thrown is IllegalStateException)
+        }
+    }
+
     @Test
     fun varintsRoundTripAndRefuseTruncation() {
         val values = longArrayOf(0, 1, 127, 128, 300, 16_383, 16_384, 1L shl 35, Long.MAX_VALUE)

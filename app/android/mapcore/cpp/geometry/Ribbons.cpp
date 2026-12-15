@@ -79,6 +79,24 @@ void dashes(std::span<const P2> pts, double on, double off, std::vector<Dash>& o
     }
 }
 
+std::uint64_t dash_turns(std::span<const P2> pts, double on, double off, std::uint64_t most) {
+    double s0 = 0.0;
+    const double period = on + off;
+    std::uint64_t n = 0;
+    for (std::size_t i = 0; i + 1 < pts.size(); ++i) {
+        const P2& a = pts[i];
+        const P2& b = pts[i + 1];
+        const double l = pm::dist(std::array<double, 2>{a.x, a.z}, std::array<double, 2>{b.x, b.z});
+        if (l < 1e-6) continue;
+        // dashes' own walk: from the period's multiple at or before s0, a period a turn, while short of s0 + l
+        n += turns_upto(pm::floor(s0 / period) * period, s0 + l, period, most - n,
+                        [period](double k) { return k + period; });
+        if (n > most) return most + 1;
+        s0 += l;
+    }
+    return n;
+}
+
 bool near_radius(std::span<const P2> pts, double tx, double tz, double radius) noexcept {
     const std::size_t n = pts.size();
     if (n == 0) return false;

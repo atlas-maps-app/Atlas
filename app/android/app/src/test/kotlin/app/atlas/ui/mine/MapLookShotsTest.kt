@@ -154,7 +154,7 @@ class MapLookShotsTest {
     private fun canalEveningAtNight(): Services = MineFixtures.withPalettes(testServices(places = true).apply { keepFixtureForecast() }, drawn = false).also { s ->
         runBlocking {
             s.settings.edit { m ->
-                MapLookWrites.take(m, MineFixtures.CANAL_EVENING, MapLookModel.savedOf(m[SettingsKeys.MAP_PALETTES]).single().code)
+                MapLookWrites.take(m, MineFixtures.CANAL_EVENING, MapLookModel.savedOf(m[SettingsKeys.MAP_PALETTES]).single())
                 m[SettingsKeys.MAP_THEME] = "NIGHT"
             }
         }

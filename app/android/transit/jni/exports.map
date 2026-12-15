@@ -1,0 +1,11 @@
+# What libatlastransit.so gives the linker (lld's version script; CMakeLists.txt): JNI's one entry, which registers
+# the rest, and the interface's own functions (../abi/include/atlas_transit.h). Everything else stays inside: Rust's
+# own names (rust_eh_personality, __rust_*) among them. Linked.cmake holds the linked library to exactly these.
+# (The second is a pattern: lld refuses a script that names what the library does not define.)
+{
+  global:
+    JNI_OnLoad;
+    atlas_transit_*;
+  local:
+    *;
+};

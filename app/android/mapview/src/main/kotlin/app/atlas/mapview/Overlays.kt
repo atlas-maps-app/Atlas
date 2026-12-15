@@ -115,9 +115,21 @@ data class RouteLine(
     val label: String? = null,
 )
 
-/** The blue dot: where the phone is, how sure, and which way it faces. */
+/**
+ * The blue dot: where the phone is, how sure, and which way it faces; its [look] [Look.OLD] for a last known position
+ * (no fix now), drawn grey wherever a live one is blue.
+ */
 @Immutable
-data class UserLocation(val at: LatLon, val accuracyM: Double, val heading: Double? = null, val speed: Double? = null)
+data class UserLocation(
+    val at: LatLon,
+    val accuracyM: Double,
+    val heading: Double? = null,
+    val speed: Double? = null,
+    val look: Look = Look.LIVE,
+) {
+    /** How the puck is drawn: [LIVE] blue (#2E5BFF), [OLD] grey (#6C717B) wherever the blue is. */
+    enum class Look { LIVE, OLD }
+}
 
 /** A shaded circle, e.g. "within 200 m of a bike dock" in the query builder. */
 @Immutable

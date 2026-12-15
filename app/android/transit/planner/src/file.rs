@@ -348,6 +348,10 @@ impl<'a> Timetable<'a> {
                 return bad(SRTE, i);
             }
         }
+        // The rules lie in the order of their stops, the one changed from and then the one changed to: a search
+        // finds a stop's rules by halving their list, and of a list out of order it would find some and not others,
+        // with no word of it. (One pass over the rules, which this loop is already.)
+        let mut before = (0, 0);
         for i in 0..self.rules() {
             let r = self.rule(i);
             let in_or_none = |v: u32, n: u32| v == NONE || v < n;
@@ -357,9 +361,11 @@ impl<'a> Timetable<'a> {
                 || !in_or_none(r.to_line, lines)
                 || !in_or_none(r.from_trip, trips)
                 || !in_or_none(r.to_trip, trips)
+                || (r.from_stop, r.to_stop) < before
             {
                 return bad(TRUL, i);
             }
+            before = (r.from_stop, r.to_stop);
         }
         Ok(())
     }
@@ -657,8 +663,9 @@ impl<'a> Timetable<'a> {
     }
 
     /// What `open` leaves out because it costs a pass over every stop time (FORMAT.md): a route's trips are sorted
-    /// and never overtake; a profile's times never go back; the routes listed at each stop are the patterns' own; the
-    /// rules are sorted. The first thing found wrong, in words.
+    /// and never overtake; a profile's times never go back; the routes listed at each stop are the patterns' own.
+    /// (That the rules lie in the order of their stops `open` holds itself: a search relies on it. It is read here
+    /// again, for a file that was not opened by this reader's `open`.) The first thing found wrong, in words.
     #[cfg(feature = "std")]
     pub fn verify(&self) -> Result<(), alloc::string::String> {
         use alloc::format;

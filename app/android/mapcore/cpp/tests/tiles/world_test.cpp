@@ -42,6 +42,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -49,6 +50,8 @@
 #include <filesystem>
 #include <format>
 #include <fstream>
+#include <functional>
+#include <future>
 #include <iterator>
 #include <map>
 #include <mutex>
@@ -1454,6 +1457,32 @@ TEST_CASE("tiles: the cache keeps its pinned entries whatever their age, out of 
     auto opened = ExpandedCache::open(dir.path() + "/cache", 2 * entry);
     ATLAS_REQUIRE(opened);
     CHECK((*opened)->pins() == 0);
+}
+
+TEST_CASE("tiles: the cache answers while its pins' file is written and synced (set_pinned takes its lock after)") {
+    // every get, put and holds waited for set_pinned's two fsyncs (the review of smallfixes, finding 5)
+    TempDir dir;
+    auto opened = ExpandedCache::open(dir.path() + "/cache", 1U << 20U);
+    ATLAS_REQUIRE(opened);
+    ExpandedCache& c = **opened;
+    const CacheKey key{.kind = CacheKind::chunk, .source = Sha256::of(as_bytes(std::string("chunk 0")))};
+    ATLAS_REQUIRE(c.put(key, as_bytes(std::string(100, 'p'))));
+    // the file written and synced, the set not yet taken: another thread's holds() answers meanwhile; its future
+    // outlives the call, so where the lock is held a late answer comes once set_pinned has let it go
+    std::future<bool> asked;
+    std::future_status status = std::future_status::deferred;
+    c.pins_written_for_tests = [&] {
+        asked = std::async(std::launch::async, [&c, &key] { return c.holds(key); });
+        status = asked.wait_for(std::chrono::seconds(2));
+    };
+    const std::array<CacheKey, 1> pins{key};
+    ATLAS_REQUIRE(c.set_pinned(pins));
+    c.pins_written_for_tests = nullptr;
+    CHECK(status == std::future_status::ready);
+    ATLAS_REQUIRE(asked.valid());
+    CHECK(asked.get());
+    CHECK(c.pinned(key));
+    CHECK(c.pinned_bytes() == cache_header_bytes + 100);
 }
 
 TEST_CASE("tiles: a kept country's world: its packs' heads and its tiles' chunks pinned, what is lacking said, a "

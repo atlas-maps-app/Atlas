@@ -19,6 +19,7 @@
 #include <memory>
 #include <sstream>
 #include <system_error>
+#include <tuple>
 #include <utility>
 
 #if defined(__ANDROID__)
@@ -33,9 +34,7 @@ namespace {
 namespace pm = atlas::pymath;
 namespace fs = std::filesystem;
 
-/// Samples a worker takes at once: large enough that taking one costs nothing, small enough that four threads share
-/// a tile.
-constexpr std::uint32_t piece = 4096;
+constexpr std::uint32_t piece = piece_samples;
 
 [[nodiscard]] std::uint64_t bits_of(double v) noexcept { return std::bit_cast<std::uint64_t>(v); }
 
@@ -125,6 +124,7 @@ Scene::Scene(std::vector<std::shared_ptr<const SunTile>> tiles, double scene_max
     base_.reserve(tiles_.size());
     for (const std::shared_ptr<const SunTile>& part : tiles_) {
         const SunTile& t = *part;
+        if (!base_.empty()) b.part(); // each tile's solids within most_tile_grid_pairs
         base_.push_back(static_cast<PrismId>(b.size()));
         for (std::uint32_t s = 0; s < t.solids.size(); ++s) b.add(t.solids.xs(s), t.solids.zs(s), t.solids.h[s]);
     }
@@ -152,6 +152,47 @@ std::optional<std::uint32_t> Scene::find(tiles::TileKey key) const noexcept {
         if (tiles_[t]->key == key) return static_cast<std::uint32_t>(t);
     }
     return std::nullopt;
+}
+
+std::vector<tiles::Sha256Digest> contexts(std::span<const HeldTile> held, std::size_t own, std::int32_t dlat,
+                                          std::int32_t dlon) {
+    std::vector<tiles::Sha256Digest> chunks;
+    chunks.reserve(held.size());
+    for (const HeldTile& t : held) chunks.push_back(t.chunk);
+    std::vector<std::tuple<tiles::Sha256Digest, std::uint8_t, std::uint64_t>> near;
+    for (std::size_t i = 0; i < own; ++i) {
+        const tiles::GridBox& r = held[i].reach;
+        const tiles::Reach around{
+            .box = {.south = r.south - dlat, .west = r.west - dlon, .north = r.north + dlat, .east = r.east + dlon}};
+        near.clear();
+        for (std::size_t j = 0; j < held.size(); ++j) {
+            if (j != i && around.meets(held[j].reach)) near.emplace_back(held[j].chunk, held[j].level, held[j].live);
+        }
+        if (near.empty() && held[i].live == all_cells && held[i].level == 0) continue;
+        std::ranges::sort(near);
+        tiles::Sha256 h;
+        // a tile's cells where it takes some alone (a tile taking every cell hashes as before the levels)
+        const auto cells = [&h](std::uint64_t live) {
+            if (live == all_cells) return;
+            std::array<std::byte, 8> word{};
+            for (std::size_t k = 0; k < word.size(); ++k) word.at(k) = static_cast<std::byte>(live >> (8 * k));
+            h.update(word);
+        };
+        h.update(held[i].chunk);
+        if (held[i].level != 0) { // its samples are made at it (the finest's tiles hash as before the level did)
+            const std::array<std::byte, 1> lv{static_cast<std::byte>(held[i].level)};
+            h.update(lv);
+        }
+        cells(held[i].live);
+        for (const auto& [chunk, level, live] : near) {
+            h.update(chunk);
+            const std::array<std::byte, 1> lv{static_cast<std::byte>(level)};
+            h.update(lv);
+            cells(live);
+        }
+        chunks[i] = h.finish();
+    }
+    return chunks;
 }
 
 std::vector<tiles::TileKey> halo_of(const tiles::Pack& pack, std::span<const tiles::TileKey> resident, double metres) {
@@ -238,8 +279,19 @@ std::vector<TileJob> nearest_first(const Scene& scene, const tiles::Frame& frame
     return jobs;
 }
 
-void run(const Scene& scene, const Bucket& bucket, std::span<const TileJob> jobs, unsigned threads,
-         const std::function<void(std::uint32_t tile, TileBits bits)>& done, const std::atomic<bool>* stop) {
+namespace {
+
+#if defined(ATLAS_TESTS)
+using Gate = RunGate;
+#else
+/// The tests' gate (RunGate) is theirs alone: here a run never waits at one.
+struct Gate {};
+#endif
+
+/// run, its threads waiting at `gate` where a test gives one (the worker's, Worker::hold_at).
+RunEnd run_on(const Scene& scene, const Bucket& bucket, std::span<const TileJob> jobs, unsigned threads,
+              const std::function<void(std::uint32_t tile, TileBits bits)>& done, const std::atomic<bool>* stop,
+              const std::atomic<bool>* wind_up, Gate* gate) {
     struct Piece {
         std::uint32_t job;
         std::uint32_t from;
@@ -247,6 +299,7 @@ void run(const Scene& scene, const Bucket& bucket, std::span<const TileJob> jobs
     };
     std::vector<Piece> pieces;
     std::vector<TileBits> bits(jobs.size());
+    std::vector<std::size_t> after(jobs.size()); // where each job's pieces end
     const auto left = std::make_unique<std::atomic<std::uint32_t>[]>(jobs.size());
     for (std::size_t j = 0; j < jobs.size(); ++j) {
         const TileSamples& s = scene.tiles()[jobs[j].tile].samples;
@@ -264,15 +317,50 @@ void run(const Scene& scene, const Bucket& bucket, std::span<const TileJob> jobs
             pieces.push_back({static_cast<std::uint32_t>(j), from, std::min(end, from + piece)});
             ++n;
         }
+        after[j] = pieces.size();
         left[j].store(n, std::memory_order_relaxed);
         if (n == 0) done(jobs[j].tile, std::move(b));
     }
+#if defined(ATLAS_TESTS)
+    // the tests' gate: the piece its threads wait before while it is closed (none: open as the run begins, or past
+    // its pieces)
+    const std::optional<std::size_t> edge = gate != nullptr ? gate->edge(after) : std::nullopt;
+#else
+    (void)gate;
+#endif
     std::atomic<std::size_t> next{0};
+    // No piece from `until` on is evaluated. Wound up, it falls to the end of the tile of the last piece taken (a
+    // tile's pieces are taken in order), so that every tile begun is finished and no other begins; wound up before any
+    // piece was taken, to the end of the first tile, so that the run still makes one. It never rises, so a tile it
+    // leaves in is evaluated whole; a piece taken just as it falls, the next tile's first, may be evaluated still, its
+    // words dropped with that tile's.
+    std::atomic<std::size_t> until{pieces.size()};
+    std::atomic<std::uint64_t> late{0};
     const auto work = [&] {
+        bool told = false;
         for (;;) {
             if (stop != nullptr && stop->load(std::memory_order_relaxed)) return;
+#if defined(ATLAS_TESTS)
+            std::unique_lock<std::mutex> gated; // held from the wind-up's read to the take
+            if (gate != nullptr && edge) {
+                gated = gate->take(next, *edge);
+                if (stop != nullptr && stop->load(std::memory_order_relaxed)) return; // stopped while it waited
+            }
+#endif
+            if (wind_up != nullptr && wind_up->load(std::memory_order_relaxed)) {
+                told = true;
+                const std::size_t taken = std::min(next.load(std::memory_order_relaxed), pieces.size());
+                const std::size_t cut = pieces.empty() ? 0 : after[pieces[taken == 0 ? 0 : taken - 1].job];
+                std::size_t u = until.load(std::memory_order_relaxed);
+                while (cut < u && !until.compare_exchange_weak(u, cut, std::memory_order_relaxed)) {
+                }
+            }
             const std::size_t p = next.fetch_add(1, std::memory_order_relaxed);
-            if (p >= pieces.size()) return;
+#if defined(ATLAS_TESTS)
+            if (gated.owns_lock()) gated.unlock();
+#endif
+            if (p >= until.load(std::memory_order_relaxed)) return;
+            if (told) late.fetch_add(1, std::memory_order_relaxed);
             const Piece& pc = pieces[p];
             const std::uint32_t t = jobs[pc.job].tile;
             evaluate(scene.grid(), scene.base(t), scene.tiles()[t].samples, bucket.sun, pc.from, pc.to,
@@ -298,6 +386,71 @@ void run(const Scene& scene, const Bucket& bucket, std::span<const TileJob> jobs
         }
         work();
     } // the helpers join here
+    RunEnd end{.late = late.load(std::memory_order_relaxed)};
+    for (std::size_t j = 0; j < jobs.size(); ++j) {
+        const std::size_t n = after[j] - (j == 0 ? 0 : after[j - 1]);
+        if (const std::uint32_t l = left[j].load(std::memory_order_relaxed); l > 0) end.dropped += n - l;
+    }
+    return end;
+}
+
+} // namespace
+
+RunEnd run(const Scene& scene, const Bucket& bucket, std::span<const TileJob> jobs, unsigned threads,
+           const std::function<void(std::uint32_t tile, TileBits bits)>& done, const std::atomic<bool>* stop,
+           const std::atomic<bool>* wind_up) {
+    return run_on(scene, bucket, jobs, threads, done, stop, wind_up, nullptr);
+}
+
+#if defined(ATLAS_TESTS)
+void RunGate::close(std::size_t tile, std::uint32_t nth) {
+    const std::lock_guard lock(mutex_);
+    closed_ = true;
+    tile_ = tile;
+    piece_ = nth;
+}
+
+void RunGate::open() {
+    {
+        const std::lock_guard lock(mutex_);
+        closed_ = false;
+    }
+    changed_.notify_all();
+}
+
+bool RunGate::waiting() const {
+    const std::lock_guard lock(mutex_);
+    return waiting_ > 0;
+}
+
+bool RunGate::wait_waiting(std::chrono::milliseconds most) const {
+    std::unique_lock lock(mutex_);
+    return changed_.wait_for(lock, most, [&] { return waiting_ > 0; });
+}
+
+std::optional<std::size_t> RunGate::edge(std::span<const std::size_t> after) const {
+    const std::lock_guard lock(mutex_);
+    if (!closed_ || tile_ >= after.size()) return std::nullopt; // open as the run begins: not there for it
+    const std::size_t from = tile_ == 0 ? 0 : after[tile_ - 1];
+    if (from + piece_ >= after[tile_]) return std::nullopt;
+    return from + piece_;
+}
+
+std::unique_lock<std::mutex> RunGate::take(const std::atomic<std::size_t>& next, std::size_t edge) {
+    std::unique_lock lock(mutex_);
+    if (closed_ && next.load(std::memory_order_relaxed) == edge) {
+        ++waiting_;
+        changed_.notify_all();
+        changed_.wait(lock, [&] { return !closed_; });
+        --waiting_;
+    }
+    return lock;
+}
+#endif
+
+bool bits_there(const BitTiles& bits, const Scene& scene, const TileJob& j, std::uint64_t bucket, double t) {
+    const auto v = bits.view(scene.tiles()[j.tile].key, t);
+    return v && v->now->bucket == bucket && (!j.windows || v->now->windows) && v->now->context == scene.context(j.tile);
 }
 
 DiskCache::DiskCache(std::string dir, std::uint64_t budget) : dir_(std::move(dir)), budget_(budget) {
@@ -604,6 +757,9 @@ Worker::Worker(BitTiles& bits, unsigned threads, DiskCache* cache, std::function
       thread_([this](const std::stop_token& stop) { loop(stop); }) {}
 
 Worker::~Worker() {
+#if defined(ATLAS_TESTS)
+    gate_.open(); // a run waiting at the tests' gate goes on to its end
+#endif
     thread_.request_stop();
     // the jthread's destruction (first of the members, being the last) joins it before anything it uses goes
 }
@@ -612,10 +768,16 @@ void Worker::request(std::shared_ptr<const Scene> scene, const Bucket& bucket, s
                      unsigned threads) {
     {
         const std::lock_guard lock(mutex_);
+        // stop always: the run under way winds up at the edge of the tile it is on, its first at least, and this
+        // request leaves out what it made
+        const bool stops = busy_ && stop_stale_.load(std::memory_order_relaxed);
         next_ = Request{.scene = std::move(scene),
                         .bucket = bucket,
                         .jobs = std::move(jobs),
-                        .threads = threads == 0 ? threads_ : std::min(threads, threads_)};
+                        .threads = threads == 0 ? threads_ : std::min(threads, threads_),
+                        .after_run = busy_};
+        if (busy_ && !newer_) newer_ = std::chrono::steady_clock::now();
+        if (stops) stale_.store(true, std::memory_order_relaxed);
     }
     wake_.notify_one();
 }
@@ -651,6 +813,11 @@ std::uint64_t Worker::cached() const {
     return cached_;
 }
 
+StaleStats Worker::stale() const {
+    const std::lock_guard lock(mutex_);
+    return stale_stats_;
+}
+
 void Worker::loop(const std::stop_token& stop) {
 #if defined(__ANDROID__)
     // Named, as the tiles' workers and the render thread are (atlas-tiles, atlas-render): made on the render thread,
@@ -668,8 +835,18 @@ void Worker::loop(const std::stop_token& stop) {
         Request r = std::move(*taken);
         busy_ = true;
         cancelled_.store(false, std::memory_order_relaxed);
+        stale_.store(false, std::memory_order_relaxed);
+        newer_.reset();
         const auto started = std::chrono::steady_clock::now();
         lock.unlock();
+        // Asked while the run before was under way: the tiles that run made since (a stale run's, its last ones
+        // among them) are there, for this bucket and against what this scene holds near them, and are not made again.
+        std::uint64_t left_out = 0;
+        if (r.after_run) {
+            const double t = clock_();
+            left_out = std::erase_if(r.jobs,
+                                     [&](const TileJob& j) { return bits_there(bits_, *r.scene, j, r.bucket.key, t); });
+        }
         std::uint64_t from_disk = 0;
         std::vector<TileJob> jobs;
         jobs.reserve(r.jobs.size());
@@ -694,7 +871,12 @@ void Worker::loop(const std::stop_token& stop) {
             }
             jobs.push_back(j);
         }
-        run(
+#if defined(ATLAS_TESTS)
+        Gate* const gate = &gate_;
+#else
+        Gate* const gate = nullptr;
+#endif
+        const RunEnd end = run_on(
             *r.scene, r.bucket, jobs, r.threads,
             [&](std::uint32_t tile, TileBits bits) {
                 const SunTile& t = r.scene->tiles()[tile];
@@ -708,16 +890,30 @@ void Worker::loop(const std::stop_token& stop) {
                 const std::scoped_lock held(made_mutex);
                 made.emplace_back(t.key, std::move(bits));
             },
-            &cancelled_);
+            &cancelled_, &stale_, gate);
         const std::size_t computed = made.size() - from_disk;
+        const bool short_of = made.size() < r.jobs.size();
         lock.lock();
         // published under the lock, so that once cancel has returned no bits of the run it stopped come
-        if (!cancelled_.load(std::memory_order_relaxed)) bits_.publish(std::move(made), clock_());
+        const bool cancelled = cancelled_.load(std::memory_order_relaxed);
+        if (!cancelled) bits_.publish(std::move(made), clock_());
         busy_ = false;
+        const auto ended = std::chrono::steady_clock::now();
         ++runs_;
         cached_ += from_disk;
-        run_ms_ += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
+        run_ms_ += std::chrono::duration<double, std::milli>(ended - started).count();
         run_tiles_ += computed;
+        StaleStats& st = stale_stats_;
+        st.left_out += left_out;
+        if (!cancelled && stale_.load(std::memory_order_relaxed)) {
+            st.stopped += short_of ? 1 : 0;
+            st.late += end.late;
+            st.dropped += end.dropped;
+        }
+        if (newer_) {
+            st.newer_wait_ms =
+                std::max(st.newer_wait_ms, std::chrono::duration<double, std::milli>(ended - *newer_).count());
+        }
         idle_.notify_all();
     }
 }

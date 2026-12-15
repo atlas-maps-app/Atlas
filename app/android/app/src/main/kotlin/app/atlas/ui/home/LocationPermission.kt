@@ -36,8 +36,10 @@ import app.atlas.ui.kit.PrimaryButton
 import app.atlas.ui.kit.Symbol
 
 /**
- * Asks for the location the way the boards would: a pin, a phone and a lock say "your position stays here", one
- * line of words, Allow and Not now. When the system will no longer ask (denied twice), Allow opens the app's settings.
+ * Asks for the location the way the boards would: a pin, a phone and a lock for "Atlas finds where you are on this
+ * phone", the words that say what your position is for and where it goes, Allow and Not now. The words are shown whole,
+ * never cut (`LocationCardWordsTest` holds each language to it). When the system will no longer ask (denied twice),
+ * Allow opens the app's settings.
  */
 @Composable
 fun LocationPermissionCard(onGranted: () -> Unit, modifier: Modifier = Modifier) {
@@ -55,7 +57,7 @@ fun LocationPermissionCard(onGranted: () -> Unit, modifier: Modifier = Modifier)
     val c = Atlas.colors
     Card(modifier.fillMaxWidth()) {
         Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
-            // Pin → phone → lock: where you are stays on this phone.
+            // Pin → phone → lock: where you are is found on this phone (the words beside it say where it goes).
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
                 Bubble("ui-map-pin", c.go)
                 Symbol("ui-arrow-right", tint = c.inkFaint, size = 14.dp)

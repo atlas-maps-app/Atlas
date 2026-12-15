@@ -60,6 +60,7 @@ class OverlayPainter(val density: Float) {
     private var chipCount = 0
     private var coneShader: SweepGradient? = null
     private var coneDensity = 0f
+    private var coneColour = 0
 
     /** The dot's blue glow: CSS blur 8 px is a Gaussian of σ 4, Android's blur radius r gives σ = 0.57735 r + 0.5. */
     private val glow = Paint(Paint.ANTI_ALIAS_FLAG).apply { maskFilter = BlurMaskFilter((4f * density - 0.5f) / 0.57735f, BlurMaskFilter.Blur.NORMAL) }
@@ -221,18 +222,23 @@ class OverlayPainter(val density: Float) {
      * You, as the Main board draws you (`aria-label="You, …"`, a 64 px box on the point): the heading cone, a 36 × 40 dome
      * shaded by a conic gradient of #2E5BFF from 40 % to nothing; a 40 px halo of #2E5BFF at 16 %; a 20 px dot, #2E5BFF in
      * a 3 px white ring, with a blue glow (`box-shadow: 0 2px 8px rgba(46,91,255,0.55)`). The accuracy shows on the ground
-     * only where it reaches past the halo.
+     * only where it reaches past the halo. An old position ([UserLocation.Look.OLD], a last known one) is drawn the same in
+     * [OLD_PUCK], #6C717B, wherever #2E5BFF is.
      */
     fun drawLocation(canvas: Canvas, g: GroundView, loc: UserLocation) {
         if (!g.project(loc.at, pt)) return
         val x = pt[0]
         val y = pt[1]
         val d = density
+        val puck = when (loc.look) {
+            UserLocation.Look.LIVE -> PUCK
+            UserLocation.Look.OLD -> OLD_PUCK
+        }
         val accuracy = areas.circle(g, loc.at, loc.accuracyM, path)
         if (accuracy > 20f * d) {
-            fill.color = Colours.withAlpha(PUCK, 0.13f)
+            fill.color = Colours.withAlpha(puck, 0.13f)
             canvas.drawPath(path, fill)
-            stroke.color = Colours.withAlpha(PUCK, 0.35f)
+            stroke.color = Colours.withAlpha(puck, 0.35f)
             stroke.strokeWidth = 1f * d
             canvas.drawPath(path, stroke)
         }
@@ -242,37 +248,39 @@ class OverlayPainter(val density: Float) {
             val ahead = Geo.destination(loc.at, h, 15.0)
             if (g.project(ahead, pt)) {
                 val a = Math.toDegrees(atan2((pt[1] - y).toDouble(), (pt[0] - x).toDouble())).toFloat()
-                cone(canvas, x, y, a + 90f)
+                cone(canvas, x, y, a + 90f, puck)
             }
         }
-        fill.color = Colours.withAlpha(PUCK, 0.16f)
+        fill.color = Colours.withAlpha(puck, 0.16f)
         canvas.drawCircle(x, y, 20f * d, fill)
-        glow.color = Colours.withAlpha(PUCK, 0.55f)
+        glow.color = Colours.withAlpha(puck, 0.55f)
         canvas.drawCircle(x, y + 2f * d, 10f * d, glow)
         fill.color = Color.WHITE
         canvas.drawCircle(x, y, 10f * d, fill)
-        fill.color = PUCK
+        fill.color = puck
         canvas.drawCircle(x, y, 7f * d, fill)
     }
 
     /**
      * The board's heading cone, turned [up] degrees clockwise from straight up: a 36 × 40 box whose top corners are round
      * (`border-radius: 40px 40px 0 0`, which CSS scales to 18), its bottom 2 px under the dot's centre and the turn about
-     * that bottom middle; filled with `conic-gradient(from -25deg at 50% 100%, 40 % at 0°, 0 at 50°, 0 at 310°, 40 % at 360°)`.
+     * that bottom middle; filled with `conic-gradient(from -25deg at 50% 100%, 40 % at 0°, 0 at 50°, 0 at 310°, 40 % at 360°)`
+     * of [colour], the puck's.
      */
-    private fun cone(canvas: Canvas, x: Float, y: Float, up: Float) {
+    private fun cone(canvas: Canvas, x: Float, y: Float, up: Float, colour: Int) {
         val d = density
         canvas.save()
         canvas.translate(x, y + 2f * d)
         canvas.rotate(up)
-        if (coneShader == null || coneDensity != d) {
+        if (coneShader == null || coneDensity != d || coneColour != colour) {
             // CSS measures from straight up, clockwise; Android's sweep from 3 o'clock: from -25deg is -115°.
             coneShader = SweepGradient(
                 0f, 0f,
-                intArrayOf(Colours.withAlpha(PUCK, 0.4f), Colours.withAlpha(PUCK, 0f), Colours.withAlpha(PUCK, 0f), Colours.withAlpha(PUCK, 0.4f)),
+                intArrayOf(Colours.withAlpha(colour, 0.4f), Colours.withAlpha(colour, 0f), Colours.withAlpha(colour, 0f), Colours.withAlpha(colour, 0.4f)),
                 floatArrayOf(0f, 50f / 360f, 310f / 360f, 1f),
             ).apply { setLocalMatrix(Matrix().apply { setRotate(-115f) }) }
             coneDensity = d
+            coneColour = colour
         }
         path.rewind()
         rect.set(-18f * d, -40f * d, 18f * d, 0f)
@@ -389,6 +397,8 @@ class OverlayPainter(val density: Float) {
         /** The walking symbol of the tape's chip. */
         const val WALK = "ui-walk"
         val PUCK = 0xFF2E5BFF.toInt()
+        /** An old position's puck (a last known one): grey wherever [PUCK] is blue. */
+        val OLD_PUCK = 0xFF6C717B.toInt()
         val QUIET = 0xFFA9B1C2.toInt()
         val TRAVELLED = 0xFFC3C8D1.toInt()
         val TAPE = 0xFFF5C518.toInt()
