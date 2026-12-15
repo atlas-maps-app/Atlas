@@ -55,6 +55,7 @@
 #include "tiles/Store.hpp"
 
 #include <array>
+#include <atomic>
 #include <condition_variable>
 #include <cstdint>
 #include <functional>
@@ -449,6 +450,9 @@ public:
     /// A test's: the tiles of the globe's resident levels (L0 to L3) the store holds that were not resident as the last
     /// update ended, in the keys' order (render thread).
     [[nodiscard]] std::vector<tiles::TileKey> globe_missing_for_tests() const;
+    /// A test's: whether the tiles built from here on, in any world, keep their sides as they come from the pack
+    /// instead of closed (close_sides), so one view is drawn both ways (any thread).
+    static void open_sides_for_tests(bool open) noexcept { sides_open_for_tests_ = open; }
 #endif
 
 private:
@@ -538,6 +542,7 @@ private:
 #if defined(ATLAS_TESTS)
     std::function<bool(const tiles::TileKey&)> comes_; // hold_for_tests (mutex_)
     std::optional<double> clock_for_tests_;            // clock_for_tests (render thread)
+    static inline std::atomic<bool> sides_open_for_tests_{false};
 #endif
     WorldStats stats_;
     std::jthread worker_;

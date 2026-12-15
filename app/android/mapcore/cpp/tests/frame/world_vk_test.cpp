@@ -57,6 +57,7 @@
 #include <fstream>
 #include <iterator>
 #include <limits>
+#include <map>
 #include <memory>
 #include <numbers>
 #include <optional>
@@ -3925,6 +3926,199 @@ TEST_CASE(
     }
     std::error_code ec;
     fs::remove_all(guard, ec);
+}
+
+TEST_CASE(
+    "the globe's sides closed: in the references' views from 2,000 km out, what moves from the frames of the same "
+    "world with its sides open lies within a triangle of a side of L0 to L3") {
+    const std::string world_dir = environment("ATLAS_WORLD_DIR");
+    if (world_dir.empty()) {
+        MESSAGE("ATLAS_WORLD_DIR is not set: the globe is not drawn both ways here");
+        return;
+    }
+    if (!test::open_session()) return;
+    // the references' far views (:mapcorecheck's likeness/world.json), at their size: no tile coarser than L4 is seen
+    // in the first (L3 begins 4,812 km from the eye), so nothing moves there
+    constexpr vk::Extent2D phone{.width = 1080, .height = 2400};
+    constexpr double dpr = 2.6213592233009706;
+    struct Far {
+        double lat;
+        double lon;
+        double distance;
+        double pitch;
+    };
+    constexpr std::array<Far, 4> views{Far{.lat = 52.37, .lon = 4.89, .distance = 2'000'000.0, .pitch = 40.0},
+                                       Far{.lat = 52.37, .lon = 4.89, .distance = 6'000'000.0, .pitch = 0.0},
+                                       Far{.lat = 52.37, .lon = 4.89, .distance = 12'000'000.0, .pitch = 0.0},
+                                       Far{.lat = 20.0, .lon = 10.0, .distance = 53'773'000.0, .pitch = 0.0}};
+    const auto camera_of = [&](const Far& v) {
+        style::CameraState c = camera(v.lat, v.lon, 0.0, v.pitch, v.distance);
+        c.density = dpr;
+        c.width_px = phone.width;
+        c.height_px = phone.height;
+        c.principal_x = phone.width / dpr / 2.0;
+        c.principal_y = phone.height / dpr * 0.48;
+        c.width_dp = static_cast<std::uint32_t>(std::lround(phone.width / dpr));
+        c.height_dp = static_cast<std::uint32_t>(std::lround(phone.height / dpr));
+        return c;
+    };
+    /// A tile a frame drew: its key, its cells drawn and its box in degrees (south, west, north, east).
+    struct Drawn {
+        tiles::TileKey key;
+        std::uint64_t cells = 0;
+        std::array<double, 4> box{};
+    };
+    struct Shot {
+        std::vector<gpu::Pixels> pixels;
+        std::vector<std::vector<Drawn>> draws;
+    };
+    std::array<Shot, 2> shots; // its sides open, then closed
+    for (const bool open : {true, false}) {
+        scene::WorldTiles::open_sides_for_tests(open);
+        std::vector<frame::MapPack> packs = world_packs(world_dir);
+        ATLAS_REQUIRE(packs.size() > 1);
+        const fs::path guard = fs::temp_directory_path() / std::format("atlas-sides-{}-{}", open ? 0 : 1, ::getpid());
+        auto started = start_world(guard);
+        if (!started) {
+            scene::WorldTiles::open_sides_for_tests(false);
+            // a Vulkan without a window system (CI's arm64 lavapipe) skips, as the map's other sessions do
+            if (auto instance = test::open_instance({}); instance)
+                test::cannot_present(*instance, started.error().reason);
+            return;
+        }
+        {
+            frame::MapFrame map(2, [] {}, {.cache_dir = guard, .clear = green_clear});
+            standin::Session session(*started, {.cache_file = guard / "pipelines.bin", .spirv = 42});
+            CHECK(map.set_packs(std::move(packs)).find("world-globe listed") != std::string::npos);
+            CHECK(session.map(&map).empty());
+            auto window = std::make_unique<KeptWindow>();
+            KeptWindow* kept = window.get();
+            std::string why;
+            ATLAS_REQUIRE(session.attach(std::move(window), phone, why), why);
+            map.set_theme(sunny());
+            // the globe's levels alone first: what their building takes
+            scene::WorldTiles* world = nullptr;
+            for (int i = 0; i < 8; ++i) {
+                const Far far{.lat = 52.37, .lon = 4.89, .distance = 60'000'000.0, .pitch = 0.0};
+                if (session.draw(camera_of(far), {}).stale) session.remake();
+                world = map.world() != nullptr ? map.world()->world_tiles() : nullptr;
+                if (world == nullptr) continue;
+                if (world->globe_missing_for_tests().empty()) break;
+                world->wait_idle();
+            }
+            ATLAS_REQUIRE(world != nullptr);
+            ATLAS_REQUIRE(globe_missing(*world).empty(), globe_missing(*world));
+            const scene::WorldStats stats = world->stats();
+            MESSAGE(std::format("its sides {}: {} tiles of the globe's levels built in {:.1f} ms, {} bytes pinned",
+                                open ? "open" : "closed", stats.built, stats.build_ms, stats.pinned_bytes));
+            Shot& shot = shots.at(open ? 0 : 1);
+            for (const Far& v : views) {
+                draw_world_complete(session, map, camera_of(v));
+                // until every tile is whole
+                const scene::WorldFrame* f = world->frame();
+                for (int i = 0; i < 60 && (i == 0 || f == nullptr || f->fading); ++i) {
+                    CHECK(session.draw(camera_of(v), {}).drawn);
+                    f = world->frame();
+                }
+                ATLAS_REQUIRE(f != nullptr);
+                CHECK(!f->fading);
+                ATLAS_REQUIRE(kept->kept != nullptr);
+                auto pixels = kept->kept->read(kept->kept->latest());
+                ATLAS_REQUIRE(pixels.has_value(), pixels.error().text());
+                shot.pixels.push_back(std::move(*pixels));
+                std::vector<Drawn>& draws = shot.draws.emplace_back();
+                for (const scene::WorldDraw& d : f->draws) {
+                    if (d.tile->cap != 0 || d.tile->blank) continue;
+                    const std::array<std::int32_t, 4>& b = d.tile->box;
+                    draws.push_back({.key = d.tile->key,
+                                     .cells = d.cells,
+                                     .box = {b[0] * 1e-7, b[1] * 1e-7, b[2] * 1e-7, b[3] * 1e-7}});
+                }
+            }
+        }
+        std::error_code ec;
+        fs::remove_all(guard, ec);
+    }
+    scene::WorldTiles::open_sides_for_tests(false);
+    // the side a place lies by, where a tile of L0 to L3 draws it, the finest there, and it is within a triangle of one
+    // of that tile's sides (a triangle with an edge along a side has no edge longer than its level's); else nothing
+    const auto side_by = [](const std::vector<Drawn>& draws, double lat, double lon) -> std::string {
+        const Drawn* finest = nullptr;
+        double turned = 0.0;
+        for (const Drawn& d : draws) {
+            const double l = lon - (360.0 * std::floor((lon - d.box[1]) / 360.0)); // within a turn east of its west
+            if (lat < d.box[0] || lat > d.box[2] || l > d.box[3]) continue;
+            const auto row = std::min(3, static_cast<int>((d.box[2] - lat) / (d.box[2] - d.box[0]) * 4.0));
+            const auto column = std::min(3, static_cast<int>((l - d.box[1]) / (d.box[3] - d.box[1]) * 4.0));
+            if (((d.cells >> static_cast<unsigned>((row * 4) + column)) & 1U) == 0U) continue;
+            if (finest != nullptr && finest->key.z >= d.key.z) continue;
+            finest = &d;
+            turned = l;
+        }
+        if (finest == nullptr || finest->key.z > globe_resident) return {};
+        const double up = 110'540.0;
+        const double across = 111'320.0 * pymath::cos(pymath::radians(lat));
+        const std::array<double, 4> apart{(finest->box[2] - lat) * up, (finest->box[3] - turned) * across,
+                                          (lat - finest->box[0]) * up, (turned - finest->box[1]) * across};
+        const auto least = std::ranges::min_element(apart);
+        if (*least > scene::world_split_length(finest->key.z)) return {};
+        const tiles::TileKey& k = finest->key;
+        return std::format("{}/{}/{}'s {}", k.z, k.x, k.y,
+                           std::string_view("NESW").substr(static_cast<std::size_t>(least - apart.begin()), 1));
+    };
+    for (std::size_t i = 0; i < views.size(); ++i) {
+        const gpu::Pixels& before = shots[0].pixels.at(i);
+        const gpu::Pixels& after = shots[1].pixels.at(i);
+        ATLAS_REQUIRE(before.rgba.size() == after.rgba.size());
+        const view::View v = view_of(camera_of(views.at(i)));
+        std::array<std::size_t, 5> by{}; // moved by 1 level, 2 to 4, 5 to 16, 17 to 64, more
+        std::size_t moved = 0;
+        std::size_t elsewhere = 0;
+        int most = 0;
+        std::string first;
+        std::map<std::string, std::size_t> sides; // the pixels moved by each side
+        for (std::uint32_t y = 0; y < after.height; ++y) {
+            for (std::uint32_t x = 0; x < after.width; ++x) {
+                const std::size_t k = 4 * ((std::size_t{y} * after.width) + x);
+                int d = 0;
+                for (std::size_t c = 0; c < 3; ++c)
+                    d = std::max(d, std::abs(int{after.rgba[k + c]} - int{before.rgba[k + c]}));
+                if (d == 0) continue;
+                ++moved;
+                most = std::max(most, d);
+                ++by.at(d == 1 ? 0U : (d <= 4 ? 1U : (d <= 16 ? 2U : (d <= 64 ? 3U : 4U))));
+                // the pixel's middle or a place a pixel from it
+                std::string side;
+                for (const auto& [dx, dy] : {std::array{0.0, 0.0}, std::array{1.0, 0.0}, std::array{-1.0, 0.0},
+                                             std::array{0.0, 1.0}, std::array{0.0, -1.0}}) {
+                    const auto at = ground_at(v, views.at(i).lat, views.at(i).lon, x + 0.5 + dx, y + 0.5 + dy);
+                    if (side.empty() && at) side = side_by(shots[1].draws.at(i), (*at)[0], (*at)[1]);
+                }
+                if (!side.empty()) {
+                    ++sides[side];
+                    continue;
+                }
+                ++elsewhere;
+                if (elsewhere <= 4) first += std::format(" ({}, {}) by {}", x, y, d);
+            }
+        }
+        std::string levels;
+        std::array<std::size_t, 12> drawn{};
+        for (const Drawn& d : shots[1].draws.at(i)) ++drawn.at(std::min<std::size_t>(d.key.z, 11));
+        for (std::size_t z = 0; z < drawn.size(); ++z) {
+            if (drawn.at(z) > 0) levels += std::format(" L{} {}", z, drawn.at(z));
+        }
+        std::string where;
+        for (const auto& [side, n] : sides) where += std::format("{} {} {}", where.empty() ? ":" : ",", side, n);
+        MESSAGE(
+            std::format("from {:.0f} km{}, drawing{}: {} of {} px moved, at most by {} of 255 (by 1: {}, 2 to 4: {}, "
+                        "5 to 16: {}, 17 to 64: {}, more: {}); {} of them not by a side of L0 to L3{}; by{}",
+                        views.at(i).distance / 1'000.0, views.at(i).pitch > 0.0 ? " pitched" : "", levels, moved,
+                        after.rgba.size() / 4, most, by[0], by[1], by[2], by[3], by[4], elsewhere, first,
+                        where.empty() ? " none" : where));
+        CHECK(elsewhere == 0);
+        if (views.at(i).distance < scene::world_level_start(globe_resident)) CHECK(moved == 0);
+    }
 }
 
 } // namespace atlas

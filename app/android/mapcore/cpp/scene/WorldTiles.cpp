@@ -1214,6 +1214,9 @@ std::unique_ptr<WorldTile> WorldTiles::build(const tl::TileKey& key, WorldScratc
     out->names = build_world_names(*tile);
     out->pinned = key.z <= pinned_last;
     out->closed = out->pinned;
+#if defined(ATLAS_TESTS)
+    if (sides_open_for_tests_) out->closed = false;
+#endif
     // the last of the tile itself: its arena is taken for the tiles beside it
     if (out->closed) close_sides(g, key, *hit, store_, scratch);
     out->triangles = g.triangles;
