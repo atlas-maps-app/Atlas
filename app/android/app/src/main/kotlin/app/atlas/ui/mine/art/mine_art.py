@@ -73,7 +73,7 @@ def main():
         print('%-18s %-8s %s %2d paths' % (sid, board, h, len(paths)))
     os.makedirs(os.path.dirname(OUT), exist_ok=True)
     with open(OUT, 'w', encoding='utf-8') as f:
-        json.dump({'source': 'Atlas boards (canvas/project) via places/tools/board_symbols.py; MIT', 'art': records}, f, ensure_ascii=False, separators=(',', ':'))
+        json.dump({'source': 'Atlas boards (canvas/project) via places/tools/board_symbols.py; GNU GPL 3.0, as Atlas', 'art': records}, f, ensure_ascii=False, separators=(',', ':'))
         f.write('\n')
     print('wrote', os.path.relpath(OUT, ROOT), os.path.getsize(OUT), 'bytes')
 

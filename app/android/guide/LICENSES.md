@@ -38,7 +38,7 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ## Atlas's own phrase tables
 
-`src/main/resources/app/atlas/guide/atlas/*.json` (landmarks, warnings, mode callouts, Ears-only phrases and spoken units) are Atlas's own work, under the project's MIT licence.
+`src/main/resources/app/atlas/guide/atlas/*.json` (landmarks, warnings, mode callouts, Ears-only phrases and spoken units) are Atlas's own work, under the repository's licence (`LICENSE`; the README's Licence section).
 
 ## Ideas, not code
 

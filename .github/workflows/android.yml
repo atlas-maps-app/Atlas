@@ -17,9 +17,9 @@ name: Android
 on:
   push:
     branches: [main, app]
-    paths: ['app/android/**', '.github/workflows/android.yml']
+    paths: ['app/android/**', '.github/workflows/android.yml', '.github/scripts/**']
   pull_request:
-    paths: ['app/android/**', '.github/workflows/**']
+    paths: ['app/android/**', '.github/workflows/**', '.github/scripts/**']
   schedule:
     # nightly: every check over the work branch's tip, which keeps the caches of a push to it
     - cron: '23 2 * * *'
@@ -213,6 +213,34 @@ jobs:
           [ "$status" -eq 0 ] || exit 1
           echo "$lines"
           { echo "### The Rust libraries' bytes in libatlasmap.so"; echo "$lines" | sed 's/^/- /'; } >> "$GITHUB_STEP_SUMMARY"
+      # Our libraries in each APK (libatlasmap.so, and libatlastransit.so once :app takes :transit) are stripped, by the
+      # llvm-strip of the NDK that :app's ndkVersion names. Where the plugin finds no NDK it packages every library as it
+      # is, with a line in the log alone: each alpha up to 45 (333 MB). One that still holds .debug_* sections fails,
+      # named, and so does an APK without libatlasmap.so for an ABI.
+      - name: The APKs' libraries are stripped
+        if: ${{ !cancelled() && steps.apk.outcome == 'success' }}
+        run: |
+          readelf=$(ls "$ANDROID_HOME/ndk/$(grep '^ndk.version=' mapcore/tools.properties | cut -d= -f2-)"/toolchains/llvm/prebuilt/*/bin/llvm-readelf)
+          echo "### Our libraries in the APKs" >> "$GITHUB_STEP_SUMMARY"
+          status=0
+          for build in debug bench; do
+            dir=$RUNNER_TEMP/packaged/$build
+            mkdir -p "$dir"
+            unzip -q -o app/build/outputs/apk/$build/*.apk 'lib/*/libatlas*.so' -d "$dir" || echo "unzip ended with $?"
+            for abi in arm64-v8a x86_64; do
+              [ -f "$dir/lib/$abi/libatlasmap.so" ] ||
+                { echo "::error::the $build APK has no lib/$abi/libatlasmap.so"; status=1; }
+            done
+            while read -r so; do
+              lib=${so#"$dir/"}
+              sections=$("$readelf" -S -W "$so")
+              debug=$(grep -c ' \.debug_' <<< "$sections" || true)
+              echo "- $build, ${lib#lib/}: $(wc -c < "$so" | tr -d ' ') bytes, $debug .debug_* sections" | tee -a "$GITHUB_STEP_SUMMARY"
+              [ "$debug" -eq 0 ] ||
+                { echo "::error::the $build APK's $lib still holds its $debug .debug_* sections: :app did not strip it"; status=1; }
+            done < <(find "$dir" -name '*.so' | sort)
+          done
+          exit "$status"
       # The caches' entries, once the build is done: what this run's compilations used (the hits and the new units),
       # and nothing older, so each entry is one build's size however many runs came before. ccache marks a unit used
       # by its file's time.
@@ -275,6 +303,16 @@ jobs:
           name: atlas-bench-packs
           path: app/android/app/build/generated/bench-tiles/*.atlas
           if-no-files-found: ignore
+      # The debug and bench builds' libraries as they were before :app stripped them, for the emulator's ABI: a native
+      # crash there is read with them (smoke.sh's native_trace), as the APKs' own hold no symbols.
+      - name: Keep the emulator's symbols
+        if: ${{ !cancelled() && steps.apk.outcome == 'success' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: atlas-emulator-symbols
+          path: app/android/app/build/intermediates/merged_native_libs/*/*/out/lib/x86_64/*.so
+          if-no-files-found: warn
+          retention-days: 7
 
   # The app's unit tests (Robolectric's screenshots among them), with the tiles the APK carries (the Westerkerk's living
   # pack, for VK facts): the core's stage P cuts them, as in apk (whose ccache entry for the tool this job takes).
@@ -369,7 +407,7 @@ jobs:
           f=cache/packs/regions/grachten.atlas
           if [ ! -f "$f" ]; then
             mkdir -p cache/packs/regions
-            curl -fsSL --retry 3 -o "$f" https://github.com/atlas-maps-app/Atlas/releases/download/packs-renders/grachten.atlas
+            curl -fsSL --retry 3 --retry-all-errors -o "$f" https://github.com/atlas-maps-app/Atlas/releases/download/packs-renders/grachten.atlas
           fi
           echo "3ec8629e2d3f5708a604ada1592b4bc4a5dd722e69c2aaefa1cbafe5811593ec  $f" | sha256sum -c -
       - name: The app's unit tests
@@ -493,13 +531,27 @@ jobs:
           f=cache/packs/regions/grachten.atlas
           if [ ! -f "$f" ]; then
             mkdir -p cache/packs/regions
-            curl -fsSL --retry 3 -o "$f" https://github.com/atlas-maps-app/Atlas/releases/download/packs-renders/grachten.atlas
+            curl -fsSL --retry 3 --retry-all-errors -o "$f" https://github.com/atlas-maps-app/Atlas/releases/download/packs-renders/grachten.atlas
           fi
           echo "3ec8629e2d3f5708a604ada1592b4bc4a5dd722e69c2aaefa1cbafe5811593ec  $f" | sha256sum -c -
       - name: The modules' unit tests
         run: >-
           ./gradlew test testDebugUnitTest -x :app:testDebugUnitTest -x :mapcorecheck:test
           --continue --stacktrace
+      # The packer's JUnit counts, a line a class: how many of each class's tests there were and how many were skipped,
+      # those that need the core's stage P (above) among them, which the log would not say otherwise
+      - name: The packer's tests, counted
+        if: ${{ !cancelled() }}
+        run: |
+          for f in packer/build/test-results/test/TEST-*.xml; do
+            [ -f "$f" ] || { echo "::warning::The packer's tests left no JUnit report"; break; }
+            sed -n 's/^<testsuite name="app\.atlas\.packer\.\([^"]*\)" tests="\([0-9]*\)" skipped="\([0-9]*\)" failures="\([0-9]*\)" errors="\([0-9]*\)".*/\1: \2 tests, \3 skipped, \4 failed, \5 errors/p' "$f"
+          done
+      # packs.yml's check of a run's allowance and its report of a region's country tiles (ci/packs.py), against their
+      # cases
+      - name: packs.yml's checks, their cases
+        if: ${{ !cancelled() }}
+        run: python3 -I ci/packs_test.py
       # The artifacts Gradle fetched itself, past the caches it restored (apk's): a notice, so a test job that needed a
       # download is seen; none once apk has kept an entry with the tests' artifacts (testDependencies).
       - name: What Gradle fetched
@@ -644,7 +696,7 @@ jobs:
           f=cache/packs/regions/grachten.atlas
           if [ ! -f "$f" ]; then
             mkdir -p cache/packs/regions
-            curl -fsSL --retry 3 -o "$f" https://github.com/atlas-maps-app/Atlas/releases/download/packs-renders/grachten.atlas
+            curl -fsSL --retry 3 --retry-all-errors -o "$f" https://github.com/atlas-maps-app/Atlas/releases/download/packs-renders/grachten.atlas
           fi
           echo "3ec8629e2d3f5708a604ada1592b4bc4a5dd722e69c2aaefa1cbafe5811593ec  $f" | sha256sum -c -
       - name: The core's host build
@@ -819,7 +871,7 @@ jobs:
           f=cache/packs/regions/grachten.atlas
           if [ ! -f "$f" ]; then
             mkdir -p cache/packs/regions
-            curl -fsSL --retry 3 -o "$f" https://github.com/atlas-maps-app/Atlas/releases/download/packs-renders/grachten.atlas
+            curl -fsSL --retry 3 --retry-all-errors -o "$f" https://github.com/atlas-maps-app/Atlas/releases/download/packs-renders/grachten.atlas
           fi
           echo "3ec8629e2d3f5708a604ada1592b4bc4a5dd722e69c2aaefa1cbafe5811593ec  $f" | sha256sum -c -
       - name: The world on the phone, world-latest's
@@ -829,11 +881,11 @@ jobs:
           # world.json, and its release's index held to world.json's SHA-256 (WorldFetch.readRelease's reading)
           d=look-world
           mkdir -p "$d"
-          curl -fsSL --retry 3 -o "$d/world.json" "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/world-latest/world.json"
+          curl -fsSL --retry 3 --retry-all-errors -o "$d/world.json" "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/world-latest/world.json"
           url=$(jq -r '.url | if endswith("/") then . else . + "/" end' "$d/world.json")
           name=$(jq -r '.index.name' "$d/world.json")
           sha=$(jq -r '.index.sha256 | ascii_downcase' "$d/world.json")
-          curl -fsSL --retry 3 -o "$d/world.idx" "$url$name"
+          curl -fsSL --retry 3 --retry-all-errors -o "$d/world.idx" "$url$name"
           echo "$sha  $d/world.idx" | sha256sum -c -
           jq -c '{release, url, index}' "$d/world.json"
       - name: The core's host build
@@ -911,6 +963,11 @@ jobs:
         with:
           name: atlas-bench-packs
           path: bench-packs
+      - uses: actions/download-artifact@v8
+        continue-on-error: true
+        with:
+          name: atlas-emulator-symbols
+          path: symbols
       # The terrain under VK bench's map (ENGINE.md part 6, terrain, step 2), on a dispatch that names terrain runs'
       # artifacts (terrain_packs): the terrain pack of the Westerkerk's L9 tile cut out of them
       # (app/android/mapcore/cpp/tools/relief/cut.py) beside the canal ring, which the debug and bench builds list as the
@@ -925,7 +982,7 @@ jobs:
           work="$RUNNER_TEMP/terrain"
           mkdir -p "$work" bench-packs
           for id in ${ARTIFACTS//,/ }; do
-            curl -fsSL --retry 5 -H "Authorization: Bearer $GH_TOKEN" -o "$work/terrain-$id.zip" \
+            curl -fsSL --retry 5 --retry-all-errors -H "Authorization: Bearer $GH_TOKEN" -o "$work/terrain-$id.zip" \
               "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip"
             unzip -q -o "$work/terrain-$id.zip" -d "$work/terrain-$id"
             rm "$work/terrain-$id.zip"
@@ -945,6 +1002,7 @@ jobs:
             echo "ATLAS_MAP_WAIT=$WAIT"
             echo "ATLAS_BENCH=$BENCH"
             echo "ATLAS_PACKS=bench-packs"
+            echo "ATLAS_SYMBOLS=symbols"
             case "$PART" in
               all) echo "ATLAS_SCREENS=$SCREENS" ;;
               bench) echo "ATLAS_SCREENS=home"; echo "ATLAS_PHASES=screens truth" ;;

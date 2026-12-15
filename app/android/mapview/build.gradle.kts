@@ -23,6 +23,20 @@ android {
                 it.systemProperty("robolectric.graphicsMode", "NATIVE")
                 it.systemProperty("robolectric.pixelCopyRenderMode", "hardware")
                 it.systemProperty("atlas.repo", rootProject.file("../..").absolutePath)
+                // The files these tests read outside the module, so that a change to one alone runs them again. The canal
+                // ring's pack and the Westerkerk's, whose names TextShapingTest shapes (it is skipped without the first),
+                // and the file it holds Android's shaping to; the font LabelSpritesTest draws with; the passes' names
+                // MapBenchTest holds VK bench's to.
+                it.inputs.files(rootProject.file("../../cache/packs/regions/grachten.atlas"))
+                    .withPropertyName("canalRingPack").withPathSensitivity(PathSensitivity.NONE)
+                it.inputs.files(rootProject.file("mapcore/cpp/tests/text/android_shaping.txt"))
+                    .withPropertyName("androidShaping").withPathSensitivity(PathSensitivity.NONE)
+                it.inputs.files(rootProject.file("app/src/main/assets/packs/amsterdam.atlas"))
+                    .withPropertyName("westerkerkPack").withPathSensitivity(PathSensitivity.NONE)
+                it.inputs.files(rootProject.file("app/src/main/res/font/instrument_serif_italic.ttf"))
+                    .withPropertyName("serifItalic").withPathSensitivity(PathSensitivity.NONE)
+                it.inputs.files(rootProject.file("mapcore/cpp/frame/PassRegistry.cpp"))
+                    .withPropertyName("passRegistry").withPathSensitivity(PathSensitivity.NONE)
                 // Screenshot tests always record, so a plain test run leaves the PNGs to look at (CI keeps them).
                 it.systemProperty("roborazzi.test.record", "true")
                 it.systemProperty("atlas.shots", layout.buildDirectory.dir("outputs/roborazzi").get().asFile.absolutePath)

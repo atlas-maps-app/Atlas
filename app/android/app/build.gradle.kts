@@ -1,3 +1,4 @@
+import java.util.Properties
 import javax.inject.Inject
 
 plugins {
@@ -6,9 +7,17 @@ plugins {
     alias(libs.plugins.roborazzi)
 }
 
+val pins = Properties().apply {
+    load(providers.fileContents(rootProject.layout.projectDirectory.file("mapcore/tools.properties")).asText.get().reader())
+}
+
 android {
     namespace = "app.atlas"
     compileSdk = 37
+    // :app compiles no C++, but its packaging strips the map core's library, with this NDK's llvm-strip. Without the line
+    // the plugin looks for its own default NDK, and where that is not installed packages the library as it is, symbols
+    // and all (alpha 45: 333 MB).
+    ndkVersion = pins.getProperty("ndk.version") ?: error("mapcore/tools.properties has no ndk.version")
 
     defaultConfig {
         applicationId = "app.atlas"
@@ -100,6 +109,9 @@ android {
                 // from and the licence texts taken into art/licences/, so a change to one of them runs the tests again.
                 it.inputs.files(rootProject.fileTree(rootProject.projectDir) { include("*/LICENSES.md", "mapcore/cpp/LICENSES.md", "app/src/main/kotlin/app/atlas/ui/*/LICENSES.md", "app/src/main/kotlin/app/atlas/ui/mine/art/licences/*") })
                     .withPropertyName("licenceFiles").withPathSensitivity(PathSensitivity.RELATIVE)
+                // and to the repository's LICENSE (the GPL's text About opens) and README (whose Licence section names it)
+                it.inputs.files(rootProject.file("../../LICENSE"), rootProject.file("../../README.md"))
+                    .withPropertyName("atlasLicence").withPathSensitivity(PathSensitivity.RELATIVE)
                 // TesterExampleTest takes its steps from the tester's example flow: a change to the flow runs it again
                 it.inputs.file(rootProject.file("ci/tester-example.flow")).withPropertyName("testerExampleFlow")
                     .withPathSensitivity(PathSensitivity.RELATIVE)

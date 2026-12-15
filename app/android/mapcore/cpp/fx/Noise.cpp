@@ -1,3 +1,9 @@
+// This software or document includes material copied from or derived from Filter Effects Module Level 1,
+// https://www.w3.org/TR/filter-effects-1/. Copyright © 2018 World Wide Web Consortium.
+// https://www.w3.org/copyright/software-license-2023/
+// Changed for Atlas: feTurbulence's reference code in single precision, in C++ and Slang (shaders/fx/noise.slang),
+// without its discard of gradients longer than 1 (mapcore/cpp/LICENSES.md).
+//
 // WebKit's turbulence (fx/Noise.hpp): the seed's generator and the scalar reference, the port's lines one by one
 // (MV/svg/Turbulence.kt).
 #include "fx/Noise.hpp"

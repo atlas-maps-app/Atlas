@@ -141,10 +141,7 @@ gpu::Result<void> Buildings::build(scene::TileBuild& b) const {
     }
     if (g.boards_cut > 0 || g.courses_cut > 0) {
         const tiles::TileHeader& h = b.tile().header;
-        log::warn("vk buildings: {}/{}/{} holds more kit boards ({}) or roof courses ({}) than a tile takes: {} walls "
-                  "go without their boards' lines and {} slopes without their courses",
-                  h.level, h.x, h.y, geometry::most_tile_boards, geometry::most_tile_courses, g.boards_cut,
-                  g.courses_cut);
+        log::warn("{}", geometry::kit_cut_warning(h.level, h.x, h.y, g));
     }
     if (g.items.empty()) return {};
     auto layout = std::make_shared<BuildingTile>();

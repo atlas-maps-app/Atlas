@@ -33,6 +33,8 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 import java.util.Collections
+import java.util.concurrent.locks.ReentrantLock
+import kotlin.concurrent.thread
 
 /**
  * No region's store is asked on the main thread (the app maintainer, 18 November 2026, batch 4 A3): the search sheet's
@@ -222,7 +224,10 @@ class StoreOffTheMainThreadTest {
      * A region deleted as the regions are counted is forgotten (the app maintainer, 23 November 2026, batch 7 point 8):
      * the count was read, then written, so the -1 of the store's going was written over by the count it was in, and a
      * frame read the deleted region's state on. Here a third store's count deletes Bavaria, as the Maps board does, and
-     * waits till its going is written; the count it was in is not kept.
+     * waits till its going is written; the count it was in is not kept. The sync ends before the count is kept, so this
+     * holds the order of the two reads, how many stores went before the count (30 November 2026, batch 8 point 4: a
+     * count kept outside the sync's lock passed it, reader R1's WV8a); [aCountWaitsWhileTheStoresAreSynced] holds the
+     * lock.
      */
     @Test
     fun aRegionDeletedAsTheRegionsAreCountedIsForgotten() {
@@ -249,6 +254,41 @@ class StoreOffTheMainThreadTest {
         assertTrue("Bavaria deleted as the regions were counted", !armed.get())
         assertEquals("the Netherlands and the third left", 2, s.placeStores.stores.size)
         assertEquals(null, HereContext.regionNow(s, bayreuth).subdivision)
+        s.close()
+    }
+
+    /**
+     * A count of the regions kept while the stores are synced waits for the sync, so that a count made before a store
+     * went is not kept once its going was told (the app maintainer, 30 November 2026, batch 8 point 4, reader R1's
+     * finding 3): its check and its write are one step with the sync's ([Services.counted]). The sync is held inside
+     * its lock as it closes Bavaria's store, gone, by that store's own lock, which its close takes; the count, made
+     * before Bavaria's going was told, is kept from another thread meanwhile, and waits.
+     */
+    @Test
+    fun aCountWaitsWhileTheStoresAreSynced() {
+        val (s, bavaria) = bavariaAndTheNetherlands("atlas-count-waits")
+        val store = s.placeStores.stores.filterIsInstance<PlaceStore>().single { it.file?.name == bavaria.name }
+        val lock = PlaceStore::class.java.getDeclaredField("lock").apply { isAccessible = true }.get(store) as ReentrantLock
+        val gone = s.storesGone
+        val size = s.placeStores.size
+        var counting: Thread? = null
+        lock.lock()
+        try {
+            assertTrue(bavaria.delete())
+            s.reloadRegions()
+            val end = System.currentTimeMillis() + 10_000
+            while (!lock.hasQueuedThreads() && System.currentTimeMillis() < end) Thread.sleep(5)
+            assertTrue("the sync closes Bavaria's store", lock.hasQueuedThreads())
+            val t = thread { s.counted(size, gone) }
+            counting = t
+            while (t.state != Thread.State.BLOCKED && t.isAlive && System.currentTimeMillis() < end) Thread.sleep(5)
+            assertEquals("the count waits for the sync", Thread.State.BLOCKED, t.state)
+        } finally {
+            lock.unlock()
+        }
+        counting!!.join(10_000)
+        assertEquals("Bavaria's going told", gone + 1, s.storesGone)
+        assertEquals("the count made before it not kept", -1, s.regionsCounted)
         s.close()
     }
 
