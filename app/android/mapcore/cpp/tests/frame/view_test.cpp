@@ -8,6 +8,7 @@
 #include "frame/Ranks.hpp"
 #include "frame/Selectors.hpp"
 #include "scene/ItemTable.hpp"
+#include "tests/base/death.hpp"
 #include "view/Camera.hpp"
 #include "view/Frames.hpp"
 #include "view/Ladder.hpp"
@@ -418,6 +419,44 @@ TEST_CASE("ranks leave out an item whose cut point lies deeper than its most dep
     CHECK(std::ranges::equal(kept, b.order()));
     MESSAGE(a.order().size() << " items ranked without a most depth, " << b.order().size() << " with one, " << beyond
                              << " left out beyond it");
+}
+
+// What stops the ranks: a column a row short, before a row is ranked, and a row of the order that equals the table's
+// length (frame/Ranks.cpp checks each column's length once, and each row its last loop takes from the order once).
+TEST_CASE("ranks stop at a column a row shorter than the table, and at a row equal to its length") {
+    scene::ItemTable whole;
+    for (std::uint32_t i = 0; i < 3; ++i) {
+        whole.add({.order = scene::order_of(0, i), .slots = {10, 5, 2, 1}, .radius = 20.0F, .tile = 1});
+    }
+    whole.remove(2); // a free row: no loop reads its radius, so only a check of the column's length sees it missing
+    frame::Selectors selectors;
+    selectors.set(selectors.kind("building"), 300.0, 600.0, 1200.0);
+    const view::Camera camera({.target = {0, 0, 0},
+                               .yaw = 30.0,
+                               .pitch = 40.0,
+                               .dist = 900,
+                               .fov = 36,
+                               .width = 412,
+                               .height = 916,
+                               .cx = std::nullopt,
+                               .cy = 440});
+    const auto update = [&](const scene::ItemTable& items, std::uint32_t planted) {
+        return test::run_in_child([&, planted] {
+            frame::Ranks ranks;
+            ranks.plant_row(planted);
+            ranks.update(items, camera, selectors, {.ground_slots = 100});
+        });
+    };
+    CHECK(update(whole, frame::Ranks::none).signal == 0);
+    scene::ItemTable shortened = whole;
+    shortened.shorten_radii();
+    const auto column = update(shortened, frame::Ranks::none);
+    INFO("the column: signal " << column.signal << ", stderr: " << column.stderr_text);
+    CHECK(column.trapped());
+    CHECK(update(whole, 1).signal == 0);
+    const auto row = update(whole, static_cast<std::uint32_t>(whole.rows()));
+    INFO("the row: signal " << row.signal << ", stderr: " << row.stderr_text);
+    CHECK(row.trapped());
 }
 
 // The world's frames rank the rows of the tiles they draw alone (frame::RankOptions::by_tile: the cover's tiles and

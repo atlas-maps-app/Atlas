@@ -169,6 +169,11 @@ public:
         return slots_[row * bands + band];
     }
 
+#if defined(ATLAS_TESTS)
+    /// A test's broken table: the radii one row short of the other columns.
+    void shorten_radii() noexcept { radius_.pop_back(); }
+#endif
+
 private:
     std::vector<double> x_, y_, z_, offset_, cut_x_, cut_z_;
     std::vector<std::uint64_t> order_;
