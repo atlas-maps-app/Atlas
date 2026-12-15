@@ -210,6 +210,7 @@ jobs:
       matrix:
         include:
           - { task: host-release, arch: x86_64 }
+          - { task: host-release, arch: arm64 }
     env:
       TASK: ${{ matrix.task }}
       TOOLS: ${{ github.workspace }}/cache/atlas-tools
@@ -515,12 +516,10 @@ jobs:
             (cd "$tree/$CP" && cmake --preset host-release -DATLAS_TOOLS_DIR="$TOOLS" && cmake --build --preset host-release -j 4 --target atlas_tests)
             "$tree/$CP/build/host-release/atlas_tests" --version || true
           done
-      - name: The buildings' part under perf, A against B
+      - name: Stage F, A against B
         working-directory: .
         run: |
-          grep -m1 'model name' /proc/cpuinfo
-          sudo apt-get install -y -q --no-install-recommends linux-tools-common "linux-tools-$(uname -r)" > /dev/null
-          sudo sysctl -w kernel.perf_event_paranoid=-1 kernel.kptr_restrict=0 kernel.perf_cpu_time_max_percent=0
+          grep -m1 'model name' /proc/cpuinfo || lscpu | grep -i 'model name' || true
           echo "LP_NUM_THREADS=2" >> "$RUNNER_TEMP/vulkan.env"
           set -a; . "$RUNNER_TEMP/vulkan.env"; set +a
-          python3 -I .github/scripts/pinch-profile.py "$RUNNER_TEMP/A/$CP/build/host-release" "$GITHUB_WORKSPACE/$CP/build/host-release" "$RUNNER_TEMP/profile"
+          python3 -I .github/scripts/pinch-ab.py "$RUNNER_TEMP/A/$CP/build/host-release" "$GITHUB_WORKSPACE/$CP/build/host-release" "$RUNNER_TEMP/pinch"
