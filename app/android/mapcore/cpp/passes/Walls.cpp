@@ -10,7 +10,6 @@
 #include "frame/Ranks.hpp"
 #include "frame/Selectors.hpp"
 #include "gen/spirv/building/draw.hpp"
-#include "passes/NearCells.hpp"
 #include "scene/Cover.hpp"
 #include "scene/Packs.hpp"
 #include "scene/Residency.hpp"
@@ -38,6 +37,32 @@ using Words = std::array<std::uint32_t, 4>;
 constexpr double none = -std::numeric_limits<double>::infinity();
 
 [[nodiscard]] std::uint32_t bits(float v) noexcept { return std::bit_cast<std::uint32_t>(v); }
+
+/// Whether rank table entry `rank` draws its building's near variant (the cells' reach: building.slangh's
+/// BUILDING_DETAIL_NEAR, which building_shape tests).
+[[nodiscard]] bool near_rank(std::uint32_t rank) noexcept {
+    return rank != shaders::RANK_NONE && (shaders::rank_detail(rank) & shaders::BUILDING_DETAIL_NEAR) != 0U;
+}
+
+/// The cells of `cells` whose near cells can draw this frame: those with an item (BuildingTile::near_items) whose rank
+/// entry, through the tile's item rows `rows` and the frame's rank table `ranks`, draws the near variant. An item the
+/// frame cannot look up counts as near, so its cell's near cells are drawn as before.
+[[nodiscard]] std::uint64_t near_cells(const BuildingTile& b, std::uint64_t cells, std::span<const std::uint32_t> rows,
+                                       std::span<const std::uint32_t> ranks) noexcept {
+    std::uint64_t out = 0;
+    const std::size_t n = !b.near_items_first.empty() ? b.near_items_first.size() - 1 : 0;
+    for (std::size_t c = 0; c < n && c < 64; ++c) {
+        if (((cells >> c) & 1U) == 0) continue;
+        for (std::uint32_t i = b.near_items_first[c]; i < b.near_items_first[c + 1]; ++i) {
+            const std::uint16_t item = b.near_items[i];
+            if (item >= rows.size() || rows[item] >= ranks.size() || near_rank(ranks[rows[item]])) {
+                out |= std::uint64_t{1} << c;
+                break;
+            }
+        }
+    }
+    return out;
+}
 
 } // namespace
 
@@ -233,15 +258,21 @@ void Buildings::update(const frame::FrameState& state) {
         drop_ahead();
         return;
     }
-    // the tiles with a building nearer than the cells' reach: only theirs can draw their near cells
+    // The tiles with a building nearer than the cells' reach (its rank draws the near variant): only theirs can draw
+    // their near cells. The ranks' order is far to near, so those buildings are among its last rows.
     near_tiles_.clear();
     if (state.items != nullptr) {
-        near_tiles(state.ranks->order(),
-                   {.depth = state.ranks->depth(),
-                    .table = state.ranks->table(),
-                    .kinds = state.items->kind(),
-                    .tiles = state.items->tile()},
-                   kind_, near_tiles_);
+        const std::span<const std::uint32_t> order = state.ranks->order();
+        const std::span<const double> depth = state.ranks->depth();
+        const std::span<const std::uint32_t> table = state.ranks->table();
+        const std::span<const std::uint16_t> kinds = state.items->kind();
+        const std::span<const std::uint32_t> tiles = state.items->tile();
+        for (std::size_t k = order.size(); k > 0; --k) {
+            const std::uint32_t row = order[k - 1];
+            if (depth[row] >= geometry::cells_reach) break; // so is every row before it: no near variant there
+            if (kinds[row] != kind_ || !near_rank(table[row])) continue;
+            if (std::ranges::find(near_tiles_, tiles[row]) == near_tiles_.end()) near_tiles_.push_back(tiles[row]);
+        }
     }
     // what stands up of the tiles drawn, and of those kept under ones fading in, dithered between them while they fade
     // (ENGINE.md's standing fades: each entry's place keeps its range of the dither's levels)
@@ -303,9 +334,7 @@ void Buildings::update(const frame::FrameState& state) {
         // where the map leaves them out, the walls are drawn plain)
         const bool near_tile = walls && !out(style::camera_part::near_cells) &&
                                std::ranges::find(near_tiles_, tile.handle) != near_tiles_.end();
-        building_runs(near_tile ? near_cells(b->near_items_first, b->near_items, t.cells, d.rows, state.ranks->table())
-                                : 0U,
-                      b->cells_first, runs_);
+        building_runs(near_tile ? near_cells(*b, t.cells, d.rows, state.ranks->table()) : 0U, b->cells_first, runs_);
         d.cell_runs = static_cast<std::uint32_t>(runs_.size()) - d.runs_first - d.edged_runs;
         // the plain list for the roofs and for their thin edges
         const bool plain = !out(style::camera_part::roofs) || !out(style::camera_part::roof_edges);
