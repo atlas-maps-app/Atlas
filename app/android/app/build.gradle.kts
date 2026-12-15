@@ -100,6 +100,9 @@ android {
                 // from and the licence texts taken into art/licences/, so a change to one of them runs the tests again.
                 it.inputs.files(rootProject.fileTree(rootProject.projectDir) { include("*/LICENSES.md", "mapcore/cpp/LICENSES.md", "app/src/main/kotlin/app/atlas/ui/*/LICENSES.md", "app/src/main/kotlin/app/atlas/ui/mine/art/licences/*") })
                     .withPropertyName("licenceFiles").withPathSensitivity(PathSensitivity.RELATIVE)
+                // and to the repository's LICENSE (the GPL's text About opens) and README (whose Licence section names it)
+                it.inputs.files(rootProject.file("../../LICENSE"), rootProject.file("../../README.md"))
+                    .withPropertyName("atlasLicence").withPathSensitivity(PathSensitivity.RELATIVE)
                 // TesterExampleTest takes its steps from the tester's example flow: a change to the flow runs it again
                 it.inputs.file(rootProject.file("ci/tester-example.flow")).withPropertyName("testerExampleFlow")
                     .withPathSensitivity(PathSensitivity.RELATIVE)

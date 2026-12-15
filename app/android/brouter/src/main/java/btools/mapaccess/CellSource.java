@@ -1,5 +1,5 @@
 /*
- * Atlas addition to the vendored BRouter core (MIT, like the rest of this module).
+ * Atlas addition to the vendored BRouter core, under Atlas's licence (the repository's `LICENSE`); BRouter's own files here stay MIT.
  * The reader's one way to routing data that is not a whole 5-degree file: a region's cells, published beside its map
  * (app/android/route/CELLS.md). The hooks that ask it sit in NodesCache, OsmFile, RoutingContext and RoutingEngine,
  * each between two comments that say ATLAS.

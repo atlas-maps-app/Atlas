@@ -1,6 +1,6 @@
 # Licences of what the app module bundles
 
-The app's own code is MIT, like the rest of Atlas. It bundles these works by others; each licence is reproduced below.
+The app's own code is Atlas's own, under the repository's licence (`LICENSE`; the README's Licence section). It bundles these works by others; each licence is reproduced below.
 
 | Font | Credit | Licence | Where | Source |
 |---|---|---|---|---|
