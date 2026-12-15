@@ -16,8 +16,8 @@
 // GPU's own buffer, and the worker keeps them on disk; where the check fails the worker makes them, as elsewhere. A
 // size's images live until the frames that read them have finished (D5.2's two frames in flight), however often the
 // size changes: what is let go is counted in the renderer's frame numbers, as each frame's record gives them
-// (FrameBuilder::emit runs the update alone), and a frame builder drawing the world finishes its frames before another
-// draws it. The shaders read the fields and the tables through shaders/fx/mat.slang.
+// (FrameBuilder::decide runs the update alone), and a frame builder drawing the world finishes its frames before
+// another draws it. The shaders read the fields and the tables through shaders/fx/mat.slang.
 //
 // The sky's field (the clouds', fx/Clouds.hpp) is only a frame's whose sky shows its clouds (sky_shows: sky_layer's
 // rects, with weather and the horizon on the frame, in full mode). The first such frame asks a worker of its own for

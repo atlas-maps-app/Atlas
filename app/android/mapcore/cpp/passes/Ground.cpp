@@ -181,8 +181,7 @@ Box cell_test(const view::Camera& cam, const geo::CellBox& c) {
     return Box::unknown;
 }
 
-// ---------------------------------------------------------------- the lines' points as the renders place and print
-// them
+// ---------------------------------------------------------------- the lines' points, as the renders print them
 
 void twin_runs(const twin::Projector& projector, const shaders::TilePlace& place, std::span<const geo::P2> line,
                geo::P2 origin, double y, std::vector<twin::Point>& points, std::vector<std::uint32_t>& ends) {

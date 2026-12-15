@@ -2,11 +2,11 @@
 // (no shadow on the water) and at night with the hour's weather (the streaks), the ground drawn alone with its
 // reflections and without them. Where the frame without them shows the bare water (wgrad under its tint: nothing later
 // on the ground covers it), a pixel whose samples the reflections cover alike is what their group composites there over
-// the water, under the tint: the latest face's colour at the group's opacity over wgrad's; a window row's or a
-// streak's at its opacity over the face under it (a streak's colour and opacity its gradient's at the pixel's centre);
-// and a pixel they leave bare is the bare water. The faces are polygons (a wall's grown by its .3 stroke's half width),
-// circles and ellipses, at the standard 4x sample positions, the latest painter slot winning. The faces
-// are the reflections the frame decided, their corners where the vertex stage places them (ground_places.hpp).
+// the water, under the tint: the latest face's colour at the group's opacity over wgrad's; a window row's or a streak's
+// at its opacity over the face under it (a streak's colour and opacity its gradient's at the pixel's centre); and a
+// pixel they leave bare is the bare water. The faces are polygons (a wall's grown by its .3 stroke's half width),
+// circles and ellipses, at the standard 4x sample positions, the latest painter slot winning. The faces are the
+// reflections the frame decided, their corners where the vertex stage places them (ground_places.hpp).
 #if !defined(__ANDROID__)
 
 #include "base/pymath/PyMath.hpp"

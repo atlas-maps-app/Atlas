@@ -13,8 +13,7 @@
 //   moving frame keeps every name the rest frame drew. A change of way cross-fades over 250 ms, and so does a name
 //   coming or going, and the rest frame's own choice (the renders' rule) once the camera stops.
 // - Upside down: a name whose baseline points more than 100° from screen right is turned by 180° about its anchor, and
-//   back below 80° (Q3, answered: upright with hysteresis); the renders never turn them, so L1 compares the rule's
-//   unturned run and counts the turned ones as an intended deviation.
+//   back below 80° (Q3, answered: upright with hysteresis); the renders never turn them.
 #pragma once
 
 #include "text/GroundText.hpp"
@@ -102,7 +101,7 @@ pack_canals(const tiles::Pack& pack, bool windows, const std::shared_ptr<const P
 /// What the canal names read of a frame.
 struct CanalView {
     const view::Camera* camera = nullptr;
-    /// The radius cut: the view's target and the renders' radius (1e9 where the view has none).
+    /// The view's target, and how far from it a name is drawn (passes::canal_names_radius).
     double target_x = 0.0;
     double target_z = 0.0;
     double radius = 1e9;

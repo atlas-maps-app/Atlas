@@ -5,8 +5,8 @@
 // the pass gives the GPU (tests/item/item_raster.hpp: the doors' and the stoops' faces, the plates' rounded rects, the
 // outlines' segments), then the numbers' glyphs blended over it in their order on the samples their dilated quads cover
 // and their depth passes, each at the CPU's Slug coverage at the pixel's centre (text/SlugBands, through the identity
-// table), two levels apart at most there. Every plate among the
-// pass's records (a face stroked in its own colour) has its number's glyphs.
+// table), two levels apart at most there. Every plate among the pass's records (a face stroked in its own colour) has
+// its number's glyphs.
 #if !defined(__ANDROID__)
 
 #include "base/pymath/PyMath.hpp"

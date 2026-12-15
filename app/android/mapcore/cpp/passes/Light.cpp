@@ -53,7 +53,7 @@ using clock = std::chrono::steady_clock;
     return a.flags == b.flags && a.colours == b.colours;
 }
 
-/// The palette a frame draws in (FrameState::palette; null, the twin's and the checks', is today's).
+/// The palette a frame draws in (FrameState::palette; null, the checks', is today's).
 [[nodiscard]] const style::PaletteBlock& palette_of(const frame::FrameState& state) noexcept {
     static const style::PaletteBlock today{};
     return state.palette != nullptr ? *state.palette : today;

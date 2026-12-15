@@ -6,9 +6,8 @@
 // woods, and power lines (each segment), each an item as draw_items makes it, in its order: the towers, the turbines,
 // the cranes, the masts, the gantries' segments then the conveyors', the coasters' pieces (draw_over's items) then the
 // woods' trees, the power lines' segments. Each its point (the depth draw_items sorts it by), from 5 m (a coaster's
-// piece from 3, a tree from 4), the radius cut where draw_items applies it at one point (a segment's, at either end,
-// and a track's, at every fourth of its points and its last, the pass decides). What each draws the frame decides at
-// its camera (shaders/item/items.slangh).
+// piece from 3, a tree from 4), the radius cut where draw_items applies it at one point (a segment, which it cuts at
+// either end, and a track carry none). What each draws the frame decides at its camera (shaders/item/items.slangh).
 #pragma once
 
 #include "scene/ItemTable.hpp"

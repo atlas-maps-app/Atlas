@@ -17,7 +17,7 @@ namespace atlas::text {
 
 namespace {
 
-/// amsterdam.py's far: the point lies beyond the renders' radius from the view's target.
+/// amsterdam.py's far: the point lies beyond the view's radius from its target.
 [[nodiscard]] bool far(const CanalView& view, double x, double z) noexcept {
     return pymath::hypot(x - view.target_x, z - view.target_z) > view.radius;
 }

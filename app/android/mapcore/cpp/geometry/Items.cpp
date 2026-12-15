@@ -357,7 +357,7 @@ void lines(const tl::Layer& layer, const tl::Frame& frame, std::uint16_t kind, T
                     reach = (lg / 2) + 1.5;
                 }
             }
-            // c = cam.cam((mid[0], H, mid[1])); its radius cut is at either end (the pass's)
+            // c = cam.cam((mid[0], H, mid[1])); draw_items cuts it at either end: no radius cut of its own
             out.specs.push_back({.x = mx,
                                  .y = height,
                                  .z = mz,

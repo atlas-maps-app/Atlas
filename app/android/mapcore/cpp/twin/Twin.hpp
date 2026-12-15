@@ -1,9 +1,7 @@
-// The twin (plan-vector T6, D16's L1): what the frame draws at its camera, emitted on the CPU by every pass
-// (frame::Pass::emit) as the display list the port's SVG is, so L1 can match the two element by element and RefRaster
-// can rasterise it for L2's frame check. It is written as a stream (Stream), which MT/twin/TwinCodec.kt reads on the
-// JVM into the SVG model the port's render parses into (AN/svg/SvgModel.kt: the documents AnchorCompiler's parse
-// makes) and so into G1's primitive model (AN/Anchor.kt); MT/twin/L1Diff.kt matches kind, paint, vertices after %.1f,
-// group and filter chain. The phone's VK check reads it too (decode).
+// The twin (plan-vector T6): what two passes draw at the frame's camera, emitted on the CPU (frame::Pass::emit) for
+// their own tests: the buildings (twin/building/BuildingTwin.hpp) and the ground, its lines alone (passes/Lines.cpp).
+// It is written as a stream (Stream), an SVG's elements in the port's shapes and order, which decode reads into the
+// document the tests rasterise and count.
 //
 // What a pass emits, in the port's terms:
 //   - shapes and text runs (path, rect, circle, ellipse, text): an SVG element each, every coordinate in the frame's
@@ -38,7 +36,7 @@
 
 namespace atlas::twin {
 
-/// The stream's layout version (TwinCodec.VERSION in Kotlin).
+/// The stream's layout version.
 inline constexpr std::uint32_t stream_version = 1;
 
 /// The render's images an element goes into (the port's layers: `g` and `o`, with `o2` read as `o`; `t` the relief).
@@ -338,7 +336,7 @@ struct Decoded {
     std::string error; ///< empty when the stream decoded whole
 };
 
-/// Reads a stream (for the tests and VK check; the JVM reads it with TwinCodec.kt).
+/// Reads a stream.
 [[nodiscard]] Decoded decode(std::span<const std::byte> bytes);
 
 } // namespace atlas::twin

@@ -236,7 +236,7 @@ tasks.withType<Test>().configureEach {
 }
 
 // The APK's only tiles: the Westerkerk's living render pack (plan-vector K2), for VK facts' hash lines alone (the sun's,
-// the ground's and the twin's over it, which ci/hashes.env holds to the host build's), listed for no map. The APK
+// the ground's and the frame's over it, which ci/hashes.env holds to the host build's), listed for no map. The APK
 // carries no map (ENGINE.md step 3, one pack per country: the phone takes each place's pack from its country's tiles,
 // or builds it). Made at build time by the packer through the same engine port the renders come from, from the app's
 // bundled element pack (`packer render-tiles --renders`), into the assets' tiles/ folder; with the core's stage P tool

@@ -315,7 +315,7 @@ TEST_CASE("items: a window's tower, turbine, cranes, masts, gantry, conveyor and
     }
     CHECK(by[gm::RegionItemKind::power][0]->segment == 0);
     CHECK(by[gm::RegionItemKind::power][1]->segment == 1);
-    // each an item in draw_items' order, from 5 m: a point's radius cut at it, a segment's the pass's (at either end)
+    // each an item in draw_items' order, from 5 m: a point's radius cut at it, a segment's none
     for (std::size_t i = 0; i < g.items.size(); ++i) {
         const gm::RegionItem& it = g.items[i];
         const atlas::scene::ItemSpec& s = g.specs[i];

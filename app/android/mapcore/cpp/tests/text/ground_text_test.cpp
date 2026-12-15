@@ -620,7 +620,7 @@ TEST_CASE("the bundled packs' canal names at their boards' views, and a pan with
         CHECK(!rule.empty());
     }
     // VK bench's pan over the Main board's view, from rest to rest: the target 600 m along the view and back,
-    // sinusoidally, over 30 s at 60 frames a second (VkBench.cameraAt, Path.PAN), the view's radius cut moving with it.
+    // sinusoidally, over 30 s at 60 frames a second (VkBench.cameraAt, Path.PAN), the view's radius moving with it.
     // Each name's changes of way in any 5 s while the camera moves; then the stop, where the names settle onto the
     // rule's ways (the pan stops dead at full speed, 126 m/s). A change is seen when its old or new anchor is on the
     // frame.

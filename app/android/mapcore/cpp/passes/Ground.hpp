@@ -12,11 +12,11 @@
 //     port's arithmetic): a fill is drawn where cam.poly keeps it (its near-clipped projection reaches within the
 //     margin of the frame) and its area exceeds the least (0.2 or 0.3 CSS px²); the land kinds take the order of their
 //     first drawn ring; the water's rings are decided whole, over their pieces; the lines by draw_over's and the
-//     marks' rules. Exact when the camera rests (every fill projected, as the port does,
-//     after a box test that only drops what surely lies beyond the margin), once for a camera: the decisions are kept
-//     per tile while the camera stays (DecisionKey), so a frame at rest decides only a tile that lands, and keeps
-//     everything when nothing changed. While it moves the box test alone, so a fill it keeps is drawn even under the
-//     least area (a fifth of a CSS pixel). The ground's painter slots are laid out from the decisions (ground_slots);
+//     marks' rules. Exact when the camera rests (every fill projected, as the port does, after a box test that only
+//     drops what surely lies beyond the margin), once for a camera: the decisions are kept per tile while the camera
+//     stays (DecisionKey), so a frame at rest decides only a tile that lands, and keeps everything when nothing
+//     changed. While it moves the box test alone, so a fill it keeps is drawn even under the least area (a fifth of a
+//     CSS pixel). The ground's painter slots are laid out from the decisions (ground_slots);
 //   - update: the frame's words (the tile table, the slot table, the theme's colours, each tile's visibility bits, the
 //     lines' runs and segments), written into this frame slot's buffer;
 //   - record: the opaque ground top first (above the water, the water, the land, the plate, the sky), then the
@@ -582,9 +582,9 @@ struct LampPool {
 };
 
 /// A lit street's run at night (render's night light, amsterdam.py:821: a lit road's points ahead of the near plane,
-/// `<path d="M…" stroke-width="%.1f"/>` in the glow's group): its points in
-/// GroundFrame::lit_run_points, [first, first + count) (CSS px, as the SVG prints them at rest), its width (CSS px,
-/// '%.1f' at rest), and its wet core's ('%.1f' of that width times 0.3).
+/// `<path d="M…" stroke-width="%.1f"/>` in the glow's group): its points in GroundFrame::lit_run_points, [first, first
+/// + count) (CSS px, as the SVG prints them at rest), its width (CSS px, '%.1f' at rest), and its wet core's ('%.1f' of
+/// that width times 0.3).
 struct LitRun {
     std::uint32_t first = 0;
     std::uint32_t count = 0;
@@ -1400,8 +1400,8 @@ private:
     /// The woods' shadows' union at their slot, composited at shadow_op, within the over lines' draw.
     void record_woods(const frame::Recording& r);
     // Quays.cpp
-    /// water_layer's quay walls at the frame: each piece facing the camera, its wall lit by its
-    /// sample, its bands, its waterline and its coping, as face() keeps them (frame_.quays).
+    /// water_layer's quay walls at the frame: each piece facing the camera, its wall lit by its sample, its bands, its
+    /// waterline and its coping, as face() keeps them (frame_.quays).
     void decide_quays(const frame::FrameState& state);
     /// What the quays' faces' colours are made of at the frame: the moment's light (its theme block and the sun's
     /// direction) and the palette's quay walls.

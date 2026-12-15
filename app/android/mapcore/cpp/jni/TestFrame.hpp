@@ -4,9 +4,9 @@
 // the app writes them. The frame is drawn until the world settles (the cover's tiles built and drawn, the sun's bits
 // in, every fade over), then read back at 8 bits a channel (in the frame's own colour, 10 bits where the device draws
 // in them), its owner map drawn in the owner mode at one sample, its counts taken (and in the overdraw mode the
-// fragments it shades). The world holds the passes' own providers of set 1's globals (made with
-// the repo's mapview assets: their fonts) and K17a's noise fields and byte tables (kept under the JVM's temporary
-// folder); a full-mode frame waits for its fields before it is drawn. Implemented in TestFrame.cpp.
+// fragments it shades). The world holds the passes' own providers of set 1's globals (made with the repo's mapview
+// assets: their fonts) and K17a's noise fields and byte tables (kept under the JVM's temporary folder); a full-mode
+// frame waits for its fields before it is drawn. Implemented in TestFrame.cpp.
 #pragma once
 
 #include <jni.h>

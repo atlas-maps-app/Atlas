@@ -78,7 +78,7 @@ enum class Field : std::uint8_t { mat, grain, ripple, glints, cloud_shadows, cro
 inline constexpr std::size_t field_count = 10;
 inline constexpr std::size_t frame_field_count = 9;
 
-/// Which fields: the frame's nine, the sky's one (the clouds), or all ten in one (the tests', the twins').
+/// Which fields: the frame's nine, the sky's one (the clouds), or all ten in one (the tests').
 enum class FieldSet : std::uint8_t { frame = 1, sky = 2, all = 3 };
 
 /// Whether `set` holds field `f`.
