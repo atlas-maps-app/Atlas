@@ -26,6 +26,9 @@ android {
                 // Screenshot tests always record, so a plain test run leaves the PNGs to look at (CI keeps them).
                 it.systemProperty("roborazzi.test.record", "true")
                 it.systemProperty("atlas.shots", layout.buildDirectory.dir("outputs/roborazzi").get().asFile.absolutePath)
+                // The released window ReleasedWindowHeadTest reads outside the module: a change to it alone runs the tests.
+                it.inputs.files(rootProject.file("mapcore/cpp/tests/tiles/data/window-14-8413-5382.atlas"))
+                    .withPropertyName("releasedWindow").withPathSensitivity(PathSensitivity.NONE)
             }
         }
     }
