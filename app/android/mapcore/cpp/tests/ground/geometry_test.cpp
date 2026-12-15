@@ -962,6 +962,60 @@ TEST_CASE("ground: where a bridge's ends meet their approach's, no cap at either
     CHECK(s->caps.empty());
 }
 
+TEST_CASE("ground: where a street's corner meets ways at another level, one cap at most, the lower level's") {
+    // the ways at every level together say whether they leave a node's ground uncovered, and its one cap is that of the
+    // lower of the two levels whose ways bound the gap: never a bridge's over its approach, at the bridge's height.
+    // Two streets' corner on the ground, with a bridge's two pieces (layer 1) leaving from its inside or past one of
+    // its streets, or a way on layer -1 ending inside it: the corner's own cap; a street that ends alone where a
+    // bridge's two pieces go on at a bend: none, the levels join square, as mapped
+    const std::string six = R"("highway": "residential", "width": "6")";
+    const std::string bridge = six + R"(, "bridge": "yes", "layer": "1")";
+    const std::string below = six + R"(, "layer": "-1")";
+    struct Node {
+        std::string_view what;
+        std::vector<double> streets; ///< the bearings of its streets on the ground
+        std::string other;           ///< the tags of its ways at the other level
+        std::vector<double> others;  ///< and their bearings
+        double sweep = 0;            ///< its cap's, degrees (0: none)
+    };
+    const std::array<Node, 4> nodes{{
+        {.what = "a bridge's pieces inside", .streets = {0, 120}, .other = bridge, .others = {50, 70}, .sweep = 60},
+        {.what = "a bridge's pieces past it", .streets = {0, 100}, .other = bridge, .others = {120, 140}, .sweep = 80},
+        {.what = "a way below inside", .streets = {0, 100}, .other = below, .others = {50}, .sweep = 80},
+        {.what = "a street alone", .streets = {150}, .other = bridge, .others = {-10, 10}, .sweep = 0},
+    }};
+    for (std::size_t n = 0; n < nodes.size(); ++n) {
+        const Node& node = nodes.at(n);
+        CAPTURE(node.what);
+        std::vector<std::string> ways;
+        const auto add = [&](const std::string& tags, double bearing) {
+            ways.push_back(window_way(811 + static_cast<int>(ways.size()), tags, {{0, 0}, toward(bearing)}));
+        };
+        for (const double bearing : node.streets) add(six, bearing);
+        for (const double bearing : node.others) add(node.other, bearing);
+        const std::optional<StreetsSeen> s = streets_seen(std::format("roadjoins-corner-{}", n), ways);
+        ATLAS_REQUIRE(s.has_value());
+        CHECK(s->ways.size() == ways.size());
+        CHECK(s->caps.size() == (node.sweep > 0 ? 1U : 0U));
+        for (const CapSeen& c : s->caps) {
+            // drawn with one of the corner's streets (z points south), its rim from the one's square end to the other's
+            const std::optional<std::uint32_t> with = s->g.fills[c.fill].with;
+            ATLAS_REQUIRE(with.has_value());
+            const geo::P2 along = away_from(centreline_of(s->g, s->g.fills[*with]), c.apex);
+            CHECK(std::ranges::any_of(node.streets, [&](double bearing) {
+                const std::array<double, 2> e = toward(bearing, 1);
+                return degrees_between(along, {.x = e[0], .z = -e[1]}) < 0.1;
+            }));
+            double sweep = 0;
+            for (std::size_t k = 0; k + 1 < c.rim.size(); ++k) {
+                sweep +=
+                    degrees_between(away_from({c.apex, c.rim[k]}, c.apex), away_from({c.apex, c.rim[k + 1]}, c.apex));
+            }
+            CHECK(std::abs(sweep - node.sweep) < 0.1);
+        }
+    }
+}
+
 TEST_CASE(
     "ground: a railway's and a tram's bends have a mitred copy for the app's map, the renders' the twin's alone") {
     // a railway bending 30° and a straight one, a tram line bending 40°: the bent ones' ballast and rails twice, the
