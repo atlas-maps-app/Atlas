@@ -216,8 +216,11 @@ TEST_CASE(
         fields->worker().wait_idle();
         if (fx::FieldWorker* sky = fields->sky_worker(); sky != nullptr) sky->wait_idle();
     };
-    // the horizon in view (12° down), the sun behind the camera: no glow lies over the clouds by day
-    const style::CameraState camera = test::s1_camera(52.3746, 4.8840, 52.0, 78.0, 200.0);
+    // the horizon in view (12° down), the sun behind the camera: no glow lies over the clouds by day; nor do the
+    // ground's shadows, drawn sharp here: their blur's grid holds them all as far as the horizon, so coarse there that
+    // it spreads them some 40 CSS px up the sky (fx::blur_grid's clamp)
+    style::CameraState camera = test::s1_camera(52.3746, 4.8840, 52.0, 78.0, 200.0);
+    camera.parts |= style::camera_part::shadow_blur;
     const double density = camera.density;
     style::ThemeBlock day = test::sunny();
     day.sun_vector = sun_before(232.0, 30.0);
