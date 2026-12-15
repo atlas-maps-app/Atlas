@@ -11,6 +11,10 @@ import app.atlas.search.PlaceRecord
 import app.atlas.search.PlaceSource
 import app.atlas.services.PlaceOrigin
 import app.atlas.testing.testServices
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertSame
@@ -266,8 +270,11 @@ class SheetMovesTest {
     /**
      * [SearchSheetModel.busy] names each of the model's jobs (Search's ask, the app maintainer, 23 November 2026, batch
      * 7 point 6): a reading it misses makes [rest] return early, so a job added unnamed would have the sheet read in
-     * flight, alpha 39's kind of race. With each of the model's fields of the type `Job` set to one under way, `busy`
-     * names each by its name less "Job", and nothing else.
+     * flight, alpha 39's kind of race. With one of the model's fields of the type `Job` set to one under way at a time,
+     * every other none, `busy` is that field's name less "Job", and nothing else (the app maintainer, 30 November 2026,
+     * batch 8 point 4: with every one under way at once, a name read off another's field passed, reader R2's W6b). A
+     * job cancelled whose body has not returned is still named, and no longer once it has (1 December 2026, batch 8
+     * M12, reader P's T7: a job asked whether it is active, not whether it is complete, passed).
      */
     @Test
     fun busyNamesEachOfTheModelsJobs() {
@@ -276,11 +283,39 @@ class SheetMovesTest {
         rest(m)
         val fields = SearchSheetModel::class.java.declaredFields.filter { kotlinx.coroutines.Job::class.java.isAssignableFrom(it.type) }
         assertTrue("the model's jobs found", fields.isNotEmpty())
-        val under = fields.map { f -> kotlinx.coroutines.Job().also { f.isAccessible = true; f.set(m, it) } }
+        fields.forEach { it.isAccessible = true }
+        val was = fields.map { it.get(m) }
         try {
-            assertEquals("the model's jobs ${fields.map { it.name }}", fields.map { it.name.removeSuffix("Job") }.toSet(), m.busy)
+            for (f in fields) {
+                fields.forEach { it.set(m, null) }
+                val under = kotlinx.coroutines.Job()
+                f.set(m, under)
+                try {
+                    assertEquals("${f.name} alone under way", setOf(f.name.removeSuffix("Job")), m.busy)
+                } finally {
+                    under.cancel()
+                }
+            }
+            // the pool's reading, cancelled once its body has begun, its body held till the test lets it go
+            fields.forEach { it.set(m, null) }
+            val begun = CountDownLatch(1)
+            val letGo = CountDownLatch(1)
+            val held = CoroutineScope(Dispatchers.IO).launch {
+                begun.countDown()
+                letGo.await(20, TimeUnit.SECONDS)
+            }
+            fields.single { it.name == "poolJob" }.set(m, held)
+            try {
+                assertTrue("its body has begun", begun.await(10, TimeUnit.SECONDS))
+                held.cancel()
+                assertEquals("cancelled, its body not returned", setOf("pool"), m.busy)
+            } finally {
+                letGo.countDown()
+            }
+            runBlocking { held.join() }
+            assertEquals("its body returned", emptySet<String>(), m.busy)
         } finally {
-            under.forEach { it.cancel() }
+            fields.zip(was).forEach { (f, v) -> f.set(m, v) }
             s.close()
         }
     }
