@@ -513,6 +513,94 @@ TileCost cost_of(const geo::GroundTile& g, const geo::GroundGpu& gpu) {
 /// Words as KiB.
 double kib(std::size_t words) { return static_cast<double>(words) * 4 / 1024; }
 
+geo::P2 middle_of(const geo::P2& a, const geo::P2& b) { return {.x = (a.x + b.x) / 2, .z = (a.z + b.z) / 2}; }
+
+/// Place k of a ribbon fill as the GPU reads it (geo::pack's words: f32 from the tile's origin): its left point and its
+/// right one, the lesser first, since which of its sides is the left depends on which way along it runs.
+std::array<std::array<float, 2>, 2> place_of(const geo::GroundTile& g, const geo::Fill& f, std::uint32_t k) {
+    const auto point = [&](std::uint32_t i) {
+        const geo::P2& p = g.points[f.first + i];
+        return std::array<float, 2>{static_cast<float>(p.x - g.origin.x), static_cast<float>(p.z - g.origin.z)};
+    };
+    std::array<std::array<float, 2>, 2> place{point(k), point(f.count - 1 - k)};
+    std::ranges::sort(place);
+    return place;
+}
+
+/// Whether the first place of ribbon `cap` or its last is the first of ribbon `way` or its last, to the bit as the GPU
+/// reads them.
+bool shares_an_end(const geo::GroundTile& g, const geo::Fill& cap, const geo::Fill& way) {
+    const std::uint32_t last = (cap.count / 2) - 1;
+    const std::uint32_t end = (way.count / 2) - 1;
+    return place_of(g, cap, 0) == place_of(g, way, 0) || place_of(g, cap, 0) == place_of(g, way, end) ||
+           place_of(g, cap, last) == place_of(g, way, 0) || place_of(g, cap, last) == place_of(g, way, end);
+}
+
+/// The triangles of fill `fill` as pack lists them, each corner by its place in the fill's ring.
+std::vector<std::array<std::uint32_t, 3>> triangles_of(const geo::GroundTile& g, const geo::GroundGpu& gpu,
+                                                       std::uint32_t fill) {
+    std::uint32_t first = 0;
+    for (std::uint32_t f = 0; f < fill; ++f) first += g.fills[f].count;
+    const std::uint32_t end = first + g.fills[fill].count;
+    std::vector<std::array<std::uint32_t, 3>> out;
+    for (std::uint32_t t = 0; t < gpu.above.count; t += 3) {
+        const std::array<std::uint32_t, 3> v{gpu.ground[gpu.above.first + t], gpu.ground[gpu.above.first + t + 1],
+                                             gpu.ground[gpu.above.first + t + 2]};
+        if (v[0] >= first && v[0] < end) out.push_back({v[0] - first, v[1] - first, v[2] - first});
+    }
+    return out;
+}
+
+/// Whether p lies in triangle (a, b, c), either way round, or within a micrometre of it.
+bool in_triangle(const geo::P2& p, const geo::P2& a, const geo::P2& b, const geo::P2& c) {
+    const auto beside = [&](const geo::P2& q, const geo::P2& r) { // how far p lies to the left of the line from q to r
+        const double l = length_of(q, r);
+        return l == 0 ? 0.0 : (((r.x - q.x) * (p.z - q.z)) - ((r.z - q.z) * (p.x - q.x))) / l;
+    };
+    const std::array<double, 3> d{beside(a, b), beside(b, c), beside(c, a)};
+    return std::ranges::all_of(d, [](double v) { return v >= -1e-6; }) ||
+           std::ranges::all_of(d, [](double v) { return v <= 1e-6; });
+}
+
+/// A tile's caps: how many there are, how many are not their way's whole width across at every place about one node,
+/// how many share neither end with their way, how many the frame's area test would drop at rest (it keeps a fill whose
+/// ring's area, on the screen, is over the fill's min_area; a cap's ring crosses itself at its node and has none), and
+/// how many of their vertices stage T marks for the shader's mitre, which has no direction to move them in.
+struct CapsKept {
+    std::size_t caps = 0;
+    std::size_t uneven = 0;
+    std::size_t adrift = 0;
+    std::size_t dropped = 0;
+    std::size_t marked = 0;
+};
+
+CapsKept caps_kept(const geo::GroundTile& g, const geo::GroundGpu& gpu) {
+    CapsKept out;
+    std::uint32_t next = 0; // each fill's first vertex, as pack lays them fill by fill
+    for (const geo::Fill& f : g.fills) {
+        const std::uint32_t first = next;
+        next += f.count;
+        if (f.shown != geo::Shown::app || !f.with) continue;
+        const geo::Fill& way = g.fills[*f.with];
+        ++out.caps;
+        for (std::uint32_t v = first; v < next; ++v) {
+            if ((gpu.ground[gpu.vertices.first + (3 * v) + 2] & geo::vertex_mitre) != 0) ++out.marked;
+        }
+        const double wide = length_of(g.points[way.first], g.points[way.first + way.count - 1]);
+        const geo::P2 node = middle_of(g.points[f.first], g.points[f.first + f.count - 1]);
+        bool even = true;
+        for (std::uint32_t k = 0; k < f.count / 2; ++k) {
+            const geo::P2& l = g.points[f.first + k];
+            const geo::P2& r = g.points[f.first + f.count - 1 - k];
+            even = even && std::abs(length_of(l, r) - wide) < 1e-6 && length_of(middle_of(l, r), node) < 1e-6;
+        }
+        if (!even) ++out.uneven;
+        if (!shares_an_end(g, f, way)) ++out.adrift;
+        if (!(f.min_area < 0)) ++out.dropped;
+    }
+    return out;
+}
+
 } // namespace
 
 TEST_CASE("ground: the app's map's shader mitres a ribbon as wide as its way where Bend::mitre lays it at that width") {
@@ -723,13 +811,14 @@ TEST_CASE("ground: a street mitred at the width drawn folds no more than today's
     CHECK(mitred < today);
 }
 
-/// A street's cap in a window as the app's map draws it (geometry/Ground.cpp's Builder::caps): its points as
-/// ground.slang's wide_point widens a street's (2p - (p + m) / 2, m the point's mirror); its first place, one point
-/// (its left and right alike), apart as its apex, and every other place's points once each, in turn about the apex.
+/// A street's cap in a window as the app's map draws it (geometry/Ground.cpp's Builder::caps): a ribbon that turns
+/// about its node, its points as ground.slang's wide_point widens a street's (2p - (p + m) / 2, m the point's mirror).
+/// Its node (the middle of its first place), its places' left points in turn, its rim, and their mirrors.
 struct CapSeen {
     std::uint32_t fill = 0;
     geo::P2 apex;
     std::vector<geo::P2> rim;
+    std::vector<geo::P2> mirror;
 };
 
 /// A window's streets: each way's fill (Shown::both) and each cap (Shown::app), in fill order.
@@ -754,22 +843,12 @@ std::optional<StreetsSeen> streets_seen(std::string_view name, const std::vector
             const geo::P2& m = pts[pts.size() - 1 - k];
             return geo::P2{.x = (2 * q.x) - ((q.x + m.x) / 2), .z = (2 * q.z) - ((q.z + m.z) / 2)};
         };
-        CapSeen c{.fill = i, .apex = wide(0)};
-        for (std::size_t k = 1; k + 1 < pts.size(); ++k) {
-            const geo::P2 p = wide(k);
-            if (std::ranges::none_of(c.rim, [&](const geo::P2& r) { return length_of(r, p) < 1e-9; })) {
-                c.rim.push_back(p);
-            }
+        CapSeen c{.fill = i};
+        for (std::size_t k = 0; k < pts.size() / 2; ++k) {
+            c.rim.push_back(wide(k));
+            c.mirror.push_back(wide(pts.size() - 1 - k));
         }
-        // in turn about the apex, from one end of the rim to the other: by their angles from their mean's direction
-        geo::P2 mean{};
-        for (const geo::P2& p : c.rim) mean = {.x = mean.x + p.x - c.apex.x, .z = mean.z + p.z - c.apex.z};
-        const auto turn = [&](const geo::P2& p) {
-            const double dx = p.x - c.apex.x;
-            const double dz = p.z - c.apex.z;
-            return atlas::pymath::strict::atan2((mean.x * dz) - (mean.z * dx), (mean.x * dx) + (mean.z * dz));
-        };
-        std::ranges::sort(c.rim, [&](const geo::P2& a, const geo::P2& b) { return turn(a) < turn(b); });
+        c.apex = middle_of(c.rim.front(), c.mirror.front());
         out.caps.push_back(std::move(c));
     }
     return out;
@@ -799,41 +878,54 @@ std::array<double, 2> toward(double degrees, double l = 24) {
 
 TEST_CASE("ground: where streets meet, no cap where their square ends or a way running through cover the node") {
     // at a node, each way of the family and level there gives its directions (an end one, a way running through two):
-    // no cap where a way runs through at least as wide as the widest that ends there, nor where the widest gap between
-    // neighbouring directions is 180° or less (the square ends cover the node), nor where its excess over 180° leaves a
-    // notch under half a pixel at the nearest view (geo::nearest_half_pixel). A way mapped as two ways in line; a way
-    // running through, bending 40°, a street as wide ending inside its bend (the widest gap 220°); a T onto a wider way
-    // and one onto a narrower way; a cross of four ends: none
+    // no cap where a way runs through at least as wide as the cap would reach out, as the narrower of the two ways
+    // bounding the gap (its own bend is mitred), nor where the widest gap between neighbouring directions is 180° or
+    // less (the square ends cover the node), nor where its excess over 180° leaves a notch under half a pixel at the
+    // nearest view (geo::nearest_half_pixel). A way mapped as two ways in line; a way running through, bending 40°, a
+    // street as wide ending inside its bend (the widest gap 220°), and one wider than it; a T onto a wider way and one
+    // onto a narrower way; a cross of four ends: none. Two ends' corner with a narrower way running through inside it:
+    // the corner's one
     const std::string six = R"("highway": "residential", "width": "6")";
     const std::string ten = R"("highway": "residential", "width": "10")";
-    const std::array<std::pair<std::string_view, std::vector<std::string>>, 5> nodes{{
-        {"in line", {window_way(501, six, {toward(180), {0, 0}}), window_way(502, six, {{0, 0}, toward(0)})}},
+    const std::array<std::tuple<std::string_view, std::size_t, std::vector<std::string>>, 7> nodes{{
+        {"in line", 0, {window_way(501, six, {toward(180), {0, 0}}), window_way(502, six, {{0, 0}, toward(0)})}},
         {"a way through",
+         0,
          {window_way(511, six, {toward(180), {0, 0}, toward(40)}), window_way(512, six, {{0, 0}, toward(110)})}},
+        {"a way through, a wider one ending inside its bend",
+         0,
+         {window_way(551, six, {toward(180), {0, 0}, toward(40)}), window_way(552, ten, {{0, 0}, toward(110)})}},
         {"a T onto a wider way",
+         0,
          {window_way(521, ten, {toward(180), {0, 0}, toward(0)}), window_way(522, six, {{0, 0}, toward(90)})}},
         {"a T onto a narrower way",
+         0,
          {window_way(531, six, {toward(180), {0, 0}, toward(0)}), window_way(532, ten, {{0, 0}, toward(90)})}},
         {"a cross of four ends",
+         0,
          {window_way(541, six, {{0, 0}, toward(0)}), window_way(542, six, {{0, 0}, toward(90)}),
           window_way(543, six, {{0, 0}, toward(180)}), window_way(544, six, {{0, 0}, toward(270)})}},
+        {"a wider corner, a way through inside it",
+         1,
+         {window_way(561, ten, {{0, 0}, toward(180)}), window_way(562, ten, {{0, 0}, toward(50)}),
+          window_way(563, six, {toward(100), {0, 0}, toward(130)})}},
     }};
     for (std::size_t n = 0; n < nodes.size(); ++n) {
-        const auto& [what, ways] = nodes.at(n);
+        const auto& [what, caps, ways] = nodes.at(n);
         CAPTURE(what);
         const std::optional<StreetsSeen> s = streets_seen(std::format("roadjoins-none-{}", n), ways);
         ATLAS_REQUIRE(s.has_value());
         CHECK(s->ways.size() == ways.size());
-        CHECK(s->caps.empty());
+        CHECK(s->caps.size() == caps);
     }
 }
 
 TEST_CASE("ground: where two streets' ends bend, one cap fills the gap between their square ends in steps of 30°") {
     // two ends 6 m wide bending 5°, 40° and 120°, and 40° where the first is 10 m wide: one cap at their node, the
-    // sector of the disc about it as wide as the narrower way from the one square end's corner to the other's, its rim
-    // in m steps (the bend over 30°, rounded up: 1, 2 and 4) laid as a ribbon along the gap's middle (its apex, then
-    // the rim's points in pairs: 2 (1 + (m + 2) / 2) vertices), drawn with the narrower way, in its batch, colour,
-    // painter slot and height
+    // narrower way turning about it: a ribbon of m + 1 places (m steps, the bend over 30° rounded up: 1, 2 and 4),
+    // each that way's whole width across with the node in its middle, from its own square end to the other's, so that
+    // one of its sides is the rim of the gap between their corners; drawn with it, in its batch, colour, painter slot
+    // and height; half a degree past the end of a way wider than it
     const std::string six = R"("highway": "residential", "width": "6")";
     const std::string ten = R"("highway": "residential", "width": "10")";
     struct Bend {
@@ -872,16 +964,79 @@ TEST_CASE("ground: where two streets' ends bend, one cap fills the gap between t
         CHECK(std::abs(bend - b.degrees) < 0.1);
         const auto m = static_cast<std::size_t>(std::ceil(bend / 30));
         CHECK(c.rim.size() == m + 1);
-        CHECK(cap.count == 2 * (1 + ((m + 2) / 2)));
-        // its rim as far out as the narrower way's half width (each way's stored ribbon is half its width across)
+        CHECK(cap.count == 2 * (m + 1));
+        // its rim as far out as the narrower way's half width (each way's stored ribbon is half its width across), and
+        // its other side as far across the node: the shader measures a street between a vertex and its mirror, softens
+        // its sides where that is under 8 px and widens it where it is under 2 (soft_point), so a cap measured across
+        // its notch would have its sides, the seams with the ways' ends, half drawn, the ground between them showing
         const auto across_of = [&](std::uint32_t way) {
             const geo::Fill& f = s->g.fills[way];
             return length_of(s->g.points[f.first], s->g.points[f.first + f.count - 1]);
         };
         const double r = std::min(across_of(s->ways[0]), across_of(s->ways[1]));
         CHECK(std::abs(r - 3) < 1e-6);
-        for (const geo::P2& p : c.rim) CHECK(std::abs(length_of(p, node) - r) < 1e-6);
-        // each step 30° at most, the rim's whole the bend
+        for (std::size_t k = 0; k < c.rim.size(); ++k) {
+            CHECK(std::abs(length_of(c.rim[k], node) - r) < 1e-6);
+            CHECK(std::abs(length_of(c.rim[k], c.mirror[k]) - (2 * r)) < 1e-6);
+            CHECK(length_of(middle_of(c.rim[k], c.mirror[k]), node) < 1e-6);
+        }
+        // its ends are the ways' own where they are as wide as it, the same two points to the bit as the GPU reads
+        // them: no sample falls between the two, and each is drawn there as the other is
+        for (const std::uint32_t way : s->ways) {
+            CHECK(shares_an_end(s->g, cap, s->g.fills[way]) == (std::abs(across_of(way) - r) < 1e-6));
+        }
+        // its ring crosses itself at the node, so it has no area for the frame's test at rest, which must not drop it
+        const std::span<const geo::P2> ring(s->g.points.data() + cap.first, cap.count);
+        CHECK(std::abs(geo::signed_area(ring)) < 1e-6);
+        CHECK(cap.min_area < 0);
+        // of each step's two triangles the first alone: the step's part of the gap, and as much over its way, where the
+        // other would lie too and a street drawn at its share be drawn darker. They cover the gap, and nothing but the
+        // gap and the cap's own way
+        ATLAS_REQUIRE(cap.with.has_value());
+        const geo::P2 own = *cap.with == s->ways[0] ? da : de;
+        const geo::P2 other = *cap.with == s->ways[0] ? de : da;
+        const auto corner = [&](std::uint32_t k) { return k < c.rim.size() ? c.rim[k] : c.mirror[cap.count - 1 - k]; };
+        const std::vector<std::array<std::uint32_t, 3>> triangles = triangles_of(s->g, geo::pack(s->g), c.fill);
+        CHECK(triangles.size() == m);
+        const auto covered = [&](const geo::P2& p) {
+            return std::ranges::any_of(triangles, [&](const std::array<std::uint32_t, 3>& t) {
+                return in_triangle(p, corner(t[0]), corner(t[1]), corner(t[2]));
+            });
+        };
+        const auto in_gap = [&](const geo::P2& p) {
+            for (std::size_t k = 0; k + 1 < c.rim.size(); ++k) {
+                if (in_triangle(p, node, c.rim[k], c.rim[k + 1])) return true;
+            }
+            return false;
+        };
+        const auto in_own_way = [&](const geo::P2& p) {
+            const double along = ((p.x - node.x) * own.x) + ((p.z - node.z) * own.z);
+            const double beside = ((p.x - node.x) * own.z) - ((p.z - node.z) * own.x);
+            return along > -1e-6 && std::abs(beside) < r + 1e-6;
+        };
+        std::size_t open = 0;
+        std::size_t astray = 0;
+        constexpr int parts = 10;
+        for (int i = 0; i <= parts; ++i) {
+            for (int j = 0; i + j <= parts; ++j) {
+                const double u = static_cast<double>(i) / parts;
+                const double v = static_cast<double>(j) / parts;
+                const auto at = [&](const geo::P2& p, const geo::P2& q, const geo::P2& t) {
+                    return geo::P2{.x = (p.x * u) + (q.x * v) + (t.x * (1 - u - v)),
+                                   .z = (p.z * u) + (q.z * v) + (t.z * (1 - u - v))};
+                };
+                for (std::size_t k = 0; k + 1 < c.rim.size(); ++k) {
+                    if (!covered(at(c.rim[k], c.rim[k + 1], node))) ++open;
+                }
+                for (const std::array<std::uint32_t, 3>& t : triangles) {
+                    const geo::P2 p = at(corner(t[0]), corner(t[1]), corner(t[2]));
+                    if (!in_gap(p) && !in_own_way(p)) ++astray;
+                }
+            }
+        }
+        CHECK(open == 0);
+        CHECK(astray == 0);
+        // each step 30° at most, the rim's whole the bend, and half a degree where it reaches past a wider way's end
         double whole = 0;
         for (std::size_t k = 0; k + 1 < c.rim.size(); ++k) {
             const auto unit = [&](const geo::P2& p) {
@@ -892,13 +1047,16 @@ TEST_CASE("ground: where two streets' ends bend, one cap fills the gap between t
             CHECK(step <= 30 + 1e-9);
             whole += step;
         }
-        CHECK(std::abs(whole - bend) < 1e-6);
-        // its rim's ends at the square ends' corners (each across one way), and its middle away from both ways
-        const auto across = [&](const geo::P2& p, const geo::P2& d) {
-            return std::abs(((p.x - node.x) * d.x) + ((p.z - node.z) * d.z)) < 1e-6;
+        const bool wider = std::abs(across_of(s->ways[0]) - across_of(s->ways[1])) > 1e-6;
+        CHECK(std::abs(whole - bend - (wider ? 0.5 : 0.0)) < 1e-6);
+        // its rim from its own way's corner to the other's, or that half a degree past it, over the wider way; and its
+        // middle away from both ways
+        const auto along = [&](const geo::P2& p, const geo::P2& d) {
+            return ((p.x - node.x) * d.x) + ((p.z - node.z) * d.z);
         };
-        CHECK(((across(c.rim.front(), da) && across(c.rim.back(), de)) ||
-               (across(c.rim.front(), de) && across(c.rim.back(), da))));
+        CHECK(std::abs(along(c.rim.front(), own)) < 1e-6);
+        CHECK(std::abs(along(c.rim.back(), other) - (wider ? r * atlas::pymath::sin(std::numbers::pi / 360) : 0.0)) <
+              1e-6);
         // (the rim's middle: the mean of its points, on the sector's middle direction; with one step the rim is its
         // two ends alone, each across a way)
         geo::P2 middle{};
@@ -909,7 +1067,6 @@ TEST_CASE("ground: where two streets' ends bend, one cap fills the gap between t
         CHECK(((middle.x - node.x) * da.x) + ((middle.z - node.z) * da.z) < 0);
         CHECK(((middle.x - node.x) * de.x) + ((middle.z - node.z) * de.z) < 0);
         // drawn with the narrower way (with two as wide, either)
-        ATLAS_REQUIRE(cap.with.has_value());
         CHECK(std::abs(across_of(*cap.with) - r) < 1e-6);
         CHECK(std::ranges::find(s->ways, *cap.with) != s->ways.end());
         const geo::Fill& way = s->g.fills[*cap.with];
@@ -1108,6 +1265,16 @@ TEST_CASE("ground: what the app's map alone draws on the canal ring's tile and a
             c.points[0], c.points[1], kib(c.cap_words), kib(c.copy_words), kinds, c.wide[0], c.wide[1],
             c.wide[0] == 0 ? 0.0 : 100.0 * static_cast<double>(c.wide[1]) / static_cast<double>(c.wide[0])));
         CHECK(c.triangles[1] >= c.triangles[0]);
+        // every cap turns about its node as wide as its way, from its way's own end, and is drawn where its way is
+        const CapsKept kept = caps_kept(g, gpu);
+        MESSAGE(std::format("{} caps on {}: {} not as wide as their way all round, {} apart from its end, {} the "
+                            "frame's area test would drop, {} of their vertices marked for the mitre",
+                            kept.caps, what, kept.uneven, kept.adrift, kept.dropped, kept.marked));
+        CHECK(kept.caps > 0);
+        CHECK(kept.uneven == 0);
+        CHECK(kept.adrift == 0);
+        CHECK(kept.dropped == 0);
+        CHECK(kept.marked == 0);
         if (name == "grachten") {
             // the engine maintainer's bound (14 Dec): on the canal ring's tile the caps add at most 10 % to the app's
             // map's triangles, and at most 64 KiB
@@ -1258,6 +1425,8 @@ TEST_CASE("ground: every tile of the bundled packs builds and packs, its triangl
         std::size_t uncovered = 0;
         std::size_t water_off = 0;
         std::size_t misnamed = 0;
+        std::size_t caps = 0;
+        std::size_t caps_off = 0;
         double worst_ms = 0;
         // roadjoins' cost over the pack's tiles (cost_of's a tile)
         struct Cost {
@@ -1325,7 +1494,20 @@ TEST_CASE("ground: every tile of the bundled packs builds and packs, its triangl
             for (std::size_t f = 0; f < g.fills.size(); ++f) {
                 const geo::Fill& fill = g.fills[f];
                 const std::span<const geo::P2> ring(g.points.data() + fill.first, fill.count);
-                const double a = std::abs(geo::signed_area(ring));
+                double a = std::abs(geo::signed_area(ring));
+                if (fill.shown == geo::Shown::app && fill.with) {
+                    // a way's cap, whose ring crosses itself at its node: its triangles cover the gap between the two
+                    // ways' ends, from the node to its rim, and as much again over its own way (to what the vertices'
+                    // floats leave of a triangle as long as the way is wide)
+                    const geo::P2 node = middle_of(ring.front(), ring.back());
+                    const std::size_t places = ring.size() / 2;
+                    std::vector<geo::P2> gap(ring.begin(), ring.begin() + static_cast<std::ptrdiff_t>(places));
+                    gap.push_back(node);
+                    a = 2 * std::abs(geo::signed_area(gap));
+                    ++caps;
+                    const double least = 2e-4 * static_cast<double>(places) * length_of(ring.front(), node);
+                    if (std::abs(covered[f] - a) > least) ++caps_off;
+                }
                 if (fill.kind == geo::FillKind::water) {
                     // the fan's signed areas sum to the piece's, turned as wound turns it
                     const double want = fill.hole ? -a : a;
@@ -1340,6 +1522,7 @@ TEST_CASE("ground: every tile of the bundled packs builds and packs, its triangl
         MESSAGE(
             std::string(name) << ": " << fills << " fills, " << strokes << " strokes; " << uncovered
                               << " fills whose triangles' area is not their ring's (folded ribbons, crossing rings), "
+                              << caps_off << " of " << caps << " caps whose triangles are not their gap's, "
                               << water_off << " water pieces off; the slowest tile built and packed in " << worst_ms
                               << " ms");
         const auto tiles = static_cast<double>(std::max<std::size_t>(cost.tiles, 1));
@@ -1355,6 +1538,8 @@ TEST_CASE("ground: every tile of the bundled packs builds and packs, its triangl
             cost.most_copy_words, kib(cost.most_copy_words), cost.most_at[0], cost.most_at[1]));
         CHECK(water_off == 0);
         CHECK(misnamed == 0);
+        CHECK(caps > 0);
+        CHECK(caps_off == 0);
         CHECK(static_cast<double>(uncovered) < 0.02 * static_cast<double>(fills));
     }
 }

@@ -4,7 +4,8 @@
 // meet, drawn straight down in the app's map. Each way ends square across its last segment, so where two meet the
 // outside of the corner lies open (geometry/Ribbons.cpp's ribbon). No sample inside the outer corner within the
 // streets' half width of where they meet is the ground's colour; one a metre past that half width, along the corner's
-// outer bisector, is, and so is one a metre past each way's free end (nothing reaches past a dead end).
+// outer bisector, is, and so is one a metre past each way's free end (nothing reaches past a dead end). And where a
+// street turns by so little that the open notch is a few pixels wide, the ground does not show along the notch's sides.
 #if !defined(__ANDROID__)
 
 #include "base/arena.hpp"
@@ -74,30 +75,50 @@ std::array<double, 2> along(double degrees, double metres) {
     return {metres * pymath::sin(r), metres * pymath::cos(r)};
 }
 
-/// The window: at (0, 13) two residential streets 6 m wide leave one node 12 m north and 12 m at a bearing of 60°;
-/// at (0, -13) one street mapped as two ways comes 12 m from the south and turns 60° there, on 12 m at a bearing of
-/// 60°. Its pack written to the tests' scratch folder.
-[[nodiscard]] std::string roadjoins_window() {
-    const auto way = [](int id, const std::string& a, const std::string& b) {
-        return std::format(R"({{"type": "way", "id": {}, "tags": {{"highway": "residential", "width": "6"}}, )"
-                           R"("geometry": [{}, {}]}})",
-                           id, a, b);
-    };
-    const std::array<double, 2> v = along(60.0, 12.0);
+/// The streets' half width, metres.
+constexpr double half_width = 3.0;
+
+/// A residential street 6 m wide from `a` to `b` (Overpass JSON).
+std::string street(int id, const std::string& a, const std::string& b) {
+    return std::format(R"({{"type": "way", "id": {}, "tags": {{"highway": "residential", "width": "6"}}, )"
+                       R"("geometry": [{}, {}]}})",
+                       id, a, b);
+}
+
+/// The window of `ways` (Overpass JSON elements), its pack written to the tests' scratch folder `name`.
+[[nodiscard]] std::string window_of(std::string_view name, const std::string& ways) {
     const std::string data =
-        std::string(R"({"version": 0.6, "osm3s": {"timestamp_osm_base": "2026-12-07T22:00:00Z"}, "elements": [)") +
-        way(101, at(0, 13), at(0, 25)) + ", " + way(102, at(0, 13), at(v[0], 13 + v[1])) + ", " +
-        way(103, at(0, -25), at(0, -13)) + ", " + way(104, at(0, -13), at(v[0], -13 + v[1])) + "]}";
+        R"({"version": 0.6, "osm3s": {"timestamp_osm_base": "2026-12-07T22:00:00Z"}, "elements": [)" + ways + "]}";
     const load::WindowPlace place = load::place_of(window_tile);
     const auto built = load::build_window(std::as_bytes(std::span(data.data(), data.size())), window_tile, place);
     ATLAS_REQUIRE_OR_RETURN(std::string(), built.has_value(), built.error().what);
-    const std::filesystem::path folder = std::filesystem::path(ATLAS_TEST_SCRATCH) / "roadjoins-vk";
+    const std::filesystem::path folder = std::filesystem::path(ATLAS_TEST_SCRATCH) / name;
     std::filesystem::create_directories(folder);
     const std::filesystem::path file = folder / "window.atlas";
     std::ofstream out(file, std::ios::binary | std::ios::trunc);
     out.write(reinterpret_cast<const char*>(built->pack.data()), // NOLINT: the pack's bytes as chars
               static_cast<std::streamsize>(built->pack.size()));
     return file.string();
+}
+
+/// The corners' window: at (0, 13) two streets leave one node 12 m north and 12 m at a bearing of 60°; at (0, -13) one
+/// street mapped as two ways comes 12 m from the south and turns 60° there, on 12 m at a bearing of 60°.
+[[nodiscard]] std::string corners_window() {
+    const std::array<double, 2> v = along(60.0, 12.0);
+    return window_of("roadjoins-vk",
+                     street(101, at(0, 13), at(0, 25)) + ", " + street(102, at(0, 13), at(v[0], 13 + v[1])) + ", " +
+                         street(103, at(0, -25), at(0, -13)) + ", " + street(104, at(0, -13), at(v[0], -13 + v[1])));
+}
+
+/// The notches' window: two streets mapped as two ways each, which come 11 m from the south and go on 11 m, the one
+/// turning 3.2° at (0, 13), as Weesperstraat does where two of its ways meet, the other 10° at (0, -13). Their square
+/// ends leave notches 17 cm and 52 cm wide at the rim.
+[[nodiscard]] std::string notches_window() {
+    const std::array<double, 2> a = along(3.2, 11.0);
+    const std::array<double, 2> b = along(10.0, 11.0);
+    return window_of("roadjoins-vk-notches",
+                     street(111, at(0, 2), at(0, 13)) + ", " + street(112, at(0, 13), at(a[0], 13 + a[1])) + ", " +
+                         street(113, at(0, -24), at(0, -13)) + ", " + street(114, at(0, -13), at(b[0], -13 + b[1])));
 }
 
 /// A street's centreline (a street keeps no line): the middles of its ribbon's points and their mirrors.
@@ -114,6 +135,7 @@ std::vector<geo::P2> centre_of(const geo::GroundTile& g, const geo::Fill& f) {
 /// What a sample is for.
 enum class Want : std::uint8_t {
     corner,   ///< inside a meeting's outer corner, within the half width: the street's
+    side,     ///< along a corner's side (a way's square end), to 2 px short of the half width: the street's
     past,     ///< a metre past the half width along the outer bisector: the ground's
     free_end, ///< a metre past a way's free end: the ground's
     street,   ///< a meeting's reference: on a way's centreline 6 m from where they meet
@@ -247,6 +269,16 @@ std::optional<gpu::Pixels> draw(const test::Session& session, const std::string&
                              .px = project({.x = j0.x + (r * pymath::cos(phi)), .z = j0.z + (r * pymath::sin(phi))})});
                     }
                 }
+                const std::array<double, 2> node = project(j0);
+                const std::array<double, 2> metre = project(plus(j0, side(a), 1.0));
+                const double px_per_m = pymath::hypot(metre[0] - node[0], metre[1] - node[1]);
+                const int halves = static_cast<int>(2 * ((half_width * px_per_m) - 2.0));
+                for (int k = 1; k <= halves; ++k) {
+                    for (const geo::P2& s : {side(a), side(b)}) {
+                        samples.push_back(
+                            {.meeting = meetings, .want = Want::side, .px = project(plus(j0, s, 0.5 * k / px_per_m))});
+                    }
+                }
                 samples.push_back({.meeting = meetings, .want = Want::past, .px = project(plus(j0, o, 4.0))});
                 samples.push_back({.meeting = meetings, .want = Want::street, .px = project(plus(j0, a, 6.0))});
                 samples.push_back({.meeting = meetings, .want = Want::ground, .px = project(plus(j0, o, 12.0))});
@@ -262,6 +294,84 @@ std::optional<gpu::Pixels> draw(const test::Session& session, const std::string&
     for (const std::string& m : session.take_messages()) CHECK_MESSAGE(false, m);
     renderer->reset();
     return gpu::to_rgba8(*packed);
+}
+
+/// What a drawn window's samples show.
+struct Seen {
+    std::size_t corner = 0;        ///< the samples inside the corners
+    std::size_t corner_ground = 0; ///< of them, those nearer the ground's colour than the street's
+    std::size_t past_street = 0;   ///< of the samples past the corners, those nearer the street's
+    std::size_t free_ends = 0;     ///< the samples past the free ends
+    std::size_t free_street = 0;   ///< of them, those nearer the street's
+    std::size_t sides = 0;         ///< the samples along the notches' sides
+    std::size_t sides_ground = 0;  ///< of them, those whose pixel is over a tenth the ground's colour
+    double most = 0;               ///< the greatest share of the ground's colour among them
+};
+
+/// The samples of a window of `meetings` meetings against its picture: each by its meeting's two references (a free
+/// end by the first's: one window, one street colour, one ground), the sides by how far their pixel's colour lies from
+/// the street's toward the ground's. Nothing where a reference lies outside the frame.
+std::optional<Seen> seen_in(const gpu::Pixels& px, const std::vector<Sample>& samples, std::size_t meetings) {
+    const auto colour = [&](const std::array<double, 2>& p) -> std::optional<std::array<int, 3>> {
+        if (p[0] < 0.0 || p[1] < 0.0 || p[0] >= static_cast<double>(px.width) ||
+            p[1] >= static_cast<double>(px.height)) {
+            return std::nullopt;
+        }
+        const std::size_t i = (static_cast<std::size_t>(p[1]) * px.width) + static_cast<std::size_t>(p[0]);
+        return std::array<int, 3>{px.rgba[i * 4], px.rgba[(i * 4) + 1], px.rgba[(i * 4) + 2]};
+    };
+    const auto apart = [](const std::array<int, 3>& p, const std::array<int, 3>& q) {
+        return ((p[0] - q[0]) * (p[0] - q[0])) + ((p[1] - q[1]) * (p[1] - q[1])) + ((p[2] - q[2]) * (p[2] - q[2]));
+    };
+    std::vector<std::optional<std::array<int, 3>>> streets(meetings);
+    std::vector<std::optional<std::array<int, 3>>> grounds(meetings);
+    for (const Sample& s : samples) {
+        if (s.want == Want::street) streets.at(s.meeting) = colour(s.px);
+        if (s.want == Want::ground) grounds.at(s.meeting) = colour(s.px);
+    }
+    std::vector<std::array<int, 3>> street_of;
+    std::vector<std::array<int, 3>> ground_of;
+    for (std::size_t m = 0; m < meetings; ++m) {
+        const std::optional<std::array<int, 3>>& st = streets[m];
+        const std::optional<std::array<int, 3>>& gr = grounds[m];
+        ATLAS_REQUIRE_OR_RETURN(std::nullopt, st.has_value() && gr.has_value(),
+                                "a meeting's references lie outside the frame");
+        CHECK(apart(*st, *gr) >= 400);
+        street_of.push_back(*st);
+        ground_of.push_back(*gr);
+    }
+    Seen out;
+    for (const Sample& s : samples) {
+        if (s.want == Want::street || s.want == Want::ground) continue;
+        const std::optional<std::array<int, 3>> c = colour(s.px);
+        CHECK(c.has_value());
+        if (!c) continue;
+        const std::size_t m = s.want == Want::free_end ? 0 : s.meeting;
+        const std::array<int, 3>& st = street_of.at(m);
+        const std::array<int, 3>& gr = ground_of.at(m);
+        const bool on_street = apart(*c, st) < apart(*c, gr);
+        switch (s.want) {
+        case Want::corner:
+            ++out.corner;
+            out.corner_ground += on_street ? 0U : 1U;
+            break;
+        case Want::side: {
+            int toward = 0;
+            for (std::size_t k = 0; k < 3; ++k) toward += ((*c)[k] - st[k]) * (gr[k] - st[k]);
+            const double share = static_cast<double>(toward) / apart(st, gr);
+            ++out.sides;
+            out.sides_ground += share > 0.1 ? 1U : 0U;
+            out.most = std::max(out.most, share);
+            break;
+        }
+        case Want::past: out.past_street += on_street ? 1U : 0U; break;
+        default:
+            ++out.free_ends;
+            out.free_street += on_street ? 1U : 0U;
+            break;
+        }
+    }
+    return out;
 }
 
 /// The Westerkerk home (first_picture_vk_test's, amsterdam.py's main camera): 10 m west and 30 m north of the
@@ -325,7 +435,7 @@ struct WideRuns {
 TEST_CASE("roadjoins: where two streets meet, the outside of their corner is the streets', in the app's map") {
     auto session = test::open_session();
     if (!session) return;
-    const std::string path = roadjoins_window();
+    const std::string path = corners_window();
     ATLAS_REQUIRE(!path.empty(), "the window was not built");
     std::vector<Sample> samples;
     std::size_t meetings = 0;
@@ -333,65 +443,51 @@ TEST_CASE("roadjoins: where two streets meet, the outside of their corner is the
     const auto px = draw(*session, path, 120.0, samples, meetings);
     ATLAS_REQUIRE(px.has_value(), "the window was not drawn");
     CHECK(meetings == 2);
-    const auto colour = [&](const std::array<double, 2>& p) -> std::optional<std::array<int, 3>> {
-        if (p[0] < 0.0 || p[1] < 0.0 || p[0] >= static_cast<double>(px->width) ||
-            p[1] >= static_cast<double>(px->height)) {
-            return std::nullopt;
-        }
-        const std::size_t i = (static_cast<std::size_t>(p[1]) * px->width) + static_cast<std::size_t>(p[0]);
-        return std::array<int, 3>{px->rgba[i * 4], px->rgba[(i * 4) + 1], px->rgba[(i * 4) + 2]};
-    };
-    const auto apart = [](const std::array<int, 3>& p, const std::array<int, 3>& q) {
-        return ((p[0] - q[0]) * (p[0] - q[0])) + ((p[1] - q[1]) * (p[1] - q[1])) + ((p[2] - q[2]) * (p[2] - q[2]));
-    };
-    // each meeting's two references, then each sample by the colour it is nearer
-    std::vector<std::optional<std::array<int, 3>>> street(meetings);
-    std::vector<std::optional<std::array<int, 3>>> ground(meetings);
-    for (const Sample& s : samples) {
-        if (s.want == Want::street) street.at(s.meeting) = colour(s.px);
-        if (s.want == Want::ground) ground.at(s.meeting) = colour(s.px);
-    }
-    std::size_t corner = 0;
-    std::size_t corner_ground = 0;
-    std::size_t past_street = 0;
-    std::size_t free_ends = 0;
-    std::size_t free_street = 0;
-    std::vector<std::array<int, 3>> street_of;
-    std::vector<std::array<int, 3>> ground_of;
-    for (std::size_t m = 0; m < meetings; ++m) {
-        const std::optional<std::array<int, 3>>& st = street[m];
-        const std::optional<std::array<int, 3>>& gr = ground[m];
-        ATLAS_REQUIRE(st.has_value() && gr.has_value(), "a meeting's references lie outside the frame");
-        CHECK(apart(*st, *gr) >= 400);
-        street_of.push_back(*st);
-        ground_of.push_back(*gr);
-    }
-    for (const Sample& s : samples) {
-        if (s.want == Want::street || s.want == Want::ground) continue;
-        const std::optional<std::array<int, 3>> c = colour(s.px);
-        CHECK(c.has_value());
-        if (!c) continue;
-        // a free end is told by the first meeting's references (one window, one street colour, one ground)
-        const std::size_t m = s.want == Want::free_end ? 0 : s.meeting;
-        const bool on_street = apart(*c, street_of.at(m)) < apart(*c, ground_of.at(m));
-        if (s.want == Want::corner) {
-            ++corner;
-            corner_ground += on_street ? 0U : 1U;
-        } else if (s.want == Want::past) {
-            past_street += on_street ? 1U : 0U;
-        } else {
-            ++free_ends;
-            free_street += on_street ? 1U : 0U;
-        }
-    }
+    const std::optional<Seen> seen = seen_in(*px, samples, meetings);
+    ATLAS_REQUIRE(seen.has_value());
     MESSAGE(std::format("of {} samples inside the {} corners within the half width, {} the ground's; {} of {} a metre "
-                        "past the half width the street's; {} of {} a metre past a free end the street's",
-                        corner, meetings, corner_ground, past_street, meetings, free_street, free_ends));
-    CHECK(corner == 9 * meetings);
-    CHECK(corner_ground == 0);
-    CHECK(past_street == 0);
-    CHECK(free_ends == 4);
-    CHECK(free_street == 0);
+                        "past the half width the street's; {} of {} a metre past a free end the street's; of {} along "
+                        "the corners' sides {} over a tenth the ground's, the most {:.0f} %",
+                        seen->corner, meetings, seen->corner_ground, seen->past_street, meetings, seen->free_street,
+                        seen->free_ends, seen->sides, seen->sides_ground, 100 * seen->most));
+    CHECK(seen->corner == 9 * meetings);
+    CHECK(seen->corner_ground == 0);
+    CHECK(seen->past_street == 0);
+    CHECK(seen->free_ends == 4);
+    CHECK(seen->free_street == 0);
+    CHECK(seen->sides > 0);
+    CHECK(seen->sides_ground == 0);
+}
+
+TEST_CASE("roadjoins: where a street turns a little, the ground does not show along the sides of its notch") {
+    // a street 6 m wide that turns 3.2° and one that turns 10° (their notches 17 and 52 cm wide at the rim), straight
+    // down from 120 m and 400 m: 5 and 16 px wide, then 1.6 and 4.8. A street narrower than 8 px has its sides drawn by
+    // their coverage, half a pixel of it either side of the edge, and one under 2 px is drawn 2 px wide at its share
+    // (ground.slang's soft_point): a cap measured across its notch has the notch's two sides drawn so, where they lie
+    // on the ways' square ends, and the ground shows between them, up to half of a pixel, a dotted line across the
+    // street (the look's crossing scene of 14 Dec 2026: Weesperstraat where ways 38322390 and 7370553 meet)
+    auto session = test::open_session();
+    if (!session) return;
+    const std::string path = notches_window();
+    ATLAS_REQUIRE(!path.empty(), "the window was not built");
+    for (const double distance : {120.0, 400.0}) {
+        CAPTURE(distance);
+        std::vector<Sample> samples;
+        std::size_t meetings = 0;
+        const auto px = draw(*session, path, distance, samples, meetings);
+        ATLAS_REQUIRE(px.has_value(), "the window was not drawn");
+        CHECK(meetings == 2);
+        const std::optional<Seen> seen = seen_in(*px, samples, meetings);
+        ATLAS_REQUIRE(seen.has_value());
+        MESSAGE(std::format("from {:.0f} m: of {} samples along the notches' sides {} over a tenth the ground's, the "
+                            "most {:.0f} %; of {} between them {} the ground's",
+                            distance, seen->sides, seen->sides_ground, 100 * seen->most, seen->corner,
+                            seen->corner_ground));
+        CHECK(seen->sides > 0);
+        CHECK(seen->sides_ground == 0);
+        CHECK(seen->corner_ground == 0);
+        CHECK(seen->past_street == 0);
+    }
 }
 
 TEST_CASE("roadjoins: the street vertices a frame at the Westerkerk home draws in the app's map, and the words their "
