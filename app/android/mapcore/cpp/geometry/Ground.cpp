@@ -130,17 +130,22 @@ private:
     return (bits >> 63U) != 0 ? ~bits : bits | (std::uint64_t{1} << 63U);
 }
 
-/// The points of one family's drawn lines in a tile by level, which of them more than one line passes through, and at
-/// each such point, a node (the points equal, since node ids do not reach a tile), the lines' ways out of it as they
-/// are laid: a line's end gives one, a line running through two, and a closed line's closing point two ends, where its
-/// ribbon's ends meet. Builder::caps judges each node's ways out for the one cap it may need (Builder::node_cap).
+/// The points of a tile's drawn lines by family, which of them more than one line passes through, and at each such
+/// point, a node (the points equal, since node ids do not reach a tile), the lines' ways out of it as they are laid,
+/// each with its line's level: a line's end gives one, a line running through two, and a closed line's closing point
+/// two ends, where its ribbon's ends meet. Builder::caps judges each node's ways out for the one cap it may need
+/// (Builder::node_cap).
 class Meets {
 public:
-    /// A line's way out of a node: its direction (a unit vector), its half width as the app's map draws it, its fill,
-    /// whether the line ends there (else it runs through), and the node's index.
+    /// The lines capped where two of a family meet; none is joined to another family's.
+    enum class Family : std::uint8_t { street, rail, big, taxiway };
+
+    /// A line's way out of a node: its direction (a unit vector), its half width as the app's map draws it, its line's
+    /// level (level_of) and fill, whether the line ends there (else it runs through), and the node's index.
     struct Out {
         P2 along;
         double r = 0;
+        std::int64_t level = 0;
         std::uint32_t fill = 0;
         bool end = false;
         std::uint32_t node = 0;
@@ -153,30 +158,30 @@ public:
         outs_.clear();
     }
 
-    /// Line `line`'s points at `level` (every line's, before any is laid).
-    void add(std::int64_t level, std::uint32_t line, std::span<const P2> pts) {
+    /// The points of line `line` of `family` (every line's, before any is laid).
+    void add(Family family, std::uint32_t line, std::span<const P2> pts) {
         for (const P2& p : pts) {
-            const auto [it, fresh] = seen_.try_emplace(key(level, p), line);
+            const auto [it, fresh] = seen_.try_emplace(key(family, p), line);
             if (!fresh && it->second != line) it->second = shared;
         }
     }
 
-    /// Whether another line than the one whose end it is passes through p at `level`.
-    [[nodiscard]] bool shared_at(std::int64_t level, const P2& p) const {
-        const auto it = seen_.find(key(level, p));
+    /// Whether more than one line of `family` passes through p.
+    [[nodiscard]] bool shared_at(Family family, const P2& p) const {
+        const auto it = seen_.find(key(family, p));
         return it != seen_.end() && it->second == shared;
     }
 
-    /// A laid line's ways out of the nodes it passes through at `level`: its centreline `c` (its points as add took
-    /// them), drawn `r` out from its middle, its fill `fill`. A closed line's closing point is a node of its own.
-    void meet(std::int64_t level, std::span<const P2> c, double r, std::uint32_t fill) {
+    /// A laid line's ways out of the nodes it passes through, at its `level`: its centreline `c` (its points as add
+    /// took them), drawn `r` out from its middle, its fill `fill`. A closed line's closing point is a node by itself.
+    void meet(Family family, std::int64_t level, std::span<const P2> c, double r, std::uint32_t fill) {
         const std::size_t n = c.size();
         if (n < 2 || !(r > 0.0) || !std::isfinite(r)) return;
         const bool closed = n >= 3 && c.front() == c.back();
         for (std::size_t k = 0; k < n; ++k) {
             const bool closing = closed && (k == 0 || k + 1 == n);
-            if (!closing && !shared_at(level, c[k])) continue;
-            const auto [it, fresh] = nodes_.try_emplace(key(level, c[k]), static_cast<std::uint32_t>(at_.size()));
+            if (!closing && !shared_at(family, c[k])) continue;
+            const auto [it, fresh] = nodes_.try_emplace(key(family, c[k]), static_cast<std::uint32_t>(at_.size()));
             if (fresh) at_.push_back(c[k]);
             // toward the first point apart from it each way along the line: an end's one way, an inner point's two
             for (const bool forward : {false, true}) {
@@ -193,15 +198,17 @@ public:
                 }
                 if (!along) continue;
                 const bool end = forward ? k == 0 : k + 1 == n;
-                outs_.push_back({.along = *along, .r = r, .fill = fill, .end = end, .node = it->second});
+                outs_.push_back(
+                    {.along = *along, .r = r, .level = level, .fill = fill, .end = end, .node = it->second});
             }
         }
     }
 
-    /// Each node's ways out, the nodes in the order the lines first met them: f(its point, its ways out).
+    /// Each node's ways out, the nodes in the order the lines first met them and a node's ways out by level, the lowest
+    /// first: f(its point, its ways out).
     template <typename F>
     void each(const F& f) {
-        std::ranges::stable_sort(outs_, {}, &Out::node);
+        std::ranges::stable_sort(outs_, {}, [](const Out& o) { return std::pair{o.node, o.level}; });
         for (std::size_t i = 0; i < outs_.size();) {
             std::size_t j = i + 1;
             while (j < outs_.size() && outs_[j].node == outs_[i].node) ++j;
@@ -220,7 +227,7 @@ public:
 private:
     static constexpr std::uint32_t shared = 0xFFFF'FFFFU;
     struct Key {
-        std::int64_t level = 0;
+        Family family = Family::street;
         std::uint64_t x = 0;
         std::uint64_t z = 0;
         friend constexpr bool operator==(const Key&, const Key&) = default;
@@ -228,15 +235,16 @@ private:
     struct Hash {
         [[nodiscard]] std::size_t operator()(const Key& k) const noexcept {
             std::uint64_t h = (k.x * 0x9E37'79B9'7F4A'7C15ULL) ^ (k.z + 0x632B'E59B'D9B4'E019ULL + (h_shift(k.x)));
-            h ^= static_cast<std::uint64_t>(k.level) * 0xC2B2'AE3D'27D4'EB4FULL;
+            h ^= static_cast<std::uint64_t>(k.family) * 0xC2B2'AE3D'27D4'EB4FULL;
             return static_cast<std::size_t>(h ^ (h >> 29U));
         }
         [[nodiscard]] static std::uint64_t h_shift(std::uint64_t v) noexcept { return (v << 6U) + (v >> 2U); }
     };
-    [[nodiscard]] static Key key(std::int64_t level, const P2& p) noexcept {
+    [[nodiscard]] static Key key(Family family, const P2& p) noexcept {
         // (+ 0.0 takes -0 as +0)
-        return {
-            .level = level, .x = std::bit_cast<std::uint64_t>(p.x + 0.0), .z = std::bit_cast<std::uint64_t>(p.z + 0.0)};
+        return {.family = family,
+                .x = std::bit_cast<std::uint64_t>(p.x + 0.0),
+                .z = std::bit_cast<std::uint64_t>(p.z + 0.0)};
     }
     std::unordered_map<Key, std::uint32_t, Hash> seen_;
     std::unordered_map<Key, std::uint32_t, Hash> nodes_;
@@ -356,12 +364,13 @@ private:
     /// the nearest view (out_.half_pixel) at its rim, r times the sweep wide, r the narrower half width of the two ways
     /// bounding the gap. Else the gap's sector between their square ends: from the first way's normal into the gap the
     /// sweep round (both a unit counterclockwise, x toward z), r out, with the narrower way's fill (the first's where
-    /// the two are as wide).
+    /// the two are as wide); and the lower of the two's levels.
     struct NodeCap {
         P2 from;
         double sweep = 0;
         double r = 0;
         std::uint32_t fill = 0;
+        std::int64_t level = 0;
     };
     [[nodiscard]] std::optional<NodeCap> node_cap(std::span<const Meets::Out> outs) {
         double widest_end = -1.0;
@@ -397,7 +406,8 @@ private:
         return NodeCap{.from = {.x = -outs[a].along.z, .z = outs[a].along.x},
                        .sweep = sweep,
                        .r = r,
-                       .fill = outs[b].r < outs[a].r ? outs[b].fill : outs[a].fill};
+                       .fill = outs[b].r < outs[a].r ? outs[b].fill : outs[a].fill,
+                       .level = std::min(outs[a].level, outs[b].level)};
     }
 
     /// The cap at node `at` (node_cap's `c`), the app's map's alone and drawn only with its way `way` (Fill::shown,
@@ -444,11 +454,20 @@ private:
         f.key = w.key;
     }
 
-    /// The caps of the family whose laid lines meets_ holds: one at each node that needs one (node_cap), drawn with
+    /// The caps of the families whose laid lines meets_ holds: one at each node that needs one (node_cap), drawn with
     /// the narrower way bounding its gap, as wide as it is mapped where the app's map lays that way so (wide_group).
+    /// Where a family's lines meet at more than one level, as a bridge's ends and their approach's do, all of them
+    /// together say whether they leave ground uncovered, and the cap is that of the lower of the two levels whose ways
+    /// bound the gap, by that level's ways alone. Judged level by level, two pieces of a bridge leave a gap that their
+    /// approach covers, and their cap would lie over the approach at the bridge's height (the tram's corner at
+    /// Muntplein, the look's tram scene of 14 Dec 2026). None where that level has one end there alone: the levels join
+    /// square, as mapped.
     void caps() {
         meets_.each([&](const P2& at, std::span<const Meets::Out> outs) {
-            const std::optional<NodeCap> c = node_cap(outs);
+            const std::optional<NodeCap> gap = node_cap(outs);
+            if (!gap) return;
+            const std::optional<NodeCap> c =
+                node_cap(std::ranges::equal_range(outs, gap->level, {}, &Meets::Out::level));
             if (!c) return;
             const bool widened = wide_group(out_.fills[c->fill].group, out_.fills[c->fill].sub);
             cap(c->fill, at, *c, widened);
@@ -513,18 +532,14 @@ private:
         CellOf cell_of(*l);
         const std::uint8_t surface = l->schema->slot("tag:surface");
         const std::uint8_t surface_colour = l->schema->slot("tag:surface:colour");
-        // the points every drawn street passes through, by level, for the caps where streets meet
-        const auto level_of = [&](std::uint32_t i) {
-            return Meets::level_of(l->boolean(tl::road::bridge, i).value_or(false),
-                                   l->decimal(tl::road::layer, i).value_or(0.0));
-        };
+        // the points every drawn street passes through, for the caps where streets meet
         meets_.clear();
         for (std::uint32_t i = 0; i < l->count; ++i) {
             const tl::RingView r = l->ring(tl::road::line, i);
             const auto drawn = group_of_key(static_cast<std::uint64_t>(l->integer(tl::road::ground_key, i)));
             if (r.size() < 2 || !drawn) continue;
             meet_points(r);
-            meets_.add(level_of(i), i, meet_points_);
+            meets_.add(Meets::Family::street, i, meet_points_);
         }
         for (std::uint32_t i = 0; i < l->count; ++i) {
             const std::uint8_t cell = cell_of(i);
@@ -560,8 +575,9 @@ private:
             const Paint paint{.day = c, .night = c.a == 0 ? c : darken(c, 0.2)};
             fill(FillKind::road, *g, static_cast<std::uint32_t>(tl::ground_key::order(key)), cell, first,
                  static_cast<std::uint32_t>(ribbon_.size()), y, 900, 0.2, paint);
-            // its ways out of the nodes where it meets another street at its level, for their caps (caps)
-            meets_.meet(level_of(i), centre_, w / 2, static_cast<std::uint32_t>(out_.fills.size() - 1));
+            // its ways out of the nodes where it meets another street, at its level, for their caps (caps)
+            meets_.meet(Meets::Family::street, Meets::level_of(bridge, l->decimal(tl::road::layer, i).value_or(0.0)),
+                        centre_, w / 2, static_cast<std::uint32_t>(out_.fills.size() - 1));
             // the road loop's marks, the roads class by class, data order within a class: a bridge's lines (by day
             // without weather: the sides of ribbon(pts, w / 2 + 0.3) at 1.1, each a path), then a sett road's courses
             const bool sett = sf && *sf == "sett";
@@ -686,31 +702,34 @@ private:
         const std::uint8_t lanes_tag = l->schema->slot("tag:lanes");
         const std::uint8_t width_tag = l->schema->slot("tag:width");
         const std::uint8_t ref_tag = l->schema->slot("tag:ref");
-        // the points every drawn rail (its ballast), big road and taxiway passes through, by family and level, for the
-        // caps where two of a family meet
-        const auto family_of = [&](std::uint32_t i) -> std::int64_t {
+        // the points every drawn rail (its ballast), big road and taxiway passes through, by family, for the caps where
+        // two of a family meet
+        const auto family_of = [&](std::uint32_t i) -> std::optional<Meets::Family> {
             switch (l->integer(tl::line::source, i)) {
-            case 1: return l->boolean(crane, i).value_or(false) ? 0 : 1;
-            case 2: return 2;
+            case 1:
+                if (l->boolean(crane, i).value_or(false)) return std::nullopt;
+                return Meets::Family::rail;
+            case 2: return Meets::Family::big;
             case 3: {
                 const std::string_view kind = l->string(tl::line::kind, i).value_or("");
-                return kind == "taxiway" || kind == "taxilane" || kind == "stopway" ? 3 : 0;
+                if (kind == "taxiway" || kind == "taxilane" || kind == "stopway") return Meets::Family::taxiway;
+                return std::nullopt;
             }
-            default: return 0;
+            default: return std::nullopt;
             }
         };
-        const auto level_of = [&](std::uint32_t i, std::int64_t family) {
-            return (Meets::level_of(false, l->decimal(tl::line::layer, i).value_or(0.0)) * 4) + family;
+        const auto level_of = [&](std::uint32_t i) {
+            return Meets::level_of(false, l->decimal(tl::line::layer, i).value_or(0.0));
         };
         meets_.clear();
         for (std::uint32_t i = 0; i < l->count; ++i) {
-            const std::int64_t family = family_of(i);
-            if (family == 0) continue;
+            const std::optional<Meets::Family> family = family_of(i);
+            if (!family) continue;
             const tl::RingView r = l->ring(tl::line::line, i);
             const auto drawn = group_of_key(static_cast<std::uint64_t>(l->integer(tl::line::ground_key, i)));
             if (r.size() < 2 || !drawn) continue;
             meet_points(r);
-            meets_.add(level_of(i, family), i, meet_points_);
+            meets_.add(*family, i, meet_points_);
         }
         for (std::uint32_t i = 0; i < l->count; ++i) {
             const std::uint8_t cell = cell_of(i);
@@ -727,7 +746,7 @@ private:
             switch (l->integer(tl::line::source, i)) {
             case 0: tram(cell, order, c0, n); break;
             case 1:
-                if (g) rail(cell, *g, order, c0, n, l->boolean(crane, i).value_or(false), level_of(i, 1));
+                if (g) rail(cell, *g, order, c0, n, l->boolean(crane, i).value_or(false), level_of(i));
                 break;
             case 2:
                 if (g) {
@@ -735,7 +754,7 @@ private:
                     key_.sort = orderable(l->decimal(tl::line::layer, i).value_or(0.0));
                     big(cell, *g, order, c0, n, l->string(tl::line::hw, i).value_or(""),
                         l->decimal(tl::line::layer, i).value_or(0.0), l->string(lanes_tag, i), l->string(width_tag, i),
-                        level_of(i, 2));
+                        level_of(i));
                 }
                 break;
             case 3:
@@ -745,7 +764,7 @@ private:
                     const std::optional<int> rank = aero_order(kind);
                     if (!rank) break;
                     key_.sort = orderable(static_cast<double>(*rank));
-                    aero(cell, *g, order, c0, n, kind, l->string(width_tag, i), l->string(ref_tag, i), level_of(i, 3));
+                    aero(cell, *g, order, c0, n, kind, l->string(width_tag, i), l->string(ref_tag, i), level_of(i));
                 }
                 break;
             case 5:
@@ -799,8 +818,8 @@ private:
     }
 
     /// draw_over's rail: the ballast (its ribbon; a crane rail's 0.5, tested and not drawn) and the two rails; the
-    /// app's map's mitred (Bend::mitre) where they lie apart from the renders', and the ballast's caps where it meets
-    /// another rail's at its level (`level`).
+    /// app's map's mitred (Bend::mitre) where they lie apart from the renders'; and the ballast's ways out of the nodes
+    /// where it meets another rail's, at its level (`level`), for their caps (caps).
     void rail(std::uint8_t cell, std::uint16_t g, std::uint32_t order, std::uint32_t c0, std::uint32_t n, bool is_crane,
               std::int64_t level) {
         if (!is_crane) {
@@ -812,7 +831,7 @@ private:
             // the renders' ballast: where the app's map draws its mitred one, the twin's alone (for the parity cut)
             ballast(cell, g, order, c0, n, ribbon_, apart ? Shown::renders : Shown::both);
             if (apart) ballast(cell, g, order, c0, n, app_ribbon_, Shown::app);
-            meets_.meet(level, centre_, style_.ballast_half_width / 2,
+            meets_.meet(Meets::Family::rail, level, centre_, style_.ballast_half_width / 2,
                         static_cast<std::uint32_t>(out_.fills.size() - 1));
         }
         bool apart = false;
@@ -866,8 +885,8 @@ private:
     }
 
     /// draw_over's big road: its asphalt, its edge lines and its lane lines; the lines' app's map's copies mitred
-    /// (Bend::mitre) where they lie apart from the renders', and the asphalt's caps where it meets another big road
-    /// at its level (`level`).
+    /// (Bend::mitre) where they lie apart from the renders'; and the asphalt's ways out of the nodes where it meets
+    /// another big road, at its level (`level`), for their caps (caps).
     void big(std::uint8_t cell, std::uint16_t g, std::uint32_t order, std::uint32_t c0, std::uint32_t n,
              std::string_view hw, double layer, std::optional<std::string_view> lanes_tag,
              std::optional<std::string_view> width_tag, std::int64_t level) {
@@ -884,7 +903,7 @@ private:
                        {.day = rgba(style_.asphalt.day), .night = rgba(style_.asphalt.night)});
         f.line = c0;
         f.line_count = n;
-        meets_.meet(level, centre_, w / 2, asphalt);
+        meets_.meet(Meets::Family::big, level, centre_, w / 2, asphalt);
         const Width sw{.css = 0, .metres = style_.road_lines_width, .at = out_.points[c0 + (n / 2)]};
         const Paint line_paint{.day = rgba(style_.road_lines.day), .night = rgba(style_.road_lines.night)};
         // the edge lines: lineD(offset(w / 2 - 0.5)) + lineD(offset(-(w / 2 - 0.5))), at y + 0.01
@@ -1006,8 +1025,9 @@ private:
                            600, 0.3, paint_of(style_.taxiway_pavement));
             f.line = c0;
             f.line_count = n;
-            // its ways out of the nodes where it meets another taxiway at its level, for their caps (caps)
-            meets_.meet(level, centre_, w / 2, static_cast<std::uint32_t>(out_.fills.size() - 1));
+            // its ways out of the nodes where it meets another taxiway, at its level, for their caps (caps)
+            meets_.meet(Meets::Family::taxiway, level, centre_, w / 2,
+                        static_cast<std::uint32_t>(out_.fills.size() - 1));
             // its line, whether or not its pavement is drawn
             aero_line(StrokeKind::taxi, cell, g, order, aero_sub::centre, c0, n, style_.taxiway_lines_width,
                       centre_[n / 2]);
