@@ -356,6 +356,30 @@ class MineStateTest {
     }
 
     @Test
+    fun atlasLicenceAndCopyrightLineAreTheOnesTheReadmesLicenceSectionStates() {
+        // The README's Licence section is the one place that states them. mine_licences.py reads them from it but
+        // keeps no hash of the README, so an edit elsewhere in it asks for no run; this reads the section itself, the
+        // line "## Licence" to the next line that starts "## " or the end. The words "GNU General Public License,
+        // version" once (the Affero sentence does not hold them), then "3 only"; one line that starts "Copyright";
+        // and both are what About shows.
+        val readme = File(System.getProperty("atlas.repo")!!, "README.md").readText().replace("\r\n", "\n").split("\n")
+        val start = readme.indexOfFirst { it.trimEnd() == "## Licence" }
+        assertTrue("README.md has no line \"## Licence\"", start >= 0)
+        val end = (start + 1 until readme.size).firstOrNull { readme[it].startsWith("## ") } ?: readme.size
+        val section = readme.subList(start + 1, end)
+        val words = section.joinToString(" ").trim().replace(Regex("""\s+"""), " ")
+        val name = "GNU General Public License, version"
+        val at = Regex(Regex.escape(name)).findAll(words).map { it.range.first }.toList()
+        assertEquals("\"$name\" in the README's Licence section", 1, at.size)
+        assertTrue(words.substring(at.single()).take(80), words.startsWith("$name 3 only", at.single()))
+        val copyright = section.map { it.trim() }.filter { it.startsWith("Copyright") }
+        assertEquals("lines that start \"Copyright\" in the README's Licence section: $copyright", 1, copyright.size)
+        val list = Licences.read(licenceList())
+        assertEquals("$name 3 only", list.atlas.licence)
+        assertEquals(copyright.single(), list.atlas.notice)
+    }
+
+    @Test
     fun aLineOpensEachLicenceItNamesAfterItsOwnNotice() {
         val list = Licences.read(licenceList())
         val names = list.names

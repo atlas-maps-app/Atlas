@@ -27,11 +27,13 @@ when one is opened; the list gets which text each licence name opens (`names`) a
 Atlas's own licence opens from the top of the screen (`atlas`): its name with its version words and Atlas's copyright
 line, each once in the README's Licence section, which is the one place that states them, and its text, the `gpl-3.0`
 row of the texts table, cut from the repository's `LICENSE`, which must be the FSF's text byte for byte (its SHA-256,
-GPL_3_SHA256 below).
+GPL_3_SHA256 below). That text goes with one name, GPL_3_NAME: a README that names another stops this script.
 
 The list keeps a hash of each licence file (`made_from`) and of each file a text or notice is taken from
 (`texts_from`). MineStateTest hashes them again and fails while the list is behind its files: run this again after
-changing one. Python 3 standard library only.
+changing one. The README is not among them, as no text is cut from it: MineStateTest reads its Licence section itself
+and holds the list's name and copyright line to it, so an edit elsewhere in the README asks for no run. Python 3
+standard library only.
 """
 import glob
 import hashlib
@@ -53,6 +55,8 @@ README = os.path.join(ROOT, 'README.md')
 # The GNU General Public License, version 3, as the FSF publishes it (https://www.gnu.org/licenses/gpl-3.0.txt, 35,149
 # bytes, taken 14 Dec 2026): the repository's LICENSE is that file, byte for byte, with no line of Atlas's in it.
 GPL_3_SHA256 = '3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986'
+# The name that goes with that text: the user's licence for Atlas (14 Dec 2026), version 3 only
+GPL_3_NAME = 'GNU General Public License, version 3 only'
 # Atlas's licence as the README's Licence section names it, its version words with it ("version 3 only")
 OWN_LICENCE = re.compile(r'GNU General Public License, version [0-9.]+(?: only| or any later version)')
 
@@ -198,6 +202,9 @@ def own_licence():
         raise SystemExit("README.md's Licence section names Atlas's licence %d times, not once: %s" % (len(licence), licence))
     if len(notice) != 1:
         raise SystemExit("README.md's Licence section has %d lines that start \"Copyright\", not one" % len(notice))
+    if licence[0] != GPL_3_NAME:
+        raise SystemExit("README.md's Licence section names %r, but LICENSE is the text that goes with %r"
+                         % (licence[0], GPL_3_NAME))
     return licence[0], notice[0]
 
 
@@ -240,8 +247,7 @@ def licence_texts(items):
         raise SystemExit("LICENSE is not the FSF's text of the GNU General Public License, version 3, byte for byte")
     if 'gpl-3.0' not in files_of or not os.path.samefile(files_of['gpl-3.0'], LICENSE):
         raise SystemExit("the texts table's gpl-3.0 row is to be cut from the repository's LICENSE")
-    licence, notice = own_licence()
-    used.update([LICENSE, README])
+    licence, notice = own_licence()  # read, not hashed: MineStateTest reads the README's Licence section itself
     atlas = {'notice': notice, 'licence': licence, 'texts': ['gpl-3.0']}
     files = {os.path.relpath(p, ANDROID).replace(os.sep, '/'): made_from(p) for p in sorted(used)}
     return texts, names, files, atlas
