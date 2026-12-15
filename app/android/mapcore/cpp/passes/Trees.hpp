@@ -131,6 +131,15 @@ public:
     /// The most records a frame decides (48 bytes each): the jobs beyond are left out, once logged.
     static constexpr std::uint32_t max_records = 1U << 20U;
 
+#if defined(ATLAS_TESTS)
+    /// The tests' (trees_vk_test; only where the tests are built): the records' lists in memory the CPU reads
+    /// (read_records). Set before the first frame.
+    void set_readable(bool on) noexcept { readable_ = on; }
+    /// The tests': the records trees_cs wrote for the last frame, as the GPU draws them, added to `records` and the
+    /// sunlit sides', far to near, to `sides` (set_readable; read once that frame has finished).
+    void read_records(std::vector<shaders::TreeRecord>& records, std::vector<shaders::TreeRecord>& sides) const;
+#endif
+
 private:
     static constexpr std::array<frame::Phase, 3> phase_list{{
         {.slot = frame::Slot::objects, .order = 0, .id = draw_phase},
@@ -184,6 +193,9 @@ private:
     std::vector<std::uint32_t> fade_words_;
     bool dithers_ = false; ///< what stands up draws dithered this frame (scene::Cover::dithers)
     std::uint32_t slot_ = 0;
+#if defined(ATLAS_TESTS)
+    bool readable_ = false; ///< set_readable's
+#endif
 };
 
 } // namespace atlas::passes

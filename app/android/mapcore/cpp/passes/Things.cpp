@@ -451,8 +451,12 @@ void Things::update(const frame::FrameState& state) {
     auto jobs_made =
         fit(*device_, jobs_[slot], words_.size() * sizeof(std::uint32_t), B::eStorageBuffer, gpu::MemoryUse::upload);
     auto tones_made = fit(*device_, tones_[slot], sizeof tones, B::eStorageBuffer, gpu::MemoryUse::upload);
-    auto records_made = fit(*device_, records_[slot], vectors(records), B::eStorageBuffer, gpu::MemoryUse::gpu);
-    auto sides_made = fit(*device_, sides_[slot], vectors(sides), B::eStorageBuffer, gpu::MemoryUse::gpu);
+    gpu::MemoryUse kept = gpu::MemoryUse::gpu; // the records' lists
+#if defined(ATLAS_TESTS)
+    if (readable_) kept = gpu::MemoryUse::readback; // where a test reads them (read_records())
+#endif
+    auto records_made = fit(*device_, records_[slot], vectors(records), B::eStorageBuffer, kept);
+    auto sides_made = fit(*device_, sides_[slot], vectors(sides), B::eStorageBuffer, kept);
     auto fills_made = fit(*device_, fills_[slot], std::max<std::size_t>(fill_words_.size(), 1) * sizeof(std::uint32_t),
                           B::eStorageBuffer, gpu::MemoryUse::upload);
     auto fades_made = fit(*device_, fades_[slot], std::max<std::size_t>(fade_words_.size(), 1) * sizeof(std::uint32_t),
@@ -533,6 +537,24 @@ void Things::record_decide(const frame::Recording& recording) {
                                                             .dst_stage = S::eVertexShader,
                                                             .dst_access = A::eShaderRead});
 }
+
+#if defined(ATLAS_TESTS)
+void Things::read_records(std::vector<shaders::TreeRecord>& records, std::vector<shaders::TreeRecord>& sides) const {
+    if (!readable_ || counts_.jobs == 0) return;
+    const auto read = [](const gpu::Buffer& b, std::uint32_t n, std::vector<shaders::TreeRecord>& out) {
+        const std::size_t bytes = std::size_t{n} * sizeof(shaders::TreeRecord);
+        if (bytes == 0) return;
+        b.invalidate();
+        const std::span<const std::byte> mapped = b.bytes();
+        if (mapped.size() < bytes) return;
+        const std::size_t at = out.size();
+        out.resize(at + n);
+        std::memcpy(&out[at], mapped.data(), bytes);
+    };
+    read(records_[slot_], counts_.records, records);
+    read(sides_[slot_], counts_.sides, sides);
+}
+#endif
 
 void Things::record_draw(const frame::Recording& recording) {
     if (draw_ == nullptr || counts_.records == 0) return;

@@ -115,6 +115,15 @@ public:
     [[nodiscard]] Counts counts() const noexcept { return counts_; }
     [[nodiscard]] std::uint16_t kind() const noexcept { return kind_; }
 
+#if defined(ATLAS_TESTS)
+    /// The tests' (trees_vk_test; only where the tests are built): the records' lists in memory the CPU reads
+    /// (read_records). Set before the first frame.
+    void set_readable(bool on) noexcept { readable_ = on; }
+    /// The tests': the records things_cs wrote for the last frame, as the GPU draws them, added to `records` and the
+    /// translucent ones', far to near, to `sides` (set_readable; read once that frame has finished).
+    void read_records(std::vector<shaders::TreeRecord>& records, std::vector<shaders::TreeRecord>& sides) const;
+#endif
+
 private:
     static constexpr std::array<frame::Phase, 3> phase_list{{
         {.slot = frame::Slot::objects, .order = 0, .id = draw_phase},
@@ -166,6 +175,9 @@ private:
     std::vector<std::uint32_t> fade_words_;
     bool dithers_ = false; ///< what stands up draws dithered this frame (scene::Cover::dithers)
     std::uint32_t slot_ = 0;
+#if defined(ATLAS_TESTS)
+    bool readable_ = false; ///< set_readable's
+#endif
 };
 
 } // namespace atlas::passes
