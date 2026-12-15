@@ -176,6 +176,32 @@ class MineScreenshotTest {
         capture("mine_about_nl")
     }
 
+    @Test
+    @Config(qualifiers = "nl-w360dp-h800dp-xhdpi")
+    fun aboutsFootInDutchOnANarrowPhone() {
+        // the closing sentence ("Het wordt geleverd zonder enige garantie.") and the licence's name under it
+        show(Dest.About, phone())
+        toFoot()
+        capture("mine_about_foot_nl")
+    }
+
+    @Test
+    @Config(qualifiers = "de-w360dp-h800dp-xhdpi")
+    fun aboutInGermanOnANarrowPhoneItsTopAndItsFoot() {
+        show(Dest.About, phone())
+        capture("mine_about_de")
+        toFoot()
+        capture("mine_about_foot_de")
+    }
+
+    /** About scrolled to its end: the closing sentence and the licence's name. */
+    private fun toFoot() {
+        aboutPage().performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, 1_000_000f) }
+        compose.waitForIdle()
+        val node = aboutPage().fetchSemanticsNode()
+        assertEquals("at the end", node.config[SemanticsProperties.VerticalScrollAxisRange].maxValue(), scrolled(aboutPage()), 1f)
+    }
+
     /** About's scrolling page. */
     private fun aboutPage() = compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange) and hasAnyDescendant(hasText("OkHttp", substring = true)))
 

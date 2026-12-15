@@ -894,7 +894,7 @@ def main():
         if new in coloured:
             print('alias %s -> %s: a coloured symbol stands in for a tinted one' % (old, new), file=sys.stderr)
         aliases[old] = new
-    out = {'source': 'Atlas boards (canvas/project, engine/project) via cache/look-ref/symbols/symbols.json; MIT',
+    out = {'source': 'Atlas boards (canvas/project, engine/project) via cache/look-ref/symbols/symbols.json; GNU GPL 3.0, as Atlas',
            'symbols': records, 'aliases': dict(sorted(aliases.items()))}
     os.makedirs(os.path.dirname(os.path.abspath(args.out)), exist_ok=True)
     with open(args.out, 'w', encoding='utf-8') as f:

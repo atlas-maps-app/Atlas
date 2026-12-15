@@ -1,3 +1,25 @@
+/*
+ * Copyright 2008, 2009, 2010, 2011, 2012, 2013, 2014, 2015, 2016, 2017, 2018 Roland Olbricht et al.
+ *
+ * This file is part of Overpass_API.
+ *
+ * Overpass_API is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU Affero General Public License as
+ * published by the Free Software Foundation, either version 3 of the
+ * License, or (at your option) any later version.
+ *
+ * Overpass_API is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public License
+ * along with Overpass_API.  If not, see <http://www.gnu.org/licenses/>.
+ *
+ * Ported to Kotlin and changed for Atlas, 2026. This file stays under the GNU Affero General Public License, version 3
+ * or any later version, as Overpass API is; it is part of Atlas's packer, a tool of the build, and not of the app
+ * (packer/LICENSES.md, the README's Licence section).
+ */
 package app.atlas.packer.windows
 
 /**
@@ -64,6 +86,28 @@ class OverpassBox(val south: Double, val west: Double, val north: Double, val ea
         if (maxLon < 180.0) return minLon <= east || maxLon >= west
         else if (minLon > 180.0) return minLon - 360.0 <= east || maxLon - 360.0 >= west
         return true
+    }
+
+    /**
+     * Bbox_Filter::matches: way [way] of [e] by its point when it has one node, else by a pair of consecutive points
+     * meeting the box. Called once a way, over millions of ways for a country: it reads the extract in place, with no
+     * object or lambda made per way.
+     */
+    internal fun meets(e: Extract, way: Int): Boolean {
+        val from = e.wayStart[way]
+        val to = e.wayStart[way + 1]
+        if (to == from) return false
+        if (to - from == 1L) {
+            val node = e.wayRefs[from]
+            return node >= 0 && contains(e.nodeLat(node), e.nodeLon(node))
+        }
+        var prev = e.wayRefs[from]
+        for (i in from + 1 until to) {
+            val node = e.wayRefs[i]
+            if (prev >= 0 && node >= 0 && intersects(e.nodeLat(prev), e.nodeLon(prev), e.nodeLat(node), e.nodeLon(node))) return true
+            prev = node
+        }
+        return false
     }
 
     override fun toString(): String = "($south,$west,$north,$east)"
