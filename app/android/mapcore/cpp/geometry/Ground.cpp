@@ -190,7 +190,8 @@ public:
                     j = forward ? j + 1 : j - 1;
                     const double dx = c[j].x - c[k].x;
                     const double dz = c[j].z - c[k].z;
-                    const double l = std::sqrt((dx * dx) + (dz * dz));
+                    // (its length as ribbon takes it, so that a cap's end is its way's own to the bit: Builder::cap)
+                    const double l = pm::hypot(dx, dz);
                     if (l > 0.0) {
                         along = P2{.x = dx / l, .z = dz / l};
                         break;
@@ -357,16 +358,19 @@ private:
     }
 
     /// The cap a node needs, if any (the engine maintainer's rule, 14 Dec 2026: a cap only where ground is left
-    /// uncovered, one a node), from its ways out `outs` (Meets): none without an end there; none where a way runs
-    /// through at least as wide as the widest end (its ribbon covers the node, and the ends' square corners beside it);
-    /// none where the widest gap between neighbouring directions is 180° or less (the ways' square ends cover the node
-    /// between them); none where the gap's excess over 180°, the sweep, leaves a notch narrower than half a pixel at
-    /// the nearest view (out_.half_pixel) at its rim, r times the sweep wide, r the narrower half width of the two ways
-    /// bounding the gap. Else the gap's sector between their square ends: from the first way's normal into the gap the
-    /// sweep round (both a unit counterclockwise, x toward z), r out, with the narrower way's fill (the first's where
-    /// the two are as wide); and the lower of the two's levels.
+    /// uncovered, one a node), from its ways out `outs` (Meets): none without an end there; none where the widest gap
+    /// between neighbouring directions is 180° or less (the ways' square ends cover the node between them); none where
+    /// a way runs through at least as wide as the cap would reach out, r, the narrower half width of the two ways
+    /// bounding the gap (its ribbon covers the node that far on every side, the outside of its own bend by its mitre,
+    /// as at every other bend of it); none where the gap's excess over 180°, the sweep, leaves a notch narrower than
+    /// half a pixel at the nearest view (out_.half_pixel) at its rim, r times the sweep wide. Else the gap's sector
+    /// between the two ways' square ends: from the normal into the gap of the cap's own way, the narrower (the first
+    /// where the two are as wide), the sweep round to the other's (unit vectors; the sweep positive x toward z), r out,
+    /// with its own way's fill; and the lower of the two's levels. Where the other way is the wider, its normal taken
+    /// cap_past further round.
     struct NodeCap {
         P2 from;
+        P2 to;
         double sweep = 0;
         double r = 0;
         std::uint32_t fill = 0;
@@ -374,13 +378,13 @@ private:
     };
     [[nodiscard]] std::optional<NodeCap> node_cap(std::span<const Meets::Out> outs) {
         double widest_end = -1.0;
+        double widest_through = -1.0;
         for (const Meets::Out& o : outs) {
-            if (o.end) widest_end = pm::max(widest_end, o.r);
+            double& widest = o.end ? widest_end : widest_through;
+            widest = pm::max(widest, o.r);
         }
-        if (widest_end < 0.0 || outs.size() < 2) return std::nullopt;
-        for (const Meets::Out& o : outs) {
-            if (!o.end && o.r >= widest_end) return std::nullopt;
-        }
+        // (no end there, or a way through as wide as any: no gap's cap would reach past it)
+        if (outs.size() < 2 || widest_through >= widest_end) return std::nullopt;
         // the directions in turn, by their angles, and the widest gap from one to the next
         angles_.clear();
         for (std::size_t k = 0; k < outs.size(); ++k) {
@@ -402,51 +406,65 @@ private:
         const double sweep = widest - std::numbers::pi;
         if (!(sweep > 0.0)) return std::nullopt;
         const double r = pm::min(outs[a].r, outs[b].r);
-        if (r * sweep < out_.half_pixel) return std::nullopt;
-        return NodeCap{.from = {.x = -outs[a].along.z, .z = outs[a].along.x},
-                       .sweep = sweep,
-                       .r = r,
-                       .fill = outs[b].r < outs[a].r ? outs[b].fill : outs[a].fill,
-                       .level = std::min(outs[a].level, outs[b].level)};
+        if (widest_through >= r || r * sweep < out_.half_pixel) return std::nullopt;
+        // the two ways' normals into the gap, and which is the cap's own
+        const P2 first{.x = -outs[a].along.z, .z = outs[a].along.x};
+        const P2 second{.x = outs[b].along.z, .z = -outs[b].along.x};
+        const bool own_first = !(outs[b].r < outs[a].r);
+        NodeCap c{.from = own_first ? first : second,
+                  .to = own_first ? second : first,
+                  .sweep = own_first ? sweep : -sweep,
+                  .r = r,
+                  .fill = own_first ? outs[a].fill : outs[b].fill,
+                  .level = std::min(outs[a].level, outs[b].level)};
+        if (outs[a].r != outs[b].r) c.to = turned(c.to, own_first ? cap_past : -cap_past);
+        return c;
+    }
+
+    /// The unit vector `n` turned by `angle` (radians, x toward z).
+    [[nodiscard]] static P2 turned(const P2& n, double angle) noexcept {
+        return {.x = (n.x * pm::cos(angle)) - (n.z * pm::sin(angle)),
+                .z = (n.x * pm::sin(angle)) + (n.z * pm::cos(angle))};
     }
 
     /// The cap at node `at` (node_cap's `c`), the app's map's alone and drawn only with its way `way` (Fill::shown,
     /// Fill::with; the user, 2 Dec 2026: "streets the roads and paths have gaps and are not bounded together"), in its
-    /// batch, colour and painter slot: the sector of the disc c.r about the node from c.from c.sweep round, its rim in
-    /// steps of at most cap_most_step. It is laid as a ribbon along the sector's middle, so that its vertices mirror
-    /// one another across a straight centreline as wide_point's mirroring needs (and the app's map's mitre moves none):
-    /// its first place the apex, both its points the node, then the rim's points in pairs across the middle, the
-    /// outermost first; where the app's map lays the way as wide as it is mapped (`widened`: ground.slang's wide_point
-    /// doubles each side's offset from the centreline), each pair's offsets halved, so that the rim is round once
-    /// drawn.
+    /// batch, colour and painter slot: its way turning about the node, a ribbon whose every place has the node in its
+    /// middle and reaches c.r either side, from its way's square end (c.from) round to the other's (c.to) in steps of
+    /// at most cap_most_step. One of its sides is the rim of the gap between their corners; the other lies across the
+    /// node, over its way. Where the app's map lays the way as wide as it is mapped (`widened`: ground.slang's
+    /// wide_point doubles each side's offset from the centreline), its places are stored half as wide, as the way's
+    /// are.
+    ///
+    /// So its ends are the ways' own, to the bit where they are as wide (ribbon's arithmetic on the same directions),
+    /// and the shader, which measures a street between a vertex and its mirror and softens the sides of one under 8 px
+    /// (soft_point), draws its rim as it draws its way's side. Laid along the gap's middle instead, a cap measured its
+    /// notch: the two sides of one a few pixels wide were softened, which lie on the ways' ends, and the ground showed
+    /// there, up to half of a pixel, a dotted line across the street (the look's crossing scene of 14 Dec 2026,
+    /// Weesperstraat).
+    ///
+    /// Of each step's two triangles pack draws the first, (L_i, L_i+1, R_i+1): the step's part of the gap, and as much
+    /// again over its way, so that no sample falls between the two; its edge at the other way's end is that end's own.
+    /// The second would only lie over its way, twice, where a street under 2 px, which is drawn at its share, would be
+    /// drawn darker. Its ring crosses itself at the node and has no area, so the frame's least area says nothing of it
+    /// (under 0): it is drawn where its way is.
     void cap(std::uint32_t way, const P2& at, const NodeCap& c, bool widened) {
         const Fill w = out_.fills[way];
-        const double across = widened ? 0.5 : 1.0;
-        const auto steps = static_cast<int>(pm::max(1.0, std::ceil(c.sweep / cap_most_step)));
-        // the middle's direction, and its left normal (-z, x)
-        const double half = c.sweep / 2;
-        const P2 mid{.x = (c.from.x * pm::cos(half)) - (c.from.z * pm::sin(half)),
-                     .z = (c.from.x * pm::sin(half)) + (c.from.z * pm::cos(half))};
-        const P2 left{.x = -mid.z, .z = mid.x};
-        // each place's distance along the middle and its offset across it: the apex, then the rim's points j and
-        // steps - j steps round, j up to half the steps
-        cap_places_.clear();
-        cap_places_.push_back({0.0, 0.0});
-        for (int j = 0; 2 * j <= steps; ++j) {
-            const double off = half - (c.sweep * static_cast<double>(j) / static_cast<double>(steps));
-            cap_places_.push_back({c.r * pm::cos(off), c.r * pm::sin(off) * across});
-        }
-        // the left side from the apex out, then the right side back, as ribbon orders a ribbon's points
-        cap_.clear();
-        for (const auto& [t, h] : cap_places_) {
-            cap_.push_back({.x = at.x + (mid.x * t) + (left.x * h), .z = at.z + (mid.z * t) + (left.z * h)});
-        }
-        for (const auto& [t, h] : std::ranges::reverse_view(cap_places_)) {
-            cap_.push_back({.x = at.x + (mid.x * t) - (left.x * h), .z = at.z + (mid.z * t) - (left.z * h)});
+        // the width stored, as ribbon takes one
+        const double across = widened ? c.r : 2 * c.r;
+        const auto steps = static_cast<std::size_t>(pm::max(1.0, std::ceil(std::fabs(c.sweep) / cap_most_step)));
+        // the one side from its way's corner round to the other's, then the side across the node back
+        cap_.resize(2 * (steps + 1));
+        for (std::size_t k = 0; k <= steps; ++k) {
+            P2 n = turned(c.from, c.sweep * static_cast<double>(k) / static_cast<double>(steps));
+            if (k == 0) n = c.from; // (the ends by the ways' own directions, to the bit)
+            if (k == steps) n = c.to;
+            cap_[k] = {.x = at.x + ((n.x * across) / 2), .z = at.z + ((n.z * across) / 2)};
+            cap_[cap_.size() - 1 - k] = {.x = at.x - ((n.x * across) / 2), .z = at.z - ((n.z * across) / 2)};
         }
         const std::uint32_t first = put(cap_);
         Fill& f = fill(w.kind, w.group, w.order, w.cell, first, static_cast<std::uint32_t>(cap_.size()), w.y, w.margin,
-                       w.min_area, w.paint);
+                       -1, w.paint);
         f.sub = w.sub;
         f.drawn = w.drawn;
         f.with = way;
@@ -1319,7 +1337,6 @@ private:
     std::vector<P2> app_ribbon_;
     std::vector<P2> app_side_;
     std::vector<P2> cap_;
-    std::vector<std::array<double, 2>> cap_places_;
     std::vector<std::pair<double, std::size_t>> angles_;
     std::vector<P2> meet_points_;
     Meets meets_;
@@ -1565,14 +1582,17 @@ GroundGpu pack(const GroundTile& g) {
         const std::uint32_t v0 = base[f];
         if (fill.count < 3) return;
         if (is_ribbon(fill)) {
-            // quads between the two sides: (L_i, L_i+1, R_i+1), (L_i, R_i+1, R_i)
+            // quads between the two sides: (L_i, L_i+1, R_i+1), (L_i, R_i+1, R_i); of a way's cap (the only ribbon
+            // drawn with another fill) the first alone, the second lying over its way (Builder::cap)
+            const bool cap = fill.with.has_value();
             const std::uint32_t m = fill.count / 2;
             for (std::uint32_t i = 0; i + 1 < m; ++i) {
                 const std::uint32_t li = v0 + i;
                 const std::uint32_t lj = v0 + i + 1;
                 const std::uint32_t rj = v0 + (2 * m) - 2 - i;
                 const std::uint32_t ri = v0 + (2 * m) - 1 - i;
-                into.insert(into.end(), {li, lj, rj, li, rj, ri});
+                into.insert(into.end(), {li, lj, rj});
+                if (!cap) into.insert(into.end(), {li, rj, ri});
             }
             return;
         }

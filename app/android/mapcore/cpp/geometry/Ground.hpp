@@ -211,7 +211,8 @@ struct Fill {
     std::uint32_t first = 0;
     std::uint32_t count = 0;
     double y = 0;
-    /// The renders' cull: the margin (CSS px) and the least area (CSS px², strictly more is drawn).
+    /// The renders' cull: the margin (CSS px) and the least area (CSS px², strictly more is drawn; under 0 for a way's
+    /// cap, whose ring crosses itself at its node and has none: drawn where its way is, `with`).
     double margin = 900;
     double min_area = 0.2;
     /// Its ring's box on the ground (metres), for the frame's quick tests.
@@ -573,6 +574,12 @@ struct Words {
 /// their square ends leave ground uncovered): 30°, so that a bend of 40° is two steps.
 inline constexpr double cap_most_step = std::numbers::pi / 6;
 
+/// How much further round a cap reaches past a wider way's end, half a degree: over that way's end, whose own corners
+/// lie further out on the same line, so that no sample falls between the two where their corners land on the screen's
+/// grid (a 256th of a pixel) apart; as much as covers it from a pixel from the node on. At an end as wide as the cap
+/// the two share their corners, and it reaches none.
+inline constexpr double cap_past = std::numbers::pi / 360;
+
 /// Half a pixel at the nearest view the app's map allows, in metres of ground at latitude `lat` (degrees): zoom 20.5
 /// (mapview's CameraOps.MAX_ZOOM), 4 px a dp (the densest screens), at the near edge of a view pitched 72° (MapCamera's
 /// MAX_PITCH, its field of view 36°: half the metres a pixel of its target), so 156,543.03 m cos(lat) / 2^20.5 / 4 / 2
@@ -769,7 +776,7 @@ void build_shadows(const sun::TileCasters& casters, GroundTile& out);
 [[nodiscard]] tiles::Result<std::uint64_t> ground_check(const tiles::Pack& pack);
 
 /// The host build's hash of the ground's check.
-inline constexpr std::uint64_t ground_check_expected = 0x01E3'573D'0BC8'0F5FULL;
+inline constexpr std::uint64_t ground_check_expected = 0x4F96'C793'603A'609AULL;
 
 /// `ground <hash> ok`, or `ground <hash> FAIL expected <hash>`, or `ground unavailable: <why>`, for the bundled pack in
 /// `pack`.
