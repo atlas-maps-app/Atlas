@@ -14,7 +14,9 @@
 // the translucent records (the conductors leaving the samples their path's earlier segments cover, a glow at its
 // gradient, a light) blended over it in the GPU's order at each one's opacity where its depth passes (within a level a
 // blend: lavapipe blends in fixed point); the samples averaged as the composite averages them. The twin's elements are
-// held to the port's by L1; here its records are the GPU's. And each frame drawn again at its moment, once through the
+// held to the port's by L1; here its records are the GPU's. The same raster takes the records those stages themselves
+// wrote, read back: the vertex stage's corners, the fragments' tests and the depths held to those records, whatever the
+// stages decided. And each frame drawn again at its moment, once through the
 // kinds' stages and once through the stage before they were split (tests/item/items_whole.slang's items_cs, the bytes
 // the user's phone ran to alpha 38), the records' lists filled with a sentinel before each: the records the two write
 // are the same, byte for byte, as many as the counts, none left as the sentinel, and so are their pixels (the audit of
@@ -52,6 +54,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <filesystem>
 #include <format>
 #include <fstream>
@@ -215,6 +218,14 @@ constexpr std::byte record_sentinel{0xA5};
     return r;
 }
 
+/// A records' list as the pass's records() gives it, in bytes, as records.
+[[nodiscard]] std::vector<sh::ItemRecord> records_of(std::span<const std::byte> list) {
+    static_assert(sizeof(sh::ItemRecord) == std::size_t{sh::ITEM_RECORD_VECTORS} * 16);
+    std::vector<sh::ItemRecord> out(list.size() / sizeof(sh::ItemRecord));
+    if (!out.empty()) std::memcpy(out.data(), list.data(), out.size() * sizeof(sh::ItemRecord));
+    return out;
+}
+
 /// The records of `list` no stage wrote: those still the sentinel, byte for byte.
 [[nodiscard]] std::size_t sentinels(std::span<const std::byte> list) {
     constexpr std::size_t record = std::size_t{sh::ITEM_RECORD_VECTORS} * 16;
@@ -240,10 +251,10 @@ using test::items::compare;
 using test::items::Compared;
 
 /// Draws `cam` at 1x and 4x, at rest and moving, at true depth and under the painter switch, at moment `th`, and
-/// holds every pixel to the exact raster of the twin's records; the twin emits at least `least` elements. In engine
-/// mode, or as the app's map draws it where `app` says (its builder grounded, its camera not in engine mode: the roof
-/// masts the app's map draws in place of the renders' towers). The counts of its first frame (none without the host's
-/// Vulkan).
+/// holds every pixel to the exact raster of the twin's records, then to that of the records the GPU itself decided; the
+/// twin emits at least `least` elements, and at least as many records draw something. In engine mode, or as the app's
+/// map draws it where `app` says (its builder grounded, its camera not in engine mode: the roof masts the app's map
+/// draws in place of the renders' towers). The counts of its first frame (none without the host's Vulkan).
 std::optional<passes::Items::Counts> check_frames(const style::CameraState& cam, const std::string& view,
                                                   std::span<const PackFile> packs, const style::ThemeBlock& th,
                                                   std::size_t least, bool app = false) {
@@ -289,15 +300,36 @@ std::optional<passes::Items::Counts> check_frames(const style::CameraState& cam,
                 const tiles::Style* style = state.active_pack->source->pack.style();
                 ATLAS_REQUIRE_OR_RETURN(std::nullopt, style != nullptr);
                 const passes::ItemTones tones = passes::item_tones(state.theme, state.block.theme, style->items);
-                const Compared r = compare(*pixels, faces, parts, sides, tones, state.block, config, clear);
                 const std::string name = std::format("{} {} {}{}", view, gpu::name_of(config),
                                                      rest ? "at rest" : "moving", painter ? " (painter's order)" : "");
                 MESSAGE(name << ": " << stream.elements() << " elements of " << counts.jobs << " items, "
                              << counts.faces << " faces, " << counts.parts << " parts and " << counts.sides
-                             << " translucent ones; " << r.pixels << " pixels of items, " << r.agree
-                             << " the exact raster's, " << r.boundary << " within 0.02 px of a shape's boundary, "
-                             << r.tied << " where two colours tie in depth, " << r.seam << " on the composite's seam, "
-                             << r.wrong << " otherwise; " << frame::text_of(s.builder->total()));
+                             << " translucent ones; " << frame::text_of(s.builder->total()));
+                // every pixel held to the raster of `whose` records
+                const auto held = [&](std::string_view whose, std::span<const sh::ItemRecord> of_faces,
+                                      std::span<const sh::ItemRecord> of_parts,
+                                      std::span<const sh::ItemRecord> of_sides) {
+                    std::size_t some = 0; // the records that draw something
+                    for (const std::span<const sh::ItemRecord> list : {of_faces, of_parts, of_sides}) {
+                        some += static_cast<std::size_t>(std::ranges::count_if(list, [](const sh::ItemRecord& t) {
+                            return (t.a.x & sh::ITEM_RECORD_KIND) != sh::ITEM_NONE;
+                        }));
+                    }
+                    const Compared r =
+                        compare(*pixels, of_faces, of_parts, of_sides, tones, state.block, config, clear);
+                    MESSAGE(name << ", " << whose << ": " << some << " records draw something; " << r.pixels
+                                 << " pixels of items, " << r.agree << " the exact raster's, " << r.boundary
+                                 << " within 0.02 px of a shape's boundary, " << r.tied
+                                 << " where two colours tie in depth, " << r.seam << " on the composite's seam, "
+                                 << r.wrong << " otherwise");
+                    CHECK(some >= least);
+                    CHECK_MESSAGE(r.wrong == 0, name << ", " << whose << ": " << r.first);
+                    CHECK(static_cast<double>(r.boundary + r.tied) <= 0.01 * static_cast<double>(r.pixels));
+                };
+                held("the twin's", faces, parts, sides);
+                const passes::Items::Records decided = s.items->records();
+                held("as the GPU decided", records_of(decided.faces), records_of(decided.parts),
+                     records_of(decided.sides));
                 CHECK(stream.elements() >= least);
                 CHECK(faces.size() == counts.faces);
                 CHECK(parts.size() == counts.parts);
@@ -305,8 +337,6 @@ std::optional<passes::Items::Counts> check_frames(const style::CameraState& cam,
                 // engine mode ranks no roof mast: the renders' set
                 if (!app) CHECK(counts.masts == 0);
                 if (!first) first = counts;
-                CHECK_MESSAGE(r.wrong == 0, name << ": " << r.first);
-                CHECK(static_cast<double>(r.boundary + r.tied) <= 0.01 * static_cast<double>(r.pixels));
                 // the same moment again through the kinds' stages, then through the stage before the split, each
                 // frame's lists filled with the sentinel first: the same records, byte for byte, none of them left as
                 // the sentinel, and the same pixels; a dispatch a kind with jobs where the whole stage was one
