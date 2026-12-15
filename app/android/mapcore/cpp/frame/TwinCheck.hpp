@@ -17,8 +17,6 @@
 
 #include "gpu/Device.hpp"
 #include "gpu/PipelineCache.hpp"
-#include "style/CameraState.hpp"
-#include "style/Theme.hpp"
 #include "tiles/Store.hpp"
 
 #include <array>
@@ -32,14 +30,6 @@ namespace atlas::frame {
 /// The passes the check's frame has (frame/PassRegistry.cpp's names).
 inline constexpr std::array<std::string_view, 5> twin_check_passes{"composite", "ground", "buildings", "trees",
                                                                    "things"};
-
-/// The check's camera: the engine references' home on S1 at rest, as the app writes it (no engine mode; the world's
-/// choice of pack).
-[[nodiscard]] style::CameraState twin_check_camera() noexcept;
-
-/// The check's moment: amsterdam.py's sunny moment of 1 October 2026, 16:00, as Kotlin writes it (tests/style/
-/// ThemeTest.cpp's values), its sun the port's bits (sun::bundled_sun).
-[[nodiscard]] style::ThemeBlock twin_check_theme() noexcept;
 
 /// What the check emitted.
 struct TwinCheck {
