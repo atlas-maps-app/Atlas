@@ -27,6 +27,7 @@
 #include "tests/gpu/gpu_fixture.hpp"
 #include "tests/ground/ground_draw.hpp"
 #include "tests/ground/ground_support.hpp"
+#include "tests/scene/pick_packs.hpp"
 #include "tests/tiles/support.hpp"
 
 #include <doctest/doctest.h>
@@ -215,12 +216,13 @@ TEST_CASE("chosen ground: a shape on the ground lies over the roads it crosses a
     const view::View& view = *state.view;
     const view::GroundFrame& f = *state.ground_frame;
     const view::Vec3 eye = view.camera().eye();
-    std::vector<scene::PickPack> packs;
-    for (const auto& tile : (*world)->residency().resident()) {
-        if (tile != nullptr) packs.push_back({.id = tile->pack, .z = tile->key.z});
-    }
+    const auto resident = (*world)->residency().resident();
+    const std::vector<scene::PickPack> packs = test::pick_packs(resident);
 
-    // the frame sampled every 6 px: where the ray meets the street, and the building it meets first, if any
+    // the frame sampled, every 6 px on the line, every 12 about the hole and every 24 over the rest of the polygon
+    // (about 4,000 picks, each a decode of the tiles its ray may meet: every 6 px throughout, 48,000, took 7 minutes
+    // in release, 27 in debug, and past the job's 90 under TSan): where the ray meets the street, and the building it
+    // meets first, if any
     Tally street;    // the street inside the polygon, 3 m and more from its edges, out of its hole
     Tally roads;     // of those, the roads (the ground's pick: a road's or a big road's fill)
     Tally in_hole;   // the street inside the hole, 3 m and more from its edges
@@ -254,6 +256,8 @@ TEST_CASE("chosen ground: a shape on the ground lies over the roads it crosses a
             const bool in_polygon = inside(east, north, outer, 0.0);
             const bool on_line = on_the_line(east, north);
             if (!in_polygon && !on_line) continue;
+            const std::uint32_t every = on_line ? 6 : inside(east - hole_east, north, hole, 0.0) ? 12 : 24;
+            if ((x - 3) % every != 0 || (y - 3) % every != 0) continue;
             const bool changed = differs(*shown, *today, x, y);
             const auto building = scene::pick_building((*world)->store(), packs, f, eye, ray);
             if (building) {
@@ -408,10 +412,7 @@ TEST_CASE("chosen ground: the measured frame the bounds come from: the chosen pa
     ATLAS_REQUIRE(state.view.has_value());
     ATLAS_REQUIRE(state.ground_frame.has_value());
     const auto resident = (*world)->residency().resident();
-    std::vector<scene::PickPack> packs;
-    for (const auto& tile : resident) {
-        if (tile != nullptr) packs.push_back({.id = tile->pack, .z = tile->key.z});
-    }
+    const std::vector<scene::PickPack> packs = test::pick_packs(resident);
     std::vector<std::shared_ptr<const scene::Outline>> outlines;
     std::vector<std::int64_t> met;
     for (int row = 1; row < 40 && outlines.size() < frame::Chosen::max_buildings; ++row) {

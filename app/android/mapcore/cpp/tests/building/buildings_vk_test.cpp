@@ -53,6 +53,7 @@
 #include "tests/building/fixture.hpp"
 #include "tests/fx/stroke_area.hpp"
 #include "tests/gpu/gpu_fixture.hpp"
+#include "tests/scene/pick_packs.hpp"
 #include "tests/tiles/support.hpp"
 #include "tiles/Container.hpp"
 #include "tiles/Source.hpp"
@@ -2773,10 +2774,7 @@ namespace {
     const frame::FrameState& state = s.builder->state();
     if (!state.view.has_value() || !state.ground_frame.has_value()) return out;
     const auto resident = s.world->residency().resident();
-    std::vector<scene::PickPack> drawn;
-    for (const auto& tile : resident) {
-        if (tile != nullptr) drawn.push_back({.id = tile->pack, .z = tile->key.z});
-    }
+    const std::vector<scene::PickPack> drawn = test::pick_packs(resident);
     std::vector<std::int64_t> met;
     for (int row = 1; row < 20; ++row) {
         for (int col = 1; col < 12; ++col) {
@@ -3113,10 +3111,8 @@ TEST_CASE("buildings: a chosen building behind another still reads: its walls' t
         ATLAS_REQUIRE(state.ground_frame.has_value());
         const view::View& view = *state.view;
         const view::GroundFrame& ground = *state.ground_frame;
-        std::vector<scene::PickPack> packs_drawn;
-        for (const auto& tile : s.world->residency().resident()) {
-            if (tile != nullptr) packs_drawn.push_back({.id = tile->pack, .z = tile->key.z});
-        }
+        const auto resident_now = s.world->residency().resident();
+        const std::vector<scene::PickPack> packs_drawn = test::pick_packs(resident_now);
         // the pixels its rim changed where another building stands in front (every one, or a sample of 4000)
         const std::vector<std::size_t> changed = changed_pixels(*rim, *before);
         const std::size_t step = std::max<std::size_t>(1, changed.size() / 4000);
