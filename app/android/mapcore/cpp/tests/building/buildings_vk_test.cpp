@@ -157,7 +157,6 @@ namespace {
     c.height_dp = static_cast<std::uint32_t>(std::lround(h / d));
     c.principal_x = c.width_dp / 2.0;
     c.principal_y = c.height_dp * 0.48;
-    c.flags = style::camera_flag::engine_mode;
     return c;
 }
 
@@ -1767,7 +1766,7 @@ bool second_buffer = false; // NOLINT(cppcoreguidelines-avoid-non-const-global-v
 /// walls, its records lean on its tile's grid (ENGINE.md, one pack per country, step 7).
 bool lean_tiles = false; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables): the test's own switch
 
-/// Whether make_scene's frames are the app's map's (frame::FrameOptions::grounded; their cameras out of engine mode).
+/// Whether make_scene's frames are the app's map's (frame::FrameOptions::grounded).
 bool app_map = false; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables): the test's own switch
 
 /// Makes the scene for `config` on a w × h output, drawing from `packs`.
@@ -3066,7 +3065,6 @@ TEST_CASE("buildings: in the app's map a level's tile's walls narrower on the sc
     const std::array<PackFile, 1> packs{PackFile{.id = "synthetic", .path = path}};
     const double d = 1080.0 / 412.0;
     style::CameraState cam = camera(52.37422, 4.88486, 300.0, 45.0, 9000.0, 1080, 2400, d);
-    cam.flags &= ~style::camera_flag::engine_mode;
     cam.flags |= style::camera_flag::rest;
     constexpr std::uint32_t clear = 0x808080;
     struct Drawn {
