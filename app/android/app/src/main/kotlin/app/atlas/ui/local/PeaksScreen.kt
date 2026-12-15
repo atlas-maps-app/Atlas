@@ -26,6 +26,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -58,7 +59,8 @@ import app.atlas.geo.Geo
 import app.atlas.nav.Dest
 import app.atlas.nav.LocalServices
 import app.atlas.nav.Navigator
-import app.atlas.ui.go.CompassHeadings
+import app.atlas.services.Compass
+import app.atlas.ui.search.HereContext
 import app.atlas.ui.kit.SansFamily
 import app.atlas.ui.kit.SerifFamily
 import app.atlas.ui.kit.StateMessage
@@ -97,7 +99,9 @@ fun PeaksScreen(args: Dest.Peaks, nav: Navigator) {
     val lang = remember { Locale.getDefault().language }
     val clock = appClock()
     val context = LocalContext.current
-    val sensor by produceState<Double?>(null) { CompassHeadings.flow(context).collect { value = it } }
+    // The one compass, true north, listening only while the screen is on show.
+    val compass = remember(context, services) { Compass.flow(context.applicationContext, { HereContext.phoneAt(services) }, services.clock) }
+    val sensor by compass.collectAsStateWithLifecycle(initialValue = null)
     val loaded by produceState<List<Peak>?>(null, here) {
         value = Peaks.of(here, services.local.finder.find("natural=peak and name", here, Peaks.RADIUS_M, limit = 600).places.map { it.place }, lang)
     }

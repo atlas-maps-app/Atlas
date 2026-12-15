@@ -272,12 +272,6 @@ class GoLogicTest {
     }
 
     @Test
-    fun compassSmoothingTakesTheShortWay() {
-        assertEquals(5.0, CompassHeadings.smoothAngle(350.0, 20.0, 0.5), 1e-9)
-        assertEquals(355.0, CompassHeadings.smoothAngle(10.0, 340.0, 0.5), 1e-9)
-    }
-
-    @Test
     fun segmentSizesReadAsTheBoardSaysThem() {
         assertEquals("E0_N50 · 79 MB", SegmentNeed("E0_N50", 79_383_775).label)
         assertEquals("E5_N50 · 4.2 MB", SegmentNeed("E5_N50", 4_200_000).label)

@@ -50,6 +50,22 @@ inline constexpr std::uint32_t wood_index_base = 1U << 20U;
 /// coasters.py's subdivide: a track's pieces every 3 m.
 inline constexpr double coaster_step = 3.0;
 
+/// A conveyor's segment's gaps between its legs: max(1, int(Lg / 22)), its legs every Lg / gaps.
+[[nodiscard]] std::uint32_t conveyor_gaps(double lg);
+
+/// The most a tile takes of a coaster's pieces (a track's, one every coaster_step metres) and of a conveyor's gaps
+/// between its legs (one every 22 m of a segment, a leg and a part each in the frame), whose lengths only the tile's
+/// coordinates bound (railcap.md's survey): a track a degree long would make some 37,000 pieces of some 400 bytes, and
+/// a park's shadows make them again. A track's pieces, or a conveyor's gaps over all its segments, are counted before
+/// any is made; a track or a conveyor whose would take the tile past its bound, and every such one after it in the
+/// tile, is left out whole (TileRegionItems' cuts; the pass warns once a tile), as a bridge's railings past
+/// most_tile_railing_pieces are. Eight times the most a tile holds in the eleven regions (their windows as the phone
+/// builds them, the L13 and L12 tiles the windows make, and each region's own cut, a park's tracks loaded; 1 Dec 2026),
+/// rounded up to a power of two: 1,525 coaster pieces (efteling's own tile 14/8421/5437, its 108 tracks loaded), 516
+/// conveyor gaps (port's own tile 14/8375/5416).
+inline constexpr std::uint32_t most_tile_coaster_pieces = 1U << 14U;
+inline constexpr std::uint32_t most_tile_conveyor_gaps = 1U << 13U;
+
 /// A power line's towers: 38 m, their tops 2 m more (draw_items' `H = 38.0`).
 inline constexpr double power_height = 38.0;
 
@@ -125,6 +141,10 @@ struct TileRegionItems {
     std::vector<RegionItem> items;
     std::vector<scene::ItemSpec> specs;
     std::vector<CoasterTrackSpan> tracks;
+    /// The coaster tracks and the conveyors left out past most_tile_coaster_pieces and most_tile_conveyor_gaps: none
+    /// in a real tile.
+    std::uint32_t coasters_cut = 0;
+    std::uint32_t conveyors_cut = 0;
 };
 
 /// What the region items read: the tile, its pack's head (its frame), and the items' kind.

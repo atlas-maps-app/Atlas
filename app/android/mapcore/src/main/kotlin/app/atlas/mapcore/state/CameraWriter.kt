@@ -6,7 +6,7 @@ import kotlin.math.roundToInt
 
 /**
  * The gesture camera of one frame (plan-vector T9, Appendix D), written into the reused direct buffer the core hands
- * `FrameSource.camera` at each paced vsync: CameraState, version 3, 552 bytes, little-endian (`CP/style/CameraState.hpp`
+ * `FrameSource.camera` at each paced vsync: CameraState, version 4, 552 bytes, little-endian (`CP/style/CameraState.hpp`
  * defines it; [FIELDS] and the flag, part and profile constants mirror its tables, and `MT/style/LayoutTest.kt` holds
  * them equal). The core refuses a state outside the ranges CameraState.hpp lists (a target off the globe, a pitch outside
  * 0-90 degrees, dp sizes that are not the px sizes over the density, shapes far off the frame).
@@ -15,11 +15,12 @@ import kotlin.math.roundToInt
  * allocation-free (K7 counts it on the emulator). The parts can be written separately, each only when it changed:
  * [header] every frame, [view] and [frame] when the camera or the surface moved, the rest when they changed. Version 2
  * carries where the user is ([location], with the [LOCATION] flag): the core draws its puck in the same frame. Version 3
- * carries the parts of the picture the map leaves out ([parts]: a bit a layer or an effect).
+ * carries the parts of the picture the map leaves out ([parts]: a bit a layer or an effect). Version 4 gives the
+ * location its look ([LOOK_LIVE], or [LOOK_OLD]: a last known position, the puck grey).
  */
 object CameraWriter {
     /** The layout's version (`camera_state_version`). */
-    const val VERSION = 3
+    const val VERSION = 4
 
     /** The state's size in bytes. */
     const val SIZE = 552
@@ -45,6 +46,13 @@ object CameraWriter {
 
     /** The location has a heading: the puck's cone. */
     const val HEADING = 32
+
+    // The location's looks.
+    /** The location is live: the puck drawn blue. */
+    const val LOOK_LIVE = 0
+
+    /** The location is a last known one: the puck drawn grey. */
+    const val LOOK_OLD = 1
 
     /**
      * The camera's place has no country's levels (no published country with its frame cells' levels holds the target):
@@ -164,7 +172,10 @@ object CameraWriter {
      */
     const val KEEP_OUT_SIZE = 24
 
-    /** The location's bytes: latitude and longitude (doubles, degrees), accuracy (metres) and heading (floats), 8 reserved. */
+    /**
+     * The location's bytes: latitude and longitude (doubles, degrees), accuracy (metres) and heading (floats), its look
+     * ([LOOK_LIVE] or [LOOK_OLD]), 4 reserved.
+     */
     const val LOCATION_SIZE = 32
 
     /** The layout as (name, offset, size), named as the core's table names its fields (`CP/style/Layouts.cpp`). */
@@ -185,7 +196,7 @@ object CameraWriter {
         Triple("keep_out.flags", KEEP_OUT_AT + 23, 1), Triple("keep_out[1]", KEEP_OUT_AT + KEEP_OUT_SIZE, KEEP_OUT_SIZE),
         Triple("location.latitude", LOCATION_AT, 8), Triple("location.longitude", LOCATION_AT + 8, 8),
         Triple("location.accuracy", LOCATION_AT + 16, 4), Triple("location.heading", LOCATION_AT + 20, 4),
-        Triple("location.reserved0", LOCATION_AT + 24, 4), Triple("location.reserved1", LOCATION_AT + 28, 4),
+        Triple("location.look", LOCATION_AT + 24, 4), Triple("location.reserved1", LOCATION_AT + 28, 4),
     )
 
     /** A direct, little-endian buffer for one camera state, all zeros (made once, then reused for every frame). */
@@ -275,17 +286,27 @@ object CameraWriter {
     }
 
     /**
-     * Where the user is, as the map shows it: [latitude] and [longitude] (degrees), the fix's [accuracyM] and its [heading]
-     * (degrees clockwise from north; null without one). The flags [header] writes carry [LOCATION], and [HEADING] with a
-     * heading ([locationFlags]); without a location, [noLocation].
+     * Where the user is, as the map shows it: [latitude] and [longitude] (degrees), the fix's [accuracyM], its [heading]
+     * (degrees clockwise from north; null without one) and its [look] ([LOOK_LIVE], or [LOOK_OLD]: a last known
+     * position, drawn grey). The flags [header] writes carry [LOCATION], and [HEADING] with a heading ([locationFlags]);
+     * without a location, [noLocation].
      */
-    fun location(out: ByteBuffer, latitude: Double, longitude: Double, accuracyM: Float, heading: Float?) {
+    fun location(
+        out: ByteBuffer,
+        latitude: Double,
+        longitude: Double,
+        accuracyM: Float,
+        heading: Float?,
+        look: Int = LOOK_LIVE,
+    ) {
         check(out)
+        require(look == LOOK_LIVE || look == LOOK_OLD) { "no look $look" }
         out.putDouble(LOCATION_AT, latitude)
         out.putDouble(LOCATION_AT + 8, longitude)
         out.putFloat(LOCATION_AT + 16, if (accuracyM.isNaN()) 0f else accuracyM.coerceIn(0f, MAX_ACCURACY_M))
         out.putFloat(LOCATION_AT + 20, heading?.takeIf { it.isFinite() }?.let { it % 360f } ?: 0f)
-        out.putLong(LOCATION_AT + 24, 0L)
+        out.putInt(LOCATION_AT + 24, look)
+        out.putInt(LOCATION_AT + 28, 0)
     }
 
     /**

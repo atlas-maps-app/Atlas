@@ -482,6 +482,9 @@ gpu::Result<void> Ground::make_ripple(const frame::PassContext& context, Pipelin
 }
 
 gpu::Result<void> Ground::make_ripple_targets(const frame::PassContext& context, Pipelines& p) const {
+#if defined(ATLAS_TESTS)
+    if (refuse_targets_) return gpu::fail("planted: the device refused the ripple's targets");
+#endif
     const gpu::Device& device = context.device;
     const vk::raii::Device& d = device.handle();
     RippleLayer& s = *p.ripple;

@@ -19,6 +19,7 @@
 #include <functional>
 #include <limits>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -684,6 +685,38 @@ TEST_CASE("tiles: a style's values, typed; one missing or of another kind is the
     }
 }
 
+TEST_CASE("tiles: a tradition's empty detail is none, as Python's truth reads it (read_tradition's truthy)") {
+    namespace v = atlas::test::values;
+    // the test pack's style with `tradition`, as a region's pack carries it whole
+    const auto typed = [](v::ValueBytes tradition) -> Result<Style> {
+        std::vector<v::Field> tables = atlas::test::style_tables();
+        tables.emplace_back("tradition", std::move(tradition));
+        auto read = read_style(atlas::test::style_bytes(tables));
+        if (!read) return std::unexpected(read.error());
+        return Style::of(*read);
+    };
+    // "boards": {} and "base_band": {}: P.get('boards') is falsy, so the renderer draws neither; the pack opens
+    const auto empty = typed(v::map({{"eaves", v::real(0.4)}, {"boards", v::map({})}, {"base_band", v::map({})}}));
+    ATLAS_REQUIRE(empty);
+    ATLAS_REQUIRE(empty->kit);
+    CHECK(empty->kit->eaves == 0.4);
+    CHECK(!empty->kit->boards);
+    CHECK(!empty->kit->band);
+    // with their values, each is read
+    const auto full = typed(v::map({{"boards", v::map({{"spacing", v::real(0.2)}, {"corner", v::text("#3A2E24")}})},
+                                    {"base_band", v::map({{"h", v::real(0.6)}, {"colour", v::text("#5C5A55")}})}}));
+    ATLAS_REQUIRE(full);
+    ATLAS_REQUIRE(full->kit);
+    ATLAS_REQUIRE(full->kit->boards);
+    CHECK(full->kit->boards->spacing == 0.2);
+    CHECK(full->kit->boards->corner == StyleRgb{0x3A2E24});
+    ATLAS_REQUIRE(full->kit->band);
+    CHECK(full->kit->band->h == 0.6);
+    CHECK(full->kit->band->colour == StyleRgb{0x5C5A55});
+    // a detail that is there but not a map is still the pack's error
+    CHECK(!typed(v::map({{"boards", v::list({})}})));
+}
+
 TEST_CASE("tiles: a style's colours are #RRGGBB or #RGB") {
     CHECK(style_rgb("#6F695F") == StyleRgb{0x6F695F});
     CHECK(style_rgb("#eaf2fa") == StyleRgb{0xEAF2FA});
@@ -716,3 +749,64 @@ TEST_CASE("tiles: a zstd frame must be one frame that fills its chunk exactly") 
 }
 
 } // namespace
+
+TEST_CASE("tiles: a dash pattern whose period is not over 0 is refused, as dashes' walk would never end") {
+    namespace v = atlas::test::values;
+    // the test pack's style with its big roads' lane lines dashed `dash`
+    const auto typed = [](v::ValueBytes dash) -> Result<Style> {
+        std::vector<v::Field> tables = atlas::test::style_tables();
+        for (v::Field& f : tables) {
+            if (f.first != "big_roads") continue;
+            f.second = v::map({{"asphalt_day", v::text("#77777A")},
+                               {"asphalt_night", v::text("#22252E")},
+                               {"lines_day", v::text("#F2F1EC")},
+                               {"lines_night", v::text("#5A5E6A")},
+                               {"lines_width", v::real(0.18)},
+                               {"lane_dash", dash}});
+        }
+        auto read = read_style(atlas::test::style_bytes(tables));
+        if (!read) return std::unexpected(read.error());
+        return Style::of(*read);
+    };
+    const auto ok = typed(v::list({v::real(3.0), v::real(9.0)}));
+    ATLAS_REQUIRE(ok);
+    CHECK(ok->lane_dash == std::array<double, 2>{3.0, 9.0});
+    CHECK(typed(v::list({v::real(3.0), v::real(0.0)}))); // painted whole: no gap
+    CHECK(typed(v::list({v::real(0.0), v::real(9.0)}))); // nothing painted
+    for (const auto& [on, off] :
+         {std::pair{0.0, 0.0}, std::pair{-3.0, 9.0}, std::pair{3.0, -9.0}, std::pair{-6.0, 0.0}}) {
+        CAPTURE(on);
+        CAPTURE(off);
+        const auto refused = typed(v::list({v::real(on), v::real(off)}));
+        CHECK_FALSE(refused);
+        if (!refused) CHECK(refused.error().fault == Fault::bad_value);
+    }
+}
+
+TEST_CASE("tiles: a tradition's boards whose spacing is not over 0 are refused, as a wall's would be numberless") {
+    namespace v = atlas::test::values;
+    // the test pack's style with a tradition whose timber boards are `spacing` apart
+    const auto typed = [](double spacing) -> Result<Style> {
+        std::vector<v::Field> tables = atlas::test::style_tables();
+        tables.emplace_back("tradition", v::map({{"eaves", v::real(0.45)},
+                                                 {"boards", v::map({{"materials", v::list({v::text("wood")})},
+                                                                    {"spacing", v::real(spacing)},
+                                                                    {"corner", v::text("#F1EEE6")}})}}));
+        auto read = read_style(atlas::test::style_bytes(tables));
+        if (!read) return std::unexpected(read.error());
+        return Style::of(*read);
+    };
+    const auto ok = typed(0.2);
+    ATLAS_REQUIRE(ok);
+    const std::optional<KitStyle>& kit = ok->kit;
+    ATLAS_REQUIRE(kit.has_value());
+    const std::optional<KitBoards>& boards = kit->boards;
+    ATLAS_REQUIRE(boards.has_value());
+    CHECK(boards->spacing == 0.2);
+    for (const double spacing : {0.0, -0.2, -0.0}) {
+        CAPTURE(spacing);
+        const auto refused = typed(spacing);
+        CHECK_FALSE(refused);
+        if (!refused) CHECK(refused.error().fault == Fault::bad_value);
+    }
+}

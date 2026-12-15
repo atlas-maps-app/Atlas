@@ -585,6 +585,14 @@ std::uint32_t Ground::slot(std::uint16_t group, std::uint32_t order, std::uint32
 gpu::Result<void> Ground::build(scene::TileBuild& b) const {
     auto ground = std::make_shared<geo::GroundTile>(
         geo::build_ground(b.tile(), b.head(), b.style(), b.level(), {.x = b.origin().x, .z = b.origin().z}));
+    if (const geo::GroundCut& cut = ground->cut; cut.any()) {
+        const tiles::TileHeader& h = b.tile().header;
+        log::warn(
+            "vk ground: {}/{}/{} holds more than a tile takes of sett lines ({}), dashes ({}) or lit points ({}): "
+            "{} sett roads' lines, {} dashed lines and {} lit roads' streaks are left out",
+            h.level, h.x, h.y, geo::most_tile_sett_lines, geo::most_tile_dashes, geo::most_tile_lit_points, cut.setts,
+            cut.dashed, cut.streaks);
+    }
     // the reflections' mirrors whatever the camera, here rather than on the render thread
     prepare_reflections(*ground);
     geo::GroundGpu gpu = geo::pack(*ground);
@@ -1317,22 +1325,29 @@ void Ground::release_targets() noexcept {
 gpu::Result<void> Ground::prepare_targets(const frame::PassContext& context) {
     if (!pipelines_) return {};
     Pipelines& p = *pipelines_;
+    // A part a refusal set aside tries again with the rest: its objects were kept for this (set_aside).
+    if (p.soft_aside) p.soft = std::move(p.soft_aside);
+    if (p.ripple_aside) p.ripple = std::move(p.ripple_aside);
+    if (p.glow_aside) p.glow = std::move(p.glow_aside);
     if (p.soft) {
         if (auto made = make_soft_targets(context, p); !made) {
-            log::warn("vk ground: the soft shadows: {}; the shadows are drawn sharp", made.error().text());
-            p.soft.reset();
+            log::warn("vk ground: the soft shadows: {}; the shadows are drawn sharp until the next size",
+                      made.error().text());
+            set_aside(p.soft, p.soft_aside, release_soft_targets);
         }
     }
     if (p.ripple) {
         if (auto made = make_ripple_targets(context, p); !made) {
-            log::warn("vk ground: the ripple: {}; the reflections are drawn without it", made.error().text());
-            p.ripple.reset();
+            log::warn("vk ground: the ripple: {}; the reflections are drawn without it until the next size",
+                      made.error().text());
+            set_aside(p.ripple, p.ripple_aside, release_ripple_targets);
         }
     }
     if (p.glow) {
         if (auto made = make_glow_targets(context, p); !made) {
-            log::warn("vk ground: the lit streets: {}; they are drawn without their glow", made.error().text());
-            p.glow.reset();
+            log::warn("vk ground: the lit streets: {}; they are drawn without their glow until the next size",
+                      made.error().text());
+            set_aside(p.glow, p.glow_aside, release_glow_targets);
         }
     }
     return {};
@@ -1404,12 +1419,12 @@ gpu::Result<void> Ground::make_pipelines(const frame::PassContext& context) {
     if (!context.owners) {
         if (auto made = make_ripple(context, *p); !made) {
             log::warn("vk ground: the ripple: {}; the reflections are drawn without it", made.error().text());
-            p->ripple.reset();
+            set_aside(p->ripple, p->ripple_aside, release_ripple_targets); // its targets refused: the next size's
         }
         // the lit streets likewise (they draw no owner)
         if (auto made = make_glow(context, *p); !made) {
             log::warn("vk ground: the lit streets: {}; they are drawn without their glow", made.error().text());
-            p->glow.reset();
+            set_aside(p->glow, p->glow_aside, release_glow_targets);
         }
     }
     pipelines_ = std::move(p);

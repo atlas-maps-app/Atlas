@@ -2,6 +2,7 @@ package app.atlas.ui.home
 
 import android.os.Looper
 import androidx.compose.ui.geometry.Rect
+import androidx.lifecycle.viewModelScope
 import app.atlas.Services
 import app.atlas.geo.BBox
 import app.atlas.geo.LatLon
@@ -24,6 +25,7 @@ import app.atlas.testing.testServices
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -298,11 +300,13 @@ class HomeViewModelTest {
         main.setUncaughtExceptionHandler { _, e -> crashed = e }
         try {
             val vm = HomeViewModel(s, null, null)
+            // the write's own coroutine, to its end, its failure caught or not (the app maintainer, 1 December 2026,
+            // batch 8 M11: a fixed wait, after which a slow failure could land)
+            val scope = vm.viewModelScope.coroutineContext.job
+            val was = scope.children.toSet()
             vm.toggle3d()
-            repeat(10) {
-                idle(200)
-                Thread.sleep(50)
-            }
+            val write = scope.children.firstOrNull { it !in was }
+            until { write == null || write.isCompleted }
             assertNull("crashed: $crashed", crashed)
             assertTrue(MapLayer.BUILDINGS_3D in vm.style.value.layers)
         } finally {

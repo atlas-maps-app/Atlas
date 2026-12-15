@@ -23,6 +23,7 @@ import app.atlas.search.Sure
 import app.atlas.search.TellKind
 import app.atlas.testing.Nowhere
 import kotlinx.coroutines.runBlocking
+import java.time.LocalDateTime
 import java.time.ZonedDateTime
 import app.atlas.services.PlaceOrigin
 import app.atlas.testing.testServices
@@ -56,6 +57,22 @@ class SearchSheetModelTest {
         assertTrue("timed out", done())
     }
 
+    /**
+     * Runs the main thread's queue until none of the sheet's readings is under way ([SearchSheetModel.busy]) and
+     * nothing is left on the queue, at most 20 s, as SheetMovesTest's does.
+     */
+    private fun rest(m: SearchSheetModel) {
+        val main = shadowOf(Looper.getMainLooper())
+        val end = System.currentTimeMillis() + 20_000
+        while (true) {
+            main.idle()
+            if (m.busy.isEmpty() && main.isIdle) return
+            assertTrue("not at rest in 20 s: ${m.busy} under way", System.currentTimeMillis() < end)
+            main.idleFor(Duration.ofMillis(50))
+            Thread.sleep(20)
+        }
+    }
+
     @Test
     fun theGridSaysWhatIsNear() {
         val m = SearchSheetModel(testServices(places = true), Services.WESTERKERK, "en")
@@ -85,25 +102,22 @@ class SearchSheetModelTest {
     @Test
     fun theKindsAsAListLookNothingUpAgain() {
         val services = testServices(places = true)
+        // the places' cards chosen before the sheet opens, so that the settings' first value shows in its state (how
+        // the same places are shown: nothing is looked for again at it)
+        runBlocking { services.settings.set(SettingsKeys.SEARCH_CARDS, true) }
         val m = SearchSheetModel(services, Services.WESTERKERK, "en")
         m.moveTo(Services.WESTERKERK)
         until { m.state.value.pulses.isNotEmpty() && m.state.value.now.isNotEmpty() }
-        // the grid at rest: no state after this one for a while (looked at once a pass: until asks once more at its end)
-        var rested = false
-        until {
-            if (!rested) {
-                val s = m.state.value
-                idle(400)
-                Thread.sleep(100)
-                rested = m.state.value === s
-            }
-            rested
-        }
+        // the grid at rest: the settings' first value taken, which busy does not count, none of the sheet's readings
+        // under way and the main queue empty (the app maintainer, 1 December 2026, batch 8 M13: it waited for a quiet
+        // 400 ms, after which a slower reading, or the settings' first value, could still write the moment)
+        until { m.state.value.prefs.cards }
+        rest(m)
         val before = m.state.value
         assertTrue("cards unless chosen", !before.prefs.kindsList)
         m.showKindsList(true)
         until { m.state.value.prefs.kindsList }
-        idle(600)
+        rest(m)
         val listed = m.state.value
         assertEquals(true, runBlocking { services.settings.data.first()[SettingsKeys.SEARCH_KINDS_LIST] })
         assertSame("the grid's places are not read again", before.pulses, listed.pulses)
@@ -194,6 +208,41 @@ class SearchSheetModelTest {
         assertTrue(!m.state.value.selection.has("wheelchair", "~yes"))
     }
 
+    @Test
+    fun theTimeAskedForGoesWithItsFilter() {
+        // the user, 6 December: "When you clear a "when" time filter it still sits on the time and doesn't revert (to
+        // now) without showing you a filter is active"
+        val m = SearchSheetModel(testServices(places = true), Services.WESTERKERK, "en")
+        m.enter("drinks")
+        until { m.state.value.results != null && !m.state.value.loading }
+        val saturday = LocalDateTime.of(2026, 12, 12, 14, 0)
+        m.openAt(saturday)
+        assertEquals(saturday, m.state.value.at)
+        assertTrue(m.state.value.selection.has(Facets.OPEN, "at:$saturday"))
+        // Clear drops every chosen value, the time's among them: the rows read now again
+        m.clearFilters()
+        assertTrue(!m.state.value.selection.has(Facets.OPEN, "at:$saturday"))
+        assertNull("the time stays on though no filter shows it", m.state.value.at)
+        // so does a tap on the chosen "Open at …" value itself
+        m.openAt(saturday)
+        m.toggle(Facets.OPEN, "at:$saturday")
+        assertNull(m.state.value.at)
+        // and in the next kind the time is on only where its value came along
+        m.openAt(saturday)
+        m.enter("restaurants")
+        assertEquals(m.state.value.selection.has(Facets.OPEN, "at:$saturday"), m.state.value.at != null)
+        until { m.state.value.results?.node?.id == "cat:restaurants" && !m.state.value.loading }
+        // a time kept for every search stays on with it, and goes when it is let go
+        m.openAt(saturday)
+        m.keep(Facets.OPEN, "at:$saturday")
+        until { "${Facets.OPEN}=at:$saturday" in m.state.value.prefs.sticky }
+        assertEquals(saturday, m.state.value.at)
+        m.keep(Facets.OPEN, "at:$saturday")
+        until { m.state.value.prefs.sticky.isEmpty() }
+        assertTrue(!m.state.value.selection.has(Facets.OPEN, "at:$saturday"))
+        assertNull(m.state.value.at)
+    }
+
     /** What the field finds for [text] at the Westerkerk, as the sheet's typed words do. */
     private fun typed(services: Services, text: String): SearchResults = runBlocking {
         services.search.search(text, SearchContext(location = Services.WESTERKERK, lang = "en", now = ZonedDateTime.now(services.clock), limit = SearchViewModel.LIMIT, hours = Nowhere))
@@ -279,10 +328,17 @@ class SearchSheetModelTest {
         val benches = typed(services, "how many benches in this town")
         assertTrue(m.open(benches.items.filterIsInstance<SearchItem.Count>().single(), benches))
         until { m.state.value.results != null && !m.state.value.loading }
-        val count = (m.state.value.asked as Asked.Words).count!!
+        // what the wait read, said where it fails: the sheet's own answer, then the count against the places it counted
+        val s = m.state.value
+        assertNull("the sheet's own answer failed: ${s.error}", s.error)
+        val words = s.asked as Asked.Words
+        val count = words.count!!
         assertTrue("${count.total} benches", count.total > 20)
-        assertEquals(count.total, m.state.value.results!!.hits.size)
-        assertTrue(m.state.value.results!!.hits.all { it.record.tags["amenity"] == "bench" || it.record.tags["leisure"] == "picnic_table" || "bench" in it.record.tags })
+        assertEquals(
+            "count.total ${count.total}, hits ${s.results!!.hits.size}, loading ${s.loading}, online ${words.online}, loosened ${words.loosened}",
+            count.total, s.results!!.hits.size,
+        )
+        assertTrue(s.results!!.hits.all { it.record.tags["amenity"] == "bench" || it.record.tags["leisure"] == "picnic_table" || "bench" in it.record.tags })
     }
 
     /**

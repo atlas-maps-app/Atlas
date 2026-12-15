@@ -755,11 +755,12 @@ fn the_cap_is_looked_at_between_the_rules_of_one_arrival() {
             asked.get() <= looks
         });
         assert_eq!((got.cut_short, got.cut_by, asked.get()), (true, Answer::STOPPED, looks + 1), "told to stop at look {looks}");
-        most_after = most_after.max(got.steps.saturating_sub((looks + 1) * LOOK_EVERY));
+        most_after = most_after.max(got.steps.saturating_sub(looks * LOOK_EVERY));
     }
     // (a look comes late by what was counted at once before it, as an arrival's rules are: in all no more than the
     // whole run's steps past its looks' own; and told to stop, the plan ends within the steps of one look more)
-    let late = whole.steps - all * LOOK_EVERY;
+    // (the first of the looks is at the plan's beginning, before a step)
+    let late = whole.steps - (all - 1) * LOOK_EVERY;
     println!("told to stop at each of {all} looks: {most_after} steps past the look's own at most, of which {late} may be its lateness");
     assert!(most_after <= late + LOOK_EVERY, "{most_after} {late}");
 }

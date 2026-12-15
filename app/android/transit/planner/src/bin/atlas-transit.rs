@@ -23,7 +23,7 @@
 
 use atlas_transit::file::{LineText, OperatorText, StopText, TripText};
 use atlas_transit::reference::{Reference, impossible};
-use atlas_transit::{Answer, Area, How, IndexTooLarge, Journey, Leg, Mode, NONE, Place, Planner, Query, Spot, Timetable, What, Wish, fuzz};
+use atlas_transit::{Answer, Area, How, TooLarge, Journey, Leg, Mode, NONE, Place, Planner, Query, Spot, Timetable, What, Wish, fuzz};
 use std::fmt::Write as _;
 use std::process::ExitCode;
 use std::time::Instant;
@@ -170,8 +170,8 @@ fn info(tt: &Timetable, bytes: usize, read_ms: f64, open_ms: f64) {
 }
 
 /// Why no planner was made, in words.
-fn too_large(e: IndexTooLarge) -> String {
-    format!("no planner: its index would take {} bytes of memory, and {} are allowed", grouped(e.bytes), grouped(e.limit))
+fn too_large(e: TooLarge) -> String {
+    format!("no planner: its index, a search's lists and the fewest labels would take {} bytes of memory, and {} are allowed", grouped(e.bytes), grouped(e.limit))
 }
 
 /// A count with its thousands apart.

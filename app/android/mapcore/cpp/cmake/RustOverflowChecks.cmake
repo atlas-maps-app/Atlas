@@ -43,6 +43,10 @@ list(TRANSFORM _kinds REPLACE "^panic_const_([a-z]+)_overflow$" "\\1")
 list(REMOVE_DUPLICATES _kinds)
 list(SORT _kinds)
 get_filename_component(_lib "${LIB}" NAME)
+# The way out for a crate whose own code has no checked add, sub, mul, neg, shl or shr (an FFI shim, a crate of
+# checked_* alone): built with its checks on, it names no panic and fails here all the same. Such a crate exports a
+# marker that does one checked add, which names the add's panic: `#[no_mangle] #[inline(never)] pub extern "C" fn
+# <crate>_overflow_marker(a: u32, b: u32) -> u32 { a + b }` (the review of conditions2, finding 4, 30 November 2026).
 if(NOT _kinds)
     message(FATAL_ERROR "Rust: ${_lib}'s own code names no overflow panic of an add, sub, mul, neg, shl or shr: it "
         "was built with its overflow checks off")

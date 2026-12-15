@@ -15,6 +15,9 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.lifecycle.ViewModelStoreOwner
+import androidx.lifecycle.viewmodel.ViewModelStoreProvider
+import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
 import app.atlas.mapview.LocalMapStage
 import app.atlas.mapview.MapStage
 import app.atlas.mapview.vk.ChromeShapes
@@ -27,6 +30,7 @@ import app.atlas.testing.shotsDir
 import app.atlas.testing.testServices
 import app.atlas.ui.kit.LocalBackdrop
 import app.atlas.ui.kit.rememberBackdrop
+import app.atlas.ui.search.SearchSheetModel
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -59,6 +63,9 @@ class HomeSheetFramesTest {
     private lateinit var shapes: ChromeShapes
     private lateinit var stage: MapStage
 
+    /** What owns the view models around the screen: navigation3 keeps each destination's own store in its store. */
+    private lateinit var parent: ViewModelStoreOwner
+
     /** What one frame did: the sheet's move (px), the recompositions by file, the core's wakes. */
     private data class Frame(
         val index: Int, val sheetTop: Float, val moved: Boolean, val home: Int, val sheet: Int, val all: Int,
@@ -85,6 +92,7 @@ class HomeSheetFramesTest {
         val services = testServices().apply { keepFixtureForecast() }
         runBlocking { services.settings.set(SettingsKeys.FROSTED_GLASS, glass) }
         compose.setContent {
+            parent = checkNotNull(LocalViewModelStoreOwner.current)
             val backdrop = rememberBackdrop()
             shapes = backdrop.shapes
             stage = remember { MapStage() }
@@ -94,6 +102,18 @@ class HomeSheetFramesTest {
         }
         compose.waitUntil(20_000) { compose.onAllNodes(hasContentDescription("°", substring = true)).fetchSemanticsNodes().isNotEmpty() }
         compose.settleScreen()
+    }
+
+    /**
+     * The Map home's search sheet model, from the home's own view model store, kept for its destination in [parent]'s
+     * by the library's provider (asked here as navigation3 asks it; a test's look, the app never reads it so).
+     */
+    private fun sheetModel(): SearchSheetModel {
+        val store = parent.viewModelStore
+        val found = store.keys().mapNotNull { key ->
+            runCatching { ViewModelStoreProvider(store, key).getOrCreate(Dest.Home().route).get("find") as? SearchSheetModel }.getOrNull()
+        }
+        return found.singleOrNull() ?: error("the home's sheet model: ${found.size} found")
     }
 
     /** One dp of the board's 412 across the screen, px. */
@@ -119,15 +139,21 @@ class HomeSheetFramesTest {
     private fun shapeCount(): Int = Regex("vk chrome (\\d+) shapes").find(shapes.describe())!!.groupValues[1].toInt()
 
     /**
-     * Opens the search from the search bar, then glides the sheet from half to full (its "Show more", as a tap on the
-     * grabber's action does) and steps the clock a frame at a time till the row has faded out and everything is still,
-     * drawing each frame as a phone does. Returns the frames.
+     * Opens the search from the search bar and lets the sheet model's reads end ([SearchSheetModel.busy]), then glides
+     * the sheet from half to full (its "Show more", as a tap on the grabber's action does) and steps the clock a frame
+     * at a time till the row has faded out and everything is still, drawing each frame as a phone does. Returns the
+     * frames.
      */
     @OptIn(InternalComposeTracingApi::class)
     private fun glide(name: String): List<Frame> {
         compose.onNode(hasText("Search or ask")).performClick()
         compose.waitForIdle()
         compose.settleScreen()
+        // the sheet model's first reads (the pool, the region, the moment) answered before the frames are counted: an
+        // answer in a counted frame recomposes (the app maintainer, 1 December 2026, batch 8 M10)
+        val find = sheetModel()
+        compose.waitUntil(20_000) { find.busy.isEmpty() }
+        compose.waitForIdle()
         // As on a phone, where the core draws the map under the chrome, and so the glass under its frosted shapes:
         // Robolectric has no core to say so. The core follows that glass's moves and fades frame by frame, and a
         // keep-out alone only where its labels go.

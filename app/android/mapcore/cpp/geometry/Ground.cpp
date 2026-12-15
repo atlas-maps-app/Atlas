@@ -340,6 +340,20 @@ private:
     /// k < Lg (k summed as the port sums it), a line across its width at y + 0.01; one path, its lines one polyline of
     /// pairs, and each line's reach back.
     void setts_of(std::uint8_t cell, std::uint64_t marks, double w, double y, std::span<const P2> centre) {
+        // its lines counted first: past the tile's bound it has none, nor has any sett road after it
+        const std::uint64_t room = setts_full_ ? 0 : most_tile_sett_lines - sett_lines_;
+        std::uint64_t lines_here = 0;
+        for (std::size_t i = 0; i + 1 < centre.size() && lines_here <= room; ++i) {
+            const double lg = pm::dist(std::array<double, 2>{centre[i].x, centre[i].z},
+                                       std::array<double, 2>{centre[i + 1].x, centre[i + 1].z});
+            lines_here += turns_upto(0.0, lg, setts_step, room - lines_here, [](double k) { return k + setts_step; });
+        }
+        if (setts_full_ || lines_here > room) {
+            setts_full_ = true;
+            ++out_.cut.setts;
+            return;
+        }
+        sett_lines_ += lines_here;
         side_.clear();
         for (std::size_t i = 0; i + 1 < centre.size(); ++i) {
             const P2 a = centre[i];
@@ -556,6 +570,15 @@ private:
         const double lw = (w - (motorway ? 3.0 : 1.0)) / static_cast<double>(lanes);
         const double x0 = -(w / 2) + (motorway ? 2.0 : 0.5);
         const auto d0 = static_cast<std::uint32_t>(out_.polylines.size());
+        // their dashes counted first: past the tile's bound the road has no lane lines (dashes_take)
+        const std::uint64_t room = dashes_room();
+        std::uint64_t turns = 0;
+        for (std::int64_t k = 1; k < lanes && turns <= room; ++k) {
+            side_.clear();
+            offset_line(points(c0, n), x0 + (lw * static_cast<double>(k)), side_);
+            turns += dash_turns(side_, style_.lane_dash[0], style_.lane_dash[1], room - turns);
+        }
+        if (!dashes_take(turns)) return;
         for (std::int64_t k = 1; k < lanes; ++k) {
             side_.clear();
             offset_line(points(c0, n), x0 + (lw * static_cast<double>(k)), side_);
@@ -643,24 +666,30 @@ private:
         // dashes(cam, pts, 0.09, 30, 20), px(0.9) at the middle point: one path
         const auto d0 = static_cast<std::uint32_t>(out_.polylines.size());
         dashes_.clear();
-        dashes(centre_, style_.runway_centre_dash[0], style_.runway_centre_dash[1], dashes_);
+        // its dashes counted first: past the tile's bound the runway has no centre line (dashes_take)
+        const double on = style_.runway_centre_dash[0];
+        const double off = style_.runway_centre_dash[1];
+        const bool centre_line = dashes_take(dash_turns(centre_, on, off, dashes_room()));
+        if (centre_line) dashes(centre_, on, off, dashes_);
         for (const Dash& d : dashes_) {
             const std::array<P2, 2> ab{d.a, d.b};
             polyline(put(ab), 2, 0.09);
         }
-        out_.strokes.push_back({.kind = StrokeKind::centre,
-                                .group = g,
-                                .sub = aero_sub::centre,
-                                .cell = cell,
-                                .order = order,
-                                .first = d0,
-                                .count = static_cast<std::uint32_t>(out_.polylines.size()) - d0,
-                                .width = {.css = 0, .metres = style_.runway_centre_width, .at = centre_[n / 2]},
-                                .paint = marks,
-                                .fill = pavement,
-                                .line = c0,
-                                .line_count = n,
-                                .key = key_});
+        if (centre_line) {
+            out_.strokes.push_back({.kind = StrokeKind::centre,
+                                    .group = g,
+                                    .sub = aero_sub::centre,
+                                    .cell = cell,
+                                    .order = order,
+                                    .first = d0,
+                                    .count = static_cast<std::uint32_t>(out_.polylines.size()) - d0,
+                                    .width = {.css = 0, .metres = style_.runway_centre_width, .at = centre_[n / 2]},
+                                    .paint = marks,
+                                    .fill = pavement,
+                                    .line = c0,
+                                    .line_count = n,
+                                    .key = key_});
+        }
         constexpr int nb = 8;
         constexpr double bw = 1.8;
         const double span = w - 6;
@@ -823,6 +852,23 @@ private:
                          .line_count = static_cast<std::uint32_t>(r.size()),
                          .w = l->decimal(tl::road::w, i).value_or(0.0)};
             for (std::size_t k = 0; k < r.size(); ++k) out_.lit_lines.push_back({f.x(r.lon[k]), f.z(r.lat[k])});
+            // its streaks' points counted first: past the tile's bound it has none, nor has any lit road after it (its
+            // centreline stays, which the glow strokes)
+            const auto step = [](double d) { return d + (13.0 + pm::mod(d * 7.3, 6.0)); }; // d += 13 + mod(d * 7.3, 6)
+            const std::uint64_t room = lit_full_ ? 0 : most_tile_lit_points - lit_points_;
+            std::uint64_t points_here = 0;
+            for (std::size_t k = 0; k + 1 < r.size() && points_here <= room; ++k) {
+                const double lg = pm::dist(std::array<double, 2>{f.x(r.lon[k]), f.z(r.lat[k])},
+                                           std::array<double, 2>{f.x(r.lon[k + 1]), f.z(r.lat[k + 1])});
+                points_here += turns_upto(4.0, lg, 19.0, room - points_here, step);
+            }
+            if (lit_full_ || points_here > room) {
+                lit_full_ = true;
+                ++out_.cut.streaks;
+                out_.lit_roads.push_back(road);
+                continue;
+            }
+            lit_points_ += points_here;
             for (std::size_t k = 0; k + 1 < r.size(); ++k) {
                 const std::array<double, 2> a{f.x(r.lon[k]), f.z(r.lat[k])};
                 const std::array<double, 2> b{f.x(r.lon[k + 1]), f.z(r.lat[k + 1])};
@@ -831,7 +877,7 @@ private:
                 while (d < lg) {
                     out_.lit_points.push_back(
                         {.x = a[0] + (((b[0] - a[0]) * d) / lg), .z = a[1] + (((b[1] - a[1]) * d) / lg)});
-                    d += 13.0 + pm::mod(d * 7.3, 6.0);
+                    d = step(d);
                 }
             }
             road.count = static_cast<std::uint32_t>(out_.lit_points.size()) - road.first;
@@ -851,6 +897,30 @@ private:
     std::vector<P2> ribbon_;
     std::vector<P2> side_;
     std::vector<Dash> dashes_;
+    // the things made a step at a time so far, and whether a feature's passed the tile's bound (then later ones make
+    // none): most_tile_sett_lines, most_tile_dashes, most_tile_lit_points
+    std::uint64_t sett_lines_ = 0;
+    bool setts_full_ = false;
+    std::uint64_t dashes_made_ = 0;
+    bool dashes_full_ = false;
+    std::uint64_t lit_points_ = 0;
+    bool lit_full_ = false;
+
+    /// The dashes the tile still takes: none once a feature's passed most_tile_dashes.
+    [[nodiscard]] std::uint64_t dashes_room() const noexcept {
+        return dashes_full_ ? 0 : most_tile_dashes - dashes_made_;
+    }
+    /// A feature's `turns` dashes taken from the tile's room where they fit; where not, the feature's are left out, and
+    /// every later feature's (false).
+    bool dashes_take(std::uint64_t turns) noexcept {
+        if (dashes_full_ || turns > most_tile_dashes - dashes_made_) {
+            dashes_full_ = true;
+            ++out_.cut.dashed;
+            return false;
+        }
+        dashes_made_ += turns;
+        return true;
+    }
 };
 
 } // namespace

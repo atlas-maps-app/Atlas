@@ -1,0 +1,5 @@
+route_id,agency_id,route_short_name,route_long_name,route_desc,route_type,route_color,route_text_color,route_url
+L1,WK,L1,Lang A - Lang B,,3,,,
+K1,WK,K1,Kort A - Kort B,,3,,,
+X1,WK,X1,Nacht A - Nacht B,,3,,,
+X2,WK,X2,Nacht C - Nacht Z,,3,,,

@@ -92,6 +92,13 @@ class MapCameraSourceTest {
         assertTrue(s.camera(6_000L, out))
         assertEquals(0, out.getInt(CameraWriter.FLAGS_AT) and (CameraWriter.LOCATION or CameraWriter.HEADING))
         assertTrue((0 until CameraWriter.LOCATION_SIZE).all { out.get(CameraWriter.LOCATION_AT + it) == 0.toByte() })
+        // an old position: its look beside it, which the core draws grey; a live one's 0
+        s.publish(samples(4, t0 = 7_000L, location = MapCameraSource.Location(52.3747, 4.8841, 12.5f, null, CameraWriter.LOOK_OLD)))
+        assertTrue(s.camera(8_000L, out))
+        assertEquals(CameraWriter.LOOK_OLD, out.getInt(CameraWriter.LOCATION_AT + 24))
+        s.publish(samples(5, t0 = 9_000L, location = MapCameraSource.Location(52.3747, 4.8841, 12.5f, null)))
+        assertTrue(s.camera(10_000L, out))
+        assertEquals(CameraWriter.LOOK_LIVE, out.getInt(CameraWriter.LOCATION_AT + 24))
     }
 
     @Test

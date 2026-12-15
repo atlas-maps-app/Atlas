@@ -227,7 +227,7 @@ pub const BAD_VERSION: i32 = 2;
 pub const BAD_SECTION: i32 = 3;
 pub const BAD_RECORD: i32 = 4;
 pub const BAD_DAYS: i32 = 5;
-pub const INDEX_TOO_LARGE: i32 = 6;
+pub const TOO_LARGE: i32 = 6;
 
 // Why a plan gave no answer (`atlas_transit_plan` below zero), and why no memory was given back (`atlas_transit_trim`
 // the same): each a value of its own, and none of them 0.
@@ -384,6 +384,9 @@ pub const CUT_OPTIONS: i32 = Answer::OPTIONS as i32;
 pub const CUT_PLACE: i32 = Answer::PLACE as i32;
 pub const CUT_DAYS: i32 = Answer::DAYS as i32;
 pub const CUT_CHEAPER: i32 = Answer::CHEAPER as i32;
+/// The caps' bits together: an answer with any of them met a cap, and one with none of them met none. The two
+/// below are no cap, and whoever reads an answer tells the three kinds apart by this (no mask written by hand).
+pub const CUT_CAPS: i32 = CUT_STEPS | CUT_LABELS | CUT_MOMENTS | CUT_BAG | CUT_OPTIONS | CUT_PLACE | CUT_DAYS | CUT_CHEAPER;
 pub const CUT_STOPPED: i32 = Answer::STOPPED as i32;
 pub const CUT_OUTSIDE: i32 = Answer::OUTSIDE as i32;
 pub const J_HEAD: usize = 6;
@@ -421,7 +424,7 @@ pub const NAMES: &[(&str, i64)] = &[
     ("BAD_SECTION", BAD_SECTION as i64),
     ("BAD_RECORD", BAD_RECORD as i64),
     ("BAD_DAYS", BAD_DAYS as i64),
-    ("INDEX_TOO_LARGE", INDEX_TOO_LARGE as i64),
+    ("TOO_LARGE", TOO_LARGE as i64),
     ("BUSY", BUSY as i64),
     ("UNREADABLE", UNREADABLE as i64),
     ("NO_ROOM", NO_ROOM as i64),
@@ -563,6 +566,7 @@ pub const NAMES: &[(&str, i64)] = &[
     ("CUT_PLACE", CUT_PLACE as i64),
     ("CUT_DAYS", CUT_DAYS as i64),
     ("CUT_CHEAPER", CUT_CHEAPER as i64),
+    ("CUT_CAPS", CUT_CAPS as i64),
     ("CUT_STOPPED", CUT_STOPPED as i64),
     ("CUT_OUTSIDE", CUT_OUTSIDE as i64),
     ("J_HEAD", J_HEAD as i64),
@@ -633,6 +637,8 @@ unsafe fn take<'t>(t: *const AtlasTransit, doing: u8) -> Option<Taken<'t>> {
 /// # Safety
 /// `p`, where it is not null, points to `len` numbers that nothing writes while the slice is used.
 unsafe fn numbers<'a>(p: *const i32, len: usize) -> Option<&'a [i32]> {
+    #[cfg(test)]
+    tests::read_one();
     if len == 0 {
         return Some(&[]);
     }
@@ -657,16 +663,16 @@ pub extern "C" fn atlas_transit_abi() -> u32 {
 
 /// Opens a timetable that lies in memory. Null where the bytes are no timetable this library reads, or where the
 /// planner's index for it, the lists a plan's search sizes by the file and the fewest labels a plan may be held
-/// to would take more than `index_most` bytes of memory (0 or less: the library's own bound,
-/// `Limits::default().index`), which is found before any of that memory is asked for; `why`, where it is not
-/// null, gets the reason, or `OPENED`. Every plan's labels are held to what `index_most` leaves
+/// to would take more than `memory_most` bytes of memory (0 or less: the library's own bound,
+/// `Limits::default().memory`), which is found before any of that memory is asked for; `why`, where it is not
+/// null, gets the reason, or `OPENED`. Every plan's labels are held to what `memory_most` leaves
 /// (`Planner::within`).
 ///
 /// # Safety
 /// `bytes` points to `len` bytes that stay where they are, unchanged, until the timetable is closed; `why` is null
 /// or points to a number that may be written.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn atlas_transit_open(bytes: *const u8, len: usize, index_most: i32, why: *mut i32) -> *mut AtlasTransit {
+pub unsafe extern "C" fn atlas_transit_open(bytes: *const u8, len: usize, memory_most: i32, why: *mut i32) -> *mut AtlasTransit {
     let opened = if bytes.is_null() || len > isize::MAX as usize {
         Err(NOT_A_TIMETABLE)
     } else {
@@ -683,10 +689,10 @@ pub unsafe extern "C" fn atlas_transit_open(bytes: *const u8, len: usize, index_
     };
     let opened = opened.and_then(|tt| {
         let mut limits = Limits::default();
-        if index_most > 0 {
-            limits.index = index_most as u64;
+        if memory_most > 0 {
+            limits.memory = memory_most as u64;
         }
-        Planner::within(tt, &limits).map(|planner| (tt, planner)).map_err(|_| INDEX_TOO_LARGE)
+        Planner::within(tt, &limits).map(|planner| (tt, planner)).map_err(|_| TOO_LARGE)
     });
     if !why.is_null() {
         // SAFETY: a number that may be written, by the caller's word
@@ -908,9 +914,11 @@ pub unsafe extern "C" fn atlas_transit_answer_most(query: *const i32, query_len:
 ///   number's place;
 /// - `BUSY`: another plan on this timetable is under way, or its working memory is being given back.
 ///
-/// In each of the four nothing was planned, nothing was written to `out`, and the timetable was not touched: what
-/// a call's own arguments say is told before another call's plan is looked at, so the same call gives the same
-/// refusal whatever else runs. The answer is the caller's when this returns, and nothing of it stays here: a plan
+/// In each of the four nothing was planned and nothing was written to `out`. What a call's own arguments say is
+/// told whatever else runs: the same call gives the same refusal, in the order above. (The timetable is touched
+/// all the same, for the moment the arrays are read: the call takes the timetable's turn in its first line, so
+/// that a stop said meanwhile is kept, and gives it back as it refuses; another thread's call that meets that
+/// moment is told `BUSY`.) The answer is the caller's when this returns, and nothing of it stays here: a plan
 /// from another thread cannot change it.
 ///
 /// # Safety
@@ -933,6 +941,15 @@ pub unsafe extern "C" fn atlas_transit_plan(
     if t.is_null() {
         return NO_TIMETABLE;
     }
+    // The planner is this call's from here on, before its arrays are read: a stop said from now on is for this
+    // call's plan, and is kept while the query is read (which takes as long as its arrays are: an outline of a
+    // million corners is no moment). Where another call has the planner, this call is told so last, after what
+    // its own arguments say: the same call is refused the same way whatever else runs. A call refused below
+    // gives the planner back as it returns.
+    // SAFETY: an open timetable
+    let taken = unsafe { take(t, PLANNING) };
+    #[cfg(test)]
+    tests::reading();
     // SAFETY: the caller's arrays, each as long as it says
     let arrays = unsafe { (numbers(query, query_len), numbers(from_walks, from_walks_len), numbers(to_walks, to_walks_len), numbers(wishes, wishes_len)) };
     let (Some(q), Some(from), Some(to), Some(wishes)) = arrays else {
@@ -944,14 +961,15 @@ pub unsafe extern "C" fn atlas_transit_plan(
     if out.is_null() || !out.is_aligned() || cap < most(q) {
         return NO_ROOM;
     }
-    // SAFETY: an open timetable
-    let Some(taken) = (unsafe { take(t, PLANNING) }) else {
+    let Some(taken) = taken else {
         return BUSY;
     };
     // SAFETY: an open timetable, whose planner is this call's alone for as long as it has taken it; the file beside
     // it is not touched through this
     let planner = unsafe { &mut (*t).planner };
-    let mut answer = Vec::new();
+    // (the answer's own list is asked for once, at the room the query's answer can take, and never grows: what it
+    // takes beside the caller's array is that and no more, which the header says in bytes)
+    let mut answer = Vec::with_capacity(most(q));
     write(&planner.plan_while(&query, &|| taken.0.load(Ordering::Relaxed) != STOPPING), &mut answer);
     // (the room was asked for the longest answer the query can have, so this holds; were the planner ever to give
     // a longer one, the caller's memory would still not be written past its end, and no part of an answer given)
@@ -965,11 +983,13 @@ pub unsafe extern "C" fn atlas_transit_plan(
     answer.len() as i32
 }
 
-/// Tells the plan under way on this timetable to stop, from any thread: it ends where it next looks (every
-/// `atlas_transit::plan::LOOK_EVERY` steps) and gives what it has, cut short by `CUT_STOPPED`. With no plan under
-/// way it does nothing, and nothing of it is kept: the word is for the plan that runs now, and the plan that
-/// begins afterwards runs whole. (So is the flag one number: only a plan under way can become one that is
-/// stopping, and a plan that ends leaves nobody at all.)
+/// Tells the plan under way on this timetable to stop, from any thread: it ends where it next looks (as it begins,
+/// and then every `atlas_transit::plan::LOOK_EVERY` steps) and gives what it has, cut short by `CUT_STOPPED`. A
+/// plan is under way from the first line of its call, while its arrays are read too: a stop said then is kept,
+/// and the plan ends as it begins, at its first look: before it reads a wish, with no journey and no step taken.
+/// With no call to plan under way it does nothing, and nothing of it is kept: the word is for the
+/// plan whose call has begun, and the plan that begins afterwards runs whole. (So is the flag one number: only a
+/// plan under way can become one that is stopping, and a plan that ends leaves nobody at all.)
 ///
 /// # Safety
 /// `t` is null or an open timetable.
@@ -1018,6 +1038,8 @@ pub fn most(q: &[i32]) -> usize {
 
 /// The query a caller's numbers say, or nothing where they say none.
 pub fn read(q: &[i32], from_walks: &[i32], to_walks: &[i32], wishes: &[i32]) -> Option<Query> {
+    #[cfg(test)]
+    tests::read_one();
     // (more numbers than a query has: the caller reads another header than this library was built with)
     if q.len() < Q_NEEDED || q.len() > Q_LEN || q[Q_TIME] < 0 {
         return None;

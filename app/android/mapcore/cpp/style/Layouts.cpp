@@ -129,7 +129,7 @@ constexpr std::array camera_state_table = {
     location_field("location.longitude", offsetof(Location, longitude), sizeof(Location::longitude)),
     location_field("location.accuracy", offsetof(Location, accuracy), sizeof(Location::accuracy)),
     location_field("location.heading", offsetof(Location, heading), sizeof(Location::heading)),
-    location_field("location.reserved0", offsetof(Location, reserved0), sizeof(Location::reserved0)),
+    location_field("location.look", offsetof(Location, look), sizeof(Location::look)),
     location_field("location.reserved1", offsetof(Location, reserved1), sizeof(Location::reserved1)),
 };
 
@@ -197,6 +197,8 @@ constexpr std::array constants_table = {
     Constant{.name = "CameraWriter.FOLLOW", .value = camera_flag::follow},
     Constant{.name = "CameraWriter.LOCATION", .value = camera_flag::location},
     Constant{.name = "CameraWriter.HEADING", .value = camera_flag::heading},
+    Constant{.name = "CameraWriter.LOOK_LIVE", .value = camera_look::live},
+    Constant{.name = "CameraWriter.LOOK_OLD", .value = camera_look::old},
     Constant{.name = "CameraWriter.WORLD_UNDER", .value = camera_flag::world_under},
     Constant{.name = "CameraWriter.LIGHT_CASCADES", .value = camera_flag::light_cascades},
     Constant{.name = "CameraWriter.PART_GROUND", .value = part(camera_part::ground)},
