@@ -51,13 +51,15 @@ class AboutWordsTest {
     fun theLicencesNameStandsUnderTheClosingSentence() {
         assertEquals(name, Licences.load(context).atlas.licence)
         about()
-        val sentence = compose.onNodeWithText(context.getString(R.string.mine_about_own_licence))
-        sentence.performScrollTo()
+        // each text's own node, the name scrolled into view (the sentence above it then is too): a node out of view has
+        // empty bounds in the root
+        val sentence = compose.onNodeWithText(context.getString(R.string.mine_about_own_licence), useUnmergedTree = true)
+        val under = compose.onNodeWithText(name, useUnmergedTree = true)
+        under.performScrollTo()
         compose.waitForIdle()
-        val under = compose.onNodeWithText(name)
-        under.assertExists()
         val s = sentence.fetchSemanticsNode().boundsInRoot
         val n = under.fetchSemanticsNode().boundsInRoot
+        assertTrue("both in view: the sentence $s, the name $n", s.height > 0f && n.height > 0f)
         assertTrue("the name ($n) under the sentence ($s)", n.top >= s.bottom - 0.5f && n.left < s.right && n.right > s.left)
     }
 
