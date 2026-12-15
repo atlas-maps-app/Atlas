@@ -1,12 +1,12 @@
 // The map's frame drawn in the host build for the JVM's tests (plan-vector K7; the likeness harness's candidate, K4,
-// CP/jni/TestCases.cpp; L1's twin, CP/jni/TestTwin.cpp): a session on the host's Vulkan (lavapipe on this Mac and on
+// CP/jni/TestCases.cpp; L1's twin, CP/jni/TestFrame.cpp): a session on the host's Vulkan (lavapipe on this Mac and on
 // CI), the world over render packs, a frame builder with every registered pass, and a camera state and a theme block as
 // the app writes them. The frame is drawn until the world settles (the cover's tiles built and drawn, the sun's bits
 // in, every fade over), then read back at 8 bits a channel (in the frame's own colour, 10 bits where the device draws
 // in them), its owner map drawn in the owner mode at one sample, its counts taken (and in the overdraw mode the
 // fragments it shades), and its twin emitted. The world holds the passes' own providers of set 1's globals (made with
 // the repo's mapview assets: their fonts) and K17a's noise fields and byte tables (kept under the JVM's temporary
-// folder); a full-mode frame waits for its fields before it is drawn. Implemented in TestTwin.cpp.
+// folder); a full-mode frame waits for its fields before it is drawn. Implemented in TestFrame.cpp.
 #pragma once
 
 #include <jni.h>

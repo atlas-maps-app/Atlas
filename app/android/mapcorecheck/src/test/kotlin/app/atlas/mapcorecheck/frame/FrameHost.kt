@@ -4,7 +4,7 @@ import java.io.File
 import java.nio.ByteBuffer
 
 /**
- * The frame core's entry points in the core's host build (`CP/jni/TestTwin.cpp`, plan-vector K7), loaded from
+ * The frame core's entry points in the core's host build (`CP/jni/TestFrame.cpp`, plan-vector K7), loaded from
  * `-Datlas.mapcore.host`.
  */
 internal object FrameHost {

@@ -7,6 +7,8 @@
 //
 // Every value goes back as its bits (doubles as 16 hex digits), in the canonical text MT/frame/LadderParityTest.kt
 // writes for the port's own values, so a difference shows as the first line that differs.
+#include "jni/TestFrame.hpp"
+
 #include "base/hlsl.hpp"
 #include "frame/Counters.hpp"
 #include "frame/FrameBlock.hpp"
@@ -19,7 +21,6 @@
 #include "gpu/Instance.hpp"
 #include "gpu/Offscreen.hpp"
 #include "gpu/PipelineCache.hpp"
-#include "jni/TestFrame.hpp"
 #include "passes/Walls.hpp"
 #include "scene/World.hpp"
 #include "style/CameraState.hpp"
