@@ -8,7 +8,7 @@
 // fade where it fades in over one kept under it in turn (a chain of levels zoomed through), so that every sample is one
 // tile's. A vertex stage hands the range on in a flat word (fade_word, or a float lane: fade_lane) and its fragments
 // keep fade_mask's samples: in a pipeline used only while a tile fades, or where the fragments write their samples'
-// mask anyway, at rest too (a word of 0 keeps them all). Included by the twin's C++ as well (base/hlsl.hpp).
+// mask anyway, at rest too (a word of 0 keeps them all). Included by the core's C++ as well (base/hlsl.hpp).
 #pragma once
 
 /// Where a flat word carries the range, in 255ths: how far its end lies short of 1 in bits 8 to 15 and its start in

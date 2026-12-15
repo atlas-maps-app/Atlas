@@ -57,7 +57,7 @@
 //
 // Colours are the renders' 8-bit sRGB values, blended as the renders composite encoded values (D7, "Gamma"); a
 // translucent colour is premultiplied. Not an exact module: positions are the vertex stage's float maths, held to the
-// twin's (view/Projector.hpp) by L2.
+// CPU's (view/Projector.hpp) by the tests.
 
 #include "shared/frame.slang"
 #include "shared/heaps.slang"
@@ -823,8 +823,8 @@ float2 shadow_corner(uint base, uint tile, ShadowOf c, uint j) {
 }
 
 /// A shadow's vertex: its index from the ground heap at word `index` names the shadow (index >> 16) and its corner
-/// (index & 0xFFFF), its tile the instance. Drawn at the shadows' painter slot (push.mode.y), where the frame drew the
-/// shadow (its radius cut).
+/// (index & 0xFFFF), its tile the instance. Drawn at the shadows' painter slot (push.mode.y), where the frame draws the
+/// shadow (its bit among its tile's).
 [shader("vertex")]
 FillOut shadow_vs(uint index : SV_VulkanVertexID, uint tile : SV_VulkanInstanceID) {
     uint base = tile_word(tile, 8u);
@@ -852,7 +852,7 @@ groupshared uint box_high_x;
 groupshared uint box_high_y;
 
 /// The box of the drawn shadows, one thread a shadow of one tile (the dispatch's y), 64 a workgroup, as the renders
-/// keep and print them (render/amsterdam.py:742–771, city.py's Camera.poly): a shadow the frame draws (its radius cut)
+/// keep and print them (render/amsterdam.py:742–771, city.py's Camera.poly): a shadow the frame draws (its tile's bit)
 /// has its corners' camera coordinates clipped at the near plane (each corner ahead of it, and where an edge crosses
 /// it) and projected; it is kept unless it has fewer than three points left or its box lies wholly beyond the margin
 /// past the frame (900 CSS px for a solid's, 40 for a tree's), and its box, snapped at rest as the SVG prints its

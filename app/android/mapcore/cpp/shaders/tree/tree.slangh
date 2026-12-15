@@ -1,6 +1,6 @@
 // The trees (ENGINE.md step 4, "Trees and things"; render/closeup.py's tree_close with weather, amsterdam.py's
 // draw_tree3d without; CP/geometry/Trees.hpp), shared by the GPU (shaders/tree/draw.slang's trees_cs, trees_vs,
-// trees_fs) and the twin (CP/passes/TreeShader.hpp compiles it as C++ after frame/FrameBlock.hpp). Not a module:
+// trees_fs) and the core's C++ (CP/passes/TreeShader.hpp compiles it after frame/FrameBlock.hpp). Not a module:
 // draw.slang includes it after shared/frame.slang and shared/painter.slang.
 //
 // A tree in the points heap (stage T, passes/Trees.cpp's tree_words) is TREE_VECTORS uint4: its header (its trunk

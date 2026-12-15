@@ -33,8 +33,6 @@ struct FrameCamera {
 
 /// The camera rests: the vertex stage snaps every point to the SVG's print precision (D4, "Snapping at rest").
 static const uint CAMERA_REST = 1u;
-/// Engine mode: the renders' radius cut is applied (the likeness cases), D9.
-static const uint CAMERA_ENGINE_MODE = 2u;
 /// The depth attachment is 24-bit fixed point (D24_UNORM_S8_UINT), not float: painter.slang's depths take its scale.
 static const uint CAMERA_DEPTH24 = 4u;
 /// The renderer's painter's order for what stands up (the comparison switch, and the owner mode): the objects draw at
