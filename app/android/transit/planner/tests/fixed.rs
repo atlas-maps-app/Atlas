@@ -91,7 +91,8 @@ fn a_long_plan_told_to_stop_ends_soon() {
         });
         let ms = told.get().expect("never told to stop").elapsed().as_secs_f64() * 1000.0;
         assert_eq!((got.cut_short, got.cut_by & Answer::STOPPED, got.cut_by & (Answer::STEPS | Answer::CHEAPER), asked.get()), (true, Answer::STOPPED, 0, at + 1), "told to stop at look {at}");
-        let after = got.steps.saturating_sub((at + 1) * LOOK_EVERY);
+        // (look 0 is at the plan's beginning, before a step)
+        let after = got.steps.saturating_sub(at * LOOK_EVERY);
         (most_after, longest_ms) = (most_after.max(after), longest_ms.max(ms));
         println!("told to stop at look {at} of {looks}: {after} steps and {ms:.2} ms after, {} options by then", got.journeys.len());
     }

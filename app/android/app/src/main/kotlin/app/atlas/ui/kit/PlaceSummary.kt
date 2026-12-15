@@ -85,9 +85,11 @@ data class PlaceSummary(
  * How [place] is marked wherever Atlas draws it, as a pin, a row's disc, a card's badge or its page's tile: its brand's
  * logo where the brand has one, else its kind's symbol (kinds.tsv), on its family's colour ([Symbols.markFor],
  * [Symbols.colourFor]) or its kind's own, its thing's ([KindColours]: a bakery's bread brown); the same mark on every
- * screen, so a place seen once is known again, but on the search's pins and rows, the place's page's pin, the Map home's opened place and What's here's spot, where a chain with a colour of its
- * own is on its sign, its logo or its letter ([signOf]). Its brand is the one of [country], the country of the map at it, unless it names its
- * own ([Brands.forTags]). Kept by the place's key, for the maps and lists that ask on every frame.
+ * screen, so a place seen once is known again, but on the search's pins and rows, the place's page's pin and head, the
+ * Map home's opened place and branch pins, What's here's spot and its "Nearest" rows, and the kit's nearby rows
+ * (Groceries), where a chain with a colour of its own is on its sign, its logo or its letter ([signOf]). Its brand is
+ * the one of [country], the country of the map at it, unless it names its own ([Brands.forTags]). Kept by the place's
+ * key, for the maps and lists that ask on every frame.
  */
 fun markOf(place: Place, country: String?): Pair<String, Int> {
     marks[place.key]?.let { m -> if (m.tags == place.tags && m.country == country) return m.mark }
@@ -102,13 +104,14 @@ private class Mark(val tags: Map<String, String>, val country: String?, val mark
 private val marks = ConcurrentHashMap<String, Mark>()
 
 /**
- * The brand whose own sign [place] wears on the search's pins and rows, the place's page's pin, the Map home's opened place and What's here's spot, as on the brand's page: one with a colour of its
- * own, the Albert Heijn blue everyone knows from the street (the owner, 6 November, of a green Albert Heijn among the
- * groceries: "Why doesnt albert heijn get its color on this image?"), its logo on it, else the first letter of its name
- * ([BrandSign]): a Kruidvat's red, not a chemist's symbol (the owner, 17 November: "There are brands with only a colour
- * and name, these can show their colour in search results views too, instead of the generic or cuisine art"). Null for
- * a brand whose colour is not known, and for a place of no brand, which wear [markOf]: never a colour made up for it.
- * The brand of [country], as [markOf]'s.
+ * The brand whose own sign [place] wears on the search's pins and rows, the place's page's pin and head, the Map home's
+ * opened place and branch pins, What's here's spot and its "Nearest" rows, and the kit's nearby rows (Groceries), as on
+ * the brand's page: one with a colour of its own, the Albert Heijn blue everyone knows from the street (the owner, 6
+ * November, of a green Albert Heijn among the groceries: "Why doesnt albert heijn get its color on this image?"), its
+ * logo on it, else the first letter of its name ([BrandSign]): a Kruidvat's red, not a chemist's symbol (the owner, 17
+ * November: "There are brands with only a colour and name, these can show their colour in search results views too,
+ * instead of the generic or cuisine art"). Null for a brand whose colour is not known, and for a place of no brand,
+ * which wear [markOf]: never a colour made up for it. The brand of [country], as [markOf]'s.
  */
 fun signOf(place: Place, country: String?): Brand? = Brands.forTags(place.tags, country)?.takeIf { it.colour != null }
 

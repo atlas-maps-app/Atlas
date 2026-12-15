@@ -107,6 +107,8 @@ data class ServicesConfig(
     val router: Router? = null,
     /** Nearby places by category in place of the phone's own ([Services.places]; tests: answers of their own). */
     val placeFinder: PlaceFinder? = null,
+    /** The weather in place of the public one ([Services.weather]; tests: Open-Meteo's and MET Norway's mocks). */
+    val weather: Weather? = null,
     /** Overpass's servers in place of the public ones ([Services.overpass]; tests: a mock). */
     val overpassEndpoints: List<String>? = null,
     /** The network's state in place of the phone's ([Services.connectivity]; tests: online or on mobile data at will). */
@@ -231,15 +233,22 @@ class Services(context: Context, val config: ServicesConfig = ServicesConfig()) 
     /** Bumped whenever offline files change, so anything built from them can rebuild. */
     val regionsChanged: StateFlow<Int> = regionVersion.asStateFlow()
 
-    /** Tells every service that offline files changed (a region downloaded, updated or deleted). */
+    /**
+     * Tells every service that offline files changed (a region downloaded, updated or deleted): the map's packs are
+     * looked at again at once, on the caller's thread, and [regionsChanged] is told once the stores are synced, however
+     * the sync ended, so that whoever counts the regions as it is told finds them as they are (the app maintainer, 30
+     * November 2026, batch 8 point 1a: it was told as the sync began on IO, and Ask, the Map home and Eat, which count
+     * or rebuild at it, could read the stores as they were); at once where the stores are given
+     * ([ServicesConfig.placeStores]). One change told a reload.
+     */
     fun reloadRegions() {
-        if (config.placeStores == null) scope.launch(Dispatchers.IO) { syncPlaceStores(placeStores) }
+        val synced = if (config.placeStores == null) scope.launch(Dispatchers.IO) { syncPlaceStores(placeStores) } else null
         // the map and the features read the regions' own packs too
         if (mapDataLazy.isInitialized()) {
             mapData.packs.rescan()
             app.atlas.mapview.MapEngine.invalidate()
         }
-        regionVersion.update { it + 1 }
+        if (synced == null) regionVersion.update { it + 1 } else synced.invokeOnCompletion { regionVersion.update { it + 1 } }
     }
 
     /** The saved camera, read once at start so the first frame of the map is already in place. */
@@ -442,7 +451,7 @@ class Services(context: Context, val config: ServicesConfig = ServicesConfig()) 
     val overpassServers: OverpassServers by lazy { OverpassServers(inUse = { url -> url.toHttpUrlOrNull()?.let { rootHttp.limiter.busy(it.host) } == true }) }
 
     val overpass: Overpass by lazy { Overpass(http(Overpass.INFO.id), endpoints = config.overpassEndpoints ?: Overpass.ENDPOINTS, servers = overpassServers) }
-    val weather: Weather by lazy { Weather(http(Weather.ID), dirs.providers, keys, clock = { clock.instant() }) }
+    val weather: Weather by lazy { config.weather ?: Weather(http(Weather.ID), dirs.providers, keys, clock = { clock.instant() }) }
     /** Photon for the search box; for an address here, Nominatim too where Photon cannot answer (each unless switched off). */
     val geocoder: Geocoder by lazy { FailoverGeocoder(Photon(http(Photon.INFO.id)), Nominatim(http(Nominatim.INFO.id))) }
     val mangrove: Mangrove by lazy { Mangrove(http(Mangrove.ID)) }

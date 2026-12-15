@@ -5,6 +5,10 @@
 // its 16,384th segment in the app's map, the validation layer silent; drawn for the renders, the frame's dashes there
 // are the twin's path's, sample for sample away from their ends, and the frame draws nothing beyond the twin's stroke;
 // and a park of 1,001 points drawn in runs of 97 segments (Ground::cut_lines_at) gives the same bytes as drawn whole.
+// So do, in the app's map, a park of four points drawn close up in runs of 2, the near plane cutting the start of a
+// piece's one segment (whose place in the dashes stroke_vs reads from its end's, past the segment's in the piece's
+// slice of the dash table: table + 3 + seg), and a big road's edge lines and a taxiway's line, a line px wide in their
+// metres there (LINE_METRES), drawn in runs of 2 from near, the near plane cutting a piece's segment, and from far.
 #if !defined(__ANDROID__)
 
 #include "base/arena.hpp"
@@ -30,6 +34,7 @@
 #include "tiles/Container.hpp"
 #include "tiles/Grid.hpp"
 #include "twin/Twin.hpp"
+#include "view/Camera.hpp"
 
 #include <doctest/doctest.h>
 
@@ -77,16 +82,9 @@ struct Ring {
     }
 };
 
-/// The window of a park with edge `ring`, its pack written to the tests' scratch folder (`name`'s folder).
-[[nodiscard]] std::string park_window(const Ring& ring, const std::string& name) {
-    std::string data =
-        R"({"version": 0.6, "osm3s": {"timestamp_osm_base": "2026-10-22T18:00:00Z"}, "elements": [)"
-        R"({"type": "way", "id": 70, "tags": {"boundary": "national_park", "name": "Ring"}, "geometry": [)";
-    for (std::uint32_t i = 0; i <= ring.points; ++i) {
-        const std::array<double, 2> p = ring.at(i % ring.points);
-        data += std::format(R"({}{{"lat": {:.7f}, "lon": {:.7f}}})", i == 0 ? "" : ", ", p[0], p[1]);
-    }
-    data += "]}]}";
+/// The window of the tile's data `data` (Overpass's JSON), its pack written to the tests' scratch folder (`name`'s
+/// folder); empty where it does not build.
+[[nodiscard]] std::string write_window(const std::string& data, const std::string& name) {
     const auto built = load::build_window(std::as_bytes(std::span(data.data(), data.size())), window_tile,
                                           load::place_of(window_tile));
     ATLAS_REQUIRE_OR_RETURN(std::string(), built.has_value(), built.error().what);
@@ -97,6 +95,43 @@ struct Ring {
     out.write(reinterpret_cast<const char*>(built->pack.data()), // NOLINT: the pack's bytes as chars
               static_cast<std::streamsize>(built->pack.size()));
     return file.string();
+}
+
+/// The window of a park with edge `ring`, its pack written to the tests' scratch folder (`name`'s folder).
+[[nodiscard]] std::string park_window(const Ring& ring, const std::string& name) {
+    std::string data =
+        R"({"version": 0.6, "osm3s": {"timestamp_osm_base": "2026-10-22T18:00:00Z"}, "elements": [)"
+        R"({"type": "way", "id": 70, "tags": {"boundary": "national_park", "name": "Ring"}, "geometry": [)";
+    for (std::uint32_t i = 0; i <= ring.points; ++i) {
+        const std::array<double, 2> p = ring.at(i % ring.points);
+        data += std::format(R"({}{{"lat": {:.7f}, "lon": {:.7f}}})", i == 0 ? "" : ", ", p[0], p[1]);
+    }
+    data += "]}]}";
+    return write_window(data, name);
+}
+
+/// The latitudes of the road's and the taxiway's five points, 332 m apart (markings_vk_test's), and their longitudes,
+/// 20 m apart: a camera looking north between them shows both.
+constexpr std::array<double, 5> line_lats{52.3630, 52.3660, 52.3690, 52.3720, 52.3750};
+constexpr double road_lon = 4.8830;
+constexpr double taxiway_lon = 4.8832942;
+
+/// The window of a primary road of two lanes (8 m) and a taxiway (23 m) along the latitudes, its pack written to the
+/// tests' scratch folder (`name`'s folder): the road's edge lines and the taxiway's line are a line px wide, in their
+/// metres in the app's map (LINE_METRES; the road's to their cut), four segments each; its lane lines are dashes, a
+/// segment each.
+[[nodiscard]] std::string lines_window(const std::string& name) {
+    std::string road;
+    std::string taxiway;
+    for (const double lat : line_lats) {
+        road += std::format(R"({}{{"lat": {:.7f}, "lon": {:.7f}}})", road.empty() ? "" : ", ", lat, road_lon);
+        taxiway += std::format(R"({}{{"lat": {:.7f}, "lon": {:.7f}}})", taxiway.empty() ? "" : ", ", lat, taxiway_lon);
+    }
+    const std::string data =
+        R"({"version": 0.6, "osm3s": {"timestamp_osm_base": "2026-11-02T08:00:00Z"}, "elements": [)"
+        R"({"type": "way", "id": 40, "tags": {"highway": "primary", "lanes": "2"}, "geometry": [)" +
+        road + R"(]}, {"type": "way", "id": 31, "tags": {"aeroway": "taxiway"}, "geometry": [)" + taxiway + "]}]}";
+    return write_window(data, name);
 }
 
 /// The points of the window's park's edge, on the CPU as stage T builds it: its one polyline's (0 where there is
@@ -125,8 +160,19 @@ struct Ring {
     return edge != nullptr ? g.polylines[edge->first].count : 0;
 }
 
-/// A frame of the park drawn by the ground alone: its pixels as the image holds them and in RGBA8, the runs of its
-/// lines, the pair polylines left out, and the twin's edge (its subpaths in device px, the stroke's width there).
+/// A polyline the frame's lines drew, by its decisions: its stroke's kind, its segments, and those with one end behind
+/// the near plane, which the app's map draws from the near plane on (stroke_vs: that end free) and the renders leave
+/// out.
+struct DrawnLine {
+    geometry::StrokeKind kind{};
+    std::uint32_t segments = 0;
+    std::vector<std::uint32_t> free_starts; ///< its segments whose start lies behind the near plane, their end ahead
+    std::vector<std::uint32_t> free_ends;   ///< its segments whose end lies behind the near plane, their start ahead
+};
+
+/// A frame of a window drawn by the ground alone: its pixels as the image holds them and in RGBA8, the runs of its
+/// lines, the pair polylines left out, the twin's park edge (its subpaths in device px, the stroke's width there),
+/// and the polylines its lines drew.
 struct EdgeDraw {
     gpu::Packed packed;
     gpu::Pixels pixels;
@@ -135,9 +181,10 @@ struct EdgeDraw {
     std::vector<std::vector<std::array<double, 2>>> twin;
     double width = 0;
     std::vector<std::string> messages;
+    std::vector<DrawnLine> lines;
 };
 
-/// The park's window drawn at `camera` (in the app's map where `grounded`), its lines in runs of at most `most`
+/// The window at `path` drawn at `camera` (in the app's map where `grounded`), its lines in runs of at most `most`
 /// segments, until its tile is built and faded in, then once more.
 std::optional<EdgeDraw> draw_edge(const test::Session& session, const std::string& path,
                                   const style::CameraState& camera, bool grounded, std::uint32_t most) {
@@ -196,6 +243,29 @@ std::optional<EdgeDraw> draw_edge(const test::Session& session, const std::strin
     d.packed = std::move(*packed);
     d.runs = g->line_runs();
     d.left_out = g->lines_left_out();
+    // the polylines drawn, each tile's points by its own camera
+    const passes::GroundFrame& decided = g->decided();
+    for (const passes::DrawnTile& t : decided.tiles) {
+        const geometry::GroundTile& tile = *t.ground;
+        for (std::uint32_t i = 0; i < tile.strokes.size(); ++i) {
+            if (decided.stroke_drawn[t.strokes + i] == 0) continue;
+            const geometry::Stroke& s = tile.strokes[i];
+            for (std::uint32_t p = s.first; p < s.first + s.count; ++p) {
+                const geometry::Polyline& pl = tile.polylines[p];
+                if (pl.pairs || pl.count < 2) continue;
+                DrawnLine line{.kind = s.kind, .segments = pl.count - 1};
+                const auto behind = [&](std::uint32_t k) {
+                    const geometry::P2 q = tile.points[pl.first + k];
+                    return t.cam->depth({q.x, pl.y, q.z}) < t.cam->near();
+                };
+                for (std::uint32_t k = 0; k < line.segments; ++k) {
+                    if (behind(k) && !behind(k + 1)) line.free_starts.push_back(k);
+                    if (!behind(k) && behind(k + 1)) line.free_ends.push_back(k);
+                }
+                d.lines.push_back(std::move(line));
+            }
+        }
+    }
     const frame::FrameState& state = (*builder)->state();
     twin::Stream s;
     g->emit(state, s, passes::Ground::phase_opaque);
@@ -300,6 +370,15 @@ struct Sample {
 /// `c` with the ground's lines left out (camera_part::ground_lines): the frame the edge is drawn over.
 [[nodiscard]] style::CameraState without_lines(style::CameraState c) {
     c.parts |= style::camera_part::ground_lines;
+    return c;
+}
+
+/// The camera looking north between the road and the taxiway from `eye` (the latitude of the ground under it) at
+/// `pitch` from `distance` m, at rest, in the app's map.
+[[nodiscard]] style::CameraState along_lines(double eye, double pitch, double distance) {
+    const double back = distance * pm::sin(pm::radians(pitch));
+    style::CameraState c = test::s1_camera(eye + (back / kz), (road_lon + taxiway_lon) / 2, 0.0, pitch, distance);
+    c.flags &= static_cast<std::uint32_t>(~style::camera_flag::engine_mode);
     return c;
 }
 
@@ -436,6 +515,100 @@ TEST_CASE("ground: a park's edge of 1,001 points drawn in runs of 97 segments gi
     const auto ground = draw_edge(*session, path, without_lines(camera), true, passes::run_segments_most);
     ATLAS_REQUIRE(ground.has_value(), "the frame without the lines draws");
     CHECK(whole->pixels != ground->pixels);
+}
+
+TEST_CASE("ground: in the app's map a park's edge cut by the near plane gives the same bytes in runs of 2 segments") {
+    // four points 200 m about the middle, east, north, west and south, then east again: in runs of 2 segments, its
+    // pieces are its segments 0 and 1, its segment 2 (from point 1) and its segment 3 (from point 2)
+    const Ring diamond{.points = 4, .radius = 200.0};
+    const std::string path = park_window(diamond, "park-edge-near");
+    ATLAS_REQUIRE(!path.empty());
+    ATLAS_REQUIRE(edge_points(path) == diamond.points + 1);
+    const std::vector<passes::LinePiece> pieces = passes::line_pieces(diamond.points, 2);
+    ATLAS_REQUIRE(pieces.size() == 3);
+    ATLAS_REQUIRE(pieces[1].from + pieces[1].first == 2 && pieces[1].segments == 1);
+    auto session = test::open_session();
+    if (!session) return;
+    // looking down segment 2 (west to south, a bearing of 135°) at 60° from 60 m, at the point 60 % along it: its
+    // start lies behind the near plane, its end ahead (off the frame's top), and the frame shows it alone. The app's
+    // map draws it from the near plane on, the start's place in the dashes from its end's: in pieces, its piece's
+    // table's entry past its one segment's start, the first point ahead of the near plane (0), where a slice cut short
+    // gives the next piece's dash
+    const std::array<double, 2> w = diamond.at(2);
+    const std::array<double, 2> s = diamond.at(3);
+    style::CameraState camera =
+        test::s1_camera(w[0] + (0.6 * (s[0] - w[0])), w[1] + (0.6 * (s[1] - w[1])), 135.0, 60.0, 60.0);
+    camera.flags &= static_cast<std::uint32_t>(~style::camera_flag::engine_mode);
+    const auto whole = draw_edge(*session, path, camera, true, passes::run_segments_most);
+    ATLAS_REQUIRE(whole.has_value(), "the frame draws");
+    const auto cut = draw_edge(*session, path, camera, true, 2);
+    ATLAS_REQUIRE(cut.has_value(), "the frame in pieces draws");
+    for (const std::string& m : cut->messages) CHECK_MESSAGE(false, m);
+    // the edge: segment 2's start behind the near plane, segment 0's end (the north point), segment 1 behind it whole
+    ATLAS_REQUIRE(whole->lines.size() == 1);
+    const DrawnLine& edge = whole->lines.front();
+    CHECK(edge.kind == geometry::StrokeKind::park);
+    CHECK(edge.segments == diamond.points);
+    CHECK(edge.free_starts == std::vector<std::uint32_t>{2});
+    CHECK(edge.free_ends == std::vector<std::uint32_t>{0});
+    CHECK(whole->runs == 1);
+    CHECK(cut->runs == pieces.size());
+    CHECK(whole->packed.format == cut->packed.format);
+    CHECK(whole->packed.words == cut->packed.words);
+    // segment 2's dashes are on the frame
+    const auto ground = draw_edge(*session, path, without_lines(camera), true, passes::run_segments_most);
+    ATLAS_REQUIRE(ground.has_value(), "the frame without the lines draws");
+    CHECK(whole->pixels != ground->pixels);
+}
+
+TEST_CASE("ground: in the app's map a big road's and a taxiway's lines in metres give the same bytes in runs of 2") {
+    const std::string path = lines_window("metres-lines");
+    ATLAS_REQUIRE(!path.empty());
+    auto session = test::open_session();
+    if (!session) return;
+    // from near, at 60° from 150 m, the eye 100 m north of the middle point: the ground on the frame from some 66 m
+    // ahead of the eye to 333 m, the next point 232 m ahead, the cut between the lines' second and third pieces; from
+    // far, at 75° from 300 m, the eye 100 m south of the first point: the lines from some 8 device px wide at the
+    // frame's bottom edge to under one far off, the road's to their cut (markings_vk_test's views)
+    struct View {
+        const char* name;
+        style::CameraState camera;
+        bool behind; ///< the middle point behind the eye
+    };
+    const std::array<View, 2> views{
+        View{.name = "near", .camera = along_lines(line_lats[2] + (100.0 / kz), 60.0, 150.0), .behind = true},
+        View{.name = "far", .camera = along_lines(line_lats[0] - (100.0 / kz), 75.0, 300.0), .behind = false}};
+    for (const View& v : views) {
+        CAPTURE(v.name);
+        const auto whole = draw_edge(*session, path, v.camera, true, passes::run_segments_most);
+        ATLAS_REQUIRE(whole.has_value(), "the frame draws");
+        const auto cut = draw_edge(*session, path, v.camera, true, 2);
+        ATLAS_REQUIRE(cut.has_value(), "the frame in pieces draws");
+        for (const std::string& m : cut->messages) CHECK_MESSAGE(false, m);
+        // the road's two edge lines and the taxiway's line, of four segments each, in three pieces; from near the near
+        // plane cuts the start of their segment 2, their second piece's one segment, and their first piece lies behind
+        // it whole
+        std::size_t metres = 0;
+        std::uint32_t added = 0;
+        for (const DrawnLine& l : whole->lines) {
+            if (l.segments > 2) added += static_cast<std::uint32_t>(passes::line_pieces(l.segments, 2).size()) - 1;
+            if (l.kind != geometry::StrokeKind::edges && l.kind != geometry::StrokeKind::taxi) continue;
+            ++metres;
+            CHECK(l.segments == 4);
+            CHECK(l.free_starts == (v.behind ? std::vector<std::uint32_t>{2} : std::vector<std::uint32_t>{}));
+            CHECK(l.free_ends.empty());
+        }
+        CHECK(metres == 3);
+        CHECK(added == 6);
+        CHECK(cut->runs - whole->runs == added);
+        CHECK(whole->packed.format == cut->packed.format);
+        CHECK(whole->packed.words == cut->packed.words);
+        // the lines are on the frame
+        const auto ground = draw_edge(*session, path, without_lines(v.camera), true, passes::run_segments_most);
+        ATLAS_REQUIRE(ground.has_value(), "the frame without the lines draws");
+        CHECK(whole->pixels != ground->pixels);
+        MESSAGE(std::format("{}: {} runs drawn whole, {} in pieces", v.name, whole->runs, cut->runs));
+    }
 }
 
 #endif

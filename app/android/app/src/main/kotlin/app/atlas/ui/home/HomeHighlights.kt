@@ -13,7 +13,9 @@ import app.atlas.search.PlaceRecord
 import app.atlas.search.PlaceSource
 import app.atlas.ui.kit.WalkTime
 import app.atlas.ui.kit.walkMinutes
+import app.atlas.ui.kit.BrandSigns
 import app.atlas.ui.kit.markOf
+import app.atlas.ui.kit.signOf
 import java.time.LocalDateTime
 
 /**
@@ -35,7 +37,10 @@ enum class HighlightKind(val colour: Long?, val priority: Int) {
     /** The nearest tram, train or metro stop: the board's small pin, in Getting around's colour. */
     TRANSIT(null, 600),
 
-    /** A branch of a café chain open now: the board's brown tile with the brand, on its own sign where it is known. */
+    /**
+     * A branch of a café chain open now: the board's brown tile with the brand, on its own sign where it is known; a
+     * chain no index holds wears its kind's pin, as on every other screen.
+     */
     BRANCH(0xFF3B2A20, 500),
 
     /** Charging points, with their sockets as mapped: the board's chip, in Charge's colour. */
@@ -121,10 +126,17 @@ object HomeHighlights {
                 priority = h.kind.priority, place = p,
             )
             HighlightKind.SIGHT -> Marker(id, p.location, "maki-star", colour, MarkerStyle.PIN, priority = h.kind.priority, place = p)
-            HighlightKind.BRANCH -> Marker(
-                id, p.location, symbol, colour, MarkerStyle.BRAND,
-                logo = Brands.forTags(p.tags, country)?.id, priority = h.kind.priority, place = p,
-            )
+            // a chain with a colour of its own on its sign's colour and id ([signOf], as [signPin]); any other chain the
+            // index knows on the board's brown tile with its brand; a chain no index holds on its kind's pin, its symbol on
+            // its colour as on every other screen ([markOf]), never the tile's "?" for a logo nobody has
+            HighlightKind.BRANCH -> signOf(p, country)?.let { b ->
+                Marker(
+                    id, p.location, symbol, BrandSigns.argb(b).toLong() and 0xFFFFFFFFL, MarkerStyle.BRAND,
+                    logo = b.id, priority = h.kind.priority, place = p,
+                )
+            } ?: Brands.forTags(p.tags, country)?.let { b ->
+                Marker(id, p.location, symbol, colour, MarkerStyle.BRAND, logo = b.id, priority = h.kind.priority, place = p)
+            } ?: Marker(id, p.location, symbol, family.toLong() and 0xFFFFFFFFL, MarkerStyle.PIN, priority = h.kind.priority, place = p)
             HighlightKind.CHARGER -> Marker(id, p.location, "maki-charging-station", colour, MarkerStyle.CHIP, value = h.value, priority = h.kind.priority, place = p)
             else -> Marker(id, p.location, symbol, colour, MarkerStyle.PIN, priority = h.kind.priority, place = p)
         }

@@ -38,6 +38,9 @@
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
+#if defined(ATLAS_TESTS)
+#include <functional>
+#endif
 
 namespace atlas::tiles {
 
@@ -91,7 +94,8 @@ public:
 
     /// The pinned keys from now on, replacing the set there was: their entries are never evicted and the budget does
     /// not count them; an entry no longer pinned is the others' again (the least recently used go down to the budget).
-    /// Written to the cache's `pinned` file first: where that fails (Fault::io) the set stays as it was.
+    /// Written to the cache's `pinned` file first: where that fails (Fault::io) the set stays as it was. The file is
+    /// written and synced before the cache's lock is taken, so a get, put or holds meanwhile does not wait for it.
     [[nodiscard]] Result<void> set_pinned(std::span<const CacheKey> keys);
     /// Whether `key` is pinned (its entry there or not).
     [[nodiscard]] bool pinned(const CacheKey& key) const;
@@ -130,6 +134,12 @@ public:
     /// An entry file's bytes for `key` and `payload`.
     [[nodiscard]] static std::vector<std::byte> encode(const CacheKey& key, std::span<const std::byte> payload);
 
+#if defined(ATLAS_TESTS)
+    /// A test's hook: set_pinned calls it once the pins' file is written and synced, before it takes the set
+    /// (world_test: the cache answers meanwhile).
+    std::function<void()> pins_written_for_tests;
+#endif
+
 private:
     ExpandedCache(std::string directory, std::uint64_t budget) noexcept
         : directory_(std::move(directory)), budget_(budget) {}
@@ -153,6 +163,8 @@ private:
     std::string directory_;
     std::atomic<std::uint64_t> budget_;
     mutable std::mutex mutex_;
+    /// set_pinned's writers take turns on it, so the `pinned` file and pinned_ agree; taken before mutex_, never after.
+    std::mutex pins_mutex_;
     std::unordered_map<std::string, Info> index_; ///< by file name
     std::uint64_t total_ = 0;
     std::unordered_set<std::string> pinned_; ///< by file name, their entries there or not

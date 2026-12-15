@@ -196,19 +196,21 @@ pub struct Limits {
     /// wishes that cost and every option asked for ([`Query::weigh`] off) a search is never patient: the option
     /// that follows them best may be the slowest.
     pub patient: bool,
-    /// The most bytes a planner may take for a timetable's index, for the lists a plan's search sizes by the file,
-    /// and for a plan's labels ([`crate::Planner::index_bytes`] and [`crate::Planner::work_bytes`] say what a
-    /// file's first two take). Read once, where a planner is made ([`crate::Planner::within`]): a file whose index
-    /// and lists leave no room for the fewest labels gets no planner, and every plan's labels are held to what
-    /// the bound leaves, whatever `labels` says. The default lets every timetable through that is one (a
-    /// country's index takes 4 to 6 MB, its lists 19) with room for some seven million labels, and refuses only
-    /// the absurd.
-    pub index: u64,
+    /// The most bytes a planner may take for what this counts. Counted: the timetable's index
+    /// ([`crate::Planner::index_bytes`]), the lists a plan's search sizes by the file
+    /// ([`crate::Planner::work_bytes`]), and a plan's labels. Not counted, and bounded by nothing a query says:
+    /// the lists of the days asked about, and the lists that grow as a search goes (README.md, "What it takes in
+    /// memory", says how large they were found). Read once, where a planner is made
+    /// ([`crate::Planner::within`]): a file whose index and lists leave no room for the fewest labels gets no
+    /// planner, and every plan's labels are held to what the bound leaves, whatever `labels` says. The default
+    /// lets every timetable through that is one (a country's index takes 4 to 6 MB, its lists 19) with room for
+    /// some seven million labels, and refuses only the absurd.
+    pub memory: u64,
 }
 
 impl Default for Limits {
     fn default() -> Limits {
-        Limits { labels: 2_000_000, steps: 100_000_000, departures: 2048, bag: 8, options: 64, horizon: 86_400, patient: true, index: 256 << 20 }
+        Limits { labels: 2_000_000, steps: 100_000_000, departures: 2048, bag: 8, options: 64, horizon: 86_400, patient: true, memory: 256 << 20 }
     }
 }
 

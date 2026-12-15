@@ -2,10 +2,7 @@
 .DS_Store
 .claude/.cc-writes/
 
-# Data too big for git: records of the one real day that cannot be fetched again, and downloads the fetchers remake (README: Data)
-data/live/rec_*/
-data/transit/*.zip
-data/traffic/flat_wide.json
+# Data too big for git: downloads the fetchers remake (render/README.md: Data in and out of git)
 data/regions/*/raw.json
 data/regions/*/dem*.json
 

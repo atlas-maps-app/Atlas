@@ -2,11 +2,11 @@
 // each paced vsync (MK/state/CameraWriter.kt, from FrameSource.camera), read and checked here. Everything derived from
 // the camera (the frame's metres, the basis, ViewLadder's values, ScreenLayers' stops) is the core's (D4).
 //
-// CameraState, version 3, little-endian, defined here once: jni/Layouts.cpp (the façade's tables) and every other unit
+// CameraState, version 4, little-endian, defined here once: jni/Layouts.cpp (the façade's tables) and every other unit
 // include this header, and MT/style/LayoutTest.kt holds Kotlin's offsets, flags and enum numbers to its tables
 // (style/Layouts.hpp).
 //
-//     0  u32  version (1)                            96  u64  the active pack's id
+//     0  u32  version (4)                            96  u64  the active pack's id
 //     4  u32  flags (camera_flag)                   104  u32  its profile (Profile)
 //     8  u64  sequence                              108  u32  revisions: the theme,
 //    16  f64  target latitude, longitude (degrees)  112  u32    the labels,
@@ -26,6 +26,9 @@
 // shadows, the water's light, the facades' detail) could not all hold. A part left out is left out whole: no draw,
 // dispatch or offscreen pass of it, and none of its work in stage F (ENGINE.md, "On the user's phone first").
 //
+// Version 4 gives the location its look (camera_look) in its first reserved word: live, the puck blue, or old, a last
+// known position drawn grey (the app's "without GPS", its step 2).
+//
 // The reader accepts a state only within these ranges: latitude within ±90 and longitude within ±180 degrees; a
 // bearing within ten turns of north (the core reduces it); the map's pitch 0-90 degrees; a distance of 0.6 m (the
 // engine's near plane) to 10^9 m (the whole planet with room to spare); 1-16384 px a side, a density over 0.25 and
@@ -34,8 +37,8 @@
 // shape's shorter side (and half a dp more for rounding), a blur up to 256 dp. A shape's flags hold whether it is
 // frosted (bit 0) and how far the chrome over it has faded (bits 1-7, 0 to 127: a screen's fade, a row fading out), so
 // that the core's glass fades with its tint whether or not the surface follows the views' alpha (K11b). A location
-// within ±90 and ±180 degrees, an accuracy of 0 to 100 km, a heading within ten turns of north; without the location
-// flag, every byte of the location 0, and no heading flag.
+// within ±90 and ±180 degrees, an accuracy of 0 to 100 km, a heading within ten turns of north, a look live or old;
+// without the location flag, every byte of the location 0, and no heading flag.
 #pragma once
 
 #include <array>
@@ -47,7 +50,7 @@
 namespace atlas::style {
 
 /// CameraState's layout version (CameraWriter.VERSION in Kotlin).
-inline constexpr std::uint32_t camera_state_version = 3;
+inline constexpr std::uint32_t camera_state_version = 4;
 
 /// CameraState's size in bytes (CameraWriter.SIZE in Kotlin).
 inline constexpr std::size_t camera_state_size = 552;
@@ -80,6 +83,14 @@ inline constexpr std::uint32_t world_under = 2048U;
 inline constexpr std::uint32_t light_cascades = 4096U;
 inline constexpr std::uint32_t known = 0x183FU;
 } // namespace camera_flag
+
+/// The location's looks (Location::look; CameraWriter.LOOK_LIVE and LOOK_OLD in Kotlin): how the core draws its puck.
+namespace camera_look {
+/// A live fix: the puck blue.
+inline constexpr std::uint32_t live = 0U;
+/// A last known position: the puck grey wherever it is blue (passes/Overlays.hpp).
+inline constexpr std::uint32_t old = 1U;
+} // namespace camera_look
 
 /// The parts of the picture the map leaves out (CameraState::parts; CameraWriter.PART_* in Kotlin are their bit
 /// numbers): the map's own layers (MapLayer.TREES and SHADOWS off) and the switches of a debug build's Look settings,
@@ -224,7 +235,7 @@ inline constexpr std::uint64_t open_glows = 1ULL << 54U;
 /// works (no scene, no bucket, no texels) and every tile is drawn without bits, as a tile before its first bits is
 /// (scene/SunGlobals.hpp); drawn again, its bits come as a new tile's do.
 inline constexpr std::uint64_t sun = 1ULL << 55U;
-/// Every part version 3 knows; a state with another is refused.
+/// Every part version 4 knows; a state with another is refused.
 inline constexpr std::uint64_t known = (1ULL << 56U) - 1U;
 
 /// The facades' detail: every part of a facade wall (ENGINE.md step 4, the facades), its doors and numbers, its
@@ -279,20 +290,20 @@ struct KeepOut {
 
 static_assert(sizeof(KeepOut) == 24);
 
-/// Where the user is, as the map shows it (camera_flag::location): degrees, the fix's accuracy in metres, and its
-/// heading in degrees clockwise from north (camera_flag::heading; 0 without).
+/// Where the user is, as the map shows it (camera_flag::location): degrees, the fix's accuracy in metres, its heading
+/// in degrees clockwise from north (camera_flag::heading; 0 without), and its look (camera_look: live or old).
 struct Location {
     double latitude;
     double longitude;
     float accuracy;
     float heading;
-    std::uint32_t reserved0;
+    std::uint32_t look;
     std::uint32_t reserved1;
 };
 
 static_assert(sizeof(Location) == 32);
 
-/// The camera state, version 3 (the layout above).
+/// The camera state, version 4 (the layout above).
 struct CameraState {
     std::uint32_t version;
     std::uint32_t flags;
@@ -342,7 +353,7 @@ static_assert(offsetof(CameraState, profile) == 104 && offsetof(CameraState, kee
 enum class CameraError : std::uint8_t {
     size,       // not 552 bytes
     version,    // another layout version
-    flags,      // a flag bit version 3 does not know
+    flags,      // a flag bit version 4 does not know
     reserved,   // a reserved field or an unused keep-out slot that is not 0
     profile,    // a profile past the known ones
     keep_outs,  // more than 16 shapes, or one with no area, out of range or with an unknown flag
@@ -351,8 +362,8 @@ enum class CameraError : std::uint8_t {
     target,     // a latitude or longitude out of range
     view,       // a bearing, pitch or distance out of range
     principal,  // the principal point far outside the frame
-    location,   // a location, accuracy or heading out of range
-    parts,      // a part version 3 does not know
+    location,   // a location, accuracy, heading or look out of range
+    parts,      // a part version 4 does not know
 };
 
 /// The state in `bytes`, checked: size, version, flags, the ranges above, the keep-out shapes in use and the unused

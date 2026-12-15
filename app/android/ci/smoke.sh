@@ -525,7 +525,7 @@ vk_phase() {
     echo "VK FACTS FAILED: the emulator's guest has no Vulkan device the core can run on"
     grep -e '^vulkan\.' -e '^guard' "$OUT/vkfacts.txt" | head -5; FAIL=1
   fi
-  grep -E '^(gpu|api|driver|tiler|lazily\.allocated\.memory|config|route|composite|colour|colour\.stage|colour\.formats|configs\.available|feature\.shader(Float|Int)64|profiles|surface\.(usage|present\.modes|formats)|android\.screen\.colour|core\.build):' "$OUT/vkfacts.txt"
+  grep -E '^(gpu|api|driver|tiler|lazily\.allocated\.(memory|samples)|config|route|composite|colour|colour\.stage|colour\.formats|configs\.available|feature\.shader(Float|Int)64|profiles|surface\.(usage|present\.modes|formats)|android\.screen\.colour|core\.build):' "$OUT/vkfacts.txt"
   # The frame's colour on the guest's surface (plan-vector D5, "Colour depth"): VK facts names it, from the surface, and
   # what VK bench's colour stage would draw (10 bits, off after a crash in it, or none).
   grep -q -E '^colour: [A-Za-z0-9]+ \(' "$OUT/vkfacts.txt" || { echo "VK FACTS FAILED: no 'colour:' line"; FAIL=1; }
@@ -982,13 +982,71 @@ map_phase() {
 
 # Hidden (ENGINE.md's audit, B1): the warm home at rest goes to the background as a phone leaves it, for HIDDEN_S seconds
 # (75: the live moment's tick of a minute falls inside), and comes back as the launcher brings it. While hidden the core
-# draws no frame: no `vk frame` line between `vk hidden: on` and `vk hidden: off`. Back, it draws at once: a frame
-# within HIDDEN_BACK_S seconds (60: where the surface went at the stop the core keeps the map's frame and makes its
-# targets again for the new one, 0.3 to 0.6 s on the emulator on 28 November, its pipelines too only where the new
-# surface's formats are not the frame's), the same process (no second `vk first frame`). Called in the map phase,
-# after the swipe. The two lines themselves have 30 s each: the render thread logs them, behind whatever it is at.
+# draws no frame: no `vk frame` line between `vk hidden: on` and `vk hidden: off`. Back, it draws at once, the same
+# process (no second `vk first frame`): its first frame at most HIDDEN_DELAY_S seconds after `vk hidden: off` on
+# logcat's clock (5: where the surface went at the stop the core keeps the map's frame and makes its targets again for
+# the new one, 0.3 to 0.6 s on the emulator on 28 November), looked for over HIDDEN_BACK_S polls of the log (10, each a
+# second and a dump: a frame at all). A new surface takes the kept frame's resize (`vk passes resized`), never its
+# pipelines made again (`vk passes prepared`): the emulator's new surface has the old one's formats. Called in the map
+# phase, after the swipe. The two lines themselves have 30 s each: the render thread logs them, behind whatever it is
+# at.
 # The app's pid now, or nothing where it has none.
 app_pid() { adb shell pidof $PKG | tr -d '\r' | awk '{print $1}'; }
+
+# The process's CPU while hidden (the Architect's reading of landing 4b, 1 December, 3.1): "0 frames drawn" does not see
+# a timer that spins or a worker that never rests without drawing, and what the process burns while it shows nothing is
+# the number the user's complaint was about. hidden_ticks $1 pid, $2 name: the process's ticks, the runner's clock and
+# each live thread's ticks (cpu_ticks, thread_ticks) into $OUT/.hidden-$2. hidden_cpu $1 the pass, $2 its bound and $3
+# the core's (ms of CPU a second hidden; "" prints alone): from .hidden-from to .hidden-to, "CPU while hidden: N ms over
+# S s", the core's own threads (named atlas-…) summed, and the three busiest threads, each with its name and ms (a thread
+# born meanwhile counts whole; one gone meanwhile only in the process's figure). The bounds (the engine maintainer, 7
+# December, from three clean runs and a planted spin): the home key 20 ms a second (its floor 0.5 to 0.9), the surface
+# kept 300 (28 to 67: the swipe's UI work; the activity stays resumed); a spin is about 1,000. A bound per second, so
+# HIDDEN_S or HiddenScript's 20 s may change.
+hidden_ticks() { { cpu_ticks "$1"; date +%s.%N; thread_ticks "$1"; } > "$OUT/.hidden-$2"; }
+hidden_cpu() {
+  local a b busy core line
+  a=$(sed -n 1p "$OUT/.hidden-from" 2>/dev/null)
+  b=$(sed -n 1p "$OUT/.hidden-to" 2>/dev/null)
+  if [[ $a =~ ^[0-9]+$ && $b =~ ^[0-9]+$ ]]; then
+    busy=$(awk -F'|' -v hz=$CLK_TCK 'FNR <= 2 { next } NR == FNR { t[$1] = $3; next }
+      { d = $3 - (($1 in t) ? t[$1] : 0); if (d > 0) printf "%d|%s\n", d * 1000 / hz, $2 }' "$OUT/.hidden-from" "$OUT/.hidden-to" |
+      sort -t'|' -k1,1nr | head -3 | awk -F'|' '{ printf "%s%s %d ms", (NR > 1 ? ", " : ""), $2, $1 }')
+    core=$(awk -F'|' -v hz=$CLK_TCK 'FNR <= 2 { next } NR == FNR { t[$1] = $3; next }
+      $2 ~ /^atlas-/ { d = $3 - (($1 in t) ? t[$1] : 0); if (d > 0) s += d; n++ } END { printf "%d %d", s * 1000 / hz, n }' \
+      "$OUT/.hidden-from" "$OUT/.hidden-to")
+    line=$(awk -v d=$((b - a)) -v hz=$CLK_TCK -v t0="$(sed -n 2p "$OUT/.hidden-from")" -v t1="$(sed -n 2p "$OUT/.hidden-to")" \
+      -v pass="$1" -v most="$2" -v core_most="${3:-}" -v core="$core" -v busy="${busy:-none}" 'BEGIN {
+        s = t1 - t0; ms = d * 1000 / hz; split(core, c, " ")
+        rate = s > 0 ? ms / s : 0; crate = s > 0 ? c[1] / s : 0
+        printf "map: CPU while hidden: %d ms over %.1f s, %.1f ms a second (%s; at most %d); the core'"'"'s %d threads (atlas-…): %d ms, %.1f ms a second%s; the busiest threads: %s\n",
+          ms, s, rate, pass, most, c[2], c[1], crate, (core_most != "" ? sprintf(" (at most %d)", core_most) : ""), busy
+        if (rate > most) printf "MAP FAILED: the process used %d ms of CPU over %.1f s while hidden (%s), %.1f ms a second (at most %d): the busiest threads: %s\n",
+          ms, s, pass, rate, most, busy
+        if (core_most != "" && crate > core_most) printf "MAP FAILED: the core'"'"'s threads used %d ms of CPU over %.1f s while hidden (%s), %.1f ms a second (at most %d)\n",
+          c[1], s, pass, crate, core_most
+      }')
+    echo "$line"
+    case $line in *"MAP FAILED"*) FAIL=1 ;; esac
+  else
+    echo "map: CPU while hidden ($1): the process's CPU time was not read at both ends"
+  fi
+  [ -s "$OUT/.hidden-memory" ] && cat "$OUT/.hidden-memory"
+  rm -f "$OUT/.hidden-from" "$OUT/.hidden-to" "$OUT/.hidden-next" "$OUT/.hidden-memory"
+}
+
+# The hidden process's memory (the Architect's reading of kept, 7 December, 3.1: what the kept frame costs while the app
+# is away), from `dumpsys meminfo` $1 pid, its App Summary: the total PSS, Graphics and the Native Heap, MB; printed
+# beside the CPU line, no bound (the emulator's Graphics is not a phone's). $2 says when it was read. dumpsys makes the
+# app process dump itself, so it is read outside the CPU's span.
+hidden_memory() {
+  adb shell dumpsys meminfo "$1" 2>/dev/null | tr -d '\r' | awk -v when="$2" '
+    /App Summary/ { on = 1 } !on { next }
+    /Native Heap:/ { nh = $3 } /Graphics:/ { g = $2 } /TOTAL PSS:/ { t = $3 } /^ *TOTAL:/ && t == "" { t = $2 }
+    function mb(k) { return k == "" ? "?" : sprintf("%.1f", k / 1024) }
+    END { printf "map: memory while hidden (%s): total PSS %s MB, Graphics %s MB, Native Heap %s MB\n", when, mb(t), mb(g), mb(nh) }' \
+    > "$OUT/.hidden-memory"
+}
 
 # The hidden phase (ENGINE.md's audit, B1) on the warm home: hidden_once under its launch's marker, and where the system
 # killed the cached process in the background meanwhile (its pid before and after: a new process is no return), once
@@ -1004,9 +1062,10 @@ hidden_check() {
 }
 
 # The home key, $HIDDEN_S s in the background, and back, since marker $1: no frame while hidden, the first frame back
-# within $HIDDEN_BACK_S s, no new start. 1 where the system killed the process meanwhile (nothing else checked).
+# within $HIDDEN_DELAY_S s, the frame kept, no new start. 1 where the system killed the process meanwhile (its crash
+# buffer read first: a crash in the background is no kill; nothing else checked).
 hidden_once() {
-  local m=$1 hidden=${HIDDEN_S:-75} wait=${HIDDEN_BACK_S:-60} frames back delay firsts surface i before after
+  local m=$1 hidden=${HIDDEN_S:-75} wait=${HIDDEN_BACK_S:-10} most=${HIDDEN_DELAY_S:-5} frames back delay firsts surface prepared i before after
   before=$(app_pid)
   adb shell input keyevent KEYCODE_HOME
   if ! wait_line "$m" 30 "vk hidden: on"; then
@@ -1014,22 +1073,27 @@ hidden_once() {
     FAIL=1
     return 0
   fi
+  hidden_ticks "$before" from
   sleep "$hidden"
   after=$(app_pid)
   if [ -z "$after" ] || [ "$after" != "$before" ]; then
     echo "map: the system killed the cached process during the $hidden s in the background (pid ${before:-none}, then ${after:-none}): no return to check"
+    vk_crashes "$m"
     return 1
   fi
+  hidden_ticks "$before" to # right before the return, which is this script's
+  hidden_memory "$before" "the home key, read after its ${hidden} s"
   adb shell am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n $PKG/.MainActivity > /dev/null
   after=$(app_pid)
   if [ "$after" != "$before" ]; then
     echo "map: the system killed the cached process at the return (pid ${before:-none}, then ${after:-none}): no return to check"
+    vk_crashes "$m"
     return 1
   fi
   wait_line "$m" 30 "vk hidden: off" || { echo "MAP FAILED: no 'vk hidden: off' within 30 s of the return"; FAIL=1; }
   # The first frame back: at once where the surface outlived the stop; where it did not, once the core has made the
-  # kept frame's targets again for the new one (0.3 to 0.6 s on the emulator, 28 November; its pipelines too, 8 to 14 s
-  # there, where the new one's formats are not the frame's), so up to $wait s; then 2 s more.
+  # kept frame's targets again for the new one (0.3 to 0.6 s on the emulator, 28 November); looked for over $wait polls
+  # (a frame at all), then 2 s more. Its delay is held to $most s on logcat's clock below.
   for i in $(seq 1 "$wait"); do
     since_marker "$m" | sed -n '/AtlasMap: vk hidden: off/,$p' | grep -q 'AtlasMap: vk frame ' && break
     sleep 1
@@ -1044,10 +1108,12 @@ hidden_once() {
   # (Session::detach) and makes its targets again for the new one before the first frame (`vk passes resized`), or,
   # where the new one's formats are not the frame's, its pipelines (`vk passes prepared`): say which, as that is the
   # delay's cause.
+  prepared=
   if since_marker "$m" | sed -n '/AtlasMap: vk hidden: off/,$p' | grep -q 'AtlasMap: vk window: surface created'; then
     surface="a new surface (the old one went at the stop)"
     if since_marker "$m" | sed -n '/AtlasMap: vk hidden: off/,$p' | grep -q 'AtlasMap: vk passes prepared'; then
       surface="$surface, the pipelines made again"
+      prepared=1
     elif since_marker "$m" | sed -n '/AtlasMap: vk hidden: off/,$p' | grep -q 'AtlasMap: vk passes resized'; then
       surface="$surface, the frame kept: its targets made again, no pipeline"
     fi
@@ -1055,8 +1121,15 @@ hidden_once() {
     surface="the surface kept"
   fi
   echo "map: hidden for $hidden s: $frames frames drawn; back: $back frames, the first ${delay:-none} s after 'vk hidden: off', $surface; $(since_marker "$m" | grep -o 'vk hidden: off.*' | tail -1)"
+  hidden_cpu "the home key" 20
   [ "$frames" -eq 0 ] || { echo "MAP FAILED: the core drew $frames frames while the app was hidden (none, ENGINE.md's audit B1)"; FAIL=1; }
-  [ "$back" -gt 0 ] || { echo "MAP FAILED: no frame within $wait s of the return from the background"; FAIL=1; }
+  if [ "$back" -gt 0 ]; then
+    awk -v d="${delay:-x}" -v m="$most" 'BEGIN { exit !(d != "x" && d + 0 <= m + 0) }' ||
+      { echo "MAP FAILED: the first frame back came ${delay:-never} s after 'vk hidden: off' on logcat's clock (at most $most)"; FAIL=1; }
+  else
+    echo "MAP FAILED: no frame within $wait polls of the log after the return from the background"; FAIL=1
+  fi
+  [ -z "$prepared" ] || { echo "MAP FAILED: the return made the map's pipelines again on the new surface (the emulator's has the old one's formats: the kept frame's targets alone, 'vk passes resized')"; FAIL=1; }
   [ "$firsts" -le 1 ] || { echo "MAP FAILED: the return started the map again ($firsts 'vk first frame' lines)"; FAIL=1; }
   adb exec-out screencap -p > "$OUT/map-hidden-back.png"
   return 0
@@ -1070,16 +1143,30 @@ hidden_once() {
 # line) is at the camera the swipe left (the script's `shown again` line) and begins within a frame's time of `off`: the
 # home's own (the median of its last three before the hide) and a refresh, on the core's clock.
 hidden_kept() {
-  local frames frame_ms bound back begun own from left drew
+  local frames frame_ms bound back begun own from left drew pid off i
   vk_launch mapkept --es atlas.screen home --ez atlas.ci true --ez atlas.vk.ci true --es atlas.vk.script hidden
-  if ! wait_line mapkept 300 "vk hidden: on"; then
+  # as long as the script may take to hide: HiddenScript's WAIT_MS for a final picture, then its SETTLE_MS (each poll a
+  # second at least)
+  if ! wait_line mapkept 302 "vk hidden: on"; then
     echo "MAP FAILED: the hidden script did not hide the core within 300 s ($(since_marker mapkept | grep -o 'vk script: .*' | tail -1))"
     FAIL=1
     return
   fi
+  pid=$(app_pid)
+  hidden_memory "$pid" "the surface kept, read at the hide"
+  hidden_ticks "$pid" from
   frame_ms=$(vk_frame_ms mapkept)
   adb shell input swipe 540 1500 540 900 300
-  wait_line mapkept 60 "vk hidden: off" || { echo "MAP FAILED: no 'vk hidden: off' within 60 s of the hide (the hidden script)"; FAIL=1; return; }
+  # The return is the script's (HiddenScript.HIDDEN_MS), so the CPU's second reading is the last one taken before
+  # `vk hidden: off` came: each poll reads, then looks.
+  off=
+  for i in $(seq 1 60); do
+    hidden_ticks "$pid" next
+    since_marker mapkept | grep -q 'AtlasMap: vk hidden: off' && { off=1; break; }
+    mv "$OUT/.hidden-next" "$OUT/.hidden-to"
+    sleep 1
+  done
+  [ -n "$off" ] || { echo "MAP FAILED: no 'vk hidden: off' within 60 s of the hide (the hidden script)"; FAIL=1; return; }
   wait_line mapkept 30 "vk hidden: back" || { echo "MAP FAILED: no frame within 30 s of 'vk hidden: off' with the surface kept"; FAIL=1; }
   frames=$(since_marker mapkept | sed -n '/AtlasMap: vk hidden: on/,/AtlasMap: vk hidden: off/p' | grep -c 'AtlasMap: vk frame ')
   from=$(since_marker mapkept | grep -m1 -o 'vk script: hidden for .*' | sed 's/.* at //' | tr -d '\r')
@@ -1092,6 +1179,7 @@ hidden_kept() {
   # refresh a vsync may wait for (60 Hz on the emulator)
   bound=$((frame_ms + 17))
   echo "map: hidden with the surface kept: $frames frames drawn while hidden, the swipe took the camera from ${from:-?} to ${left:-?}; back: the first frame begun ${begun:-never} ms after 'vk hidden: off' (at most $bound: the home's frames $frame_ms ms at the median, and a refresh), its own ${own:-?} ms, at ${drew:-?}"
+  hidden_cpu "the surface kept, a swipe" 300
   [ "$frames" -eq 0 ] || { echo "MAP FAILED: the core drew $frames frames while hidden with its surface kept (none, ENGINE.md's audit B1)"; FAIL=1; }
   [ -n "$left" ] && [ "$from" != "$left" ] || { echo "MAP FAILED: the swipe did not move the camera while hidden (${from:-?} to ${left:-?})"; FAIL=1; }
   echo "${drew:-x} ${left:-y}" | awk '{ split($1, a, ","); split($2, b, ","); d1 = a[1] - b[1]; d2 = a[2] - b[2]
@@ -1173,10 +1261,24 @@ fi
 # the phone, <n> tiles …`), lists no window there, so no levels are counted (`vk script: beyond the border: levels at
 # the start netherlands, at <lat>,<lon> in the box of netherlands none`) and the world draws under the cover as over
 # Lille. The lines go to world.txt, the screens to world-25km.png, world-100km.png, world-under-12km.png and
-# world-beyond-12km.png.
+# world-beyond-12km.png. Once world.idx came, the rest of the phase has WORLD_AFTER_S seconds (900: it took 5.7 minutes
+# on 28 November, twice), so a connection that fails after it ends the phase there rather than the job's time.
 WORLD_LATEST=https://github.com/atlas-maps-app/Atlas/releases/download/world-latest
+# Whether line $3 came since marker $1 within $2 s and before the world phase's deadline (WORLD_DEADLINE, on the shell's
+# clock); one that ends at the deadline says so (WORLD_OUT).
+world_line() {
+  local until=$((SECONDS + $2))
+  [ "$until" -le "$WORLD_DEADLINE" ] || until=$WORLD_DEADLINE
+  while :; do
+    since_marker "$1" | grep -q -e "$3" && return 0
+    [ "$SECONDS" -lt "$until" ] || break
+    sleep 1
+  done
+  [ "$until" -lt "$WORLD_DEADLINE" ] || WORLD_OUT=1
+  return 1
+}
 world_phase() {
-  local release km next line rest at drawn finest wanted bare land held chunks n k r
+  local release km next line rest at drawn finest wanted bare land held chunks n k r after=${WORLD_AFTER_S:-900} came
   if [ -n "$NO_LIST" ]; then
     echo "WORLD FAILED: left out, as $NO_LIST: the phone fetches the world over the same connection, and its view beyond the border reads the Netherlands' tiles' index through the list"
     FAIL=1
@@ -1192,6 +1294,8 @@ world_phase() {
   fresh_state
   vk_launch world --es atlas.screen home --ez atlas.ci true --ez atlas.ci.world true --ez atlas.vk.ci true --es atlas.vk.script world
   if wait_line world 300 "vk world: world.idx"; then
+    came=$SECONDS
+    WORLD_DEADLINE=$((came + after)) WORLD_OUT=
     line=$(since_marker world | grep -m1 -o 'vk world: world.idx.*')
     echo "world: ${line#vk world: }"
     [[ $line == *" of $release on the phone" ]] || { echo "WORLD FAILED: the phone took another release than world-latest's $release"; FAIL=1; }
@@ -1206,7 +1310,7 @@ world_phase() {
   for km in 25 100; do
     if [ "$km" = 25 ]; then next="world out to 100 km"; else next="world under out to 12 km"; fi
     # the script waits up to 300 s for the packs' heads, then 300 s for the picture, and holds it 15 s
-    if ! wait_line world 700 "vk script: world at $km km "; then
+    if ! world_line world 700 "vk script: world at $km km "; then
       echo "WORLD FAILED: the world script did not reach its view at $km km"; FAIL=1; break
     fi
     line=$(since_marker world | grep -m1 -o "vk script: world at $km km .*")
@@ -1214,7 +1318,7 @@ world_phase() {
     echo "world: ${line#vk script: }"
     [[ $line == *" final" ]] || { echo "WORLD FAILED: the picture at $km km was not final"; FAIL=1; }
     # the core's last rest at the view, once the script has moved on from it
-    wait_line world 60 "vk script: $next\$" || echo "world: the script did not move on from $km km within 60 s"
+    world_line world 60 "vk script: $next\$" || echo "world: the script did not move on from $km km within 60 s"
     rest=$(since_marker world | sed -n "/vk script: world out to $km km\$/,/vk script: $next\$/p" |
       grep -o 'vk tiles .* world [0-9]* drawn .*' | tail -1)
     echo "world: at $km km, the last rest: ${rest:-none}"
@@ -1230,12 +1334,12 @@ world_phase() {
     fi
   done
   # outside the countries: the world under the core's cover, 12 km over Lille
-  if wait_line world 700 "vk script: world under at 12 km "; then
+  if world_line world 700 "vk script: world under at 12 km "; then
     line=$(since_marker world | grep -m1 -o "vk script: world under at 12 km .*")
     adb exec-out screencap -p > "$OUT/world-under-12km.png"
     echo "world: ${line#vk script: }"
     [[ $line == *" final" ]] || { echo "WORLD FAILED: the picture under the cover at 12 km was not final"; FAIL=1; }
-    wait_line world 60 "vk script: world beyond the border out to 12 km\$" || echo "world: the script did not move on from Lille within 60 s"
+    world_line world 60 "vk script: world beyond the border out to 12 km\$" || echo "world: the script did not move on from Lille within 60 s"
     rest=$(since_marker world | sed -n "/vk script: world under out to 12 km\$/,/vk script: world beyond the border out to 12 km\$/p" |
       grep -o 'vk tiles .* world [0-9]* drawn .*' | tail -1)
     echo "world: under the cover at 12 km, the last rest: ${rest:-none}"
@@ -1249,7 +1353,7 @@ world_phase() {
     echo "WORLD FAILED: the world script did not reach its view under the cover at 12 km"; FAIL=1
   fi
   # within the Netherlands' box beyond its border: 12 km over Antwerp, where the country's tiles' index lists no window
-  if wait_line world 1000 "vk script: world beyond the border at 12 km "; then
+  if world_line world 1000 "vk script: world beyond the border at 12 km "; then
     line=$(since_marker world | grep -m1 -o "vk script: world beyond the border at 12 km .*")
     adb exec-out screencap -p > "$OUT/world-beyond-12km.png"
     echo "world: ${line#vk script: }"
@@ -1260,7 +1364,7 @@ world_phase() {
     if [[ $levels != *"levels at the start netherlands, at "*" in the box of netherlands none" ]]; then
       echo "WORLD FAILED: the Netherlands' tiles' index did not say that its levels end before Antwerp (${levels:-no line})"; FAIL=1
     fi
-    wait_line world 60 "vk script: back\$" || echo "world: the script did not move on from Antwerp within 60 s"
+    world_line world 60 "vk script: back\$" || echo "world: the script did not move on from Antwerp within 60 s"
     rest=$(since_marker world | sed -n "/vk script: world beyond the border out to 12 km\$/,/vk script: back\$/p" |
       grep -o 'vk tiles .* world [0-9]* drawn .*' | tail -1)
     echo "world: beyond the border at 12 km, the last rest: ${rest:-none}"
@@ -1273,7 +1377,9 @@ world_phase() {
   else
     echo "WORLD FAILED: the world script did not reach its view beyond the border at 12 km"; FAIL=1
   fi
-  wait_line world 300 "vk script done" || { echo "WORLD FAILED: the world script did not finish"; FAIL=1; }
+  world_line world 300 "vk script done" || { echo "WORLD FAILED: the world script did not finish"; FAIL=1; }
+  echo "world: the views took $((SECONDS - came)) s after world.idx came (at most $after)"
+  [ -z "$WORLD_OUT" ] || { echo "WORLD FAILED: the $after s after world.idx came ran out: the views not reached by then waited no longer"; FAIL=1; }
   since_marker world | grep -E 'AtlasMap: vk (world|script|tiles|windows|first frame|map|cover)' | sed 's/.*AtlasMap: //' > "$OUT/world.txt"
   if grep -q '^vk world: the head of world/.* on the phone$' "$OUT/world.txt"; then
     echo "world: $(grep -c '^vk world: the head of world/.* on the phone$' "$OUT/world.txt") packs' heads, the first $(grep -m1 '^vk world: the head of ' "$OUT/world.txt" | sed 's/^vk world: the head of //')"

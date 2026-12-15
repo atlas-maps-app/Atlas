@@ -314,9 +314,11 @@ internal fun KindPin(symbol: String, colour: Int, modifier: Modifier = Modifier,
 internal fun KindTile(
     symbol: String, colour: Int, tone: Tone?, modifier: Modifier = Modifier, size: Dp = ROW_TILE, faded: Boolean = tone == Tone.CLOSED,
 ) {
-    Box(modifier.size(size).semantics { tileMark = "kind:$symbol" }) {
+    // the light drawn and the one the tests read ([TileLight]) are this one value, so the two cannot part
+    val lit = tone?.takeIf { it != Tone.UNKNOWN }
+    Box(modifier.size(size).semantics { tileMark = "kind:$symbol"; if (lit != null) tileLight = lit.name }) {
         Box(Modifier.closed(faded)) { RowTile(symbol, Color(colour), size) }
-        if (tone != null && tone != Tone.UNKNOWN) StatusLight(tone, Modifier.align(Alignment.BottomEnd).offset(x = 3.dp, y = 3.dp))
+        if (lit != null) StatusLight(lit, Modifier.align(Alignment.BottomEnd).offset(x = 3.dp, y = 3.dp))
     }
 }
 
@@ -330,9 +332,11 @@ internal val ROW_TILE = 40.dp
  */
 @Composable
 internal fun SignTile(brand: Brand, tone: Tone?, modifier: Modifier = Modifier, size: Dp = ROW_TILE, faded: Boolean = tone == Tone.CLOSED, corner: Dp = size * 0.3f) {
-    Box(modifier.size(size).clearAndSetSemantics { tileMark = "sign:${brand.id}" }) {
+    // the light drawn and the one the tests read ([TileLight]) are this one value, so the two cannot part
+    val lit = tone?.takeIf { it != Tone.UNKNOWN }
+    Box(modifier.size(size).clearAndSetSemantics { tileMark = "sign:${brand.id}"; if (lit != null) tileLight = lit.name }) {
         BrandSign(brand, brand.name, size, Modifier.closed(faded), shape = RoundedCornerShape(corner))
-        if (tone != null && tone != Tone.UNKNOWN) StatusLight(tone, Modifier.align(Alignment.BottomEnd).offset(x = 3.dp, y = 3.dp))
+        if (lit != null) StatusLight(lit, Modifier.align(Alignment.BottomEnd).offset(x = 3.dp, y = 3.dp))
     }
 }
 
@@ -342,6 +346,13 @@ internal fun SignTile(brand: Brand, tone: Tone?, modifier: Modifier = Modifier, 
  */
 internal val TileMark = SemanticsPropertyKey<String>("TileMark", mergePolicy = { parent, child -> parent ?: child })
 internal var SemanticsPropertyReceiver.tileMark by TileMark
+
+/**
+ * The status light a row's tile draws, for the tests: its tone's name ([KindTile], [SignTile]), none where it draws no
+ * light; a row's merged semantics carry its tile's, as [TileMark].
+ */
+internal val TileLight = SemanticsPropertyKey<String>("TileLight", mergePolicy = { parent, child -> parent ?: child })
+internal var SemanticsPropertyReceiver.tileLight by TileLight
 
 /** A closed place's mark, where [faded]: half way into the paper under it, which shows through ([Palette.CLOSED_FADE]). */
 private fun Modifier.closed(faded: Boolean): Modifier = if (faded) alpha(1f - Palette.CLOSED_FADE) else this

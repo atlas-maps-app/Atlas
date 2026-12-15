@@ -276,7 +276,9 @@ Result<void> ExpandedCache::set_pinned(std::span<const CacheKey> keys) {
         text += name;
         text += '\n';
     }
-    const std::scoped_lock lock(mutex_);
+    // set_pinned's writers in turn, so the file and the set taken agree; the cache's own lock only for the set, so no
+    // get, put or holds waits for the file's two syncs (tens to hundreds of ms on flash under writeback)
+    const std::scoped_lock writing(pins_mutex_);
     // the file first, beside its place, synced and renamed, its folder synced (base/durable.hpp): a set the next start
     // would not find is not taken, and after a power cut the next start finds the old pins or these, whole
     const std::string path = std::format("{}/{}", directory_, pins_file);
@@ -291,6 +293,10 @@ Result<void> ExpandedCache::set_pinned(std::span<const CacheKey> keys) {
     }
     if (const int e = durable::replace(fd, temp, path); e != 0)
         return std::unexpected(error(Fault::io, Site::cache, static_cast<std::uint64_t>(e)));
+#if defined(ATLAS_TESTS)
+    if (pins_written_for_tests) pins_written_for_tests();
+#endif
+    const std::scoped_lock lock(mutex_);
     pinned_ = std::move(names);
     pinned_total_ = 0;
     for (const auto& [name, info] : index_) {

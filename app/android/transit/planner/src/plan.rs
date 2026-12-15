@@ -153,6 +153,15 @@ pub const LABEL_BYTES: usize = 32;
 pub const CELL_BYTES: usize = 16;
 const _: () = assert!(size_of::<Label>() == LABEL_BYTES && size_of::<Cell>() == CELL_BYTES);
 
+/// The most journeys' ends one search keeps as found, before the best are chosen: a search that finds more is cut
+/// short ([`Answer::OPTIONS`]). And the most boardings kept along a route that ride no further
+/// (`Search::could_too`). With what one found end and one trip being ridden take in memory: the interface's header
+/// says the four to whoever counts what a search holds beside its labels, and its test reads them here.
+pub const MAX_FOUND: usize = 4096;
+pub const MAX_COULD: usize = 64;
+pub const FOUND_BYTES: usize = size_of::<Found>();
+pub const RIDING_BYTES: usize = size_of::<Riding>();
+
 /// A trip being ridden along a route, in a round.
 #[derive(Clone, Copy)]
 struct Riding {
@@ -393,7 +402,7 @@ const LEAST_STEPS: u64 = 0;
 #[cfg(test)]
 mod tests;
 
-/// A plan looks whether to go on every so many steps ([`Planner::plan_while`]).
+/// A plan looks whether to go on as it begins, and then every so many steps ([`Planner::plan_while`]).
 pub const LOOK_EVERY: u64 = 1024;
 
 /// A search's steps: how many it took, how many it may take, and whoever may tell it to stop. Every loop over the
@@ -519,10 +528,10 @@ impl Room {
 /// Why no planner was made of a timetable: its index and what a plan needs beside it would take more memory than
 /// they may.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct IndexTooLarge {
+pub struct TooLarge {
     /// What they would take at the least, in bytes ([`Planner::least_bytes`]).
     pub bytes: u64,
-    /// What they may take ([`Limits::index`]).
+    /// What they may take ([`Limits::memory`]).
     pub limit: u64,
 }
 
@@ -575,15 +584,21 @@ impl DayTrips {
     }
 }
 
-/// How many days' lists a planner keeps from one query to the next (a search that touches more keeps more).
+/// How many days' lists a planner keeps from one plan to the next, at the most. One search holds a list for every
+/// day of the file it touches, as many as that is ([`MAX_OFFSETS`] says how many it can be), and where they are
+/// more than this the earliest are given up as the plan ends, and made again by the next plan that reads their
+/// days, at every such plan (each a pass over every trip, and no step). A file's latest first departure and its longest
+/// trip decide how many days a search touches: the Netherlands' make it five (six in a file with a night the
+/// clock changes), and no file passes this number unless the two come to some thirteen days together.
+/// tests/weeks.rs counts them on a file that makes it 28.
 const KEPT_DAYS: usize = 16;
 
 /// How many service days one search may read. A trip ends under 2 × 2^20 s after its service day began (its first
 /// departure and its time under way are each under 2^20: the format), a query follows journeys over three days at
-/// most (a day's window and two days on), and a day may begin two hours off where the clock changes: 28 days
-/// between the earliest service day that can matter and the latest, 29 in all.
+/// most (a day's window and two days on), and a day may begin two hours off where the clock changes: 27 days
+/// between the earliest service day that can matter and the latest, 28 in all ([`Planner::offsets`]).
 const MAX_OFFSETS: usize = 32;
-const _: () = assert!((2 * MAX_TIME as usize + MAX_WINDOW as usize + MAX_HORIZON as usize + 2 * 7200) / 86_400 + 2 <= MAX_OFFSETS);
+const _: () = assert!((2 * MAX_TIME as usize + MAX_WINDOW as usize + MAX_HORIZON as usize + 2 * 7200) / 86_400 + 1 <= MAX_OFFSETS);
 
 /// A stop in a round: the first label of the bag of those who arrived there by a ride (0) and of those ready to
 /// board (1), and the earliest time of any such label with that many rides or fewer. Together, so that a route's
@@ -622,7 +637,7 @@ struct Work {
     riding: Vec<Riding>,
     /// Along the route being ridden: boardings that ride no further, each beaten by one in `riding` that is here
     /// no later and no dearer, kept because the riders of that one could not have boarded this one's trip, or the
-    /// later trips this one's riders could (`Search::join`, `Search::later_arrivals`). 64 at most.
+    /// later trips this one's riders could (`Search::join`, `Search::later_arrivals`). [`MAX_COULD`] at most.
     could: Vec<Riding>,
     fresh: Vec<u32>,
     /// The rides that ended this round by a trip the feed has a rule for at that stop. And those nobody rode: a
@@ -677,7 +692,7 @@ impl Work {
 pub struct Planner<'a> {
     tt: Timetable<'a>,
     ix: Index,
-    /// The lists of the days asked about lately.
+    /// The lists of the days asked about lately: [`KEPT_DAYS`] at the most between two plans.
     days: Vec<DayTrips>,
     work: Work,
     /// The labels a plan may hold whatever its query asks: what the bound this planner was made within leaves
@@ -685,6 +700,10 @@ pub struct Planner<'a> {
     labels_most: usize,
     /// What the last plan's search was given ([`Planner::given`]).
     given: (usize, u64),
+    /// How many days' lists the last plan's search had at once ([`Planner::day_lists`]).
+    days_held: usize,
+    /// How many days' lists the last plan made ([`Planner::days_kept`]).
+    days_made: usize,
 }
 
 impl Answer {
@@ -708,7 +727,11 @@ impl Answer {
     /// boarded there that costs more than the route's least, and the steps ended the reading of the trips after
     /// it. Not where they ran out before any trip was boarded, nor where the reading ended by itself in that very
     /// step: at a trip of the least cost, at the search's limit, or where a vehicle no longer waits. (The least
-    /// is that of the trips a wish leaves open: nobody reads on for a trip that may not be ridden.)
+    /// is that of the trips a wish leaves open: nobody reads on for a trip that may not be ridden.) A reading
+    /// goes on over a service day's end where a trip of the next day can still be boarded, and not where none
+    /// of that day's can lie within the limit, or within the wait. What the word does not tell apart: searching
+    /// forward a vehicle waits at one moment, so the trip left unread after it could be cheaper only if it left
+    /// in that very second, and the word is said there all the same.
     pub const CHEAPER: u32 = 128;
     /// No cap: the plan was told to stop ([`Planner::plan_while`]) and gave what it had. Never with `STEPS` or
     /// `CHEAPER`, whose steps it did not take.
@@ -771,6 +794,8 @@ pub struct Answer {
     /// No cap and nothing the search did: every journey of the answer is good, and where it is not `cut_short`
     /// it is all the file has. It goes by the query and the file alone, so with a horizon of a day (the
     /// planner's own) every question of a file's last day has it, and every one arriving by a time of its first.
+    /// It is about the question's reach, not about journeys known to be missing: whether anything would have run
+    /// on a day the file does not have, the file cannot say.
     pub outside: bool,
 }
 
@@ -785,8 +810,8 @@ pub struct Ends {
 
 impl<'a> Planner<'a> {
     /// A planner for a timetable, with the library's own bound on what its index may take
-    /// ([`Limits::default`]'s `index`).
-    pub fn new(tt: Timetable<'a>) -> Result<Planner<'a>, IndexTooLarge> {
+    /// ([`Limits::default`]'s `memory`).
+    pub fn new(tt: Timetable<'a>) -> Result<Planner<'a>, TooLarge> {
         Planner::within(tt, &Limits::default())
     }
 
@@ -820,21 +845,21 @@ impl<'a> Planner<'a> {
         Planner::index_bytes(tt) + Planner::work_bytes(tt) + MIN_LABELS as u64 * LABEL_BYTES as u64
     }
 
-    /// A planner for a timetable that takes no more than `limits.index` bytes for its index, for the lists a
+    /// A planner for a timetable that takes no more than `limits.memory` bytes for its index, for the lists a
     /// plan's search sizes by the file, and for a plan's labels. Where the first two and the fewest labels a plan
     /// may be held to pass that ([`Planner::least_bytes`]) none is made, and no memory was asked for: a file that
     /// asks for more than there is must not end the process, as an allocation that fails does, at open or at
     /// its first plan. The timetable itself is open all the same. And no plan of this planner holds more labels
     /// than the bound leaves beside the index and the lists, whatever its query asks ([`Planner::given`]): it is
     /// cut short there as at any cap of labels, and says so.
-    pub fn within(tt: Timetable<'a>, limits: &Limits) -> Result<Planner<'a>, IndexTooLarge> {
+    pub fn within(tt: Timetable<'a>, limits: &Limits) -> Result<Planner<'a>, TooLarge> {
         let room = Room::of(&tt);
         let fixed = room.bytes(&tt) + Planner::work_bytes(&tt);
         let bytes = fixed + MIN_LABELS as u64 * LABEL_BYTES as u64;
-        if bytes > limits.index || bytes > isize::MAX as u64 {
-            return Err(IndexTooLarge { bytes, limit: limits.index });
+        if bytes > limits.memory || bytes > isize::MAX as u64 {
+            return Err(TooLarge { bytes, limit: limits.memory });
         }
-        let labels_most = ((limits.index - fixed) / LABEL_BYTES as u64).min(MAX_LABELS as u64) as usize;
+        let labels_most = ((limits.memory - fixed) / LABEL_BYTES as u64).min(MAX_LABELS as u64) as usize;
         // Every list is asked for here, at the room counted for it, before anything is put in: so the most held
         // at once is `bytes`, whatever the rules are, and nothing below asks for more. (tests/memory.rs counts.)
         let stops = tt.stops();
@@ -926,9 +951,13 @@ impl<'a> Planner<'a> {
                 // a route's trips never overtake, so its last trip ends last; a bound, not a promise
                 for t in [route.first_trip, route.first_trip + route.trips - 1] {
                     let times = tt.trip_times(t);
-                    let end = tt.time(times, route.stops - 1).1;
-                    longest = longest.max(end.saturating_sub(times.0));
-                    over = over.max(end);
+                    // A last stop has two times as any stop has, and a feed may have a trip leave it after it
+                    // arrived. A trip is under way until it arrives there: that is the file's last moment of a
+                    // service day (`runs`). The bound on any time a trip has (`max_time`) takes the later of the
+                    // two, which the search may read.
+                    let (arrives, leaves) = tt.time(times, route.stops - 1);
+                    longest = longest.max(leaves.saturating_sub(times.0));
+                    over = over.max(arrives);
                 }
             }
         }
@@ -982,7 +1011,7 @@ impl<'a> Planner<'a> {
         }
         odd.sort_unstable();
         odd.shrink_to_fit();
-        Ok(Planner { tt, ix: Index { by_lat, back_first, back, rules_by_to, rule_from, rule_to, bound, max_time, runs, hop, odd, own_change, waits, waits_at, waiting, wait_reach }, days: Vec::new(), work: Work::default(), labels_most, given: (0, 0) })
+        Ok(Planner { tt, ix: Index { by_lat, back_first, back, rules_by_to, rule_from, rule_to, bound, max_time, runs, hop, odd, own_change, waits, waits_at, waiting, wait_reach }, days: Vec::new(), work: Work::default(), labels_most, given: (0, 0), days_held: 0, days_made: 0 })
     }
 
     /// Gives back the memory a planner works with: the search's lists, which it keeps from one plan to the next so
@@ -1064,7 +1093,9 @@ impl<'a> Planner<'a> {
 
     /// The wishes of a query, worked out; reading them is steps like the search's own.
     fn prefs(&self, q: &Query, steps: &mut Steps) -> Prefs {
-        Prefs::of(&self.tt, &q.wishes, &self.ix.by_lat, &mut |taken| {
+        // (told to stop before the first of them, none is read)
+        let wishes: &[crate::Wish] = if steps.over() { &[] } else { &q.wishes };
+        Prefs::of(&self.tt, wishes, &self.ix.by_lat, &mut |taken| {
             steps.add(taken);
             !steps.over()
         })
@@ -1072,11 +1103,15 @@ impl<'a> Planner<'a> {
 
     /// The days before and after the query's whose trips can matter to a search over these real seconds, and
     /// whether that is all of them: of more than [`MAX_OFFSETS`] the latest are read (which no file and query
-    /// can ask for as the format and the query's bounds stand: see there).
+    /// can ask for as the format and the query's bounds stand: see there). From the first day whose last moment
+    /// (no trip's time passes `max_time`) is no sooner than the search's first second, to the last that has begun
+    /// by its last second: to the second where every day has 86,400, and where the clock changes a day more at
+    /// either end wherever the two hours reach it.
     pub(crate) fn offsets(&self, earliest: i32, latest: i32) -> (i32, i32, bool) {
         // (where the clock changes, a day begins up to two hours off its 86,400 s)
         let slack = if self.ix.odd.is_empty() { 0 } else { 7200 };
-        let lo = (earliest - slack - self.ix.max_time).div_euclid(DAY);
+        // (rounded up: the day before that one ends before the search begins, and none of its trips is for it)
+        let lo = -(self.ix.max_time + slack - earliest).div_euclid(DAY);
         let hi = (latest + slack).div_euclid(DAY);
         let first = lo.max(hi - (MAX_OFFSETS as i32 - 1));
         (first, hi, first == lo)
@@ -1102,15 +1137,23 @@ impl<'a> Planner<'a> {
         self.plan_while(q, &|| true)
     }
 
-    /// Plans for as long as `go_on` says so. It is asked every [`LOOK_EVERY`] steps, wherever the search is; once
-    /// it says no, the search ends at the next place it reads its steps (as it does when they pass their cap),
-    /// and the answer is what it has by then, cut short, with [`Answer::STOPPED`] to say why. For a plan nobody
-    /// waits for any more: a new destination was typed, the screen was left.
+    /// Plans for as long as `go_on` says so. It is asked once as the plan begins, before a wish is read (told no
+    /// there, the plan reads nothing, searches nothing and takes no step), and then every [`LOOK_EVERY`] steps,
+    /// wherever the search is; once it says no, the search ends at the next place it reads its steps (as it does
+    /// when they pass their cap), and the answer is what it has by then, cut short, with [`Answer::STOPPED`] to
+    /// say why. For a plan nobody waits for any more: a new destination was typed, the screen was left.
     pub fn plan_while(&mut self, q: &Query, go_on: &dyn Fn() -> bool) -> Answer {
 
         let ends = self.ends(q);
         let mut steps = Steps::new(q.limits.steps.clamp(LEAST_STEPS, MAX_STEPS), go_on);
+        // One look as the plan begins, before a wish is read: a word said before this (while whoever asks for the
+        // plan was still reading the question, as the C interface's call does) is heard here, and not first after
+        // `LOOK_EVERY` steps, which a short plan never takes and within which a search may have found a journey.
+        steps.look();
         let prefs = self.prefs(q, &mut steps);
+        // (a plan ended while its wishes are read does not know its question, and gives no journey of it; one
+        // ended before them has read none, and has not taken a step)
+        let read = !steps.over();
         let back = q.arrive_by;
         let (time, window, horizon) = q.held();
         let (earliest, latest) = q.followed();
@@ -1121,6 +1164,7 @@ impl<'a> Planner<'a> {
         // own are), the answer lacks them, and says so.
         let mut day_lists = [usize::MAX; MAX_OFFSETS];
         let mut outside = day < 0 || day >= self.tt.days() as i32;
+        self.days_made = 0;
         for off in off_lo..=off_hi {
             let d = day + off;
             if d < 0 || d >= self.tt.days() as i32 {
@@ -1130,7 +1174,9 @@ impl<'a> Planner<'a> {
                 }
                 continue;
             }
-            if !self.days.iter().any(|l| l.day == d) {
+            // (a plan that is over before its search reads no day's trips: it makes no list, which is a pass over
+            // every trip of the file and no step)
+            if read && !self.days.iter().any(|l| l.day == d) {
                 if self.days.len() >= KEPT_DAYS {
                     // make room: a day this search does not touch goes
                     if let Some(old) = self.days.iter().position(|l| l.day < day + off_lo || l.day > day + off_hi) {
@@ -1138,8 +1184,10 @@ impl<'a> Planner<'a> {
                     }
                 }
                 self.days.push(DayTrips::of(&self.tt, d));
+                self.days_made += 1;
             }
         }
+        self.days_held = self.days.len();
         let mut zeros = [0i32; MAX_OFFSETS];
         for off in off_lo..=off_hi {
             if let Some(at) = self.days.iter().position(|l| l.day == day + off) {
@@ -1197,7 +1245,10 @@ impl<'a> Planner<'a> {
         let cap = q.limits.departures.clamp(1, MAX_DEPARTURES) as usize;
         let mut searches = 0u32;
         let mut journeys: Vec<Journey> = Vec::new();
-        if s.weigh {
+        if !read {
+            // Over before its search (ended while it read its wishes, or told to stop as it began): nothing is
+            // searched. The working memory is as the plan before left it, and nothing of it is this plan's.
+        } else if s.weigh {
             // Wishes that cost, weighed. First the plain search from the window's far end, as if nothing cost
             // (one label a stop, the earliest; the cost is only carried along): its journeys are the fastest of
             // each number of rides, and they say what anything else must beat. Whatever has no fewer rides than
@@ -1244,7 +1295,7 @@ impl<'a> Planner<'a> {
         }
         let followed = (s.short.unwrap_or(s.limit) - start - window).clamp(0, MAX_HORIZON as i32) as u32;
         journeys.append(&mut s.kept);
-        for f in s.w.found.iter() {
+        for f in s.w.found.iter().filter(|_| read) {
             if let Some(j) = s.journey(f) {
                 journeys.push(j);
             }
@@ -1253,7 +1304,7 @@ impl<'a> Planner<'a> {
         // given from the asked moment (arriving by: ending at it), and over a window it counts against a ride
         // whenever that leaves.
         let mut on_foot: Option<i32> = None;
-        if let (Place::Point { lat: a, lon: b }, Place::Point { lat: c, lon: d }) = (&q.from, &q.to) {
+        if let (Place::Point { lat: a, lon: b }, Place::Point { lat: c, lon: d }, true) = (&q.from, &q.to, read) {
             let mm = distance_mm(*a, *b, *c, *d);
             if mm <= 2 * q.reach_m.min(MAX_REACH_M) as u64 * 1000 {
                 let secs = (mm * 130 / 100).div_ceil(q.walk_mm_s.clamp(MIN_WALK_MM_S, MAX_WALK_MM_S) as u64) as i32;
@@ -1350,8 +1401,14 @@ impl<'a> Planner<'a> {
         }
         debug_assert_eq!(cut, why != 0);
         debug_assert!(keep.iter().all(|j| j.legs.len() <= Answer::most(q.limits.options, q.max_rides).1), "a journey of more legs than an answer has room for");
-        let answer = Answer { journeys: keep, cut_short: cut, cut_by: why, horizon: followed, searches, labels: s.w.labels.len() as u32, steps: s.steps.taken, later: s.later_most, outside };
+        let answer = Answer { journeys: keep, cut_short: cut, cut_by: why, horizon: followed, searches, labels: if read { s.w.labels.len() as u32 } else { 0 }, steps: s.steps.taken, later: s.later_most, outside };
         self.given = (s.max_labels, s.steps.most);
+        if self.days.len() > KEPT_DAYS {
+            // this search read more days than are kept from one plan to the next (every list here is one it
+            // read: the others went as these came): the latest stay
+            self.days.sort_unstable_by_key(|l| core::cmp::Reverse(l.day));
+            self.days.truncate(KEPT_DAYS);
+        }
         answer
     }
 
@@ -1361,6 +1418,24 @@ impl<'a> Planner<'a> {
     /// the most labels from one fewer, a plan would have to hold 512 MB of them; the most steps take minutes).
     pub fn given(&self) -> (usize, u64) {
         self.given
+    }
+
+    /// The days' lists: how many the last plan's search had at once (those it read, and those kept from before
+    /// that it had no need to give up), and how many the planner keeps now. For the tests, which hold by it what
+    /// is said of them at [`KEPT_DAYS`] and in the interface's header.
+    pub fn day_lists(&self) -> (usize, usize) {
+        (self.days_held, self.days.len())
+    }
+
+    /// The days whose lists the planner keeps now, the earliest first, and how many lists the last plan made: one
+    /// for each day its search read and the planner had no list of, each a pass over every trip of the file that
+    /// is no step and that no word to stop ends. For the tests, which hold by it which lists stay from one plan
+    /// to the next ([`KEPT_DAYS`]: the latest) and that those given up are made again by the next plan that
+    /// reads their days.
+    pub fn days_kept(&self) -> (Vec<i32>, usize) {
+        let mut days: Vec<i32> = self.days.iter().map(|l| l.day).collect();
+        days.sort_unstable();
+        (days, self.days_made)
     }
 }
 
@@ -1856,13 +1931,17 @@ impl<'s> Search<'s, '_> {
         }
     }
 
-    /// Whether any trip of a day's run can be boarded at `time` or later: by the run's first and last moments alone.
+    /// Whether any trip of a day's run can be boarded at `time` or later and no later than `until`: by the run's
+    /// first and last moments alone, so with no trip read. (A trip is boarded no sooner than the day's first
+    /// leaves its first stop; searching back, no sooner than the day's latest time.) A day that is not in reach
+    /// is not read: no step is taken for it, and no reading is on for a trip of it.
     #[inline]
-    fn in_reach(&self, run: &Run, off: i32, time: i32) -> bool {
+    fn in_reach(&self, run: &Run, off: i32, time: i32, until: i32) -> bool {
         if run.trips.is_empty() {
             return false;
         }
-        if self.back { -(self.zero(off) + run.span.0 as i32) >= time } else { self.zero(off) + run.span.1 as i32 >= time }
+        let (first, last) = (self.zero(off) + run.span.0 as i32, self.zero(off) + run.span.1 as i32);
+        if self.back { -first >= time && -last <= until } else { last >= time && first <= until }
     }
 
     /// The trip of a rank in a day's run of a route, with its times: the ranks rise with the time of boarding.
@@ -2294,7 +2373,7 @@ impl<'s> Search<'s, '_> {
                 let from = start + secs as i32;
                 for off in self.off_lo..=self.off_hi {
                     let run = self.run(r, off);
-                    if !self.in_reach(&run, off, from) {
+                    if !self.in_reach(&run, off, from, i32::MAX) {
                         continue;
                     }
                     let mut rank = self.first_rank(&run, pos, off, from);
@@ -2845,7 +2924,7 @@ impl<'s> Search<'s, '_> {
                 for best in self.w.weighed_best[round.min(MAX_RIDES as usize)..].iter_mut() {
                     *best = (*best).min(weighed);
                 }
-                if self.w.found.len() < 4096 {
+                if self.w.found.len() < MAX_FOUND {
                     self.w.found.push(f);
                 } else {
                     self.why |= Answer::OPTIONS;
@@ -3049,6 +3128,10 @@ impl<'s> Search<'s, '_> {
         // other route the reading ends with the others' wait, at the first trip past it.
         let own_here = h.own.0 != NONE && h.own.0 >= route.first_trip && h.own.0 < route.first_trip.saturating_add(route.trips);
         let until = if own_here { h.last.max(h.own_last) } else { h.last }.min(self.limit);
+        // Whether the reading is on for a cheaper trip, as in `board`, and over a day's end as there: what waits
+        // may be of more than one service day (back, every arrival within the wait; forward, where two days have
+        // a trip at the wait's own second), and a day none of whose trips can lie within the wait is not read.
+        let mut on = false;
         for off in self.off_lo..=self.off_hi {
             let last = |trip: u32| if (trip, off) == h.own { h.own_last } else { h.last }.min(until);
             if named {
@@ -3068,17 +3151,16 @@ impl<'s> Search<'s, '_> {
                 continue;
             }
             let run = self.run(r, off);
-            if !self.in_reach(&run, off, lab.time) {
+            if !self.in_reach(&run, off, lab.time, until) {
                 continue;
             }
             let mut rank = self.first_rank(&run, pos, off, lab.time);
             let mut cheapest = u32::MAX;
             while (rank as usize) < run.trips.len() {
-                // (the steps ran out with a trip of this day boarded and the reading on for a cheaper one
-                // unfinished: what was boarded costs more than the route's least, or the reading had ended with
-                // it. Each day's reading is its own here: forward, one that ends at the wait's end ends them all)
+                // (the steps ran out with a trip boarded and the reading on for a cheaper one unfinished: what
+                // was boarded costs more than the route's least, or the reading had ended with it)
                 if self.steps.over() {
-                    if cheapest != u32::MAX {
+                    if on {
                         self.why |= Answer::CHEAPER;
                     }
                     break;
@@ -3108,8 +3190,10 @@ impl<'s> Search<'s, '_> {
                     self.join(riding, Riding { trip, times, off, cost: base.saturating_add(c), from: h.label, pos, how }, pos);
                 }
                 if !trip_costs || c <= least {
+                    on = false;
                     break;
                 }
+                on = true;
             }
         }
     }
@@ -3141,7 +3225,8 @@ impl<'s> Search<'s, '_> {
         let mut best = NEVER;
         // Whether the boarding is reading on for a cheaper trip: one was read that can be boarded and costs more
         // than the route's least, and none at the least has ended the reading since. That holds over a day's end
-        // (the cheaper trip may be the next day's), and steps that run out meanwhile are said apart.
+        // (the cheaper trip may be the next day's, where one of its trips can lie within the limit: a day of which
+        // none can is not read, `in_reach`), and steps that run out meanwhile are said apart.
         let mut on = false;
         let step = if self.back { -1 } else { 1 };
         let mut off = if self.back { self.off_hi } else { self.off_lo };
@@ -3152,7 +3237,7 @@ impl<'s> Search<'s, '_> {
             // the first trip of this day that can be caught, and with costly trips each later one that is cheaper
             // than those before it, as far as the search goes
             let run = self.run(r, off);
-            if !self.in_reach(&run, off, lab.time) {
+            if !self.in_reach(&run, off, lab.time, self.limit) {
                 off += step;
                 continue;
             }
@@ -3171,12 +3256,15 @@ impl<'s> Search<'s, '_> {
                 self.steps.add(1);
                 let (trip, times) = self.trip_at(&run, rank);
                 rank += 1;
-                if bit(&self.prefs.trip_closed, trip) {
-                    continue;
-                }
+                // (the limit before the wish: past it a trip ends the day's reading whether or not anybody may
+                // board it, as every trip after it lies past it too. A closed trip passed over first would be
+                // read on to the day's end, a step a trip, where a wish closes the trips of a route one by one)
                 let time = self.board_time(times, pos, off);
                 if time > self.limit {
                     break;
+                }
+                if bit(&self.prefs.trip_closed, trip) {
+                    continue;
                 }
                 if let Some(b) = before {
                     self.steps.add((b.hi - b.lo) as u64);
@@ -3249,7 +3337,7 @@ impl<'s> Search<'s, '_> {
 
     /// Keeps a boarding that rides no further (one in `riding` is here no later and no dearer) for the trips of
     /// the route that its riders could have boarded, its own and the later ones: unless the riders of one kept
-    /// already, no later and no dearer, could board all of those. Of more than 64 the newest is let go, and the
+    /// already, no later and no dearer, could board all of those. Of more than [`MAX_COULD`] the newest is let go, and the
     /// answer says a bag was full.
     fn could_too(&mut self, riding: &[Riding], new: Riding, pos: u32) {
         let time = self.board_time(new.times, pos, new.off);
@@ -3257,7 +3345,7 @@ impl<'s> Search<'s, '_> {
         if riding.iter().chain(self.w.could.iter()).any(|e| ahead(self, e)) {
             return;
         }
-        if self.w.could.len() < 64 {
+        if self.w.could.len() < MAX_COULD {
             self.w.could.push(new);
         } else {
             self.dropped = true;

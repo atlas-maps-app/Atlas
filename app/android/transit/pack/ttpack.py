@@ -38,7 +38,7 @@ MAGIC = b"ATLASTT\0"
 VERSION = 1
 NONE = 0xFFFFFFFF
 MAX_DAYS = 400                  # a file's most (the planner's file.rs, MAX_DAYS)
-INDEX_MOST = 256 << 20          # bytes a planner's index may take (the planner's query.rs, Limits::default().index)
+INDEX_MOST = 256 << 20          # bytes a planner may take (the planner's query.rs, Limits::default().memory); the index alone is held to it here
 
 # walks between stops (FORMAT.md, "Walks"): a change at the same stop, between stops of one station, to any stop near
 WALK_SAME_STOP_S = 60
