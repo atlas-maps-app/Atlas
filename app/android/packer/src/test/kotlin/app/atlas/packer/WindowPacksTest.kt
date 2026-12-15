@@ -111,6 +111,44 @@ class WindowPacksTest {
     }
 
     @Test
+    fun aWaysSegmentsRunFromEachNodeToTheNextNotFromItsFirst() {
+        val w = Window(1, 1, 52.37, 4.88, 52.38, 4.89)
+        val e = extract(
+            listOf(
+                node(1, 523750000, 48700000), node(2, 523750000, 49000000), // west and east of the box
+                node(3, 524000000, 49000000), // north-east of it
+            ),
+            listOf(
+                TWay(10, listOf(3, 1, 2)), // in by its second pair alone
+                TWay(11, listOf(1, 3, 2)), // out: its first and last nodes lie across the box, but are no pair of it
+            ),
+        )
+        // of the three segments between the nodes, 1-2 alone meets the box
+        val box = OverpassBox(w.south, w.west, w.north, w.east)
+        assertTrue(box.intersects(52.375, 4.87, 52.375, 4.90))
+        assertFalse(box.intersects(52.40, 4.90, 52.375, 4.87))
+        assertFalse(box.intersects(52.40, 4.90, 52.375, 4.90))
+        assertEquals(listOf(10L), ids(answer(e, w), "way"))
+    }
+
+    @Test
+    fun aWayWithNoNodeIsNeverIn() {
+        val w = Window(1, 1, 52.37, 4.88, 52.38, 4.89)
+        val e = extract(
+            listOf(node(1, 523750000, 48850000)),
+            listOf(TWay(10, emptyList()), TWay(11, listOf(1)), TWay(12, emptyList(), mapOf("highway" to "path"))),
+            listOf(TRelation(20, listOf(TMember(1, 10, "outer"), TMember(1, 12, "outer")), mapOf("type" to "multipolygon"))),
+        )
+        // the rule is asked itself too: the index files a way by its nodes, so an answer never asks it of a way with none
+        val box = OverpassBox(w.south, w.west, w.north, w.east)
+        assertEquals(listOf(false, true, false), (0 until e.wayCount).map { box.meets(e, it) })
+        val a = answer(e, w)
+        assertEquals(listOf(11L), ids(a, "way"))
+        // nor does it bring in the relation it is a member of
+        assertEquals(emptyList<Long>(), ids(a, "relation"))
+    }
+
+    @Test
     fun aRelationOfTheKindsAskedForIsInByAMemberNodeOrWay() {
         val w = Window(1, 1, 52.37, 4.88, 52.38, 4.89)
         val mp = mapOf("type" to "multipolygon")
