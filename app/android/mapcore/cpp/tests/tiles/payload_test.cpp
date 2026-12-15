@@ -14,10 +14,13 @@
 
 #include <doctest/doctest.h>
 
+#include <array>
 #include <bit>
+#include <cstddef>
+#include <cstdint>
 #include <functional>
-#include <initializer_list>
 #include <string>
+#include <utility>
 
 namespace {
 
@@ -674,10 +677,21 @@ TEST_CASE("tiles: a window the released writer made decodes with today's reader 
     CHECK(check_against(*tile, chunk));
     CHECK(tile->feature_count() == 2937);
     CHECK(tile->skipped.empty());
-    for (const LayerId id : {LayerId::building, LayerId::part, LayerId::water, LayerId::quay, LayerId::road,
-                             LayerId::tree, LayerId::label}) {
-        const Layer* layer = tile->layer(id);
-        CHECK_MESSAGE((layer != nullptr && layer->count > 0), "layer " + std::to_string(static_cast<int>(id)));
+    // its layers and their features as the tile's directory lists them (no part: the extract maps none here)
+    constexpr std::array<std::pair<LayerId, std::uint32_t>, 9> layers{{{LayerId::building, 534},
+                                                                       {LayerId::ground, 25},
+                                                                       {LayerId::water, 1},
+                                                                       {LayerId::quay, 1},
+                                                                       {LayerId::road, 69},
+                                                                       {LayerId::line, 47},
+                                                                       {LayerId::tree, 37},
+                                                                       {LayerId::thing, 2222},
+                                                                       {LayerId::label, 1}}};
+    ATLAS_REQUIRE(tile->layers.size() == layers.size());
+    for (std::size_t i = 0; i < layers.size(); ++i) {
+        INFO("layer " << i << " of the directory");
+        CHECK(tile->layers[i].id == layers[i].first);
+        CHECK(tile->layers[i].count == layers[i].second);
     }
     CHECK(hex(canonical_hash(*tile)) == "3861a84ca56449dee8d1de08807c250cb15286b888ba2dc6519446215eec02bf");
 }
