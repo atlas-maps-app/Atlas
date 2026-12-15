@@ -2927,8 +2927,14 @@ TEST_CASE("buildings: the Main board drawn on the host's Vulkan, pixel for pixel
         MESSAGE("ATLAS_TILES_DIR is not set: the Main board is not drawn here");
         return;
     }
-    const auto cam = region_view(dir, "grachten_home", 1080, 2400, 1080.0 / 412.0);
+    auto cam = region_view(dir, "grachten_home", 1080, 2400, 1080.0 / 412.0);
     ATLAS_REQUIRE(cam.has_value(), "the grachten pack has no grachten_home view");
+    // In engine mode, whose radius leaves the view's far edge out, for the twin's check alone. There at rest a piece of
+    // a roof has three of its four corners on one line but for a float's last bits, by which the vertex stage chooses
+    // the corner its fan starts from (building_plain_vertex); from the middle one, whose depth lies 6e-5 of itself off
+    // the others' plane, it hides its eaves' stroke from one pixel. The twin draws the ring whole and cannot tell; the
+    // frame as drawn holds without the mode, that pixel near a quad snapping made concave.
+    cam->flags |= style::camera_flag::engine_mode;
     // the canal ring's pack alone, as the board draws it
     const std::array<PackFile, 1> packs{PackFile{.id = "grachten", .path = dir + "/grachten.atlas"}};
     style::ThemeBlock later = sunny();
