@@ -149,3 +149,29 @@ TEST_CASE("ground: banks whose boxes would make more than most_tile_thin_entries
     }
     CHECK(across == 2 * all.rings.size());
 }
+
+TEST_CASE("ground: a tile of more one-cell banks than most_tile_thin_entries keeps its cells of thin_most: 2^18 + 4 "
+          "banks sort as 2^18 - 4 do") {
+    // squares 2 m a side, each inside a cell of thin_most of its own, 256 cells a row: an entry a bank in any cells, so
+    // past the bound no coarser cells hold the tile within it
+    const auto grid_of = [](std::size_t squares) {
+        Pieces p;
+        for (std::size_t k = 0; k < squares; ++k) {
+            const std::size_t row = k / 256;
+            const double x = (static_cast<double>(k % 256) * geo::thin_most) + 10.0;
+            const double z = (static_cast<double>(row) * geo::thin_most) + 10.0;
+            p.add({{x, z}, {x + 2, z}, {x + 2, z + 2}, {x, z + 2}}, false, static_cast<std::uint32_t>(k));
+        }
+        const double side = 256 * geo::thin_most;
+        return geo::thin_grid(p.points, p.rings, {.x = 0, .z = 0}, {.x = side, .z = side + geo::thin_most});
+    };
+    constexpr std::size_t quarter = geo::most_tile_thin_entries / 4;
+    const geo::ThinGrid under = grid_of(quarter - 1);
+    const geo::ThinGrid past = grid_of(quarter + 1);
+    MESSAGE(
+        std::format("2^18 - 4 banks: cells {} m, {} of them, {} entries; 2^18 + 4: cells {} m, {} of them, {} entries",
+                    under.side, under.cells, under.entries, past.side, past.cells, past.entries));
+    ATLAS_REQUIRE(under.side == geo::thin_most);
+    CHECK(past.side == geo::thin_most);
+    CHECK(past.entries == 4 * (quarter + 1));
+}

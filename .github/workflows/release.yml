@@ -134,6 +134,50 @@ jobs:
           printf '%s\n\nThe APK (%s build) is %s. The map is drawn by the Atlas engine from OpenStreetMap data (© OpenStreetMap contributors, ODbL); routing by BRouter.\n' \
             "$(git tag -l --format='%(contents)' "$TAG")" "$KIND" "$SIGNED" > "$RUNNER_TEMP/notes.md"
           gh release create "$TAG" "$APK" --title "Atlas $TAG" --notes-file "$RUNNER_TEMP/notes.md" --verify-tag $PRE
+      # libc++'s hardening ends the map core by a trap that logs nothing: which check it was is in the debug information
+      # alone. With the APK's libraries stripped (:app's ndkVersion), the alpha's own arm64 libraries are kept here as they
+      # were before it: each of ours the APK holds (libatlasmap.so, and libatlastransit.so once :app takes :transit), held
+      # to the APK's by its build ID, which a tombstone names beside each of its frames. The artifact's name has the first
+      # 12 digits of each: `ndk-stack -sym <its folder> -i <the trace>`. It holds nothing back: the APK is out.
+      - name: Find the alpha's unstripped libraries
+        id: symbols
+        continue-on-error: true
+        env:
+          TAG: ${{ github.event.inputs.tag || github.ref_name }}
+        run: |
+          case "$TAG" in *alpha*) ;; *) exit 0 ;; esac
+          [ -f mapcore/tools.properties ] || exit 0 # a tag from before the core
+          readelf=$(ls "$ANDROID_HOME/ndk/$(grep '^ndk.version=' mapcore/tools.properties | cut -d= -f2-)"/toolchains/llvm/prebuilt/*/bin/llvm-readelf)
+          build_id() { "$readelf" -n "$1" | sed -n 's/^ *Build ID: //p'; }
+          unzip -q -o "app/build/outputs/apk/bench/atlas-${TAG}.apk" 'lib/arm64-v8a/libatlas*.so' -d "$RUNNER_TEMP/apk"
+          mkdir -p "$RUNNER_TEMP/symbols"
+          ids=
+          status=0
+          for so in "$RUNNER_TEMP"/apk/lib/arm64-v8a/*.so; do
+            lib=$(basename "$so")
+            shipped=$(build_id "$so")
+            whole=
+            while read -r built; do
+              if [ -n "$shipped" ] && [ "$(build_id "$built")" = "$shipped" ]; then whole=$built; break; fi
+            done < <(find app/build/intermediates/merged_native_libs/bench -path "*/arm64-v8a/$lib")
+            [ -n "$whole" ] ||
+              { echo "::warning title=No symbols kept::No unstripped $lib in :app's build has the APK's build ID, '$shipped'."; status=1; continue; }
+            cp "$whole" "$RUNNER_TEMP/symbols/"
+            ids=$ids-${shipped:0:12}
+            echo "$lib (arm64-v8a) of $TAG: build ID $shipped, $(wc -c < "$whole" | tr -d ' ') bytes unstripped, $(wc -c < "$so" | tr -d ' ') in the APK" |
+              tee -a "$GITHUB_STEP_SUMMARY"
+          done
+          echo "ids=$ids" >> "$GITHUB_OUTPUT"
+          exit "$status"
+      - name: Keep them
+        if: steps.symbols.outputs.ids != ''
+        continue-on-error: true
+        uses: actions/upload-artifact@v7
+        with:
+          name: atlas-symbols-${{ github.event.inputs.tag || github.ref_name }}${{ steps.symbols.outputs.ids }}
+          path: ${{ runner.temp }}/symbols/*.so
+          if-no-files-found: error
+          retention-days: 90
       - name: An alpha's tests, after its APK is out
         id: tests
         # Every module's tests at once, as this workflow ran them before it published (the Build step says why they

@@ -213,6 +213,34 @@ jobs:
           [ "$status" -eq 0 ] || exit 1
           echo "$lines"
           { echo "### The Rust libraries' bytes in libatlasmap.so"; echo "$lines" | sed 's/^/- /'; } >> "$GITHUB_STEP_SUMMARY"
+      # Our libraries in each APK (libatlasmap.so, and libatlastransit.so once :app takes :transit) are stripped, by the
+      # llvm-strip of the NDK that :app's ndkVersion names. Where the plugin finds no NDK it packages every library as it
+      # is, with a line in the log alone: each alpha up to 45 (333 MB). One that still holds .debug_* sections fails,
+      # named, and so does an APK without libatlasmap.so for an ABI.
+      - name: The APKs' libraries are stripped
+        if: ${{ !cancelled() && steps.apk.outcome == 'success' }}
+        run: |
+          readelf=$(ls "$ANDROID_HOME/ndk/$(grep '^ndk.version=' mapcore/tools.properties | cut -d= -f2-)"/toolchains/llvm/prebuilt/*/bin/llvm-readelf)
+          echo "### Our libraries in the APKs" >> "$GITHUB_STEP_SUMMARY"
+          status=0
+          for build in debug bench; do
+            dir=$RUNNER_TEMP/packaged/$build
+            mkdir -p "$dir"
+            unzip -q -o app/build/outputs/apk/$build/*.apk 'lib/*/libatlas*.so' -d "$dir" || echo "unzip ended with $?"
+            for abi in arm64-v8a x86_64; do
+              [ -f "$dir/lib/$abi/libatlasmap.so" ] ||
+                { echo "::error::the $build APK has no lib/$abi/libatlasmap.so"; status=1; }
+            done
+            while read -r so; do
+              lib=${so#"$dir/"}
+              sections=$("$readelf" -S -W "$so")
+              debug=$(grep -c ' \.debug_' <<< "$sections" || true)
+              echo "- $build, ${lib#lib/}: $(wc -c < "$so" | tr -d ' ') bytes, $debug .debug_* sections" | tee -a "$GITHUB_STEP_SUMMARY"
+              [ "$debug" -eq 0 ] ||
+                { echo "::error::the $build APK's $lib still holds its $debug .debug_* sections: :app did not strip it"; status=1; }
+            done < <(find "$dir" -name '*.so' | sort)
+          done
+          exit "$status"
       # The caches' entries, once the build is done: what this run's compilations used (the hits and the new units),
       # and nothing older, so each entry is one build's size however many runs came before. ccache marks a unit used
       # by its file's time.
@@ -275,6 +303,16 @@ jobs:
           name: atlas-bench-packs
           path: app/android/app/build/generated/bench-tiles/*.atlas
           if-no-files-found: ignore
+      # The debug and bench builds' libraries as they were before :app stripped them, for the emulator's ABI: a native
+      # crash there is read with them (smoke.sh's native_trace), as the APKs' own hold no symbols.
+      - name: Keep the emulator's symbols
+        if: ${{ !cancelled() && steps.apk.outcome == 'success' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: atlas-emulator-symbols
+          path: app/android/app/build/intermediates/merged_native_libs/*/*/out/lib/x86_64/*.so
+          if-no-files-found: warn
+          retention-days: 7
 
   # The app's unit tests (Robolectric's screenshots among them), with the tiles the APK carries (the Westerkerk's living
   # pack, for VK facts): the core's stage P cuts them, as in apk (whose ccache entry for the tool this job takes).
@@ -925,6 +963,11 @@ jobs:
         with:
           name: atlas-bench-packs
           path: bench-packs
+      - uses: actions/download-artifact@v8
+        continue-on-error: true
+        with:
+          name: atlas-emulator-symbols
+          path: symbols
       # The terrain under VK bench's map (ENGINE.md part 6, terrain, step 2), on a dispatch that names terrain runs'
       # artifacts (terrain_packs): the terrain pack of the Westerkerk's L9 tile cut out of them
       # (app/android/mapcore/cpp/tools/relief/cut.py) beside the canal ring, which the debug and bench builds list as the
@@ -959,6 +1002,7 @@ jobs:
             echo "ATLAS_MAP_WAIT=$WAIT"
             echo "ATLAS_BENCH=$BENCH"
             echo "ATLAS_PACKS=bench-packs"
+            echo "ATLAS_SYMBOLS=symbols"
             case "$PART" in
               all) echo "ATLAS_SCREENS=$SCREENS" ;;
               bench) echo "ATLAS_SCREENS=home"; echo "ATLAS_PHASES=screens truth" ;;
