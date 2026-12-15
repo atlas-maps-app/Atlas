@@ -378,11 +378,6 @@ enum class MirrorBox : std::uint8_t { beyond, ahead, across };
     return kept;
 }
 
-/// A streak gradient's stop as the twin carries it: its colour with its opacity in the alpha byte.
-[[nodiscard]] std::uint32_t stop_argb(std::uint32_t rgb, double opacity) noexcept {
-    return (static_cast<std::uint32_t>(std::lround(opacity * 255.0)) << 24U) | (rgb & 0xFF'FFFFU);
-}
-
 /// The drawn tiles' lists (each by its order, a tie in the tile's own order: ReflectionsKept::Tile's) merged by their
 /// order, a tie going to the tile drawn first, onto `out`: what one stable sort by order of the lists end to end in
 /// the frame's order gives.
@@ -514,6 +509,10 @@ void group_mirrors(const geo::GroundTile& g, ReflectionsKept::Tile& own) {
 }
 
 } // namespace
+
+std::uint32_t stop_argb(std::uint32_t rgb, double opacity) noexcept {
+    return (static_cast<std::uint32_t>(std::lround(opacity * 255.0)) << 24U) | (rgb & 0xFF'FFFFU);
+}
 
 std::uint32_t leaf_anchor(std::int64_t id) noexcept {
     // a mix of the id's two halves (the crowns' tree_crown_anchor's steps), 12 bits a coordinate

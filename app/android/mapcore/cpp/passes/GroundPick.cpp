@@ -102,8 +102,8 @@ struct Ray {
     return t;
 }
 
-/// A quay face's heights as passes/Quays.cpp's face_of lays it: its waterline from the water's level, its coping at
-/// the street, its wall (or a tall wall's bands) between them.
+/// A quay face's heights as passes/Quays.cpp's quay_corners lays it: its waterline from the water's level, its coping
+/// at the street, its wall (or a tall wall's bands) between them.
 [[nodiscard]] std::pair<double, double> face_heights(QuayFace::Kind kind, double wy) noexcept {
     switch (kind) {
     case QuayFace::Kind::waterline: return {wy, wy + 0.35};

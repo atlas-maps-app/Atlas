@@ -125,8 +125,9 @@ namespace {
     return {view::Vec3{pax, y0, paz}, view::Vec3{pbx, y0, pbz}, view::Vec3{pbx, y1, pbz}, view::Vec3{pax, y1, paz}};
 }
 
-/// A face's corners by its kind (a bands' path has its bands' own).
-[[nodiscard]] std::array<view::Vec3, 4> face_of(const QuayFace& f, double wy) {
+} // namespace
+
+std::array<view::Vec3, 4> quay_corners(const QuayFace& f, double wy) noexcept {
     switch (f.kind) {
     case QuayFace::Kind::waterline:
         return {view::Vec3{f.ax, wy, f.az}, view::Vec3{f.bx, wy, f.bz}, view::Vec3{f.bx, wy + 0.35, f.bz},
@@ -139,8 +140,6 @@ namespace {
                 view::Vec3{f.ax, 0.0, f.az}};
     }
 }
-
-} // namespace
 
 Ground::QuaysMoment Ground::quays_moment(const frame::FrameState& state) const {
     const std::uint32_t walls =
@@ -267,7 +266,7 @@ void Ground::decide_quays(const frame::FrameState& state) {
                       .unlit = wall_unlit,
                       .sample = p.sample,
                       .sampled = toward && p.sampled};
-        const auto wall = face_of(face, wy);
+        const auto wall = quay_corners(face, wy);
         const bool f1 = walls && face_kept(cam, wall, 300, 0.12, false, cs);
         bool wall_drawn = false; // the port's f1 as drawn: the wall, or its bands' paths
         if (f1 && g.tone && toned && toward && wy < -2 && p.sampled && p.columns > 0) {
@@ -307,13 +306,14 @@ void Ground::decide_quays(const frame::FrameState& state) {
         waterline.colour = colours.waterline;
         waterline.lit = waterline.unlit = waterline.colour;
         waterline.sampled = false;
-        if (waterlines && face_kept(cam, face_of(waterline, wy), 300, 0.12, false, cs)) f.quays.push_back(waterline);
+        if (waterlines && face_kept(cam, quay_corners(waterline, wy), 300, 0.12, false, cs))
+            f.quays.push_back(waterline);
         QuayFace coping = face;
         coping.kind = QuayFace::Kind::coping;
         coping.lit = lit_colour(theme, colours.coping, q.nx, q.nz, toward);
         coping.unlit = lit_colour(theme, colours.coping, q.nx, q.nz, false);
         coping.colour = lit ? coping.lit : coping.unlit;
-        if (tops && face_kept(cam, face_of(coping, wy), 300, 0.12, false, cs)) f.quays.push_back(coping);
+        if (tops && face_kept(cam, quay_corners(coping, wy), 300, 0.12, false, cs)) f.quays.push_back(coping);
     }
 }
 
@@ -494,7 +494,7 @@ void Ground::write_quays(std::vector<std::uint32_t>& words) {
         const double k = e.sampled ? sun_amount(t, e.sample) : 1.0;
         const std::uint32_t colour =
             e.kind == QuayFace::Kind::waterline ? lit_mix(e.colour, e.colour, 0.0) : lit_mix(e.lit, e.unlit, k);
-        put(e.tile, slot_value, colour, e.kind == QuayFace::Kind::wall, face_of(e, wy), g.origin);
+        put(e.tile, slot_value, colour, e.kind == QuayFace::Kind::wall, quay_corners(e, wy), g.origin);
     }
 }
 
@@ -604,7 +604,7 @@ void Ground::emit_quays(const frame::FrameState& state, twin::Stream& out) const
                     if (pr.poly(t, q, points) >= 3) ends.push_back(static_cast<std::uint32_t>(points.size()));
                 }
             }
-        } else if (pr.poly(t, face_of(e, wy), points) >= 3) {
+        } else if (pr.poly(t, quay_corners(e, wy), points) >= 3) {
             ends.push_back(static_cast<std::uint32_t>(points.size()));
         }
         if (ends.empty()) continue;

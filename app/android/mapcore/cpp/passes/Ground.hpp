@@ -261,6 +261,10 @@ struct QuayFace {
     double opacity = 0;
 };
 
+/// The corners of a quay's face `f` whose water lies at `wy`, metres in its tile's frame, by its kind: the waterline's,
+/// the coping's, else the wall's (a bands' path has its bands' own).
+[[nodiscard]] std::array<view::Vec3, 4> quay_corners(const QuayFace& f, double wy) noexcept;
+
 /// A line of a quay wall's courses that coursing keeps: its ends in its tile's metres, and on the screen as the port's
 /// _seg gives them (CSS px, unprinted): each clipped at the near plane.
 struct CourseLine {
@@ -555,6 +559,10 @@ struct ReflectionStreak {
     double opacity = 0;
 };
 
+/// A stop of the streaks' gradient as a streak's record carries it: its colour (0xRRGGBB), its opacity in the alpha
+/// byte.
+[[nodiscard]] std::uint32_t stop_argb(std::uint32_t rgb, double opacity) noexcept;
+
 /// A glint of the sun's glitter on the water (water_layer's, in `<g fill="#FFF7E2" style="mix-blend-mode:screen">`):
 /// its ellipse (CSS px) and opacity, as the SVG prints them at rest.
 struct Glint {
@@ -644,6 +652,10 @@ struct TrackShadow {
     double width = 0;
     bool post = false;
 };
+
+/// How far a point's shadow falls along the ground for each metre of its height under `light` (toward the sun), metres:
+/// the park shadows' off(y) = (-L[0] / L[1] * y, -L[2] / L[1] * y) at y = 1.
+[[nodiscard]] geometry::P2 shadow_step(const std::array<double, 3>& light) noexcept;
 
 /// What the decisions of a frame at rest depend on besides the tiles: the double camera (its eye, axes, focal,
 /// principal point, size and near plane), the radius cut (its radius and target), the plate's half side, and the

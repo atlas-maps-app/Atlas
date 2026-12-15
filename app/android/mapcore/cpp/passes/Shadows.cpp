@@ -124,6 +124,10 @@ constexpr std::size_t frame_number_word = 25;
 
 } // namespace
 
+geo::P2 shadow_step(const std::array<double, 3>& light) noexcept {
+    return {.x = -light[0] / light[1], .z = -light[2] / light[1]};
+}
+
 const SoftShadows* Ground::soft_shadows() const noexcept {
     return pipelines_ != nullptr ? pipelines_->soft.get() : nullptr;
 }
@@ -205,9 +209,7 @@ void Ground::decide_tracks() {
         }
     }
     std::ranges::stable_sort(tracks, {}, &Track::index);
-    // off(y) = (-L[0] / L[1] * y, -L[2] / L[1] * y)
-    const double kx = -f.light[0] / f.light[1];
-    const double kz = -f.light[2] / f.light[1];
+    const auto [kx, kz] = shadow_step(f.light);
     const auto width = [&](double w) { return f.exact ? printed(pm::max(0.5, w), 2) : pm::max(0.5, w); };
     // coasters.draw's widths: a track's points' shadow 1.1 · focal / depth, a path 1.1 m wide on the ground; a post's
     // s · 0.5, half a metre
