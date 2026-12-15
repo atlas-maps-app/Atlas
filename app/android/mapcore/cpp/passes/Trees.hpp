@@ -11,8 +11,6 @@
 //     (circles, quads, round-capped limbs), then the objects phase draws them, two triangles each (trees_vs, trees_fs:
 //     a circle's and a limb's samples kept exactly), and the translucent phase the trunks' sunlit sides, far to near.
 //     None in the owner mode (the likeness harness's owner maps draw no trees yet).
-//   - The twin (emit): every tree's elements as the port's SVG has them (twin/tree/TreeTwin.hpp), the crowns under the
-//     port's `<g filter="url(#crown)">` (the filter itself comes with ENGINE.md's effects).
 #pragma once
 
 #include "frame/FrameBlock.hpp"
@@ -101,11 +99,6 @@ public:
     [[nodiscard]] gpu::Result<void> build(scene::TileBuild& build) const override;
     /// Its stage T serves the trees (style::camera_part::trees), their leaf filters with them.
     [[nodiscard]] std::uint64_t camera_parts() const noexcept override;
-    void emit(const frame::FrameState& state, twin::Stream& out, std::uint32_t phase) const override;
-    /// emit's elements, keeping the records the GPU writes for them in its order into `records` and the sunlit sides
-    /// (the nearest first: the GPU's list holds them the other way round) into `sides` (the tests').
-    void emit_records(const frame::FrameState& state, twin::Stream& out, std::vector<shaders::TreeRecord>* records,
-                      std::vector<shaders::TreeRecord>* sides) const;
 
     /// The phases: the drawing (objects), decided before the main pass (offscreen); the sunlit sides (translucent,
     /// after the roofs' strokes).
@@ -125,8 +118,6 @@ public:
     [[nodiscard]] Counts counts() const noexcept { return counts_; }
     /// The item kind the pass's items take.
     [[nodiscard]] std::uint16_t kind() const noexcept { return kind_; }
-    /// What the last emit wrote: its elements.
-    [[nodiscard]] std::size_t emitted() const noexcept { return emitted_; }
 
     /// The most records a frame decides (48 bytes each): the jobs beyond are left out, once logged.
     static constexpr std::uint32_t max_records = 1U << 20U;
@@ -162,7 +153,6 @@ private:
 
     std::uint16_t kind_ = 0;
     Counts counts_;
-    mutable std::size_t emitted_ = 0;
     bool capped_ = false; ///< a frame's records passed max_records (logged once)
 
     // made in prepare

@@ -38,9 +38,6 @@ public:
     /// by shared/composite.slang's own arithmetic, so the shader reads what its arithmetic would give at each pixel.
     void update(const frame::FrameState& state) override;
     void record(const frame::Recording& recording, std::uint32_t phase) override;
-    /// The twin: the screen steps it draws as the renders' SVG writes them (wfx's cloud shadows and rain, the haze's
-    /// gradient and rect, ScreenLayers.hazeDef and hazeRect; the wash; fin's grain and vignette), after every object.
-    void emit(const frame::FrameState& state, twin::Stream& out, std::uint32_t phase) const override;
 
     /// Whether the composite runs through Slang's GLSL route.
     [[nodiscard]] bool glsl_route() const noexcept { return glsl_; }

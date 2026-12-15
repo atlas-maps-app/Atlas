@@ -15,7 +15,6 @@
 //     them alone (the audit of 17 November, change 7: one stage over every kind had grown to 418,600 bytes of SPIR-V,
 //     twice shaders/spirv.budget's line; each kind's is within it). The objects phase draws the faces and the opaque
 //     parts, the translucent phase the rest, far to near. None in the owner mode.
-//   - The twin (emit): every item's elements as the port's SVG has them (twin/item/ItemTwin.hpp).
 #pragma once
 
 #include "frame/FrameBlock.hpp"
@@ -116,11 +115,6 @@ public:
     [[nodiscard]] gpu::Result<void> build(scene::TileBuild& build) const override;
     /// Its stage T serves a region's items (style::camera_part::region_items).
     [[nodiscard]] std::uint64_t camera_parts() const noexcept override;
-    void emit(const frame::FrameState& state, twin::Stream& out, std::uint32_t phase) const override;
-    /// emit's elements, keeping the records the GPU writes for them in its lists' order: the faces, the opaque parts
-    /// and the translucent ones (the jobs' blocks far to near, each in its own order) (the tests').
-    void emit_records(const frame::FrameState& state, twin::Stream& out, std::vector<shaders::ItemRecord>* faces,
-                      std::vector<shaders::ItemRecord>* parts, std::vector<shaders::ItemRecord>* sides) const;
 
     /// The phases: the faces and the opaque parts (objects), decided before the main pass (offscreen); the translucent
     /// ones (after the furniture's).

@@ -17,7 +17,6 @@
 #include "tiles/Sections.hpp"
 #include "tiles/Store.hpp"
 #include "tiles/layers/Labels.hpp"
-#include "twin/Twin.hpp"
 #include "view/Frames.hpp"
 #include "view/Ladder.hpp"
 
@@ -47,10 +46,6 @@ constexpr std::size_t band_capacity = text::slug::GlyphAtlas::max_band_texels;
 constexpr std::size_t table_entries = 256 * text::face_count;
 
 [[nodiscard]] std::uint32_t bits(float v) noexcept { return std::bit_cast<std::uint32_t>(v); }
-
-static_assert(static_cast<int>(text::Anchor::start) == static_cast<int>(twin::TextAnchor::start) &&
-              static_cast<int>(text::Anchor::middle) == static_cast<int>(twin::TextAnchor::middle) &&
-              static_cast<int>(text::Anchor::end) == static_cast<int>(twin::TextAnchor::end));
 
 } // namespace
 
@@ -409,65 +404,6 @@ void GroundText::record(const frame::Recording& recording, std::uint32_t phase) 
     cmd.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, *layout_, 2, *sets_.at(slot), {});
     cmd.draw(6, count, 0, names ? 0 : drawn[0]);
     recording.counters.draw(names ? "canal names" : "runway designators", 2ULL * count, count);
-}
-
-void GroundText::emit(const frame::FrameState& state, twin::Stream& out, std::uint32_t phase) const {
-    if (phase == phase_designators) {
-        if (designators_.empty()) return;
-        out.layer(twin::Layer::ground);
-        // draw_over's group: render opens its `mat` group around the areas, the roads and draw_over with weather
-        const bool weather = state.theme.has(style::theme_flag::weather);
-        const std::int32_t parent =
-            weather ? out.group({.node = {.filter = out.filter("mat")}, .parent = out.root()}) : out.root();
-        for (const frame::GroundRun& r : designators_) {
-            const text::TextRun& run = r.run;
-            twin::Node node{.opacity = run.printed_opacity(), .transformed = true};
-            if (state.rest) {
-                node.transform = run.snapped_matrix();
-            } else {
-                for (std::size_t i = 0; i < node.transform.size(); ++i) {
-                    node.transform.at(i) = static_cast<float>(run.matrix.at(i));
-                }
-            }
-            const twin::Font font{.family = run.family,
-                                  .size = run.printed_size(),
-                                  .weight = run.weight,
-                                  .italic = false,
-                                  .letter_spacing = run.printed_spacing(),
-                                  .anchor = static_cast<twin::TextAnchor>(run.anchor)};
-            out.at(r.slot, parent);
-            out.text({.fill = twin::Paint::colour(0xFF00'0000U | run.fill)}, run.text, 0.0F, 0.0F, font, node);
-        }
-        return;
-    }
-    if (placed_.empty()) return;
-    out.layer(twin::Layer::ground);
-    out.at(first_ground_slot(), out.root());
-    std::size_t turned = 0;
-    for (const text::PlacedName& p : placed_) {
-        // The renders' own run: a name the frame turns for reading is D13's intended deviation, which L1 compares
-        // unturned and counts (the log's line below); a way a name left, fading out, is not the renders'.
-        if (p.leaving) continue;
-        turned += p.turned ? 1U : 0U;
-        const text::TextRun& run = p.rule;
-        twin::Node node{.opacity = run.printed_opacity() * p.alpha, .transformed = true};
-        if (state.rest) {
-            node.transform = run.snapped_matrix();
-        } else {
-            for (std::size_t i = 0; i < node.transform.size(); ++i) {
-                node.transform.at(i) = static_cast<float>(run.matrix.at(i));
-            }
-        }
-        const twin::Font font{.family = run.family,
-                              .size = run.printed_size(),
-                              .weight = run.weight,
-                              .italic = false,
-                              .letter_spacing = run.printed_spacing(),
-                              .anchor = static_cast<twin::TextAnchor>(run.anchor)};
-        out.text({.fill = twin::Paint::colour(0xFF00'0000U | run.fill)}, run.text, 0.0F, 0.0F, font, node);
-    }
-    log::info("ground text twin: {} names, {} of them drawn turned for reading (D13), emitted as the renders draw them",
-              placed_.size(), turned);
 }
 
 // ---- Set 1's glyphs.

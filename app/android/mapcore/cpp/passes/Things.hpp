@@ -10,7 +10,6 @@
 //     under the port's furniture_px (1.6 px of focal length over its depth).
 //   - Before the main pass things_cs writes each job's records; the objects phase draws them, the translucent phase the
 //     glints and heads, far to near. None in the owner mode.
-//   - The twin (emit): every thing's elements as the port's SVG has them (twin/tree/ThingTwin.hpp).
 #pragma once
 
 #include "frame/FrameBlock.hpp"
@@ -91,11 +90,6 @@ public:
     [[nodiscard]] gpu::Result<void> build(scene::TileBuild& build) const override;
     /// Its stage T serves the street furniture (style::camera_part::furniture).
     [[nodiscard]] std::uint64_t camera_parts() const noexcept override;
-    void emit(const frame::FrameState& state, twin::Stream& out, std::uint32_t phase) const override;
-    /// emit's elements, keeping the records the GPU writes for them in its order into `records` and the translucent
-    /// ones (the nearest first: the GPU's list holds them the other way round) into `sides` (the tests').
-    void emit_records(const frame::FrameState& state, twin::Stream& out, std::vector<shaders::TreeRecord>* records,
-                      std::vector<shaders::TreeRecord>* sides) const;
 
     /// The phases: the drawing (objects), decided before the main pass (offscreen); the glints and heads
     /// (translucent, after the trees' sunlit sides).

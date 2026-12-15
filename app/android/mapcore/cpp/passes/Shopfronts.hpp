@@ -32,8 +32,6 @@
 //   - Depth: every corner and end at its own reciprocal depth; a front's parts lead 21 to 24 steps of 2^-16 over their
 //     wall (its windows take 20 at most), so a front covers its wall's windows, plinth and glazing. Under the painter
 //     switch every part at its item's slots (a board ten, a blade four, a table twenty-two).
-//   - The twin (emit): each element as the port prints it, at its item's slots (twin/shop/ShopTwin.hpp); the glows
-//     after every object, the pools in the ground's image at the pass's ground tail slot, both outside any item.
 #pragma once
 
 #include "frame/Pass.hpp"
@@ -193,7 +191,6 @@ struct ShopShape {
 /// An open place's glow at night: its node, its circle (CSS px, unsnapped) and its standing fade.
 struct GlowShape {
     std::uint32_t node = 0;
-    std::int64_t id = 0;
     double x = 0;
     double y = 0;
     double r = 0;
@@ -268,7 +265,6 @@ public:
     void update(const frame::FrameState& state) override;
     void record(const frame::Recording& recording, std::uint32_t phase) override;
     [[nodiscard]] gpu::Result<void> build(scene::TileBuild& build) const override;
-    void emit(const frame::FrameState& state, twin::Stream& out, std::uint32_t phase) const override;
 
     /// The phases: the fronts and terraces (objects); their texts (translucent, with the doors' numbers); the stripes
     /// and spill (translucent, after the items' translucent parts); the glows (translucent, after every object); with
@@ -332,7 +328,7 @@ private:
 
     ShopKinds kinds_;
     Counts counts_;
-    mutable OpenHours hours_; // the render thread's, update's and emit's
+    OpenHours hours_; // the render thread's, update's
 
     // made in prepare
     const gpu::Device* device_ = nullptr;

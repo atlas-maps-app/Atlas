@@ -14,8 +14,6 @@
 #include "scene/Packs.hpp"
 #include "scene/Residency.hpp"
 #include "style/Light.hpp"
-#include "twin/Twin.hpp"
-#include "twin/tree/ThingTwin.hpp"
 
 #include <algorithm>
 #include <bit>
@@ -595,32 +593,6 @@ void Things::record_sides(const frame::Recording& recording) {
     cmd.bindPipeline(vk::PipelineBindPoint::eGraphics, *side_);
     cmd.draw(counts_.sides * shaders::TREE_RECORD_VERTICES, 1, 0, 0);
     recording.counters.draw("thing glints", std::uint64_t{counts_.sides} * 2);
-}
-
-void Things::emit(const frame::FrameState& state, twin::Stream& out, std::uint32_t phase) const {
-    if (phase != draw_phase) return;
-    emit_records(state, out, nullptr, nullptr);
-}
-
-void Things::emit_records(const frame::FrameState& state, twin::Stream& out, std::vector<shaders::TreeRecord>* records,
-                          std::vector<shaders::TreeRecord>* sides) const {
-    if (state.cover == nullptr || state.ranks == nullptr || state.heaps == nullptr || !state.view) return;
-    const tiles::Style* style =
-        state.active_pack != nullptr && state.active_pack->source ? state.active_pack->source->pack.style() : nullptr;
-    if (style == nullptr) return;
-    std::vector<Drawn> things;
-    drawn(state, things);
-    if (things.empty()) return;
-    out.layer(twin::Layer::objects); // the port's objects image (`o`)
-    twin::ThingTwin twin(state, *style, out);
-    twin.keep_records(records, sides);
-    const std::uint32_t me = index();
-    const std::span<const scene::CoverTile> tiles = state.cover->upright();
-    for (const Drawn& d : things) {
-        const scene::CoverTile& t = tiles[d.cover];
-        const scene::PassTile& mine = t.drawn->passes[me];
-        twin.thing(t, *mine.cpu_as<ThingTile>(), state.heaps->writer(mine.ranges[0]).bytes(), d.thing, d.rank, d.depth);
-    }
 }
 
 } // namespace atlas::passes

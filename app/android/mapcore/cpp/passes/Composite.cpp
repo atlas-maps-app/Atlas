@@ -18,7 +18,6 @@
 #include "gpu/Descriptors.hpp"
 #include "gpu/Frames.hpp"
 #include "passes/Ground.hpp"
-#include "twin/Twin.hpp"
 #include "view/Snap.hpp"
 
 #include <algorithm>
@@ -107,26 +106,6 @@ struct Modules {
                                 .words = spirv::frame_composite_x1_glsl_composite_fs}};
     default: return gpu::fail(std::format("the composite has no module for {} samples", vk::to_string(samples)));
     }
-}
-
-/// Java's Math.round of a float (the SVG parser folds a stop's opacity into its colour's alpha so: round(255 · a)).
-[[nodiscard]] std::int32_t java_round(float a) noexcept {
-    const auto bits = std::bit_cast<std::int32_t>(a);
-    const std::int32_t biased = (bits & 0x7F80'0000) >> 23;
-    const std::int32_t shift = (23 - 1 + 127) - biased;
-    if ((shift & -32) == 0) {
-        std::int32_t r = (bits & 0x007F'FFFF) | 0x0080'0000;
-        if (bits < 0) r = -r;
-        return ((r >> shift) + 1) >> 1;
-    }
-    return static_cast<std::int32_t>(a);
-}
-
-/// A colour's ARGB with alpha round(255 · opacity), as the parser folds a stop's opacity.
-[[nodiscard]] std::uint32_t folded(hlsl::float4 rgb, float opacity) noexcept {
-    const auto level = [](float c) { return static_cast<std::uint32_t>(java_round(c * 255.0F)); };
-    const auto alpha = static_cast<std::uint32_t>(java_round(255.0F * opacity));
-    return (alpha << 24U) | (level(rgb.x) << 16U) | (level(rgb.y) << 8U) | level(rgb.z);
 }
 
 } // namespace
@@ -299,96 +278,6 @@ void Composite::record(const frame::Recording& recording, std::uint32_t phase) {
     cmd.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, *layout_, 2, *inputs_, offset);
     cmd.draw(3, 1, 0, 0);
     recording.counters.draw("composite", 1);
-}
-
-void Composite::emit(const frame::FrameState& state, twin::Stream& out, std::uint32_t phase) const {
-    (void)phase;
-    const shaders::FrameLayers& l = state.block.layers;
-    const std::uint32_t on = l.steps.x & shaders::COMPOSITE_DRAWN;
-    const float width = state.block.camera.frame.x;
-    const float height = state.block.camera.frame.y;
-    out.layer(twin::Layer::objects);
-    out.at(twin::Stream::after, out.root());
-    // render/amsterdam.py:943: wfx's cloud shadows before the haze (ScreenLayers.kt wfx): the `cloudsh` filter over a
-    // rect from the horizon down, at .42 by multiply, once the fields are bound
-    if ((on & shaders::COMPOSITE_CLOUD_SHADOWS) != 0U && (state.block.info.x & shaders::FRAME_FIELDS) != 0U &&
-        state.layers) {
-        const std::int32_t clouds = out.filter("cloudsh");
-        const auto top = static_cast<float>(std::max(0.0, state.layers->horizon));
-        out.rect({.fill = twin::Paint::colour(0xFF00'0000U)}, 0.0F, top, width, height - top, 0.0F, 0.0F,
-                 {.opacity = 0.42F, .blend = twin::Blend::multiply, .filter = clouds});
-    }
-    // render/amsterdam.py:947: wfx's rain over the frame after the cloud shadows (ScreenLayers.kt wfx): the `rain`
-    // pattern at .45
-    if ((on & shaders::COMPOSITE_RAIN) != 0U) {
-        const std::int32_t rain = out.pattern("rain");
-        out.rect({.fill = twin::Paint::pattern(rain)}, 0.0F, 0.0F, width, height, 0.0F, 0.0F, {.opacity = 0.45F});
-    }
-    // render/amsterdam.py:899: the haze by ground depth (ScreenLayers.hazeDef, hazeRect), as the composite applies it
-    const auto stops = static_cast<std::size_t>(l.haze.w);
-    if ((on & shaders::COMPOSITE_HAZE) != 0U && stops > 0) {
-        std::array<float, 28> offsets{};
-        std::array<std::uint32_t, 28> colours{};
-        for (std::size_t i = 0; i < stops && i < offsets.size(); ++i) {
-            offsets[i] = l.haze_offsets[i / 4][static_cast<int>(i % 4)];
-            colours[i] = folded(l.haze_colour, l.haze_alphas[i / 4][static_cast<int>(i % 4)]);
-        }
-        const std::int32_t haze = out.gradient({.id = "haze",
-                                                .radial = false,
-                                                .coords = {0.0F, l.haze.x, 0.0F, l.haze.y, 0.0F},
-                                                .units = twin::Units::user_space,
-                                                .transformed = false,
-                                                .transform = {1, 0, 0, 1, 0, 0},
-                                                .spread = twin::Spread::pad,
-                                                .offsets = std::span(offsets).first(stops),
-                                                .colours = std::span(colours).first(stops)});
-        out.rect({.fill = twin::Paint::gradient(haze)}, 0.0F, l.haze.x, width, l.haze.y - l.haze.x);
-    }
-    // render/amsterdam.py:921: the golden wash over the haze (ScreenLayers.kt washDef and washRect)
-    if ((on & shaders::COMPOSITE_WASH) != 0U) {
-        const auto rgb = [](std::uint32_t c) {
-            return hlsl::float4{static_cast<float>((c >> 16U) & 0xFFU) / 255.0F,
-                                static_cast<float>((c >> 8U) & 0xFFU) / 255.0F, static_cast<float>(c & 0xFFU) / 255.0F,
-                                0.0F};
-        };
-        const std::array<float, 3> offsets{0.0F, 0.45F, 1.0F};
-        const std::array<std::uint32_t, 3> colours{folded(rgb(0xFFB25EU), 0.14F), folded(rgb(0xFFC98AU), 0.05F),
-                                                   folded(rgb(0xFFC98AU), 0.0F)};
-        const std::int32_t wash = out.gradient({.id = "wash",
-                                                .radial = false,
-                                                .coords = {0.0F, 0.0F, 1.0F, 0.35F, 0.0F},
-                                                .units = twin::Units::bounding_box,
-                                                .transformed = false,
-                                                .transform = {1, 0, 0, 1, 0, 0},
-                                                .spread = twin::Spread::pad,
-                                                .offsets = offsets,
-                                                .colours = colours});
-        out.rect({.fill = twin::Paint::gradient(wash)}, 0.0F, 0.0F, width, height);
-    }
-    // render/amsterdam.py:964: fin's grain over everything (its `grain` filter, overlaid at .09, .12 at night), once
-    // the fields are bound
-    if ((on & shaders::COMPOSITE_GRAIN) != 0U && (state.block.info.x & shaders::FRAME_FIELDS) != 0U) {
-        const bool night = (state.block.info.x & shaders::FRAME_NIGHT) != 0U;
-        const std::int32_t grain = out.filter("grain");
-        out.rect({.fill = twin::Paint::colour(0xFF00'0000U)}, 0.0F, 0.0F, width, height, 0.0F, 0.0F,
-                 {.opacity = night ? 0.12F : 0.09F, .blend = twin::Blend::overlay, .filter = grain});
-    }
-    // render/amsterdam.py:964: fin's vignette over everything (its `vig` gradient: transparent to .55, then black)
-    if ((on & shaders::COMPOSITE_VIGNETTE) != 0U && l.vignette.x > 0.0F) {
-        const std::array<float, 2> offsets{0.55F, 1.0F};
-        const hlsl::float4 black{0.0F, 0.0F, 0.0F, 0.0F};
-        const std::array<std::uint32_t, 2> colours{folded(black, 0.0F), folded(black, l.vignette.x)};
-        const std::int32_t vig = out.gradient({.id = "vig",
-                                               .radial = true,
-                                               .coords = {0.5F, 0.46F, 0.75F, 0.5F, 0.46F},
-                                               .units = twin::Units::bounding_box,
-                                               .transformed = false,
-                                               .transform = {1, 0, 0, 1, 0, 0},
-                                               .spread = twin::Spread::pad,
-                                               .offsets = offsets,
-                                               .colours = colours});
-        out.rect({.fill = twin::Paint::gradient(vig)}, 0.0F, 0.0F, width, height);
-    }
 }
 
 hlsl::float3 composite_pixel_fx(const shaders::FrameLayers& layers, std::span<const hlsl::float3> samples,

@@ -4,8 +4,7 @@
 // tile's trees: one for each row of its tree layer, its item in S['nodes']'s order at (x, 1, z), its clumps' and blobs'
 // radii in the port's ranges, and the points heap's bytes they take; the gather's kinds of furniture, thing_choice's
 // thresholds, the moment's colours, every bundled tile's things; a bridge's railings at a width no road has, and a
-// tile's railings held to the most a tile takes. That the clumps and the furniture are the port's, the twins' elements
-// against the port's SVG say (L1).
+// tile's railings held to the most a tile takes.
 #include "base/arena.hpp"
 #include "base/pymath/PyMath.hpp"
 #include "geometry/Things.hpp"

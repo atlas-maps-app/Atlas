@@ -99,11 +99,6 @@ public:
     /// fonts are those the app or a test loaded into text::shared_fonts.
     [[nodiscard]] std::vector<std::shared_ptr<frame::GlobalProvider>>
     providers(const gpu::Device& device, const frame::Resources& resources) const override;
-    /// The twin (L1): the names the last update placed, each a `<text>` as the port writes it (its matrix as the
-    /// vertex stage draws it: printed at rest; its opacity times its fade), in the ground layer at the pass's slot;
-    /// the designators alike at their slots, in draw_over's group (render's `mat` with weather).
-    void emit(const frame::FrameState& state, twin::Stream& out, std::uint32_t phase) const override;
-
     /// The active pack's canal names whole (the pack-level stage T's: text::pack_canals), which the renders' rule reads
     /// in place of the cover's tiles' (a name's first way may lie in a tile the cover does not draw); null: the
     /// cover's tiles again. The frame's own (FrameState::active_pack's, once built) take its place.

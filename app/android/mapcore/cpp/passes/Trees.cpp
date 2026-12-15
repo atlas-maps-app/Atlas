@@ -15,8 +15,6 @@
 #include "scene/Packs.hpp"
 #include "scene/Residency.hpp"
 #include "style/Light.hpp"
-#include "twin/Twin.hpp"
-#include "twin/tree/TreeTwin.hpp"
 
 #include <algorithm>
 #include <bit>
@@ -640,35 +638,6 @@ void Trees::record_sides(const frame::Recording& recording) {
     cmd.bindPipeline(vk::PipelineBindPoint::eGraphics, *side_);
     cmd.draw(counts_.sides * shaders::TREE_RECORD_VERTICES, 1, 0, 0);
     recording.counters.draw("tree sides", std::uint64_t{counts_.sides} * 2);
-}
-
-void Trees::emit(const frame::FrameState& state, twin::Stream& out, std::uint32_t phase) const {
-    if (phase != draw_phase) return;
-    emit_records(state, out, nullptr, nullptr);
-}
-
-void Trees::emit_records(const frame::FrameState& state, twin::Stream& out, std::vector<shaders::TreeRecord>* records,
-                         std::vector<shaders::TreeRecord>* sides) const {
-    emitted_ = 0;
-    if (state.cover == nullptr || state.ranks == nullptr || state.heaps == nullptr || !state.view) return;
-    const tiles::Style* style =
-        state.active_pack != nullptr && state.active_pack->source ? state.active_pack->source->pack.style() : nullptr;
-    if (style == nullptr) return;
-    std::vector<Drawn> trees;
-    drawn(state, trees);
-    if (trees.empty()) return;
-    const std::size_t before = out.elements();
-    out.layer(twin::Layer::objects); // the port's objects image (`o`)
-    twin::TreeTwin twin(state, *style, out);
-    twin.keep_records(records, sides);
-    const std::uint32_t me = index();
-    const std::span<const scene::CoverTile> tiles = state.cover->upright();
-    for (const Drawn& d : trees) {
-        const scene::CoverTile& t = tiles[d.cover];
-        const scene::PassTile& mine = t.drawn->passes[me];
-        twin.tree(t, *mine.cpu_as<TreeTile>(), state.heaps->writer(mine.ranges[0]).bytes(), d.tree, d.rank, d.depth);
-    }
-    emitted_ = out.elements() - before;
 }
 
 } // namespace atlas::passes

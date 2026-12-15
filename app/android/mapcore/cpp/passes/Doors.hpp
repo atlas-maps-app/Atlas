@@ -23,8 +23,6 @@
 //     has under the plate, so its own wall never cuts it. They lead their plane by 21 to 24 steps of 2^-16 (a wall's
 //     windows by at most 20), so a door always covers the windows and the plinth of its own wall. Under the painter
 //     switch: the door, its outline, the stoop, the plate and its number at the item's five slots.
-//   - The twin (emit): each door's path (filled in its colour, stroked .5 in the outline's), its stoop's, its plate's
-//     rect and its number's text, as the port prints them, at the item's slots (twin/door/DoorTwin.hpp).
 // At eye level the renders wrap each facade item in the air's haze (`<g opacity>`): the map's camera never reaches eye
 // level (ENGINE.md D9), so the doors leave it out.
 #pragma once
@@ -82,7 +80,6 @@ struct DoorFace {
 struct DoorShape {
     std::uint32_t rank = 0;
     double depth = 0;
-    std::int64_t id = 0;
     std::uint32_t colour = 0; ///< 0xRRGGBB
     DoorFace door;
     DoorFace stoop;
@@ -156,7 +153,6 @@ public:
     [[nodiscard]] gpu::Result<void> build(scene::TileBuild& build) const override;
     /// Its stage T serves the doors (style::camera_part::doors), their numbers with them.
     [[nodiscard]] std::uint64_t camera_parts() const noexcept override;
-    void emit(const frame::FrameState& state, twin::Stream& out, std::uint32_t phase) const override;
 
     /// The phases: the doors (objects), and their numbers (translucent, before every object's translucent part).
     static constexpr std::uint32_t draw_phase = 0;

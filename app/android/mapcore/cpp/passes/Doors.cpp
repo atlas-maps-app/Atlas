@@ -19,8 +19,6 @@
 #include "style/Theme.hpp"
 #include "text/Fonts.hpp"
 #include "text/Utf8.hpp"
-#include "twin/Twin.hpp"
-#include "twin/door/DoorTwin.hpp"
 #include "view/Frames.hpp"
 #include "view/Ladder.hpp"
 
@@ -370,7 +368,6 @@ std::vector<DoorShape> door_shapes(const frame::FrameState& state, std::uint32_t
         s.drawn = rank != sh::RANK_NONE && (sh::rank_detail(rank) & facade_detail) != 0;
         s.shape.rank = rank;
         s.shape.depth = depth[a.row];
-        s.shape.id = d.id;
         s.shape.building = d.building;
         s.shape.ux = d.ux;
         s.shape.uz = d.uz;
@@ -860,15 +857,6 @@ void Doors::record_numbers(const frame::Recording& recording) {
     cmd.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, *layout_, 2, *sets_.at(slot_), {});
     cmd.draw(6, counts_.glyphs, 0, 0);
     recording.counters.draw("door numbers", 2ULL * counts_.glyphs, counts_.glyphs);
-}
-
-void Doors::emit(const frame::FrameState& state, twin::Stream& out, std::uint32_t phase) const {
-    if (phase != draw_phase || !state.view) return;
-    const tiles::Style* style =
-        state.active_pack != nullptr && state.active_pack->source ? state.active_pack->source->pack.style() : nullptr;
-    if (style == nullptr) return;
-    const std::vector<DoorShape> doors = door_shapes(state, index(), kind_, style->doors);
-    twin::emit_doors(state, doors, style->doors, out);
 }
 
 } // namespace atlas::passes

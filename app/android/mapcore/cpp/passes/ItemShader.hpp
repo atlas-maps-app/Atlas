@@ -1,6 +1,6 @@
 // The region items' shared shader code as C++ (plan-vector T6): shaders/item/items.slangh compiled after the trees'
-// (passes/TreeShader.hpp: tree.slangh's coverage tests and prints, which it uses), so the pass, its twin and its
-// tests run the shader's own text.
+// (passes/TreeShader.hpp: tree.slangh's coverage tests and prints, which it uses), so the pass and its tests run
+// the shader's own text.
 #pragma once
 
 #include "passes/TreeShader.hpp"

@@ -6,8 +6,7 @@
 // on a roof the renders' alone beside their roof masts, the app's map's (the user's roof by Amsterdam's central
 // station; a roof whose height was guessed, one below its tag, a tower just beside its outline, a site's masts; a bell
 // tower, a free-standing tower and one on its own foot in both), every bundled tile's items, item_choice's thresholds
-// and printed values, and the moment's tones. That the items are the port's, the twin's elements against the port's
-// SVG say (L1).
+// and printed values, and the moment's tones.
 #include "base/arena.hpp"
 #include "base/pymath/PyMath.hpp"
 #include "base/pymath/PyRandom.hpp"

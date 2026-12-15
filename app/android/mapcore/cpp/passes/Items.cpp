@@ -15,8 +15,6 @@
 #include "scene/Packs.hpp"
 #include "scene/Residency.hpp"
 #include "style/Light.hpp"
-#include "twin/Twin.hpp"
-#include "twin/item/ItemTwin.hpp"
 #include "view/Camera.hpp"
 #include "view/Frames.hpp"
 
@@ -1092,63 +1090,6 @@ void Items::record_sides(const frame::Recording& recording) {
     cmd.bindPipeline(vk::PipelineBindPoint::eGraphics, *sides_pipeline_);
     cmd.draw(counts_.sides * shaders::ITEM_PART_VERTICES, 1, 0, 0);
     recording.counters.draw("item sides", std::uint64_t{counts_.sides} * 2);
-}
-
-void Items::emit(const frame::FrameState& state, twin::Stream& out, std::uint32_t phase) const {
-    if (phase != draw_phase) return;
-    emit_records(state, out, nullptr, nullptr, nullptr);
-}
-
-void Items::emit_records(const frame::FrameState& state, twin::Stream& out, std::vector<shaders::ItemRecord>* faces,
-                         std::vector<shaders::ItemRecord>* parts, std::vector<shaders::ItemRecord>* sides) const {
-    if (state.cover == nullptr || state.ranks == nullptr || state.heaps == nullptr || !state.view) return;
-    const tiles::Style* style =
-        state.active_pack != nullptr && state.active_pack->source ? state.active_pack->source->pack.style() : nullptr;
-    if (style == nullptr) return;
-    std::vector<Drawn> items;
-    drawn(state, items);
-    if (items.empty()) return;
-    out.layer(twin::Layer::objects); // the port's objects image (`o`)
-    const view::Camera& camera = state.view->camera();
-    const bool high = item_high(state.theme, camera);
-    const ItemTones tones = item_tones(state.theme, state.block.theme, style->items, state.palette);
-    twin::ItemTwin twin(state, tones, out);
-    twin.keep_records(faces, parts, sides);
-    const std::uint32_t me = index();
-    const std::span<const scene::CoverTile> tiles = state.cover->upright();
-    std::vector<std::uint32_t> extra;
-    std::uint32_t faces_n = 0;
-    std::uint32_t parts_n = 0;
-    std::uint32_t sides_n = 0;
-    for (const Drawn& d : items) {
-        const scene::CoverTile& t = tiles[d.cover];
-        const scene::PassTile& mine = t.drawn->passes[me];
-        const ItemTile& list = *mine.cpu_as<ItemTile>();
-        extra.clear();
-        const geometry::RegionItem& it = list.items[d.item];
-        // the frame's bound (update): an item whose records would take a list past max_records is left out, before
-        // its extra words are made
-        const auto kind = static_cast<std::uint32_t>(it.kind);
-        const std::uint32_t nf = shaders::item_job_faces(kind, it.gaps);
-        const std::uint32_t np = shaders::item_part_count(kind);
-        const std::uint32_t ns = shaders::item_side_count(kind);
-        if (faces_n + nf > max_records || parts_n + np > max_records || sides_n + ns > max_records) continue;
-        faces_n += nf;
-        parts_n += np;
-        sides_n += ns;
-        if (it.kind == geometry::RegionItemKind::coaster) {
-            const bool braces = (d.choice.flags & shaders::ITEM_JOB_BRACES) != 0;
-            extra.push_back(braces ? (mine.ranges[0].offset / 16) + (d.prev_post * shaders::ITEM_VECTORS)
-                                   : std::numeric_limits<std::uint32_t>::max());
-            extra.push_back(bits(d.choice.e));
-        } else if (it.kind != geometry::RegionItemKind::wood) {
-            item_extra(it, camera, state.theme, state.block.theme, style->items, d.ax, d.az, d.bx, d.bz, extra);
-        }
-        ItemChoice choice = d.choice;
-        if (high) choice.flags |= shaders::ITEM_JOB_HIGH;
-        twin.item(t, list, state.heaps->writer(mine.ranges[0]).bytes(), mine.ranges[0].offset / 16, d.item, d.rank,
-                  choice, extra);
-    }
 }
 
 } // namespace atlas::passes

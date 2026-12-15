@@ -1,6 +1,6 @@
 // The trees' and the street furniture's shared shader code as C++ (plan-vector T6): shaders/tree/tree.slangh and
 // things.slangh compiled after base/hlsl.hpp and frame/FrameBlock.hpp (the camera, painter and theme modules), so the
-// passes, their twins and their tests run the shader's own text.
+// passes and their tests run the shader's own text.
 #pragma once
 
 #include "frame/FrameBlock.hpp"

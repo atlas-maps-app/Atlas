@@ -19,7 +19,6 @@
 #include "scene/WorldLook.hpp"
 #include "style/Palette.hpp"
 #include "tiles/Style.hpp"
-#include "twin/Twin.hpp"
 #include "view/Bend.hpp"
 #include "view/Snap.hpp"
 
@@ -390,8 +389,8 @@ const style::ThemeBlock& FrameBuilder::take_moment(bool at_once) {
 bool FrameBuilder::derive(std::uint64_t number, std::uint32_t slot, const gpu::Output* output) {
     const style::CameraState& cam = inputs_.camera;
     if (cam.width_px == 0 || cam.height_px == 0 || cam.width_dp == 0 || cam.height_dp == 0) return false;
-    // the moment: a frame drawn into an output waits for every pass's work ahead for a new one (Pass::ready_for); the
-    // twin's, which draws nothing, takes the inputs' at once
+    // the moment: a frame drawn into an output waits for every pass's work ahead for a new one (Pass::ready_for); one
+    // derived without an output, which draws nothing, takes the inputs' at once
     state_.theme = take_moment(output == nullptr);
     state_.number = number;
     state_.seconds = inputs_.seconds;
@@ -814,28 +813,6 @@ bool FrameBuilder::decide(std::uint64_t number) {
     if (!derive(number, 0, nullptr)) return false;
     stage_f();
     return true;
-}
-
-void FrameBuilder::emit(twin::Stream& out, std::uint64_t number) {
-    out.clear();
-    if (!decide(number)) return;
-    // The frame's root group: the SVG's clip to the frame (`<g clip-path="url(#vb)">`), which every layer's elements
-    // hang from; then every pass's phases in the frame's order.
-    const float width = state_.block.camera.frame.x;
-    const float height = state_.block.camera.frame.y;
-    const std::int32_t vb = out.begin_clip("vb");
-    out.rect({}, 0.0F, 0.0F, width, height);
-    out.end_clip();
-    const std::int32_t root = out.group({.node = {.clip = vb}, .parent = twin::none});
-    out.set_root(root);
-    // The groups the passes share, as the port's render writes them: the objects' `<g stroke-linejoin="round">` (the
-    // linejoin is its children's style), filtered by `mat` when the moment has weather, and the ground's `mat` group
-    // around the areas, the paving and the roads, then only.
-    const bool weather = state_.theme.has(style::theme_flag::weather);
-    const std::int32_t mat = weather ? out.filter("mat") : twin::none;
-    out.set_objects(out.group({.node = {.filter = mat}, .parent = root}));
-    out.set_ground(weather ? out.group({.node = {.filter = mat}, .parent = root}) : root);
-    for (const Step& step : steps_) passes_[step.pass]->emit(state_, out, step.phase);
 }
 
 } // namespace atlas::frame

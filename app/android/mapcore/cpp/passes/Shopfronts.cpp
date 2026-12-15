@@ -21,8 +21,6 @@
 #include "style/Theme.hpp"
 #include "text/Fonts.hpp"
 #include "text/Utf8.hpp"
-#include "twin/Twin.hpp"
-#include "twin/shop/ShopTwin.hpp"
 #include "view/Frames.hpp"
 #include "view/Ladder.hpp"
 
@@ -506,7 +504,7 @@ ShopFrame shop_shapes(const frame::FrameState& state, std::uint32_t pass, const 
                     }
                     r = pymath::max(4.0, 8 * cam.focal() / k.z);
                 }
-                out.glows.push_back({.node = p.node, .id = p.id, .x = q.x, .y = q.y, .r = r, .fade = fade});
+                out.glows.push_back({.node = p.node, .x = q.x, .y = q.y, .r = r, .fade = fade});
             }
         }
     }
@@ -1322,15 +1320,6 @@ void Shopfronts::record_pools(const frame::Recording& recording) {
                                    hlsl::uint4{samples, 0U, 0U, dithers_ ? before + 1U : 0U});
     cmd.draw(counts_.pools * sh::ITEM_PART_VERTICES, 1, counts_.glows * sh::ITEM_PART_VERTICES, 0);
     recording.counters.draw("open pools", std::uint64_t{counts_.pools} * 2);
-}
-
-void Shopfronts::emit(const frame::FrameState& state, twin::Stream& out, std::uint32_t phase) const {
-    if (phase != draw_phase || !state.view) return;
-    const tiles::Style* style =
-        state.active_pack != nullptr && state.active_pack->source ? state.active_pack->source->pack.style() : nullptr;
-    if (style == nullptr) return;
-    const ShopFrame frame = shop_shapes(state, index(), kinds_, style->shopfronts, hours_);
-    twin::emit_shops(state, frame, style->shopfronts, first_tail_slot(), out);
 }
 
 } // namespace atlas::passes
