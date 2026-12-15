@@ -1,5 +1,6 @@
 // Death tests: runs a function in a forked child and reports how the child ended and what it wrote to stderr, so a
-// test can prove that a broken invariant aborts with its reason (doctest has no death tests).
+// test can prove that a broken invariant aborts with its reason, and that libc++'s hardening stops an index past a
+// range's end (doctest has no death tests).
 #pragma once
 
 #include <array>
@@ -16,10 +17,14 @@ namespace atlas::test {
 /// How a child process ended.
 struct Death {
     bool aborted = false; ///< ended by SIGABRT
+    int signal = 0;       ///< the signal that ended it; 0 where it exited
     std::string stderr_text;
+
+    /// Ended by a trap instruction, as libc++'s hardening stops: SIGTRAP on arm64 (brk), SIGILL on x86_64 (ud2).
+    [[nodiscard]] bool trapped() const noexcept { return signal == SIGTRAP || signal == SIGILL; }
 };
 
-/// Runs `body` in a child process; returns whether it aborted and what it printed to stderr.
+/// Runs `body` in a child process; returns how it ended and what it printed to stderr.
 template <class Body>
 Death run_in_child(Body&& body) {
     std::array<int, 2> pipe_fds{};
@@ -28,8 +33,9 @@ Death run_in_child(Body&& body) {
     const pid_t pid = ::fork();
     if (pid < 0) std::abort();
     if (pid == 0) {
-        // The test runner's crash handlers would report the child's abort as a crash of its own: undo them.
-        (void)std::signal(SIGABRT, SIG_DFL);
+        // The test runner's crash handlers, and a sanitizer's, would report the child's end as a crash of its own, or
+        // turn the signal into an exit: undo them.
+        for (const int ends : {SIGABRT, SIGTRAP, SIGILL}) (void)std::signal(ends, SIG_DFL);
         ::close(pipe_fds[0]);
         ::dup2(pipe_fds[1], STDERR_FILENO);
         std::forward<Body>(body)();
@@ -45,7 +51,8 @@ Death run_in_child(Body&& body) {
     ::close(pipe_fds[0]);
     int status = 0;
     ::waitpid(pid, &status, 0);
-    death.aborted = WIFSIGNALED(status) && WTERMSIG(status) == SIGABRT;
+    if (WIFSIGNALED(status)) death.signal = WTERMSIG(status);
+    death.aborted = death.signal == SIGABRT;
     return death;
 }
 

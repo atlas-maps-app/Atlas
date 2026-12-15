@@ -76,11 +76,18 @@
 #define ATLAS_SANITIZER_THREAD ""
 #endif
 
+// libc++'s hardening as this build has it: std_check.hpp takes no other mode than these two.
+#if _LIBCPP_HARDENING_MODE == _LIBCPP_HARDENING_MODE_FAST
+#define ATLAS_HARDENING "fast"
+#else
+#define ATLAS_HARDENING "extensive"
+#endif
+
 namespace {
 
 constexpr const char* line =
     "atlasmap " ATLAS_VERSION " (" ATLAS_BUILD_KIND "); " __VERSION__
-    "; libc++ " ATLAS_STRINGIFY(_LIBCPP_VERSION) "; C++ " ATLAS_STRINGIFY(
+    "; libc++ " ATLAS_STRINGIFY(_LIBCPP_VERSION) ", hardening " ATLAS_HARDENING "; C++ " ATLAS_STRINGIFY(
         __cplusplus) "; " ATLAS_TARGET_OS " " ATLAS_TARGET_ARCH
                      "; " ATLAS_CORE_FLAGS ATLAS_SANITIZER_ADDRESS ATLAS_SANITIZER_HWADDRESS ATLAS_SANITIZER_THREAD
                      "; slang " ATLAS_SLANG_VERSION;

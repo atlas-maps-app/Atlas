@@ -83,11 +83,20 @@ if(ATLAS_CXX26)
     # After CMake's -std=c++23 on the command line, so it wins (CMake's own C++26 flag table lags behind the compilers).
     target_compile_options(atlas_options INTERFACE $<$<COMPILE_LANGUAGE:CXX>:-std=c++2c>)
 endif()
+# libc++'s hardening: an index past a span's, a vector's or a string's end stops the process by a trap instead of reading
+# what lies there. Fast, its constant-time checks, in the kinds that ship (bench is the alpha's); extensive in debug,
+# which the sanitizers' and the fuzzers' builds are. base/std_check.hpp holds every unit to it.
+if(ATLAS_BUILD STREQUAL "debug")
+    set(_atlas_hardening _LIBCPP_HARDENING_MODE_EXTENSIVE)
+else()
+    set(_atlas_hardening _LIBCPP_HARDENING_MODE_FAST)
+endif()
 target_compile_definitions(atlas_options INTERFACE
     ATLAS_VERSION="${PROJECT_VERSION}"
     ATLAS_BUILD_KIND="${ATLAS_BUILD}"
     ATLAS_CORE_FLAGS="fp-contract=off, no exceptions, no rtti"
-    $<$<NOT:$<STREQUAL:${ATLAS_BUILD},debug>>:NDEBUG>)
+    $<$<NOT:$<STREQUAL:${ATLAS_BUILD},debug>>:NDEBUG>
+    $<$<COMPILE_LANGUAGE:CXX>:_LIBCPP_HARDENING_MODE=${_atlas_hardening}>)
 # Source paths in the binaries (ATLAS_ASSERT's std::source_location, __FILE__) relative to the repository, so no build
 # carries the machine's own paths (/Users/<name>/... on a developer's Mac); debug information keeps its absolute paths.
 target_compile_options(atlas_options INTERFACE "-fmacro-prefix-map=${ATLAS_REPO_DIR}/=")

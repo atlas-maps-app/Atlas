@@ -1,6 +1,7 @@
 // The C++ the core is written in (plan-vector T3), checked when it compiles: every language and library feature the
-// core relies on, and the floating point it assumes. A toolchain without one of them fails to build here, with the
-// reason, instead of failing at run time. base/assert.hpp includes it, so every core translation unit checks it.
+// core relies on, the library's hardening, and the floating point it assumes. A toolchain without one of them fails to
+// build here, with the reason, instead of failing at run time. CMakeLists.txt puts it before every C++ unit's own text,
+// so each is checked, whatever it includes.
 #pragma once
 
 #include <cfloat>
@@ -28,6 +29,16 @@
 
 #if defined(__FAST_MATH__) || (defined(__FINITE_MATH_ONLY__) && __FINITE_MATH_ONLY__)
 #error "fast math changes the port's bits; the core never uses it (plan-vector T3)"
+#endif
+
+// libc++'s hardening, the build kind's (cmake/Toolchains.cmake): fast in bench and release, extensive in debug.
+#if !defined(_LIBCPP_HARDENING_MODE) || !defined(_LIBCPP_HARDENING_MODE_FAST) ||                                       \
+    !defined(_LIBCPP_HARDENING_MODE_EXTENSIVE)
+#error "the core is built with libc++ and its hardening modes (LLVM 18 or newer)"
+#elif defined(NDEBUG) && _LIBCPP_HARDENING_MODE != _LIBCPP_HARDENING_MODE_FAST
+#error "a build that ships has libc++'s fast hardening: -D_LIBCPP_HARDENING_MODE=_LIBCPP_HARDENING_MODE_FAST"
+#elif !defined(NDEBUG) && _LIBCPP_HARDENING_MODE != _LIBCPP_HARDENING_MODE_EXTENSIVE
+#error "a debug build has libc++'s extensive hardening: -D_LIBCPP_HARDENING_MODE=_LIBCPP_HARDENING_MODE_EXTENSIVE"
 #endif
 
 // Language features.

@@ -201,6 +201,10 @@ add_library(atlas_stage_p_requirements INTERFACE)
 target_include_directories(atlas_stage_p_requirements INTERFACE "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_BINARY_DIR}")
 target_link_libraries(atlas_stage_p_requirements INTERFACE
     atlas_options atlas_warnings atlas_sanitizers atlas_zstd atlas_clean Threads::Threads)
+# base/std_check.hpp comes before every C++ unit's own text, so none compiles without its checks (the language, the
+# library and its hardening, the floating point), whatever the unit itself includes.
+target_compile_options(atlas_stage_p_requirements INTERFACE
+    "SHELL:$<$<COMPILE_LANGUAGE:CXX>:-include base/std_check.hpp>")
 if(ATLAS_ANDROID)
     target_link_libraries(atlas_stage_p_requirements INTERFACE log android)
 else()

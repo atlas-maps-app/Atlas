@@ -10,7 +10,7 @@
 #include <string_view>
 #include <vector>
 
-TEST_CASE("the build line names the core, the compiler, the C++ level, the flags and Slang") {
+TEST_CASE("the build line names the core, the compiler, libc++ and its hardening, the C++ level, the flags and Slang") {
     const std::string_view info = atlas::build_info();
     CHECK(info.starts_with("atlasmap 0.1.0 ("));
     // The compiler, as its own __VERSION__ names it: a clang of any vendor. LLVM's clang writes "<vendor> Clang
@@ -23,6 +23,12 @@ TEST_CASE("the build line names the core, the compiler, the C++ level, the flags
         info.find("Apple LLVM " + major) != std::string_view::npos && info.find(" (clang-") != std::string_view::npos;
     CHECK((llvm_clang || apple_clang));
     CHECK(info.find("libc++ ") != std::string_view::npos);
+    // The kinds that ship are built without debug's asserts and with libc++'s fast hardening, debug with the extensive.
+#if defined(NDEBUG)
+    CHECK(info.find(", hardening fast; ") != std::string_view::npos);
+#else
+    CHECK(info.find(", hardening extensive; ") != std::string_view::npos);
+#endif
     CHECK(info.find("; C++ 202") != std::string_view::npos);
     CHECK(info.find("fp-contract=off") != std::string_view::npos);
     CHECK(info.find("slang 2026.19") != std::string_view::npos);
