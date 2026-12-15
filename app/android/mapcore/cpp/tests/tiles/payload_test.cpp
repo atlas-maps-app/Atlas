@@ -4,7 +4,9 @@
 // its chunk and its reach, and every refusal with the field it names.
 #include "tests/base/require.hpp"
 #include "tests/tiles/support.hpp"
+#include "tiles/Checksums.hpp"
 #include "tiles/Columns.hpp"
+#include "tiles/Container.hpp"
 #include "tiles/Dump.hpp"
 #include "tiles/Payload.hpp"
 #include "tiles/layers/Buildings.hpp"
@@ -14,6 +16,7 @@
 
 #include <bit>
 #include <functional>
+#include <initializer_list>
 #include <string>
 
 namespace {
@@ -645,6 +648,38 @@ TEST_CASE("tiles: counts that disagree are refused") {
     ATLAS_REQUIRE(!tile);
     CHECK(tile.error().fault == Fault::bad_count);
     CHECK(tile.error().site == Site::layers);
+}
+
+TEST_CASE("tiles: a window the released writer made decodes with today's reader to what the release read") {
+    // tests/tiles/data/window-14-8413-5382.atlas (its .md says how it was made): its one tile, the canal ring's,
+    // checked against its chunk, its features and layers there, and its canonical hash the one the release's own
+    // stage P gave it as it wrote it (`atlas_stagep check`): today's reader reads what the released writer wrote,
+    // feature by feature
+    const std::string path = std::string(ATLAS_TESTS_DIR) + "/tiles/data/window-14-8413-5382.atlas";
+    auto pack = atlas::test::open_pack(path);
+    ATLAS_REQUIRE(pack, describe(pack.error()));
+    ATLAS_REQUIRE(pack->chunks().chunks().size() == 1);
+    const ChunkRef& chunk = pack->chunks().chunks()[0];
+    Zstd zstd;
+    std::vector<std::byte> raw;
+    std::vector<std::byte> scratch;
+    ATLAS_REQUIRE(pack->unpack(chunk, zstd, raw, scratch));
+    atlas::Arena arena(1U << 20U, atlas::Growth::grows, "test");
+    TileDecoder decoder;
+    const auto tile = decoder.decode(raw, arena);
+    ATLAS_REQUIRE(tile, describe(tile.error()));
+    CHECK(tile->header.level == 14);
+    CHECK(tile->header.x == 8413);
+    CHECK(tile->header.y == 5382);
+    CHECK(check_against(*tile, chunk));
+    CHECK(tile->feature_count() == 2937);
+    CHECK(tile->skipped.empty());
+    for (const LayerId id : {LayerId::building, LayerId::part, LayerId::water, LayerId::quay, LayerId::road,
+                             LayerId::tree, LayerId::label}) {
+        const Layer* layer = tile->layer(id);
+        CHECK_MESSAGE((layer != nullptr && layer->count > 0), "layer " + std::to_string(static_cast<int>(id)));
+    }
+    CHECK(hex(canonical_hash(*tile)) == "3861a84ca56449dee8d1de08807c250cb15286b888ba2dc6519446215eec02bf");
 }
 
 } // namespace

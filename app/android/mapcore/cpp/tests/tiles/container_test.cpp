@@ -810,3 +810,34 @@ TEST_CASE("tiles: a tradition's boards whose spacing is not over 0 are refused, 
         if (!refused) CHECK(refused.error().fault == Fault::bad_value);
     }
 }
+
+TEST_CASE("tiles: a window the released writer made opens, verifies and unpacks with today's reader") {
+    // tests/tiles/data/window-14-8413-5382.atlas, the canal ring's window, written by the stage P of the release
+    // packs-20261119 (its tag's commit 6d158cf0) from the canal ring's extract; its .md says how. Today's reader must
+    // read it as the app reads the windows the published packs hold
+    const std::string path = std::string(ATLAS_TESTS_DIR) + "/tiles/data/window-14-8413-5382.atlas";
+    auto pack = atlas::test::open_pack(path);
+    ATLAS_REQUIRE(pack, describe(pack.error()));
+    CHECK(pack->is_render());
+    ATLAS_REQUIRE(pack->head() != nullptr);
+    const RenderHead& head = *pack->head();
+    CHECK(head.profile == Profile::region);
+    CHECK(head.levels == std::vector<std::uint8_t>{14});
+    CHECK(head.engine_version == "core-p14");
+    CHECK(head.style_version == "s1.1-79eb7108ed00e1ec");
+    CHECK(head.views().empty());
+    CHECK(head.frame.lat0 == 52.3755);
+    CHECK(head.frame.lon0 == 4.7461);
+    CHECK(head.frame.kz == 110540.0);
+    ATLAS_REQUIRE(pack->style() != nullptr);
+    ATLAS_REQUIRE(pack->chunks().chunks().size() == 1);
+    const ChunkRef& chunk = pack->chunks().chunks()[0];
+    CHECK(chunk.tile == TileKey{14, 8413, 5382});
+    CHECK(chunk.count == 2937);
+    CHECK(pack->verify());
+    Zstd zstd;
+    std::vector<std::byte> raw;
+    std::vector<std::byte> scratch;
+    ATLAS_REQUIRE(pack->unpack(chunk, zstd, raw, scratch));
+    CHECK(raw.size() == chunk.raw);
+}
