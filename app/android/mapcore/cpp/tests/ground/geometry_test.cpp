@@ -946,6 +946,22 @@ TEST_CASE("ground: a roundabout's closing point has one cap; a free end none, no
     for (const geo::P2& p : c.rim) CHECK(std::abs(length_of(p, c.apex) - 3) < 1e-6);
 }
 
+TEST_CASE("ground: where a bridge's ends meet their approach's, no cap at either level") {
+    // the tram's corner at Muntplein (the look's tram scene, 14 Dec 2026): two streets end on the ground at the node
+    // where two pieces of a bridge end on layer 1. Judged level by level, each level's two ends leave a gap over 180
+    // degrees (268 on the ground, 331 on the bridge), and the bridge's cap would lie over its approach's junction at
+    // the bridge's height; the four together leave none, and the levels join square, as mapped
+    const std::string six = R"("highway": "residential", "width": "6")";
+    const std::string bridge = six + R"(, "bridge": "yes", "layer": "1")";
+    const std::optional<StreetsSeen> s =
+        streets_seen("roadjoins-levels",
+                     {window_way(801, six, {{0, 0}, toward(-25)}), window_way(802, six, {{0, 0}, toward(-117)}),
+                      window_way(803, bridge, {{0, 0}, toward(96)}), window_way(804, bridge, {{0, 0}, toward(67)})});
+    ATLAS_REQUIRE(s.has_value());
+    CHECK(s->ways.size() == 4);
+    CHECK(s->caps.empty());
+}
+
 TEST_CASE(
     "ground: a railway's and a tram's bends have a mitred copy for the app's map, the renders' the twin's alone") {
     // a railway bending 30° and a straight one, a tram line bending 40°: the bent ones' ballast and rails twice, the
