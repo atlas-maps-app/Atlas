@@ -77,7 +77,11 @@ struct WorldPush {
                    // (south: negative); z: its west edge less the target's longitude (within ±π), w: the radians of
                    // longitude a unit of u spans
     float4 sphere; // x, y: the sine and cosine of the target's latitude; z: w₂ (0: flat and dropped); w: the radius
-    float4 target; // xyz: the camera's target from the eye (frame metres), where the sphere touches the ground
+    float4 target; // xyz: the camera's target from the eye (frame metres), where the sphere touches the ground; w: 1
+                   // where the tile's far edges are `edge`'s, as the globe's L0 to L3 have them, else 0
+    float4 edge;   // the tile's far edges in the next tiles' own words, theirs to the bit: x: its east edge and y: its
+                   // south edge from the eye (frame metres: the east tile's origin.x, the south one's origin.z); z: its
+                   // south edge less the target's latitude, w: its east edge less its longitude (their globe.x and z)
 };
 
 [[vk::push_constant]] ConstantBuffer<WorldPush> push;
@@ -169,6 +173,19 @@ Ground ground_of(uint w) {
     float u = float(w & 0xFFFFu);
     float v = float(w >> 16u);
     float3 flat = {push.origin.x + u * push.scale.x, push.origin.y, push.origin.z + v * push.scale.y};
+    float2 turn = {push.globe.x + v * push.globe.y, push.globe.z + u * push.globe.w};
+    // a closed tile's far edge is where the next tile begins: reached from this tile's corner it lay a rounding off,
+    // enough for a sample between the two to take neither
+    if (push.target.w != 0.0f) {
+        if ((w & 0xFFFFu) == 0xFFFFu) {
+            flat.x = push.edge.x;
+            turn.y = push.edge.w;
+        }
+        if ((w >> 16u) == 0xFFFFu) {
+            flat.z = push.edge.y;
+            turn.x = push.edge.z;
+        }
+    }
     float slope = 2.0f * c.device.w;
     Ground g;
     g.p = bent(c, flat);
@@ -177,8 +194,7 @@ Ground ground_of(uint w) {
     g.from_centre = float3((flat.x - push.target.x) / r, 1.0f, (flat.z - push.target.z) / r);
     float w2 = push.sphere.z;
     if (w2 > 0.0f) {
-        float3 o = on_sphere(push.globe.x + v * push.globe.y, push.globe.z + u * push.globe.w, push.sphere.x,
-                             push.sphere.y, r);
+        float3 o = on_sphere(turn.x, turn.y, push.sphere.x, push.sphere.y, r);
         float3 s = push.target.xyz + o;
         float3 n = {o.x / r, (o.y + r) / r, o.z / r};
         g.p = g.p + (s - g.p) * w2;

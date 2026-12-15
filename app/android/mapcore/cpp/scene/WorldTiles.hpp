@@ -197,6 +197,46 @@ inline constexpr std::uint64_t most_tile_world_segments = std::uint64_t{1} << 19
 /// ladder (their sizes by its people).
 [[nodiscard]] WorldGeometry build_world_geometry(const tiles::Tile& tile, const tiles::Style* style);
 
+/// The places along a world tile's sides where its triangles have a vertex: each side's in order, each once, as a
+/// vertex word's 16-bit fractions, along the north and south sides from the west edge and along the east and west ones
+/// from the north edge. Two tiles of a level side by side span the side they share with the same fractions.
+struct WorldPlaces {
+    std::array<std::vector<std::uint16_t>, 4> sides; ///< the north side's, the east's, the south's and the west's
+    friend bool operator==(const WorldPlaces&, const WorldPlaces&) = default;
+};
+
+/// The places along `geometry`'s sides: the ends of its triangles' edges that lie along one.
+[[nodiscard]] WorldPlaces world_places(const WorldGeometry& geometry);
+
+/// Cuts `geometry`'s triangles at `places`: an edge along a side at each place between its ends, into a fan from the
+/// triangle's third corner, of its winding and in its place among the tile's, so the tile covers on its box what it
+/// covered. Nothing is cut where the pieces would take the tile past most_tile_world_triangles.
+void cut_at_places(WorldGeometry& geometry, const WorldPlaces& places);
+
+/// What stage T works with, the worker's own: the decoder, its arena and buffers, and the places of the tiles
+/// close_sides has made so far, each tile's own (world_places of its geometry before any cut), of one pack's.
+struct WorldScratch {
+    tiles::Zstd zstd;
+    tiles::TileDecoder decoder;
+    std::vector<std::byte> raw;
+    Arena arena{std::size_t{4} << 20U, Growth::grows, "a world tile"};
+    std::unordered_map<std::uint64_t, WorldPlaces> places; ///< by packed key
+    std::weak_ptr<const tiles::StorePack> places_pack;
+};
+
+/// Closes the sides of tile `key`, its own `geometry` built from `hit`: its triangles cut at the places of both tiles
+/// at each side (ENGINE.md step 5, "The bend"). The globe's resident levels are the floor under every finer tile and
+/// have nothing under their own edges. The packer cuts, simplifies and rounds each tile's land by itself, so two tiles
+/// side by side need not have the same vertices on their side: bent, their edges were two chains of chords along one
+/// line, open between them by a hair, which left a pixel blank. With the same places in both they are one chain.
+///
+/// A tile's places are its own geometry's before anything is cut in, made from its own pack, so its words are the same
+/// whatever order the tiles come in and whichever are resident. A side with no tile beside it in the pack (a pole's, or
+/// where the pack lacks the tile) stays as it is. `scratch`'s arena is taken for the tiles beside it: what was decoded
+/// into it is gone. Worker thread.
+void close_sides(WorldGeometry& geometry, const tiles::TileKey& key, const tiles::StoreHit& hit,
+                 const tiles::Store& store, WorldScratch& scratch);
+
 /// The places a world tile names (scene/WorldNames.hpp), in the tile's order, the packer's rank: its label layer's
 /// place nodes of a kind the world names, each with its `name`, its people (the number its population's text starts
 /// with) and whether it is a capital. After them its waters (the layer's source 2: each at its name's point, with its
@@ -249,6 +289,7 @@ struct WorldTile {
     std::uint64_t drawn = 0;      ///< the last frame that drew it
     double shown = -1;   ///< when the frames drawing it without a break began, seconds (its fade's start); -1: none
     bool pinned = false; ///< the globe's L0 to L3: never let go of
+    bool closed = false; ///< its sides closed (close_sides): its far edges are drawn in the next tiles' own words
     bool ever_drawn = false;
     std::int8_t cap = 0; ///< a pole's cap: 1 the north's, -1 the south's (its box the frame's: world_cap_box)
     bool blank = false;  ///< the plain land (world_blank_geometry): its box each draw's own (WorldDraw::box)
@@ -411,19 +452,11 @@ public:
 #endif
 
 private:
-    /// The worker's decoder, its arena and buffers.
-    struct Scratch {
-        tiles::Zstd zstd;
-        tiles::TileDecoder decoder;
-        std::vector<std::byte> raw;
-        Arena arena{std::size_t{4} << 20U, Growth::grows, "a world tile"};
-    };
-
     WorldTiles(const tiles::Store& store, std::unique_ptr<Heaps> heaps) noexcept;
     void run(const std::stop_token& stop);
     /// Builds `key` from the store into the heap; null where it cannot (no world tile, no room, a damaged chunk, or a
     /// chunk not on the phone, which `absent` then names). `bytes`: the heap bytes its geometry asked for.
-    [[nodiscard]] std::unique_ptr<WorldTile> build(const tiles::TileKey& key, Scratch& scratch, bool& no_room,
+    [[nodiscard]] std::unique_ptr<WorldTile> build(const tiles::TileKey& key, WorldScratch& scratch, bool& no_room,
                                                    std::uint32_t& bytes, std::optional<WorldWant>& absent);
     /// Places `g` in the heap as `t`'s parts: whole where a piece holds it, else in parts, each in the largest piece
     /// free then, as much of the tile's lists as it holds (its triangles, then its segments, then its lights, each

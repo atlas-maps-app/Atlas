@@ -313,6 +313,17 @@ void World::update(const frame::FrameState& state) {
                      static_cast<float>((box.east - box.west) * radian / 65'535.0)};
         out.sphere = sphere;
         out.target = target;
+        if (t.closed) {
+            // the next tiles' origin and globe, each from the edge it shares with this one, made as theirs are above:
+            // the words are the same. On the sphere the east tile's longitude is within 180° of the target by its own
+            // middle; on the flat ground this tile's east stays beside its west.
+            const double next = scene::wrap_shift(bend, box.east + ((box.east - box.west) / 2.0));
+            out.target[3] = 1.0F;
+            out.edge = {static_cast<float>(f.x(box.north, east) - eye.x),
+                        static_cast<float>(f.z(box.south, west) - eye.z),
+                        static_cast<float>((box.south - bend.lat) * radian),
+                        static_cast<float>(((box.east + next) - bend.lon) * radian)};
+        }
         out.fade = d.fade;
         out.level = t.key.z;
         out.light_cells = static_cast<std::uint32_t>(d.light_cells & 0xFFFFU);
@@ -586,7 +597,8 @@ void World::record_over(const frame::Recording& recording) {
                                        .at = {d.at[0], d.light_cells, d.at[2], lights_at},
                                        .globe = d.globe,
                                        .sphere = d.sphere,
-                                       .target = d.target};
+                                       .target = d.target,
+                                       .edge = d.edge};
             cmd.pushConstants<wl::PushConstants>(*layout_, frame::push_stages, 0, pc);
             cmd.draw(6, d.lights, 0, 0);
             triangles += 2ULL * d.lights;
@@ -647,7 +659,8 @@ void World::record_tiles(const frame::Recording& recording) {
                                        .at = d.at,
                                        .globe = d.globe,
                                        .sphere = d.sphere,
-                                       .target = d.target};
+                                       .target = d.target,
+                                       .edge = d.edge};
             cmd.pushConstants<wl::PushConstants>(*layout_, frame::push_stages, 0, pc);
         };
         // its fills (part by part where it has a draw for each: a fading tile's last part first, as within each its

@@ -20,6 +20,7 @@
 #include <chrono>
 #include <cmath>
 #include <format>
+#include <iterator>
 #include <map>
 #include <numbers>
 #include <numeric>
@@ -655,6 +656,138 @@ WorldGeometry build_world_geometry(const tl::Tile& tile, const tl::Style* style)
     return w.finish();
 }
 
+namespace {
+
+/// The side of the box an edge lies along, both its ends on it, in WorldPlaces' order; none inside the box.
+[[nodiscard]] std::optional<std::size_t> side_of(std::uint32_t a, std::uint32_t b) noexcept {
+    constexpr std::uint32_t last = 65'535;
+    const auto both = [](std::uint32_t p, std::uint32_t q, std::uint32_t at) { return p == at && q == at; };
+    if (both(a >> 16U, b >> 16U, 0)) return 0;
+    if (both(a & 0xFFFFU, b & 0xFFFFU, last)) return 1;
+    if (both(a >> 16U, b >> 16U, last)) return 2;
+    if (both(a & 0xFFFFU, b & 0xFFFFU, 0)) return 3;
+    return std::nullopt;
+}
+
+/// How far along side `side` a vertex word lies: u along the north and the south side, v along the east and the west.
+[[nodiscard]] std::uint16_t along_side(std::uint32_t word, std::size_t side) noexcept {
+    return static_cast<std::uint16_t>(side % 2 == 0 ? word & 0xFFFFU : word >> 16U);
+}
+
+} // namespace
+
+WorldPlaces world_places(const WorldGeometry& geometry) {
+    WorldPlaces places;
+    const std::size_t count = geometry.triangles;
+    if (geometry.words.size() < count * 4) return places;
+    for (std::size_t t = 0; t < count; ++t) {
+        for (std::size_t k = 0; k < 3; ++k) {
+            const std::uint32_t a = geometry.words[(t * 3) + k];
+            const std::uint32_t b = geometry.words[(t * 3) + ((k + 1) % 3)];
+            if (const std::optional<std::size_t> side = side_of(a, b)) {
+                std::vector<std::uint16_t>& at = places.sides.at(*side);
+                at.push_back(along_side(a, *side));
+                at.push_back(along_side(b, *side));
+            }
+        }
+    }
+    for (std::vector<std::uint16_t>& at : places.sides) {
+        std::ranges::sort(at);
+        const auto again = std::ranges::unique(at);
+        at.erase(again.begin(), again.end());
+    }
+    return places;
+}
+
+void cut_at_places(WorldGeometry& geometry, const WorldPlaces& places) {
+    const std::size_t count = geometry.triangles;
+    if (geometry.words.size() < count * 4) return;
+    // the vertex between an edge's ends to cut it at, the middle one of its side's places there; none where it has none
+    const auto between = [&places](std::uint32_t a, std::uint32_t b) -> std::optional<std::uint32_t> {
+        const std::optional<std::size_t> side = side_of(a, b);
+        if (!side) return std::nullopt;
+        const std::vector<std::uint16_t>& at = places.sides.at(*side);
+        const auto [low, high] = std::minmax({along_side(a, *side), along_side(b, *side)});
+        const auto first = std::ranges::upper_bound(at, low);
+        const auto last = std::ranges::lower_bound(first, at.end(), high);
+        if (first == last) return std::nullopt;
+        const std::uint32_t place = *(first + ((last - first) / 2));
+        return *side % 2 == 0 ? (a & 0xFFFF'0000U) | place : (a & 0xFFFFU) | (place << 16U);
+    };
+    std::vector<std::uint32_t> words;
+    std::vector<std::uint32_t> looks;
+    words.reserve(geometry.words.size());
+    looks.reserve(count);
+    std::vector<std::array<std::uint32_t, 3>> pieces; // of the triangle at hand, the next one last
+    for (std::size_t t = 0; t < count; ++t) {
+        pieces.push_back({geometry.words[t * 3], geometry.words[(t * 3) + 1], geometry.words[(t * 3) + 2]});
+        while (!pieces.empty()) {
+            const std::array<std::uint32_t, 3> p = pieces.back();
+            pieces.pop_back();
+            bool whole = true;
+            for (std::size_t k = 0; k < 3 && whole; ++k) {
+                const std::uint32_t a = p.at(k);
+                const std::uint32_t b = p.at((k + 1) % 3);
+                const std::uint32_t c = p.at((k + 2) % 3);
+                if (const std::optional<std::uint32_t> m = between(a, b)) {
+                    pieces.push_back({*m, b, c});
+                    pieces.push_back({a, *m, c});
+                    whole = false;
+                }
+            }
+            if (!whole) continue;
+            if (looks.size() == most_tile_world_triangles) return;
+            words.insert(words.end(), p.begin(), p.end());
+            looks.push_back(geometry.words[(count * 3) + t]);
+        }
+    }
+    if (looks.size() == count) return; // nothing to cut
+    words.insert(words.end(), looks.begin(), looks.end());
+    words.insert(words.end(), geometry.words.begin() + static_cast<std::ptrdiff_t>(count * 4), geometry.words.end());
+    geometry.words = std::move(words);
+    geometry.triangles = static_cast<std::uint32_t>(looks.size());
+}
+
+void close_sides(WorldGeometry& geometry, const tl::TileKey& key, const tl::StoreHit& hit, const tl::Store& store,
+                 WorldScratch& scratch) {
+    // the places kept are one pack's tiles': another's (a new version of the world) are made anew
+    if (scratch.places_pack.lock() != hit.pack) {
+        scratch.places.clear();
+        scratch.places_pack = hit.pack;
+    }
+    auto own = scratch.places.find(key.packed());
+    if (own == scratch.places.end()) own = scratch.places.emplace(key.packed(), world_places(geometry)).first;
+    const WorldPlaces mine = own->second;
+    WorldPlaces places; // both tiles' at each side with a tile beside it
+    // the own places of a tile beside it, from the same pack; null where the pack lacks it or it does not decode
+    const auto places_of = [&](const tl::TileKey& beside) -> const WorldPlaces* {
+        if (const auto at = scratch.places.find(beside.packed()); at != scratch.places.end()) return &at->second;
+        for (const tl::StoreHit& h : store.find(beside)) {
+            if (h.pack != hit.pack) continue;
+            scratch.arena.reset();
+            const auto tile = store.decode(h, scratch.zstd, scratch.decoder, scratch.arena, scratch.raw);
+            if (!tile) return nullptr;
+            // (a style colours a tile's fills and adds lines and lights: its triangles are the same without one)
+            const WorldGeometry theirs = build_world_geometry(*tile, nullptr);
+            return &scratch.places.emplace(beside.packed(), world_places(theirs)).first->second;
+        }
+        return nullptr;
+    };
+    const auto join = [&](std::size_t side, std::uint32_t x, std::uint32_t y) {
+        const WorldPlaces* theirs = places_of(tl::TileKey(key.z, x, y));
+        if (theirs == nullptr) return;
+        std::ranges::set_union(mine.sides.at(side), theirs->sides.at((side + 2) % 4),
+                               std::back_inserter(places.sides.at(side)));
+    };
+    // the level's columns wrap at 180 degrees; its first row has the north's cap beyond it, its last the south's
+    const std::uint32_t n = 1U << key.z;
+    if (key.y > 0) join(0, key.x, key.y - 1);
+    join(1, (key.x + 1) % n, key.y);
+    if (key.y + 1 < n) join(2, key.x, key.y + 1);
+    join(3, (key.x + n - 1) % n, key.y);
+    cut_at_places(geometry, places);
+}
+
 WaterMask world_water_mask(const WorldGeometry& geometry) noexcept {
     WaterMask mask{};
     // a cell's middle in a vertex word's units (0 to 65,535 over the box), doubled so it is whole
@@ -993,7 +1126,7 @@ void WorldTiles::run(const std::stop_token& stop) {
     (void)::pthread_setname_np(::pthread_self(), "atlas-world");
     (void)setpriority(PRIO_PROCESS, 0, 10); // the workers' background priority (T8): this thread alone on Linux
 #endif
-    Scratch scratch;
+    WorldScratch scratch;
     while (true) {
         tl::TileKey key;
         {
@@ -1045,7 +1178,7 @@ void WorldTiles::run(const std::stop_token& stop) {
     }
 }
 
-std::unique_ptr<WorldTile> WorldTiles::build(const tl::TileKey& key, Scratch& scratch, bool& no_room,
+std::unique_ptr<WorldTile> WorldTiles::build(const tl::TileKey& key, WorldScratch& scratch, bool& no_room,
                                              std::uint32_t& bytes, std::optional<WorldWant>& absent) {
     const std::optional<tl::StoreHit> hit = world_hit(store_, key);
     if (!hit) return nullptr;
@@ -1068,7 +1201,7 @@ std::unique_ptr<WorldTile> WorldTiles::build(const tl::TileKey& key, Scratch& sc
         const std::scoped_lock lock(mutex_);
         style_pack = style_pack_;
     }
-    const WorldGeometry g = build_world_geometry(*tile, style_pack ? style_pack->pack.style() : nullptr);
+    WorldGeometry g = build_world_geometry(*tile, style_pack ? style_pack->pack.style() : nullptr);
     if (g.cut > 0) {
         log::warn("vk world: tile {}/{}/{} makes more triangles or segments than a tile takes: {} features are left "
                   "out",
@@ -1078,13 +1211,16 @@ std::unique_ptr<WorldTile> WorldTiles::build(const tl::TileKey& key, Scratch& sc
     out->key = key;
     out->pack = hit->pack;
     out->box = {tile->header.south, tile->header.west, tile->header.north, tile->header.east};
+    out->names = build_world_names(*tile);
+    out->pinned = key.z <= pinned_last;
+    out->closed = out->pinned;
+    // the last of the tile itself: its arena is taken for the tiles beside it
+    if (out->closed) close_sides(g, key, *hit, store_, scratch);
     out->triangles = g.triangles;
     out->segments = g.segments;
     out->coast = g.coast;
     out->lights = g.lights;
-    out->names = build_world_names(*tile);
     out->water = world_water_mask(g);
-    out->pinned = key.z <= pinned_last;
     if (g.words.empty()) return out;
     bytes = static_cast<std::uint32_t>(g.words.size() * sizeof(std::uint32_t));
     if (!place(g, *out)) {

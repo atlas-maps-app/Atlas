@@ -55,7 +55,8 @@ public:
         std::array<std::uint32_t, 4> at{};
         std::array<float, 4> globe{};  ///< world.slang's push: the tile's edges less the target's, the radians a unit
         std::array<float, 4> sphere{}; ///< spans; the target's latitude, w₂ and the radius; the target from the eye
-        std::array<float, 4> target{};
+        std::array<float, 4> target{}; ///< (and whether its far edges are `edge`'s)
+        std::array<float, 4> edge{};   ///< the tile's far edges as the next tiles make their near ones
         std::uint32_t triangles = 0;
         std::uint32_t segments = 0;
         std::uint32_t coast = 0;       ///< the last of its segments, its coast's: drawn where the ramps have weight
