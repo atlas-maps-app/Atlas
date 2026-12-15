@@ -409,6 +409,48 @@ class MineStateTest {
     }
 
     @Test
+    fun theNoticesTheSwitchToTheGplFoundOwedStandWholeLineByLine() {
+        // The copyright lines and the statement the move from MIT to the GPL found owed (14 and 15 Dec 2026), each line
+        // whole and in its order: a line cut or changed in mine_licences.json alone is red, as it is not by the hashes.
+        val list = Licences.read(licenceList())
+        val owed = mapOf(
+            ("Turbulence noise (W3C Filter Effects)" to "W3C Software and Document License") to listOf(
+                "This software or document includes material copied from or derived from Filter Effects Module Level 1,",
+                "https://www.w3.org/TR/filter-effects-1/. Copyright © 2018 World Wide Web Consortium.",
+                "https://www.w3.org/copyright/software-license-2023/",
+            ),
+            ("Skia" to "BSD 3-Clause License") to listOf(
+                "Copyright (c) 2011 Google Inc. All rights reserved.",
+                "Copyright 2018 Google LLC",
+            ),
+            ("WebKit's composite and clamp" to "BSD 2-Clause License") to listOf(
+                "Copyright (C) 2011 University of Szeged",
+                "Copyright (C) 2011 Felician Marton",
+                "Copyright (C) 2022 Apple Inc. All rights reserved.",
+                "Copyright (C) 2009 Dirk Schulze <krit@webkit.org>",
+                "Copyright (C) Research In Motion Limited 2011. All rights reserved.",
+                "Copyright (C) 2016-2024 Apple Inc. All rights reserved.",
+            ),
+            ("WebKit's blur and displacement" to "GNU General Public License v3.0") to listOf(
+                "Copyright (C) 2004, 2005, 2006, 2007 Nikolas Zimmermann <zimmermann@kde.org>",
+                "Copyright (C) 2004, 2005 Rob Buis <buis@kde.org>",
+                "Copyright (C) 2005 Eric Seidel <eric@webkit.org>",
+                "Copyright (C) 2009 Dirk Schulze <krit@webkit.org>",
+                "Copyright (C) 2010 Igalia, S.L.",
+                "Copyright (C) Research In Motion Limited 2010. All rights reserved.",
+                "Copyright (C) 2015-2022 Apple, Inc. All rights reserved.",
+                "Copyright (C) 2021-2022 Apple Inc. All rights reserved.",
+            ),
+            ("cheap-ruler, in BRouter" to "ISC License") to listOf("Copyright (c) 2016, Mapbox"),
+        )
+        for ((line, lines) in owed) {
+            val found = Licences.line(list, line.first, line.second)
+            assertNotNull("About lists ${line.first} under ${line.second}", found)
+            assertEquals("${line.first}'s notice, line by line", lines, found!!.notice.orEmpty().lines())
+        }
+    }
+
+    @Test
     fun eachTextIsStoredOnceAndWholeAsTheFileItIsTakenFromHoldsIt() {
         val texts = Licences.texts(licenceTexts())
         val android = File(System.getProperty("atlas.repo")!!, "app/android")
