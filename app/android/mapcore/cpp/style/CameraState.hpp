@@ -58,15 +58,14 @@ inline constexpr std::size_t camera_state_size = 552;
 /// The most keep-out shapes a frame carries (CameraWriter.MAX_KEEP_OUTS).
 inline constexpr std::size_t max_keep_outs = 16;
 
-/// The camera state's flag bits (CameraWriter.REST, ENGINE_MODE, RADIUS_CUT, FOLLOW, LOCATION, HEADING, WORLD_UNDER,
-/// LIGHT_CASCADES).
+/// The camera state's flag bits (CameraWriter.REST, FOLLOW, LOCATION, HEADING, WORLD_UNDER, LIGHT_CASCADES). Bits 2 and
+/// 4 are unused (the renders' mode's and its radius cut's, once) and refused as any unknown bit.
 namespace camera_flag {
 /// The camera is at rest: the frame snaps to the SVG's precision (D4).
 inline constexpr std::uint32_t rest = 1U;
-/// Engine mode: every per-camera rule of the renders, the radius cut included (the likeness cases).
+/// The renders' radius cut of the items (frame/Ranks.hpp). Not among the `known`: no state carries it in, and the
+/// buildings' test sets it on the frame's own for its Main board.
 inline constexpr std::uint32_t engine_mode = 2U;
-/// The radius cut alone (D9), apart from engine mode.
-inline constexpr std::uint32_t radius_cut = 4U;
 /// Follow mode: the camera follows the location (30 fps unless a finger is down, D5.8).
 inline constexpr std::uint32_t follow = 8U;
 /// The map shows where the user is: the core draws the location's puck (passes/Overlays.hpp).
@@ -81,7 +80,7 @@ inline constexpr std::uint32_t world_under = 2048U;
 /// turns it on): the street lamps' and the open places' pools from maps the buildings cut, where the renders lay each
 /// as an ellipse. A flag, not a part left out, so that a state without it (every reference's) draws the renders'.
 inline constexpr std::uint32_t light_cascades = 4096U;
-inline constexpr std::uint32_t known = 0x183FU;
+inline constexpr std::uint32_t known = 0x1839U;
 } // namespace camera_flag
 
 /// The location's looks (Location::look; CameraWriter.LOOK_LIVE and LOOK_OLD in Kotlin): how the core draws its puck.

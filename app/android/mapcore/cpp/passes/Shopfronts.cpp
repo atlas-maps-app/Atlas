@@ -22,7 +22,6 @@
 #include "text/Fonts.hpp"
 #include "text/Utf8.hpp"
 #include "view/Frames.hpp"
-#include "view/Ladder.hpp"
 
 #include <algorithm>
 #include <bit>
@@ -356,19 +355,15 @@ struct Records {
 
 } // namespace
 
-PoolShape open_pool_of(const view::Camera& cam, double x, double z, bool likeness) noexcept {
+PoolShape open_pool_of(const view::Camera& cam, double x, double z) noexcept {
     const view::Vec3 g0 = cam.cam({x, 0.05, z});
     const view::Vec2 pg = cam.pc(g0);
-    // the port's rule, kept for parity until the parity cut: 11 m along z (amsterdam.py:862), in the likeness alone
-    view::Vec3 edge{x, 0.05, z + 11};
-    if (!likeness) {
-        // 11 m from the foot toward the eye along the ground, as the lamps' pools (passes/Pools.cpp's pool_of): north
-        // up it is +z to the bit, the port's 11 m along z (the forward's x is 0, its length on the ground its z's size)
-        const view::Vec3& ahead = cam.forward();
-        const double flat = std::sqrt((ahead.x * ahead.x) + (ahead.z * ahead.z));
-        edge = {x + (11 * -(ahead.x / flat)), 0.05, z + (11 * -(ahead.z / flat))};
-    }
-    const std::optional<view::Vec2> qg = cam.proj(edge);
+    // 11 m from the foot toward the eye along the ground, as the lamps' pools (passes/Pools.cpp's pool_of): north up it
+    // is +z to the bit, the port's 11 m along z (amsterdam.py:862; the forward's x is 0, its length on the ground its
+    // z's size)
+    const view::Vec3& ahead = cam.forward();
+    const double flat = std::sqrt((ahead.x * ahead.x) + (ahead.z * ahead.z));
+    const std::optional<view::Vec2> qg = cam.proj({x + (11 * -(ahead.x / flat)), 0.05, z + (11 * -(ahead.z / flat))});
     return PoolShape{.cx = pg.x,
                      .cy = pg.y,
                      .rx = 11 * cam.focal() / g0.z,
@@ -391,17 +386,6 @@ ShopFrame shop_shapes(const frame::FrameState& state, std::uint32_t pass, const 
     const bool mapped_light = state.camera.has(style::camera_flag::light_cascades);
     if (!fronts && !terraces && !glows) return out;
     const view::Camera& cam = state.view->camera();
-    // far(n['x'], n['z']): the renders' radius cut, as the ranks cut the items, in engine mode about the view's target
-    std::optional<std::array<double, 3>> cut; // radius, x, z
-    if (state.camera.has(style::camera_flag::engine_mode) && state.placed) {
-        if (const auto radius = state.placed->number("radius")) {
-            const view::Vec3 target = state.placed->camera().target;
-            cut = std::array{*radius, target.x, target.z};
-        }
-    }
-    const auto kept_by_cut = [&cut](double x, double z) {
-        return !cut || view::java_hypot(x - (*cut)[1], z - (*cut)[2]) <= (*cut)[0];
-    };
     const std::span<const std::uint32_t> table = state.ranks->table();
     const std::span<const scene::CoverTile> tiles = state.cover->upright();
     const bool dithers = state.cover->dithers();
@@ -430,8 +414,8 @@ ShopFrame shop_shapes(const frame::FrameState& state, std::uint32_t pass, const 
         bool convert = false;
     };
     std::vector<Water> waters;
-    // the cover's shopfronts, each tile's once, that the port's tests keep (`far`, the node 2 to 230 m deep, the wall
-    // facing the eye), in S['nodes'] order
+    // the cover's shopfronts, each tile's once, that the port's tests keep (the node 2 to 230 m deep, the wall facing
+    // the eye), in S['nodes'] order
     struct At {
         geometry::Shopfront shop;
         const scene::ResidentTile* tile = nullptr;
@@ -468,7 +452,6 @@ ShopFrame shop_shapes(const frame::FrameState& state, std::uint32_t pass, const 
                 if (!row_of(at)) continue;
                 const geometry::Shopfront s =
                     convert ? placed(shops->shops[i], t.drawn->frame, *state.ground_frame) : shops->shops[i];
-                if (!kept_by_cut(s.x, s.z)) continue;
                 const double d0 = cam.depth({s.x, 1.0, s.z});
                 if (d0 < 2 || d0 > 230) continue;
                 const view::Vec3 nrm = vnorm({s.uz, 0.0, -s.ux});
@@ -485,7 +468,6 @@ ShopFrame shop_shapes(const frame::FrameState& state, std::uint32_t pass, const 
                 if (p.hours >= answers.size() || answers[p.hours] != 1) continue;
                 const view::Vec3 n = convert ? view::convert(t.drawn->frame, *state.ground_frame, {p.x, 0.0, p.z})
                                              : view::Vec3{p.x, 0.0, p.z};
-                if (!kept_by_cut(n.x, n.z)) continue;
                 const view::Vec3 k = cam.cam({n.x, 1.5, n.z});
                 if (k.z < 2) continue;
                 const view::Vec2 q = cam.pc(k);
@@ -495,9 +477,7 @@ ShopFrame shop_shapes(const frame::FrameState& state, std::uint32_t pass, const 
                     // (no ellipse where the camera asks for the night's light by the ground's maps, which lay the
                     // open places' pools cut by the buildings: passes/LightMap.hpp)
                     if (!mapped_light) {
-                        // the likeness (engine mode's radius cut, the frames L1 holds to the port) keeps the port's
-                        // height
-                        PoolShape pool = open_pool_of(cam, n.x, n.z, cut.has_value());
+                        PoolShape pool = open_pool_of(cam, n.x, n.z);
                         pool.node = p.node;
                         pool.fade = fade;
                         out.pools.push_back(pool);

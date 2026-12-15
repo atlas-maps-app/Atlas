@@ -6,10 +6,8 @@
 //   - Stage T (build, on a worker): geometry/Items.hpp's items of the tile, ITEM_VECTORS uint4 each in the points heap;
 //     an item each, of the kind "region item" (its kind's painter slots); the pass keeps each item as stage T made it.
 //   - Stage F (update): the moment's tones (item_tones), and a job for each item the ranks draw, the nearest first,
-//   with
-//     what its item's depth decides in double (item_choice: a segment's radius cut at either end in engine mode, the
-//     port's least sizes, the widths as printed, a power line's fade), its boxes' colours by their faces' normals and
-//     its parts in draw_items' order (item_extra).
+//     with what its item's depth decides in double (item_choice: the port's least sizes, the widths as printed, a
+//     power line's fade), its boxes' colours by their faces' normals and its parts in draw_items' order (item_extra).
 //   - Before the main pass each kind's stage writes its jobs' records: the jobs are put together kind by kind (the
 //     roof masts' last), each job keeping its records' places, and each kind with jobs this frame is dispatched over
 //     them alone (the audit of 17 November, change 7: one stage over every kind had grown to 418,600 bytes of SPIR-V,
@@ -50,7 +48,6 @@ namespace atlas::passes {
 /// A tile's region items as the pass keeps them (PassTile::cpu): each as stage T made it, in double.
 struct ItemTile {
     std::vector<geometry::RegionItem> items;
-    std::vector<geometry::CoasterTrackSpan> tracks; ///< its coaster tracks' pieces among the items
 };
 
 /// The points heap's words of a tile's items (items.slangh's ITEM_VECTORS each: its foot tile-local and its kind and

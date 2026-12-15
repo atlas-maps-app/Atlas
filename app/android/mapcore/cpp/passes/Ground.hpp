@@ -12,7 +12,7 @@
 //     port's arithmetic): a fill is drawn where cam.poly keeps it (its near-clipped projection reaches within the
 //     margin of the frame) and its area exceeds the least (0.2 or 0.3 CSS px²); the land kinds take the order of their
 //     first drawn ring; the water's rings are decided whole, over their pieces; the lines by draw_over's and the
-//     marks' rules; the shadows by the radius cut. Exact when the camera rests (every fill projected, as the port does,
+//     marks' rules. Exact when the camera rests (every fill projected, as the port does,
 //     after a box test that only drops what surely lies beyond the margin), once for a camera: the decisions are kept
 //     per tile while the camera stays (DecisionKey), so a frame at rest decides only a tile that lands, and keeps
 //     everything when nothing changed. While it moves the box test alone, so a fill it keeps is drawn even under the
@@ -164,13 +164,13 @@ struct TileDecisions {
     std::vector<WaterPiece> water;
     std::vector<std::uint8_t> stroke_drawn;
     std::vector<double> stroke_width;
-    std::vector<std::uint8_t> shadow_drawn; ///< per shadow: within the radius cut (empty: no shadows this frame)
+    std::vector<std::uint8_t> shadow_drawn; ///< per shadow: drawn (empty: no shadows this frame)
     bool used = false;
 };
 
 /// A drawn tile's fill as the frame's loops over every fill read it, a few bytes where a geometry::Fill takes some two
-/// hundred: its order, the fill it goes with (no_fill: none), its group, kind and cell, whether it has points, whether
-/// it stands for a line (draw_over's radius cut samples it) and whether it lies in its cell's core (Fill::core).
+/// hundred: its order, the fill it goes with (no_fill: none), its group, kind and cell, whether it has points and
+/// whether it lies in its cell's core (Fill::core).
 struct HotFill {
     std::uint32_t order = 0;
     std::uint32_t with = 0;
@@ -178,7 +178,6 @@ struct HotFill {
     geometry::FillKind kind = geometry::FillKind::area;
     std::uint8_t cell = 0;
     bool points = false;
-    bool line = false;
     bool core = false;
 };
 inline constexpr std::uint32_t no_fill = 0xFFFF'FFFFU;
@@ -393,7 +392,7 @@ struct ReflectionFace {
 /// Amsterdam.reflections' mirrors of a ground tile whatever the camera, as the tile is built (into its mirror heads and
 /// walls: each mirrored building's and part's centroid and box, its walls' heights mirrored in the water's plane, its
 /// walls of 0.3 m or more with their normals, their samples' places, their gables and window rows), so a frame takes
-/// only the radius cut, the depth, the mirror's box against the frame, the facing test and face() of each.
+/// only the depth, the mirror's box against the frame, the facing test and face() of each.
 void prepare_reflections(geometry::GroundTile& g);
 
 /// The reflections' work that does not move with the camera, kept from frame to frame (Reflections.cpp): for the drawn
@@ -582,8 +581,8 @@ struct LampPool {
     double ry = 0;
 };
 
-/// A lit street's run at night (render's night light, amsterdam.py:821: a lit road's points ahead of the near plane
-/// within the radius cut, `<path d="M…" stroke-width="%.1f"/>` in the glow's group): its points in
+/// A lit street's run at night (render's night light, amsterdam.py:821: a lit road's points ahead of the near plane,
+/// `<path d="M…" stroke-width="%.1f"/>` in the glow's group): its points in
 /// GroundFrame::lit_run_points, [first, first + count) (CSS px, as the SVG prints them at rest), its width (CSS px,
 /// '%.1f' at rest), and its wet core's ('%.1f' of that width times 0.3).
 struct LitRun {
@@ -657,10 +656,9 @@ struct TrackShadow {
 [[nodiscard]] geometry::P2 shadow_step(const std::array<double, 3>& light) noexcept;
 
 /// What the decisions of a frame at rest depend on besides the tiles: the double camera (its eye, axes, focal,
-/// principal point, size and near plane), the radius cut (its radius and target), the plate's half side, and the
-/// moment's switches; bit for bit.
+/// principal point, size and near plane), the plate's half side, and the moment's switches; bit for bit.
 struct DecisionKey {
-    std::array<std::uint64_t, 24> bits{};
+    std::array<std::uint64_t, 21> bits{};
     [[nodiscard]] bool operator==(const DecisionKey&) const noexcept = default;
 };
 
@@ -684,7 +682,6 @@ struct GroundFrame {
     bool exact = false; ///< the decisions are the port's (the camera rests)
     bool weather = false;
     bool night = false;
-    bool engine = false; ///< the renders' radius cut applies
     /// The world draws this frame (FrameState::world): no plate but under each tile drawn. A frame at rest decides
     /// again when it comes or goes (the world's packs landing, the camera's world_under flag), as the plate does.
     bool world = false;
@@ -699,9 +696,6 @@ struct GroundFrame {
     /// and big roads mark the pixels they ink in the stencil (ground_stencil::marks), and the fading tiles' fills keep
     /// off them, so that a street both hold is the settled one's through the fade (Ground::draw_marks).
     bool marks = false;
-    double radius = 0;
-    double target_x = 0;
-    double target_z = 0;
     double ground_r = 1500;
     bool plate = false; ///< the plate is drawn
     std::vector<DrawnTile> tiles;
@@ -883,16 +877,11 @@ private:
     twin::Projector projector_;
 };
 
-/// render's `far` in engine mode: math.hypot(x - TX, z - TZ) > RAD, the squares deciding where they tell.
-[[nodiscard]] bool beyond_radius(double x, double z, double tx, double tz, double radius) noexcept;
-
 /// A street lamp's pool on the picture (passes/Pools.cpp), unprinted: its foot `at` seen by `cam`, the camera in the
 /// lamp's tile's own frame; nothing for a foot less than 2 m ahead of the eye. Its centre the foot's point, rx 10 m at
 /// its depth, ry the picture's height of 10 m from it toward the eye along the ground (at least .6): the port's 10 m
 /// along z with north up, to the bit.
-/// In the `likeness` (engine mode's radius cut: the frames L1 holds to the port) ry is the port's own, the picture's
-/// height of 10 m along z, kept for parity until the parity cut; every frame the app draws takes the eye's.
-[[nodiscard]] std::optional<LampPool> pool_of(const view::Camera& cam, geometry::P2 at, bool likeness) noexcept;
+[[nodiscard]] std::optional<LampPool> pool_of(const view::Camera& cam, geometry::P2 at) noexcept;
 
 /// face()'s test (amsterdam.py:610) of a face's corners: Camera.poly (camera coordinates clipped at the near plane,
 /// each edge as the port clips it) keeps three points or more, their box within `margin` of the frame, their shoelace
@@ -929,10 +918,6 @@ struct QuayColours {
 /// lies in it surely projects into the frame, or within the narrowest margin of its fills (so it drops none).
 enum class Box : std::uint8_t { outside, unknown, inside, within };
 [[nodiscard]] Box box_test(const view::Camera& cam, const geometry::Fill& f, double y, double margin);
-/// draw_over's near(pts) in engine mode: the line's samples' box (`near`, geometry::near_box) wholly within the radius
-/// or wholly beyond it, else near_radius over its samples.
-[[nodiscard]] bool near_line(const GroundFrame& f, std::span<const geometry::P2> line,
-                             const std::array<double, 4>& near);
 
 /// A tile cell's box (its fills' boxes at their heights): outside the frame by the widest of their margins, wholly
 /// inside the frame, or neither.
@@ -1406,8 +1391,8 @@ private:
     void emit_lines(const frame::FrameState& state, twin::Stream& out) const;
     // Shadows.cpp
     void decide_shadows(const DrawnTile& t, TileDecisions& d) const;
-    /// woods.draw's trees whose shadows are drawn: by the radius cut, from 4 m, their crowns' centres within 30 px of
-    /// the picture (their bits after the casters').
+    /// woods.draw's trees whose shadows are drawn: from 4 m, their crowns' centres within 30 px of the picture (their
+    /// bits after the casters').
     void decide_woods(const view::Camera& cam, const DrawnTile& t, TileDecisions& d) const;
     /// coasters.draw's shadows: each track's walk (passes/CoasterWalk.hpp) for its posts', and its points' shadows by
     /// runs, in S['coasters']'s order (frame_.track_shadows).
@@ -1415,7 +1400,7 @@ private:
     /// The woods' shadows' union at their slot, composited at shadow_op, within the over lines' draw.
     void record_woods(const frame::Recording& r);
     // Quays.cpp
-    /// water_layer's quay walls at the frame: each piece facing the camera within the radius cut, its wall lit by its
+    /// water_layer's quay walls at the frame: each piece facing the camera, its wall lit by its
     /// sample, its bands, its waterline and its coping, as face() keeps them (frame_.quays).
     void decide_quays(const frame::FrameState& state);
     /// What the quays' faces' colours are made of at the frame: the moment's light (its theme block and the sun's
@@ -1501,8 +1486,8 @@ private:
     /// The rings' tile (its rings and their grid) and the bands into the frame's words.
     void write_rings(std::vector<std::uint32_t>& words);
     // LitGlow.cpp
-    /// render's lit streets at night (not at eye level): each lit road's runs of points ahead of the near plane within
-    /// the radius cut, their widths from the road's own at the runs' mean depth (frame_.lit_runs).
+    /// render's lit streets at night (not at eye level): each lit road's runs of points ahead of the near plane,
+    /// their widths from the road's own at the runs' mean depth (frame_.lit_runs).
     void decide_lit(const view::Camera& cam);
     /// The lit streets' objects (p.glow), then their targets (make_glow_targets: the layers, the buffers, the sets'
     /// writes).

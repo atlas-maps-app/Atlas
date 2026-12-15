@@ -6,17 +6,17 @@
 //     shopfront's board, its blade and its tables; a place's glow); the pass keeps them, the tile's water and its
 //     distinct opening hours (PassTile::cpu).
 //   - Stage F (update): shop_shapes, facade_details' and shopfront's decisions in double at the frame's camera and
-//     moment: the cover's shopfronts in S['nodes'] order, each where the radius cut keeps its node, its node lies 2 to
-//     230 m deep and its wall faces the eye; open_at of its opening hours at the moment (style/OpeningHours.hpp, each
-//     tile's hours once a minute); its board (the frame, the glass, the mullions, the awning with its stripes, the sign
-//     with its text, the night's spill), its blade (its bracket, the blade, its text along or down it) and, the user's
-//     rule (4 November), its terrace only while it is open and by day where its hours say nothing: its tables, each
-//     its leg, two chairs, its top and by day a parasol, none on the water. Every face as face() keeps it (Camera.poly
-//     within 300 px, from 0.12 px²; the stripes within 200 px, unchecked), every line as the port strokes it. And at
-//     night each open place's glow: a circle max(3, 5 f / z) px about its node 1.5 m up, from 2 m deep; with the
-//     daylight (amsterdam.py's DAYLIGHT, the theme's flag) max(4, 8 f / z) px, over its pool on the ground: an ellipse
-//     about its node at y .05, rx 11 m at its depth, ry the picture's height of 11 m from it toward the eye along the
-//     ground (at least 1; the port's 11 m along z with north up).
+//     moment: the cover's shopfronts in S['nodes'] order, each where its node lies 2 to 230 m deep and its wall faces
+//     the eye; open_at of its opening hours at the moment (style/OpeningHours.hpp, each tile's hours once a minute);
+//     its board (the frame, the glass, the mullions, the awning with its stripes, the sign with its text, the night's
+//     spill), its blade (its bracket, the blade, its text along or down it) and, the user's rule (4 November), its
+//     terrace only while it is open and by day where its hours say nothing: its tables, each its leg, two chairs, its
+//     top and by day a parasol, none on the water. Every face as face() keeps it (Camera.poly within 300 px, from 0.12
+//     px²; the stripes within 200 px, unchecked), every line as the port strokes it. And at night each open place's
+//     glow: a circle max(3, 5 f / z) px about its node 1.5 m up, from 2 m deep; with the daylight (amsterdam.py's
+//     DAYLIGHT, the theme's flag) max(4, 8 f / z) px, over its pool on the ground: an ellipse about its node at y .05,
+//     rx 11 m at its depth, ry the picture's height of 11 m from it toward the eye along the ground (at least 1; the
+//     port's 11 m along z with north up).
 //   - Records, the CPU's (shaders/item/items.slangh, drawn through the items' stages): the faces (the glass by day its
 //     two stops down its box, ITEM_VERTICAL; a polygon of more than five corners as fan pieces of five), their
 //     outlines as round-capped segments on their planes, the lines butt-capped; the stripes and the spill translucent
@@ -210,9 +210,8 @@ struct PoolShape {
 
 /// An open place's pool on the picture (PoolShape's ellipse, its node and fade the caller's): the foot at (`x`, .05,
 /// `z`) seen by `cam`, rx 11 m at its depth, ry the picture's height of 11 m from it toward the eye along the ground
-/// (at least 1): the port's 11 m along z with north up, to the bit. In the `likeness` (engine mode's radius cut: the
-/// frames L1 holds to the port) ry is the port's own, 11 m along z, kept for parity until the parity cut.
-[[nodiscard]] PoolShape open_pool_of(const view::Camera& cam, double x, double z, bool likeness) noexcept;
+/// (at least 1): the port's 11 m along z with north up, to the bit.
+[[nodiscard]] PoolShape open_pool_of(const view::Camera& cam, double x, double z) noexcept;
 
 /// The `openpool` gradient (amsterdam.py's defs, as the lamps' `pool` in passes/Pools.cpp: the renders' constants, no
 /// style key): its stops' colours and opacities at 0, open_pool_middle and 1.

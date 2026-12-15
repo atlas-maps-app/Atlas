@@ -17,7 +17,7 @@ import java.security.MessageDigest
  * them (each lavapipe draws its own exact pixels); from version 33 a version holds CI's frames (lavapipe-x86_64) alone.
  * Every finished part is held to them: on a platform that has references of the current version, every frame must come
  * out the same, pixel for pixel, so a simplification that changes what the boards look like fails here. The frames are
- * the app's: its camera (no engine mode), every effect, at the phone's size.
+ * the app's: its camera, every effect, at the phone's size.
  *
  * A deliberate change to what the engine draws is a new version: raise `version`, say in its `note` what changed, and
  * paste in CI's frames, which its run leaves in the report's `engine/engine.json`. A platform without frames of the

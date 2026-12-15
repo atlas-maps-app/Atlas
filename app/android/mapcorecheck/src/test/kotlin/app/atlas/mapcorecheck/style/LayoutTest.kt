@@ -71,8 +71,6 @@ class LayoutTest {
         put("CameraWriter.MAX_KEEP_OUTS", CameraWriter.MAX_KEEP_OUTS)
         put("CameraWriter.KEEP_OUT_SIZE", CameraWriter.KEEP_OUT_SIZE)
         put("CameraWriter.REST", CameraWriter.REST)
-        put("CameraWriter.ENGINE_MODE", CameraWriter.ENGINE_MODE)
-        put("CameraWriter.RADIUS_CUT", CameraWriter.RADIUS_CUT)
         put("CameraWriter.FOLLOW", CameraWriter.FOLLOW)
         put("CameraWriter.LOCATION", CameraWriter.LOCATION)
         put("CameraWriter.HEADING", CameraWriter.HEADING)

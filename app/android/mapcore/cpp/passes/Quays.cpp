@@ -1,13 +1,12 @@
 // The quay walls (passes/Ground.hpp; ENGINE.md step 4, the water; render/amsterdam.py:534 water_layer's quay walls,
 // R/Amsterdam.kt waterLayer): with weather, every water edge that carries a wall, in water_edges' order, drawn after
-// the ground's shadows (render's quay_svg) where it faces the camera, its edge's midpoint within the radius cut, in the
-// pieces the sun's scene splits it into outside every bridge's deck (sun::QuayPiece: the decks of each tile at its
-// level, as the port's per-view scene has them; a tile without its bits yet draws its edges whole). Each piece: its
-// wall from the water's level + 0.35 m to the street in the region's QUAY_COL, lit where the moment's sun is on its
-// face and its sample says (K8's quay samples), its own .3 stroke edging it; a tall wall in sun (TONE, water deeper
-// than 2 m) in columns of about 5 m, three bands high, one path of the lit bands and one of the unlit; the dark band at
-// its waterline; its coping, lit as the wall. Each as face() keeps it: Camera.poly at 300 px of margin, 0.12 px² of
-// area at least (a band's over 0.03).
+// the ground's shadows (render's quay_svg) where it faces the camera, in the pieces the sun's scene splits it into
+// outside every bridge's deck (sun::QuayPiece: the decks of each tile at its level, as the port's per-view scene has
+// them; a tile without its bits yet draws its edges whole). Each piece: its wall from the water's level + 0.35 m to the
+// street in the region's QUAY_COL, lit where the moment's sun is on its face and its sample says (K8's quay samples),
+// its own .3 stroke edging it; a tall wall in sun (TONE, water deeper than 2 m) in columns of about 5 m, three bands
+// high, one path of the lit bands and one of the unlit; the dark band at its waterline; its coping, lit as the wall.
+// Each as face() keeps it: Camera.poly at 300 px of margin, 0.12 px² of area at least (a band's over 0.03).
 //
 // At eye level (the gaze less than about 14.5° down: `cam.f[1] > -0.25`) by day, a wall that is drawn shows its
 // courses (render/closeup.py's coursing, with the region's QUAY_COURSE: a brick's 6.25 cm, a cut stone's 45 cm in Paris
@@ -42,16 +41,6 @@ namespace atlas::passes {
 
 namespace geo = atlas::geometry;
 namespace pm = atlas::pymath;
-
-bool beyond_radius(double x, double z, double tx, double tz, double radius) noexcept {
-    const double dx = x - tx;
-    const double dz = z - tz;
-    const double d2 = (dx * dx) + (dz * dz);
-    const double r2 = radius * radius;
-    if (d2 < r2 * (1 - 1e-9)) return false;
-    if (d2 > r2 * (1 + 1e-9)) return true;
-    return pm::hypot(dx, dz) > radius;
-}
 
 bool face_kept(const view::Camera& cam, std::span<const view::Vec3> q, double margin, double least, bool strictly,
                std::vector<view::Vec3>& cs, std::array<double, 4>* box) {
@@ -238,9 +227,6 @@ void Ground::decide_quays(const frame::FrameState& state) {
         const view::Vec3 eye = cam.eye();
         const geo::GroundTile& g = *t.ground;
         const geo::QuayEdge& q = g.quays[p.edge];
-        // `if far(mx, mz): continue`, at the edge's midpoint
-        if (f.engine && beyond_radius((q.a.x + q.b.x) / 2, (q.a.z + q.b.z) / 2, f.target_x, f.target_z, f.radius))
-            continue;
         const double wy = q.wy;
         const double mx = (p.ax + p.bx) / 2;
         const double mz = (p.az + p.bz) / 2;

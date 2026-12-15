@@ -5,15 +5,15 @@
 //   - Stage T (build, on a worker): geometry/Doors.hpp's doors of the tile, an item each, of the kind "door" (its five
 //     painter slots); the pass keeps the doors (PassTile::cpu).
 //   - Stage F (update): door_shapes, facade_details' decisions in double at the frame's camera: the cover's doors in
-//     S['nodes'] order, each where the renders' radius cut keeps its node, its node lies 2 to 75 m deep and its wall
-//     faces the eye; one door a spot on a wall (its building, and its point there rounded), drawn from its spot's
-//     first address, the later ones adding their numbers. Then the door's records, the CPU's: its face and its
-//     stoop's as face() keeps them (Camera.poly within 300 px, from 0.12 px² on) and, where its node lies nearer than
-//     45 m and it has a number, its plate (a face stroked in its own colour about the rect's inner box: SVG's rounded
-//     rect), as the region items' records (shaders/item/items.slangh, drawn through the items' own stages); its
-//     outline, a round-capped segment an edge of its face; its number's glyphs, Slug's (shaders/text/slug.slang's
-//     wall_text_vs and wall_text_fs), shaped as Android shapes `Georgia, serif` (the core's Gelasio) at the size the
-//     SVG prints. At rest every corner, the plate's rect and the number's anchor and size are as the SVG prints them.
+//     S['nodes'] order, each where its node lies 2 to 75 m deep and its wall faces the eye; one door a spot on a wall
+//     (its building, and its point there rounded), drawn from its spot's first address, the later ones adding their
+//     numbers. Then the door's records, the CPU's: its face and its stoop's as face() keeps them (Camera.poly within
+//     300 px, from 0.12 px² on) and, where its node lies nearer than 45 m and it has a number, its plate (a face
+//     stroked in its own colour about the rect's inner box: SVG's rounded rect), as the region items' records
+//     (shaders/item/items.slangh, drawn through the items' own stages); its outline, a round-capped segment an edge of
+//     its face; its number's glyphs, Slug's (shaders/text/slug.slang's wall_text_vs and wall_text_fs), shaped as
+//     Android shapes `Georgia, serif` (the core's Gelasio) at the size the SVG prints. At rest every corner, the
+//     plate's rect and the number's anchor and size are as the SVG prints them.
 //   - Record: the faces' fans, their edges and the outlines in the objects slot, the nearest door first; the numbers'
 //     glyphs in the translucent slot before every object's translucent part (so what stands nearer still covers them,
 //     and what lies behind the plate fails its depth), depth test on and writes off. None in the owner mode.

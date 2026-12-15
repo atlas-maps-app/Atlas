@@ -192,7 +192,6 @@ TEST_CASE("ground pick: a tap at the Westerkerk home names the slot whose colour
     // draws black at .55 where the app's draws it in the user's woods (Ground::canopy_filtered)
     namespace part = style::camera_part;
     style::CameraState camera = test::home_camera();
-    camera.flags &= ~style::camera_flag::engine_mode;
     camera.parts = part::ground_lines | part::setts | part::ground_text | part::building_shadows | part::park_shadows |
                    part::cloud_shadows | part::water_light | part::lit_streets | part::wet_cores | part::lamp_pools |
                    part::lamp_halos | part::lamp_streaks | part::rain | part::golden_wash | part::canopy |

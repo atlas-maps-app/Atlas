@@ -28,7 +28,6 @@
 #include <filesystem>
 #include <format>
 #include <optional>
-#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -74,30 +73,6 @@ Costs costs_of(passes::Ground& ground, const frame::FrameState& state) {
     }
     ground.select(state, selectors); // the frame's own decisions again
     return {.moving = median(m), .exact = median(e), .kept = median(k)};
-}
-
-/// draw_over's radius cut by the samples' boxes (near_line) against near_radius over the samples, for every line of
-/// the frame's tiles, at the frame's target and radius and at half, twice and a tenth of it: the cases that differ.
-std::size_t near_differ(const passes::GroundFrame& frame) {
-    std::size_t differ = 0;
-    passes::GroundFrame f = frame;
-    const double radius = f.radius > 0 ? f.radius : 1000.0;
-    for (const double k : {1.0, 0.5, 2.0, 0.1}) {
-        f.radius = radius * k;
-        for (const passes::DrawnTile& t : f.tiles) {
-            const geometry::GroundTile& g = *t.ground;
-            auto check = [&](std::uint32_t line, std::uint32_t count, const std::array<double, 4>& near) {
-                if (count == 0) return;
-                const auto pts = std::span(g.points).subspan(line, count);
-                if (passes::near_line(f, pts, near) != geometry::near_radius(pts, f.target_x, f.target_z, f.radius)) {
-                    ++differ;
-                }
-            };
-            for (const geometry::Fill& fill : g.fills) check(fill.line, fill.line_count, fill.near);
-            for (const geometry::Stroke& stroke : g.strokes) check(stroke.line, stroke.line_count, stroke.near);
-        }
-    }
-    return differ;
 }
 
 } // namespace
@@ -203,11 +178,9 @@ TEST_CASE("ground: the boards' views draw on the host's Vulkan, the validation l
     };
     for (const Case& c : cases) {
         Costs costs;
-        const auto d = test::draw_ground(*session, c.camera, c.theme, dir, c.pack,
-                                         [&](passes::Ground& g, const frame::FrameState& state) {
-                                             costs = costs_of(g, state);
-                                             CHECK(near_differ(g.decided()) == 0);
-                                         });
+        const auto d =
+            test::draw_ground(*session, c.camera, c.theme, dir, c.pack,
+                              [&](passes::Ground& g, const frame::FrameState& state) { costs = costs_of(g, state); });
         ATLAS_REQUIRE(d.has_value(), c.name << ": the frame was not drawn");
         test::write_ppm(d->pixels, scratch / (c.name + ".ppm"));
         // something is drawn: the frame is not one colour

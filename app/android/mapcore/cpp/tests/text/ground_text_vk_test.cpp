@@ -323,7 +323,7 @@ TEST_CASE("the names from the pack whole: at the Main board the pass's names are
     const frame::FrameState& state = (*builder)->state();
     ATLAS_REQUIRE(state.view.has_value() && state.placed.has_value());
     const double radius = state.placed.has_value()
-                              ? passes::canal_names_radius(state.placed->number("radius"), state.placed->dist(), false)
+                              ? passes::canal_names_radius(state.placed->number("radius"), state.placed->dist())
                               : 1e9;
     std::vector<std::string> from_cover;
     for (const auto& p : text->names()) {

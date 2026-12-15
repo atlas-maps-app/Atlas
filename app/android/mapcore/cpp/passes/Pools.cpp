@@ -1,12 +1,11 @@
 // The night's light on the ground (passes/Ground.hpp; ENGINE.md step 4, the night; render/amsterdam.py:812's `pools`,
 // R/Amsterdam.kt): at night, after the quay walls, each street lamp's pool, `<ellipse cx cy rx ry fill="url(#pool)"/>`
 // of 10 m about its foot: its centre the foot's point on the picture, rx 10 m at its depth (10 · focal / z), ry the
-// picture's height of 10 m from it toward the eye along the ground (at least .6), from 2 m ahead, within the radius
-// cut, in S['nodes']'s order across the drawn tiles; the `pool` gradient over its box (#FFB45E at .55, #FFA848 at .18
-// at .5, at 0 at its edge). The port takes ry 10 m along z, which is that with north up: its camera never turns, the
-// map's does, and along z every pool flattened to a line as the map turned a quarter. The likeness (engine mode's
-// radius cut, the frames L1 holds to the port) keeps the port's rule for parity until the parity cut.
-// The lit streets' glow and their wet cores take the group's first two subs (passes/LitGlow.cpp).
+// picture's height of 10 m from it toward the eye along the ground (at least .6), from 2 m ahead, in S['nodes']'s order
+// across the drawn tiles; the `pool` gradient over its box (#FFB45E at .55, #FFA848 at .18 at .5, at 0 at its edge).
+// The port takes ry 10 m along z, which is that with north up: its camera never turns, the map's does, and along z
+// every pool flattened to a line as the map turned a quarter. The lit streets' glow and their wet cores take the
+// group's first two subs (passes/LitGlow.cpp).
 //
 // On the GPU one quad an ellipse (pool_vs, instanced in their order at the lamps' slot), the gradient at each pixel's
 // centre (it fades to nothing at the ellipse's edge, so it needs no edge of its own), translucent: every nearer element
@@ -53,22 +52,18 @@ constexpr double pool_reach = 10.0;
 
 } // namespace
 
-std::optional<LampPool> pool_of(const view::Camera& cam, geo::P2 at, bool likeness) noexcept {
+std::optional<LampPool> pool_of(const view::Camera& cam, geo::P2 at) noexcept {
     const view::Vec3 c = cam.cam({at.x, 0.0, at.z});
     if (c.z < 2) return std::nullopt;
     const view::Vec2 p = cam.pc(c);
     const double rx = (pool_reach * cam.focal()) / c.z;
-    // the port's rule, kept for parity until the parity cut: 10 m along z (amsterdam.py:812), in the likeness alone
-    view::Vec3 edge{at.x, 0.0, at.z + pool_reach};
-    if (!likeness) {
-        // 10 m from the foot toward the eye along the ground (the camera's forward on the ground turned back, a unit
-        // before the 10 m). North up it is +z to the bit, the port's 10 m along z: the yaw is 0, so the forward's x is
-        // 0 and its length on the ground is its z's size (√(z²) is |z| to the bit)
-        const view::Vec3& ahead = cam.forward();
-        const double flat = std::sqrt((ahead.x * ahead.x) + (ahead.z * ahead.z));
-        edge = {at.x + (pool_reach * -(ahead.x / flat)), 0.0, at.z + (pool_reach * -(ahead.z / flat))};
-    }
-    const std::optional<view::Vec2> q = cam.proj(edge);
+    // 10 m from the foot toward the eye along the ground (the camera's forward on the ground turned back, a unit before
+    // the 10 m). North up it is +z to the bit, the port's 10 m along z (amsterdam.py:812): the yaw is 0, so the
+    // forward's x is 0 and its length on the ground is its z's size (√(z²) is |z| to the bit)
+    const view::Vec3& ahead = cam.forward();
+    const double flat = std::sqrt((ahead.x * ahead.x) + (ahead.z * ahead.z));
+    const std::optional<view::Vec2> q =
+        cam.proj({at.x + (pool_reach * -(ahead.x / flat)), 0.0, at.z + (pool_reach * -(ahead.z / flat))});
     const double ry = pm::max(0.6, std::abs((q ? q->y : p.y) - p.y));
     return LampPool{.cx = p.x, .cy = p.y, .rx = rx, .ry = ry};
 }
@@ -97,10 +92,7 @@ void Ground::decide_pools() {
     std::ranges::stable_sort(lamps, {}, &Source::order);
     for (const Source& l : lamps) {
         const geo::P2& at = f.tiles[l.tile].ground->lamps[l.k].at;
-        if (f.engine && beyond_radius(at.x, at.z, f.target_x, f.target_z, f.radius)) continue;
-        // in the tile's own frame; the likeness (engine mode's radius cut, the frames L1 holds to the port) keeps the
-        // port's height
-        const std::optional<LampPool> p = pool_of(*f.tiles[l.tile].cam, at, f.engine);
+        const std::optional<LampPool> p = pool_of(*f.tiles[l.tile].cam, at); // in the tile's own frame
         if (!p) continue;
         f.lamp_pools.push_back(f.exact ? LampPool{.cx = printed(p->cx, 1),
                                                   .cy = printed(p->cy, 1),

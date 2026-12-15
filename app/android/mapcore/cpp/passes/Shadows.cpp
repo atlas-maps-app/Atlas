@@ -2,16 +2,15 @@
 // shadow_op in th['shadow'], sharp; render/amsterdam.py:742–771). By day with the sun up (and where the region draws
 // them), every solid casts its shadow on the ground: a prism the hull of its footprint and its top moved by
 // −L.xz / L.y · h, a raised part its top's outline moved, a tree its crown's 16-gon moved by the shadow of 0.7 of its
-// height; the renders' radius cut drops a caster whose centroid (a tree's trunk) lies beyond it.
+// height.
 //
 // The sun moves them on the GPU, so nothing is made per sun bucket: stage T keeps each prism's footprint hull (hull2,
 // sun-free), each raised outline and each crown disc (geometry/Ground.cpp's build_shadows), and the vertex stage moves
 // them by the moment's sun. The hull of a footprint and its moved copy is the footprint's hull swept along the offset:
 // each hull point comes twice, before and after its turn, moved where the edge on that side faces the offset (its
-// outward normal · offset > 0), so the polygon over the doubled points is the swept hull, convex, a fan. Each frame
-// decides the radius cut per caster (kept at rest with the other decisions); the drawn shadows' triangles set the
-// stencil's shadow bit at the shadows' painter depth (not where a nearer object was drawn), and one triangle over the
-// frame composites th['shadow'] at shadow_op where the bit is set, clearing it.
+// outward normal · offset > 0), so the polygon over the doubled points is the swept hull, convex, a fan. The shadows'
+// triangles set the stencil's shadow bit at the shadows' painter depth (not where a nearer object was drawn), and one
+// triangle over the frame composites th['shadow'] at shadow_op where the bit is set, clearing it.
 //
 // The tests hold them to the port's own polygons: sun::shadows_of over the tile's casters (K8's hull2 of the footprint
 // and its moved top, rounded to millimetres), each kept where Camera.poly keeps it (900 px of margin for a solid's, 40
@@ -37,7 +36,7 @@
 //
 // The result is kept (key_shadow_mask): the grid, the mask and its blur are a function of what the steps read and of
 // nothing else (the camera, the mask's size, the sun's vector, the deviation and the opacity as printed, each casting
-// tile's place, records and radius cut), none of which a tile's fade, a label or the location's dot moves. Where it is
+// tile's place, records and those drawn), none of which a tile's fade, a label or the location's dot moves. Where it is
 // the last result's, that stands: no step runs and nothing is dispatched, and soft_fs draws the last result back.
 //
 // The grid, the mask and the blur's buffers are one of two entries (SoftShadowSlot, ENGINE.md's gain 17), not the
@@ -63,7 +62,6 @@
 #include <algorithm>
 #include <array>
 #include <bit>
-#include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <tuple>
@@ -75,17 +73,6 @@ namespace geo = atlas::geometry;
 namespace pm = atlas::pymath;
 
 namespace {
-
-/// render's `far`: math.hypot(x - TX, z - TZ) > RAD, the squares deciding where they tell.
-[[nodiscard]] bool far(double x, double z, double tx, double tz, double radius) noexcept {
-    const double dx = x - tx;
-    const double dz = z - tz;
-    const double d2 = (dx * dx) + (dz * dz);
-    const double r2 = radius * radius;
-    if (d2 < r2 * (1 - 1e-9)) return false;
-    if (d2 > r2 * (1 + 1e-9)) return true;
-    return pm::hypot(dx, dz) > radius;
-}
 
 using Push = layouts::ground_ground::PushConstants;
 using BlurPush = layouts::ground_shadow_blur::BlurPush;
@@ -140,30 +127,10 @@ void Ground::decide_shadows(const DrawnTile& t, TileDecisions& d) const {
     const geo::GroundTile& g = *t.ground;
     d.shadow_drawn.clear();
     if (!f.casting || g.no_shadows) return;
+    // every caster's, in a visible cell or not: its shadow may reach into one (the woods' are draw_over's:
+    // decide_woods)
     d.shadow_drawn.assign(g.shadows.size(), 0);
-    // the casters' (the woods' are draw_over's: decide_woods)
-    const std::uint32_t casters = g.woods_first();
-    if (f.engine && g.shadow_at[1] >= g.shadow_at[0]) {
-        // the tile's casters wholly within the radius or wholly beyond it, by the box of their points
-        const std::array<double, 4>& b = g.shadow_at;
-        const double nx = pm::max(0.0, pm::max(b[0] - f.target_x, f.target_x - b[1]));
-        const double nz = pm::max(0.0, pm::max(b[2] - f.target_z, f.target_z - b[3]));
-        const double fx = pm::max(std::abs(b[0] - f.target_x), std::abs(b[1] - f.target_x));
-        const double fz = pm::max(std::abs(b[2] - f.target_z), std::abs(b[3] - f.target_z));
-        const double r2 = f.radius * f.radius;
-        if ((fx * fx) + (fz * fz) < r2 * (1 - 1e-9)) {
-            std::fill_n(d.shadow_drawn.begin(), casters, std::uint8_t{1});
-            return;
-        }
-        if ((nx * nx) + (nz * nz) > r2 * (1 + 1e-9)) return;
-    }
-    for (std::uint32_t i = 0; i < casters; ++i) {
-        const geo::Shadow& sh = g.shadows[i];
-        // the radius cut, in engine mode (a solid's centroid, a tree's trunk); every caster counts, in a visible cell
-        // or not: its shadow may reach into one
-        if (f.engine && far(sh.at.x, sh.at.z, f.target_x, f.target_z, f.radius)) continue;
-        d.shadow_drawn[i] = 1;
-    }
+    std::fill_n(d.shadow_drawn.begin(), g.woods_first(), std::uint8_t{1});
 }
 
 void Ground::decide_woods(const view::Camera& cam, const DrawnTile& t, TileDecisions& d) const {
@@ -174,8 +141,7 @@ void Ground::decide_woods(const view::Camera& cam, const DrawnTile& t, TileDecis
     const std::uint32_t first = g.woods_first();
     for (std::uint32_t i = 0; i < g.woods.size(); ++i) {
         const geo::ShadowTree& n = g.woods[i];
-        // `if far(n['x'], n['z']): continue`; c = cam.cam((x, h * 0.7, z)), from 4 m; q0 within 30 px of the picture
-        if (f.engine && far(n.x, n.z, f.target_x, f.target_z, f.radius)) continue;
+        // c = cam.cam((x, h * 0.7, z)), from 4 m; q0 within 30 px of the picture
         const view::Vec3 crown{n.x, n.h * 0.7, n.z};
         if (cam.cam(crown).z < 4) continue;
         const std::optional<view::Vec2> q0 = cam.proj(crown);
@@ -216,12 +182,6 @@ void Ground::decide_tracks() {
         const geo::GroundTile& g = *f.tiles[tr.tile].ground;
         const view::Camera& cam = *f.tiles[tr.tile].cam; // in the tile's own frame
         const geo::ShadowTrack& st = g.tracks[tr.track];
-        // `if all(far(*p) for p in tr['pts'][::4] + [tr['pts'][-1]]): continue`
-        if (f.engine && std::ranges::all_of(st.cut, [&](const std::array<double, 2>& p) {
-                return far(p[0], p[1], f.target_x, f.target_z, f.radius);
-            })) {
-            continue;
-        }
         const geo::Polyline& pl = g.polylines[st.polyline];
         const std::span<const geo::P2> pts = std::span(g.points).subspan(pl.first, pl.count);
         const std::span<const double> ys = std::span(g.heights).subspan(pl.height, pl.count);
@@ -595,8 +555,8 @@ void Ground::key_shadow_mask(const std::vector<std::uint32_t>& words, const fram
     // tile by its entry in the table: its handle and its heap's base (another tile in the same range is another key),
     // its place as the steps read it (the offset's xyz and the scale's x, eye_relative: not its fade, scale.w, nor the
     // dither's start, offset.w, which none of them reads), its shadows' points and records, how many it casts, and
-    // which of them the frame draws (the radius cut). A tile that casts none is read by no step. So the key holds
-    // through a tile's fade, a label's and the location's dot; a moving camera makes it again each frame.
+    // which of them the frame draws. A tile that casts none is read by no step. So the key holds through a tile's fade,
+    // a label's and the location's dot; a moving camera makes it again each frame.
     static_assert(sizeof(shaders::FrameCamera) == frame_camera_words * sizeof(std::uint32_t));
     std::array<std::uint32_t, frame_camera_words> camera{};
     std::memcpy(camera.data(), &state.block.camera, sizeof(shaders::FrameCamera));

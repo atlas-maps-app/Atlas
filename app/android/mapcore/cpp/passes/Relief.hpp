@@ -6,7 +6,7 @@
 // One deferred multiply, not light in every ground stage: the opaque ground draws top layer first with depth, so every
 // layer on the plane shares one light, and lighting what they left in the frame once equals lighting each of them. It
 // costs one fragment a pixel, and no stage of the ground changes: a frame without relief (the terrain off, no terrain
-// pack, engine mode) records nothing of this pass and is byte for byte the frame before it. The phase lies in the
+// pack) records nothing of this pass and is byte for byte the frame before it. The phase lies in the
 // translucent slot after the ground's shadows (ground_order::shadows) and before the quays, the night's pools and
 // what stands up; its depth test passes on the ground's painter depths alone (relief.slang).
 //

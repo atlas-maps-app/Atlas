@@ -113,10 +113,10 @@ struct FrameState {
     style::ThemeBlock theme{};
     /// The camera rests (the camera state's rest flag): the vertex stage snaps.
     bool rest = false;
-    /// The screen fields are read where the ground lies (FrameOptions::grounded, outside engine mode).
+    /// The screen fields are read where the ground lies (FrameOptions::grounded).
     bool grounded = false;
-    /// The frame takes the terrain's relief (FrameInputs::terrain, outside engine mode: the renders' own frames lie on
-    /// flat ground): the scene walks its relief tiles, and the relief pass lights what they hold (`relief` below).
+    /// The frame takes the terrain's relief (FrameInputs::terrain): the scene walks its relief tiles, and the relief
+    /// pass lights what they hold (`relief` below).
     bool terrain = false;
     Mode mode = Mode::structural;
     /// The block set 0 holds this frame.
@@ -145,8 +145,8 @@ struct FrameState {
     /// to 18 km from the target, and without the world's packs, nothing.
     const scene::WorldFrame* world = nullptr;
     /// What the frame lights of the terrain's relief (ENGINE.md part 6, terrain; scene/Relief.hpp; the relief pass's),
-    /// or null: no terrain pack, the terrain switched off (FrameInputs::terrain), or engine mode, whose frames are the
-    /// renders' flat ground. And whether the light takes the sky-view (FrameInputs::sky_view).
+    /// or null: no terrain pack, or the terrain switched off (FrameInputs::terrain). And whether the light takes the
+    /// sky-view (FrameInputs::sky_view).
     const scene::ReliefFrame* relief = nullptr;
     bool sky_view = true;
     /// The user's palette (FrameInputs::palette; null: today's), which the passes that draw by it read.
@@ -217,7 +217,7 @@ struct FrameOptions {
     /// (COMPOSITE_CLOUD_GROUND) and the water's ripple, each keeping its place while the map moves and scaling with the
     /// zoom, instead of at the screen's own pixels as the renders read them (the user, 28 October: "The clouds cast
     /// their shadows in their places again?", "The water ripples should scale in size when zooming in and out but still
-    /// fixed to their positions"). Never in engine mode: the renders' own frames.
+    /// fixed to their positions").
     bool grounded = false;
     /// The passes the frame records, a bit each in the registry's order (bit i is passes()[i]'s): every one by
     /// default. A tool measuring what each pass costs the GPU leaves one out at a time (tests/frame/

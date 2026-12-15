@@ -49,9 +49,9 @@ constexpr std::size_t table_entries = 256 * text::face_count;
 
 } // namespace
 
-double canal_names_radius(std::optional<double> view_radius, double dist, bool engine_mode) noexcept {
+double canal_names_radius(std::optional<double> view_radius, double dist) noexcept {
     if (view_radius && *view_radius > 0) return *view_radius;
-    return engine_mode ? 1e9 : view::live_names_radius(dist);
+    return view::live_names_radius(dist);
 }
 
 GroundText::~GroundText() { GroundText::release(); }
@@ -290,9 +290,7 @@ void GroundText::update(const frame::FrameState& state) {
     if (!state.view.has_value() || state.camera.leaves_out(style::camera_part::ground_text)) return;
     gather(state);
     const view::Camera& cam = state.view->camera();
-    const double radius = state.placed ? canal_names_radius(state.placed->number("radius"), state.placed->dist(),
-                                                            state.camera.has(style::camera_flag::engine_mode))
-                                       : 1e9;
+    const double radius = state.placed ? canal_names_radius(state.placed->number("radius"), state.placed->dist()) : 1e9;
     const text::CanalView view{.camera = &cam,
                                .target_x = cam.spec().target.x,
                                .target_z = cam.spec().target.z,

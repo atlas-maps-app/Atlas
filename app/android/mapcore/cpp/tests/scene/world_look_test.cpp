@@ -120,7 +120,7 @@ TEST_CASE("the ladder: its weights are 0 up to their first knot and 1 from their
     CHECK(!typed->ladder.has_value());
 }
 
-TEST_CASE("the clouds' shadows on the app's map: whole to 18 km, none from 75 km, kept in the engine's mode") {
+TEST_CASE("the clouds' shadows on the app's map: whole to 18 km, none from 75 km, kept off it") {
     const tiles::WorldLadder l = load::world_ladder();
     // whole up to the ladder's from (the home's 430 m, the board's 2,300 m, 18 km)
     for (const double d : {430.0, 2'300.0, 10'000.0, 17'999.0, 18'000.0}) {
@@ -137,7 +137,7 @@ TEST_CASE("the clouds' shadows on the app's map: whole to 18 km, none from 75 km
         INFO("at " << d << " m");
         CHECK(scene::clouds_gone(l, d, true) >= 1.0);
     }
-    // off the grounded map (the engine's mode, its own clouds) nothing is taken
+    // off the grounded map (its own clouds) nothing is taken
     for (const double d : {430.0, 30'000.0, 300'000.0}) CHECK(scene::clouds_gone(l, d, false) == 0.0);
 }
 

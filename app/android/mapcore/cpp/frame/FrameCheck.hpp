@@ -44,8 +44,8 @@ namespace atlas::frame {
 inline constexpr std::array<std::string_view, 5> frame_check_passes{"composite", "ground", "buildings", "trees",
                                                                     "things"};
 
-/// The check's camera: the engine references' home on S1 at rest, as the app writes it (no engine mode; the world's
-/// choice of pack).
+/// The check's camera: the engine references' home on S1 at rest, as the app writes it (the world's choice of
+/// pack).
 [[nodiscard]] style::CameraState frame_check_camera() noexcept;
 
 /// The check's moment: amsterdam.py's sunny moment of 1 October 2026, 16:00, as Kotlin writes it (tests/style/

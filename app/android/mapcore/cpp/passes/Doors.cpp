@@ -20,7 +20,6 @@
 #include "text/Fonts.hpp"
 #include "text/Utf8.hpp"
 #include "view/Frames.hpp"
-#include "view/Ladder.hpp"
 
 #include <algorithm>
 #include <bit>
@@ -264,17 +263,8 @@ std::vector<DoorShape> door_shapes(const frame::FrameState& state, std::uint32_t
         return out;
     }
     const view::Camera& cam = state.view->camera();
-    // far(n['x'], n['z']): the renders' radius cut, as the ranks cut the doors' items (frame/FrameBuilder.cpp), in
-    // engine mode about the view's target
-    std::optional<std::array<double, 3>> cut; // radius, x, z
-    if (state.camera.has(style::camera_flag::engine_mode) && state.placed) {
-        if (const auto radius = state.placed->number("radius")) {
-            const view::Vec3 target = state.placed->camera().target;
-            cut = std::array{*radius, target.x, target.z};
-        }
-    }
-    // the cover's doors, each tile's once: those the port's tests keep (`far`, the node 2 to 75 m deep, the wall facing
-    // the eye), which alone take spots, in S['nodes'] order
+    // the cover's doors, each tile's once: those the port's tests keep (the node 2 to 75 m deep, the wall facing the
+    // eye), which alone take spots, in S['nodes'] order
     struct At {
         geometry::Door door;
         std::uint32_t row = 0;
@@ -327,7 +317,6 @@ std::vector<DoorShape> door_shapes(const frame::FrameState& state, std::uint32_t
             if (row >= table.size() || table[row] == sh::RANK_NONE) continue;
             const geometry::Door d =
                 convert ? placed(doors->doors[i], t.drawn->frame, *state.ground_frame) : doors->doors[i];
-            if (cut && view::java_hypot(d.x - (*cut)[1], d.z - (*cut)[2]) > (*cut)[0]) continue;
             const double d0 = cam.depth({d.x, 1.0, d.z});
             if (d0 < 2 || d0 > 75) continue;
             const view::Vec3 nrm = vnorm({d.uz, 0.0, -d.ux});

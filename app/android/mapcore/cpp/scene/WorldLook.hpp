@@ -47,7 +47,7 @@ struct LadderWeights {
 
 /// The share of the clouds' shadows on the ground the camera's `distance` takes on the app's map (`grounded`): none up
 /// to the ladder's `from` (18 km), beyond it the caps' weight, whole from 75 km, where the frame drops their step
-/// (frame/FrameBuilder.cpp). Off the grounded map (the engine's mode) none.
+/// (frame/FrameBuilder.cpp). Off the grounded map none.
 [[nodiscard]] double clouds_gone(const tiles::WorldLadder& ladder, double distance, bool grounded) noexcept;
 
 /// A point of the planet, degrees.

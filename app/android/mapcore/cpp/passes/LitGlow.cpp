@@ -1,7 +1,7 @@
 // The lit streets at night (passes/Ground.hpp; ENGINE.md step 4, the night; render/amsterdam.py:821's lit=yes streets,
-// R/Amsterdam.kt nightLight): each lit road's runs of points ahead of the near plane, within the radius cut, stroked
-// at the road's width at their mean depth, in S['roads']'s order across the drawn tiles, as render's night light
-// appends them to `pools` after the quay walls, before the lamps' pools:
+// R/Amsterdam.kt nightLight): each lit road's runs of points ahead of the near plane, stroked at the road's width at
+// their mean depth, in S['roads']'s order across the drawn tiles, as render's night light appends them to `pools` after
+// the quay walls, before the lamps' pools:
 //   `<g fill="none" stroke="#FFB866" stroke-linecap="round" stroke-linejoin="round" opacity=".3" (.4 without weather)
 //   filter="url(#litglow)" style="mix-blend-mode:screen">`, each run `<path d="M…" stroke-width="%.1f"/>`, the width
 //   max(0.8, (w + 1, or 3 without weather) · focal / the run's mean depth);
@@ -137,8 +137,8 @@ void Ground::decide_lit(const view::Camera& view_cam) {
         const geo::GroundTile& g = *f.tiles[s.tile].ground;
         const view::Camera& cam = *f.tiles[s.tile].cam; // in the tile's own frame
         const geo::LitRoad& road = g.lit_roads[s.k];
-        // for pt in r['pts'] + [None]: a point ahead (c[2] > 2) within the radius joins the run; anything else ends it,
-        // and a run of two points or more is a path
+        // for pt in r['pts'] + [None]: a point ahead (c[2] > 2) joins the run; anything else ends it, and a run of two
+        // points or more is a path
         auto first = static_cast<std::uint32_t>(f.lit_run_points.size());
         pm::Summer depths;
         const auto end_run = [&] {
@@ -157,14 +157,12 @@ void Ground::decide_lit(const view::Camera& view_cam) {
         };
         for (std::uint32_t k = 0; k < road.line_count; ++k) {
             const geo::P2& q = g.lit_lines[road.line + k];
-            if (!(f.engine && beyond_radius(q.x, q.z, f.target_x, f.target_z, f.radius))) {
-                const view::Vec3 c = cam.cam({q.x, 0.06, q.z});
-                if (c.z > 2) {
-                    const view::Vec2 p = cam.pc(c);
-                    f.lit_run_points.push_back(f.exact ? view::Vec2{printed(p.x, 1), printed(p.y, 1)} : p);
-                    depths.add(c.z);
-                    continue;
-                }
+            const view::Vec3 c = cam.cam({q.x, 0.06, q.z});
+            if (c.z > 2) {
+                const view::Vec2 p = cam.pc(c);
+                f.lit_run_points.push_back(f.exact ? view::Vec2{printed(p.x, 1), printed(p.y, 1)} : p);
+                depths.add(c.z);
+                continue;
             }
             end_run();
         }

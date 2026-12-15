@@ -202,8 +202,7 @@ TEST_CASE("ground: a frame of more lines than an instance word's runs draws the 
     const std::array<std::int32_t, 4> se = tiles::tile_box(window_of(windows - 1));
     const double mid_lat = ((nw[2] + se[0]) / 2.0) / 1e7;
     const double mid_lon = (((nw[1] + se[3]) / 2.0) / 1e7) + (4.0 * inset);
-    style::CameraState camera = test::s1_camera(mid_lat, mid_lon, 0.0, 45.0, 9'000.0);
-    camera.flags &= static_cast<std::uint32_t>(~style::camera_flag::engine_mode);
+    const style::CameraState camera = test::s1_camera(mid_lat, mid_lon, 0.0, 45.0, 9'000.0);
     auto output = gpu::Offscreen::create(device, {.width = camera.width_px, .height = camera.height_px}, 2);
     ATLAS_REQUIRE(output.has_value(), output.error().text());
     const gpu::Configuration config{.config = gpu::FrameConfig::c,

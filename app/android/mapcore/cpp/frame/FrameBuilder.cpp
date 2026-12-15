@@ -410,7 +410,7 @@ bool FrameBuilder::derive(std::uint64_t number, std::uint32_t slot, const gpu::O
     state_.house = nullptr;
     state_.house_place = {};
     state_.palette = inputs_.palette;
-    state_.terrain = inputs_.terrain && !cam.has(style::camera_flag::engine_mode);
+    state_.terrain = inputs_.terrain;
     state_.sky_view = inputs_.sky_view;
     state_.relief = nullptr;
     // Atlas's guesses off (the user's palette): the map leaves out the buildings' parts it guesses, and draws a guessed
@@ -454,8 +454,7 @@ bool FrameBuilder::derive(std::uint64_t number, std::uint32_t slot, const gpu::O
     // over the screen thins with it, so it has gone where its steps end (below). The clouds' shadows on the ground
     // (the app's map) go sooner, with the caps' weight, gone by 75 km: their field is read once a pixel off the flat
     // ground, so further out it streaks, and the world bends away from it
-    const bool engine = cam.has(style::camera_flag::engine_mode);
-    state_.grounded = options_.grounded && !engine;
+    state_.grounded = options_.grounded;
     double space = -1.0; // the ladder's weight of space where the world bends (under 0: it does not)
     if (const tiles::Style* world = load::world_style(); world != nullptr && world->ladder) {
         const tiles::WorldLadder& far = *world->ladder;
@@ -479,7 +478,7 @@ bool FrameBuilder::derive(std::uint64_t number, std::uint32_t slot, const gpu::O
             state_.theme.haze_max * settings.haze_scale, settings.haze0, settings.haze1, settings.height, space);
     }
     shaders::FrameBlock& b = state_.block;
-    b.camera = state_.view->block(state_.rest, engine, number);
+    b.camera = state_.view->block(state_.rest, number);
     // the depth attachment's scale, and the painter switch (the owner mode reads painter slots back from the depth)
     if (depth24_) b.camera.flags.x |= shaders::CAMERA_DEPTH24;
     if (options_.painter || options_.owners) b.camera.flags.x |= shaders::CAMERA_PAINTER;
@@ -502,7 +501,6 @@ bool FrameBuilder::derive(std::uint64_t number, std::uint32_t slot, const gpu::O
     b.layers = view::block_of(*state_.layers, state_.theme, steps, levels_);
     std::uint32_t mode = 0;
     if (state_.mode == Mode::full) mode |= shaders::FRAME_FULL;
-    if (engine) mode |= shaders::FRAME_ENGINE;
     if (state_.theme.has(style::theme_flag::night)) mode |= shaders::FRAME_NIGHT;
     if (!options_.grain) mode |= shaders::FRAME_NO_GRAIN;
     if (cam.leaves_out(style::camera_part::leaf_filters)) mode |= shaders::FRAME_NO_CROWNS;
@@ -625,6 +623,7 @@ void FrameBuilder::stage_f() {
     if (state_.items != nullptr) {
         RankOptions options{.ground_slots = ground};
         options.grounded = state_.grounded;
+        // the buildings' test's alone (style::camera_flag::engine_mode: no state carries it in)
         if (state_.camera.has(style::camera_flag::engine_mode) && state_.placed) {
             if (const auto radius = state_.placed->number("radius")) {
                 const view::Vec3 target = state_.placed->camera().target;

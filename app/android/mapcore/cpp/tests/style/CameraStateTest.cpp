@@ -129,6 +129,16 @@ TEST_CASE("a keep-out shape carries the chrome's fade beside its frosting") {
     CHECK(got->keep_outs()[1].alpha() == doctest::Approx(63.0 / 127.0));
 }
 
+TEST_CASE("a camera state with the bits of the renders' mode, 2 and 4, is refused as any unknown flag's is") {
+    CHECK((flag::known & 6U) == 0U);
+    for (const std::uint32_t bits : {2U, 4U, 6U}) {
+        CameraState s = home();
+        s.flags |= bits;
+        INFO("the flags " << s.flags);
+        CHECK(refusal(s) == CameraError::flags);
+    }
+}
+
 TEST_CASE("a camera state out of its ranges is refused, with the reason") {
     std::array<std::byte, 512> short_state{}; // version 1's size
     CHECK(atlas::style::read_camera_state(short_state).error() == CameraError::size);

@@ -149,8 +149,8 @@ public:
     }
 
     /// The camera as the GPU reads it (camera.slang's FrameCamera): in float, relative to the eye. `rest` turns the
-    /// snapping at rest on; `engine` the renders' radius cut.
-    [[nodiscard]] shaders::FrameCamera block(bool rest, bool engine, std::uint64_t frame) const noexcept;
+    /// snapping at rest on.
+    [[nodiscard]] shaders::FrameCamera block(bool rest, std::uint64_t frame) const noexcept;
 
     /// The place relative to the eye of a tile whose south-west corner at street level is `origin` in the frame's
     /// metres, `scale` frame metres per tile metre along x (camera.slang's TilePlace), with fade `fade`: composed in

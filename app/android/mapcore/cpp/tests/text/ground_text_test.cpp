@@ -182,23 +182,20 @@ TEST_CASE("over a pack without views a live frame's names take the canal ring's 
     const view::Camera cam = camera();
     const std::vector<CanalCandidate> candidates{candidate(0, "Prinsengracht", 2000, 0, 1, 0),
                                                  candidate(1, "Prinsengracht", 50, -40, 1, 0)};
-    CanalView engine = view_of(cam);
-    engine.radius = passes::canal_names_radius(std::nullopt, 400, true); // engine mode: none, as the renders draw it
-    CHECK(engine.radius == 1e9);
-    const auto far = text::canal_rule(candidates, engine);
+    CanalView bare = view_of(cam);
+    bare.radius = 1e9; // none, as in a frame without a ladder
+    const auto far = text::canal_rule(candidates, bare);
     ATLAS_REQUIRE(far.size() == 1);
     CHECK(far[0].candidate == 0);
     CanalView live = view_of(cam);
-    live.radius = passes::canal_names_radius(std::nullopt, 400, false);
+    live.radius = passes::canal_names_radius(std::nullopt, 400);
     CHECK(live.radius == 350); // the canal ring's 1,400 m at 1,600, scaled
     const auto near = text::canal_rule(candidates, live);
     ATLAS_REQUIRE(near.size() == 1);
     CHECK(near[0].candidate == 1);
-    // A pack with views keeps its own radius in either mode; a radius of 0 is none.
-    CHECK(passes::canal_names_radius(1400.0, 1600, false) == 1400);
-    CHECK(passes::canal_names_radius(1400.0, 1600, true) == 1400);
-    CHECK(passes::canal_names_radius(0.0, 400, false) == 350);
-    CHECK(passes::canal_names_radius(0.0, 400, true) == 1e9);
+    // A pack with views keeps its own radius; a radius of 0 is none.
+    CHECK(passes::canal_names_radius(1400.0, 1600) == 1400);
+    CHECK(passes::canal_names_radius(0.0, 400) == 350);
 }
 
 TEST_CASE("a frame cell's windows are each a source of their own: two windows' canals, each its window's first label, "

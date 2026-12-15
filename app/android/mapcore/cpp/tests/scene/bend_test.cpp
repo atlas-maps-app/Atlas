@@ -108,7 +108,7 @@ TEST_CASE("the bend: up to 18 km the frame's camera and every point are as befor
         const view::Vec3 p{1234.5, -3.25, -98'765.4321};
         const view::Vec3 q = v.bent(p);
         CHECK(std::bit_cast<std::uint64_t>(q.y) == std::bit_cast<std::uint64_t>(p.y));
-        const shaders::FrameCamera b = v.block(false, false, 7);
+        const shaders::FrameCamera b = v.block(false, 7);
         CHECK(std::bit_cast<std::uint32_t>(b.device.w) == 0U);
         CHECK(b.flags.z == 0U);
         CHECK(b.flags.w == 0U);
@@ -120,7 +120,7 @@ TEST_CASE("the bend: up to 18 km the frame's camera and every point are as befor
     const view::View v(spec_of(60.0, 50'000.0), device);
     CHECK(v.drop() == view::drop_of(50'000.0));
     CHECK(v.drop() > 0.0);
-    const shaders::FrameCamera b = v.block(false, false, 7);
+    const shaders::FrameCamera b = v.block(false, 7);
     CHECK(b.device.w == static_cast<float>(v.drop()));
     const view::Vec3& eye = v.camera().eye();
     CHECK(hlsl::asfloat(b.flags.z) == static_cast<float>(0.0 - eye.x));

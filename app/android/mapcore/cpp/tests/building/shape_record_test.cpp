@@ -49,7 +49,7 @@ using atlas::hlsl::float4;
     for (const bool rest : {false, true}) {
         for (const std::uint32_t flags :
              {0U, sh::CAMERA_DEPTH24, sh::CAMERA_PAINTER, sh::CAMERA_DEPTH24 | sh::CAMERA_PAINTER}) {
-            sh::FrameCamera cam = v.block(rest, false, 0);
+            sh::FrameCamera cam = v.block(rest, 0);
             cam.flags.x |= flags;
             out.push_back(cam);
         }

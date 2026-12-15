@@ -77,7 +77,7 @@ hlsl::float4 turn_of(std::uint32_t quarter_turns) noexcept {
     }
 }
 
-shaders::FrameCamera View::block(bool rest, bool engine, std::uint64_t frame) const noexcept {
+shaders::FrameCamera View::block(bool rest, std::uint64_t frame) const noexcept {
     const Camera& c = camera_;
     shaders::FrameCamera b{};
     b.right = {f32(c.right().x), f32(c.right().y), f32(c.right().z), f32(c.cx())};
@@ -88,8 +88,7 @@ shaders::FrameCamera View::block(bool rest, bool engine, std::uint64_t frame) co
     const double h = device_.height_px > 0 ? static_cast<double>(device_.height_px) : 1.0;
     b.device = {f32(2.0 / w), f32(2.0 / h), f32(1.0 / device_.density), f32(drop_)};
     b.turn = turn_of(device_.quarter_turns);
-    b.flags = {(rest ? shaders::CAMERA_REST : 0U) | (engine ? shaders::CAMERA_ENGINE_MODE : 0U),
-               static_cast<std::uint32_t>(frame & 0xFFFF'FFFFU), 0U, 0U};
+    b.flags = {rest ? shaders::CAMERA_REST : 0U, static_cast<std::uint32_t>(frame & 0xFFFF'FFFFU), 0U, 0U};
     // the bend's target from the eye, where the ground bends (0 bits up to 18 km, so the block is as before)
     if (drop_ != 0.0) {
         const Vec3& t = c.spec().target;

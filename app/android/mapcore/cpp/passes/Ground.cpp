@@ -147,19 +147,6 @@ Box box_test(const view::Camera& cam, const geo::Fill& f, double y, double margi
     return Box::unknown;
 }
 
-bool near_line(const GroundFrame& f, std::span<const geo::P2> line, const std::array<double, 4>& near) {
-    if (near[1] >= near[0]) {
-        const double nx = pymath::max(0.0, pymath::max(near[0] - f.target_x, f.target_x - near[1]));
-        const double nz = pymath::max(0.0, pymath::max(near[2] - f.target_z, f.target_z - near[3]));
-        const double fx = pymath::max(std::abs(near[0] - f.target_x), std::abs(near[1] - f.target_x));
-        const double fz = pymath::max(std::abs(near[2] - f.target_z), std::abs(near[3] - f.target_z));
-        const double r2 = f.radius * f.radius;
-        if ((fx * fx) + (fz * fz) < r2 * (1 - 1e-9)) return true;  // every sample within
-        if ((nx * nx) + (nz * nz) > r2 * (1 + 1e-9)) return false; // none
-    }
-    return geo::near_radius(line, f.target_x, f.target_z, f.radius);
-}
-
 Box cell_test(const view::Camera& cam, const geo::CellBox& c) {
     if (c.empty()) return Box::outside;
     double min_x = std::numeric_limits<double>::infinity();
@@ -611,12 +598,11 @@ namespace {
         put(v.y);
         put(v.z);
     }
-    for (const double v : {cam.focal(), cam.cx(), cam.cy(), cam.width(), cam.height(), cam.near(), f.radius, f.target_x,
-                           f.target_z, f.ground_r}) {
+    for (const double v : {cam.focal(), cam.cx(), cam.cy(), cam.width(), cam.height(), cam.near(), f.ground_r}) {
         put(v);
     }
-    k.bits[n++] = (f.weather ? 1U : 0U) | (f.night ? 2U : 0U) | (f.engine ? 4U : 0U) | (f.casting ? 8U : 0U) |
-                  (f.park_sun ? 16U : 0U) | (f.wet ? 32U : 0U) | (f.plain_roofs ? 64U : 0U) | (f.world ? 128U : 0U);
+    k.bits[n++] = (f.weather ? 1U : 0U) | (f.night ? 2U : 0U) | (f.casting ? 8U : 0U) | (f.park_sun ? 16U : 0U) |
+                  (f.wet ? 32U : 0U) | (f.plain_roofs ? 64U : 0U) | (f.world ? 128U : 0U);
     k.bits[n++] = f.left_out;
     return k;
 }
@@ -642,20 +628,11 @@ bool Ground::decide(const frame::FrameState& state) {
     f.weather = state.theme.has(style::theme_flag::weather);
     f.night = state.theme.has(style::theme_flag::night);
     f.wet = state.theme.has(style::theme_flag::wet);
-    f.engine = state.camera.has(style::camera_flag::engine_mode) && state.placed.has_value();
     f.grounded = state.grounded;
-    f.radius = 0;
     f.ground_r = view::default_ground_r;
-    f.target_x = 0;
-    f.target_z = 0;
     if (state.placed) {
-        if (const auto r = state.placed->number("radius")) f.radius = *r;
         if (const auto g = state.placed->number("ground_r")) f.ground_r = *g;
-        const view::Vec3 t = state.placed->camera().target;
-        f.target_x = t.x;
-        f.target_z = t.z;
     }
-    if (f.radius == 0) f.engine = false;
     // the ground shadows: `if not night and L[1] > 0` (and the region's no_shadows, per tile), toward the moment's sun
     const sun::Sun light = sun::bucket_of(state.theme).sun;
     f.sun_x = light.x;
@@ -780,7 +757,6 @@ bool Ground::decide(const frame::FrameState& state) {
                                       .kind = e.kind,
                                       .cell = e.cell,
                                       .points = e.count > 0,
-                                      .line = e.line_count > 0,
                                       .core = e.core});
             }
             hot->strokes.reserve(t.ground->strokes.size());
@@ -1054,11 +1030,6 @@ void Ground::decide_tile(const view::Camera& cam, const DrawnTile& t, TileDecisi
         const Box cell = h.cell < geo::max_cells ? cells[h.cell] : Box::outside;
         if (cell == Box::outside) continue; // (and a cell the cover does not show)
         if (canopy && f.night) continue;    // the canopy by day only
-        // draw_over's radius cut, in engine mode
-        if (f.engine && h.line) {
-            const geo::Fill& fill = g.fills[i];
-            if (!near_line(f, std::span(g.points).subspan(fill.line, fill.line_count), fill.near)) continue;
-        }
         bool drawn = false;
         // what the margin test is known to say of it: its cell's, else its core's (a fill without points lies in
         // neither's box)

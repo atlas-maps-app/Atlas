@@ -23,8 +23,8 @@ TEST_CASE("the projector puts points where the vertex stage does, snapped as '%.
                         .cx = std::nullopt,
                         .cy = 440},
                        {.density = 1080.0 / 412.0, .width_px = 1080, .height_px = 2400, .quarter_turns = 0});
-    const view::Projector moving(v.block(false, false, 0));
-    const view::Projector resting(v.block(true, false, 0));
+    const view::Projector moving(v.block(false, 0));
+    const view::Projector resting(v.block(true, 0));
     CHECK_FALSE(moving.rests());
     CHECK(resting.rests());
     const view::Vec3 origin{0, 0, -1024};

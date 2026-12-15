@@ -132,23 +132,6 @@ constexpr double pole_least_px = 0.25;
 /// Whether the moment is night.
 [[nodiscard]] bool night_of(const style::ThemeBlock& th) noexcept { return (th.flags & style::theme_flag::night) != 0; }
 
-/// The engine mode's radius cut (FrameBuilder's: the placed view's radius about its target), if any.
-struct RadiusCut {
-    bool on = false;
-    double x = 0;
-    double z = 0;
-    double radius = 0;
-};
-
-[[nodiscard]] RadiusCut radius_cut(const frame::FrameState& state) {
-    RadiusCut r;
-    if (!state.camera.has(style::camera_flag::engine_mode) || !state.placed) return r;
-    const std::optional<double> radius = state.placed->number("radius");
-    if (!radius) return r;
-    const view::Vec3 target = state.placed->camera().target;
-    return {.on = true, .x = target.x, .z = target.z, .radius = *radius};
-}
-
 } // namespace
 
 std::vector<hlsl::uint4> item_words(const geometry::TileRegionItems& items, double origin_x, double origin_y,
@@ -669,7 +652,6 @@ gpu::Result<void> Items::build(scene::TileBuild& b) const {
     b.out().ranges[0] = range;
     auto layout = std::make_shared<ItemTile>();
     layout->items = g.items;
-    layout->tracks = g.tracks;
     for (const scene::ItemSpec& item : g.specs) b.add_item(item);
     const std::size_t bytes = sizeof(ItemTile) + (g.items.size() * sizeof(geometry::RegionItem));
     b.keep(std::shared_ptr<const ItemTile>(std::move(layout)), bytes);
@@ -686,7 +668,6 @@ void Items::drawn(const frame::FrameState& state, std::vector<Drawn>& out) const
     const std::span<const scene::CoverTile> tiles = state.cover->upright();
     const std::span<const std::uint8_t> cells =
         state.items != nullptr ? state.items->cell() : std::span<const std::uint8_t>();
-    const RadiusCut cut = radius_cut(state);
     const bool night = night_of(state.theme);
     const view::Camera& camera = state.view->camera();
     const double focal = camera.focal();
@@ -709,10 +690,9 @@ void Items::drawn(const frame::FrameState& state, std::vector<Drawn>& out) const
         };
         const std::uint32_t first = scene::first_of(*t.drawn, me, kind_);
         const std::span<const std::uint32_t> rows(t.drawn->rows);
-        // coasters.draw's walk along each track (passes/CoasterWalk.hpp): its radius cut at every fourth of its points
-        // and its last; the pieces it draws and the posts it puts (a wooden coaster's braced back to the post before)
+        // coasters.draw's walk along each track (passes/CoasterWalk.hpp): the pieces it draws and the posts it puts (a
+        // wooden coaster's braced back to the post before)
         std::uint32_t walk_track = std::numeric_limits<std::uint32_t>::max();
-        bool walk_far = false;
         CoasterWalk walk;
         std::optional<std::uint32_t> last_post;
         const auto in_picture = [&](const view::Vec2& q, double margin) {
@@ -727,16 +707,7 @@ void Items::drawn(const frame::FrameState& state, std::vector<Drawn>& out) const
                     walk_track = it.track;
                     walk.start();
                     last_post.reset();
-                    walk_far = false;
-                    if (cut.on && it.track < items->tracks.size()) {
-                        walk_far =
-                            std::ranges::all_of(items->tracks[it.track].cut, [&](const std::array<double, 2>& p) {
-                                const view::Vec3 q = drawn_point(p[0], p[1]);
-                                return view::java_hypot(q.x - cut.x, q.z - cut.z) > cut.radius;
-                            });
-                    }
                 }
-                if (walk_far) continue;
                 const std::array<double, 2> a2{it.x, it.z};
                 const std::array<double, 2> b2{it.bx, it.bz};
                 const CoasterWalk::Step step = walk.step(camera, drawn_point(it.x, it.z), drawn_point(it.bx, it.bz),
@@ -769,14 +740,6 @@ void Items::drawn(const frame::FrameState& state, std::vector<Drawn>& out) const
             d.az = a.z;
             d.bx = b.x;
             d.bz = b.z;
-            // a segment's radius cut: `if far(*a) and far(*b): continue` (a point item's the ranks')
-            const bool segment = it.kind == geometry::RegionItemKind::gantry ||
-                                 it.kind == geometry::RegionItemKind::conveyor ||
-                                 it.kind == geometry::RegionItemKind::power;
-            if (segment && cut.on && view::java_hypot(a.x - cut.x, a.z - cut.z) > cut.radius &&
-                view::java_hypot(b.x - cut.x, b.z - cut.z) > cut.radius) {
-                continue;
-            }
             d.choice = item_choice(it, d.depth, focal, night);
             if (!d.choice.drawn) continue;
             d.choice.flags |= walked;

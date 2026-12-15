@@ -29,7 +29,7 @@ inline constexpr std::size_t bands = 4;
 /// An item's flags.
 namespace item_flag {
 inline constexpr std::uint16_t near_plane = 1; ///< its bounds may reach within the near plane (the clipping variant)
-inline constexpr std::uint16_t radius = 2;     ///< the renders' radius cut applies to it (in engine mode)
+inline constexpr std::uint16_t radius = 2;     ///< the renders' radius cut applies to it (RankOptions::radius_cut)
 /// It is masked: a coarser pack's item whose reference point lies inside the active pack's box (D3), never drawn.
 inline constexpr std::uint16_t masked = 4;
 /// It is drawn only in the app's map (FrameState::grounded): a bridge's railing at the edges of its street as wide as

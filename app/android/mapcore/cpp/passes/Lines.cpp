@@ -6,15 +6,15 @@
 // the near plane (line_d), butt caps, miter joins; a sett road's lines each where both its ends are, the path one layer
 // (shaders/ground/setts.slangh).
 //
-// Each frame (on the render thread): every stroke of the visible cells is decided as the port decides it (draw_over's
-// radius cut in engine mode, a big road's lines only with its asphalt and over 0.3 px, a bridge's only by day without
-// weather) and takes its width (a fixed one, or px at its line's middle point, printed '%.2f' at rest); the drawn ones
-// become runs (a polyline each, its tile, its points' first word in the lines heap, its height, width, colour and
-// painter slot) and the runs' segments instances, in the renders' order: draw_over's in the over phase, the marks in
-// theirs. One instanced draw each: every segment a quad whose coverage the line stage finds as RefRaster does
-// (shaders/ground/ground.slang). A polyline of more segments than an instance word holds (16,384: a national park's
-// edge, which stage P files whole) is drawn in pieces, a run each, its joins and dashes running on across a cut
-// (passes/LinePieces.hpp); a sett road's courses that many are left out (lines_left_out).
+// Each frame (on the render thread): every stroke of the visible cells is decided as the port decides it (a big road's
+// lines only with its asphalt and over 0.3 px, a bridge's only by day without weather) and takes its width (a fixed
+// one, or px at its line's middle point, printed '%.2f' at rest); the drawn ones become runs (a polyline each, its
+// tile, its points' first word in the lines heap, its height, width, colour and painter slot) and the runs' segments
+// instances, in the renders' order: draw_over's in the over phase, the marks in theirs. One instanced draw each: every
+// segment a quad whose coverage the line stage finds as RefRaster does (shaders/ground/ground.slang). A polyline of
+// more segments than an instance word holds (16,384: a national park's edge, which stage P files whole) is drawn in
+// pieces, a run each, its joins and dashes running on across a cut (passes/LinePieces.hpp); a sett road's courses that
+// many are left out (lines_left_out).
 //
 // In the app's map (GroundFrame::grounded) a line px wide (a big road's edge and lane lines, a runway's centre line, a
 // taxiway's line, a stand's lead-in) is a painted line on the ground instead: its run holds its metres (LINE_METRES)
@@ -126,10 +126,6 @@ void Ground::decide_strokes(const view::Camera& cam, const DrawnTile& t, TileDec
         // a sett road's courses: `not night and not eye and cam.depth((pts[0][0], 0, pts[0][1])) < min(500, sett_d)`
         if (s.kind == geo::StrokeKind::setts && (f.night || (f.weather && cam.spec().pitch < 10) ||
                                                  !(cam.depth({s.from.x, 0.0, s.from.z}) < geo::setts_depth))) {
-            continue;
-        }
-        // draw_over's radius cut, in engine mode
-        if (f.engine && s.line_count > 0 && !near_line(f, std::span(g.points).subspan(s.line, s.line_count), s.near)) {
             continue;
         }
         // a big road's lines: with its asphalt (`if not d: continue`)

@@ -438,7 +438,6 @@ ThinFrame draw_thin(test::Session& session, const std::filesystem::path& path, d
     // the ground alone (no lines, shadows, quay walls or elements on the water)
     namespace part = style::camera_part;
     style::CameraState camera = test::moving(test::s1_camera(lat0, lon0, 0.0, 0.0, distance, size / 2.0));
-    camera.flags &= ~style::camera_flag::engine_mode;
     camera.parts = part::ground_lines | part::setts | part::ground_text | part::quays | part::building_shadows |
                    part::park_shadows | part::cloud_shadows | part::reflections | part::ripple | part::glitter |
                    part::rings | part::glints | part::water_streaks;

@@ -1,21 +1,20 @@
 // The water's reflections (passes/Ground.hpp; ENGINE.md step 4, the water; render/amsterdam.py:372 reflections,
 // R/Amsterdam.kt reflections): with weather, where the water is drawn, the scene mirrored in the water's plane
 // (WATER_Y) inside its clip, after wgrad's rect and before its tint, in `<g filter="url(#ripple)" opacity=".92">` (.95
-// at night). Each building and part within 16 m of a quay edge (the tiles' near_water flag), not hidden, with a
-// height, its centroid within the radius cut and its mirrored middle 2 m or more ahead of the eye: every wall of
-// 0.3 m or more facing the camera, mirrored (2 WY - y), in the light of the sample at the real wall's middle 0.2 m out
-// (K8's reflection samples), darkened as the bright sky the water mirrors would show it (0.74 by day, 0.62 under
-// cloud, 0.5 at night) and edged by its own .3 stroke; a gabled roof's gable on each wall across its ridge, mirrored
-// as a downward triangle; within 520 m the window rows of a building that is neither a houseboat nor a part, each
-// level's on every wall over 2.2 m, one path at .55; and every tree within 9 m of a quay edge, from 30 m on, five
-// circles (random.Random(its id)) in `<g filter="url(#leaf)">`. Each as face() keeps it (Camera.poly at 300 px of
-// margin, 0.12 px² of area at least; a window row over 0.3), sorted far to near by its building's (its tree's)
-// mirrored middle, a gable 0.01 nearer and the rows 0.02. At night, after them, the streaks: each street lamp within
-// the radius cut (S['nodes']'s order) and each lit road's point within it and within 12 m of a quay edge (S['roads']'s,
-// every 13 m or so along each segment), where the eye sees its reflection (4.5 m up for a lamp, 5.5 for a road)
-// through the water and on the picture, an ellipse of the streak gradient below it, its size, place and opacity drawn
-// from one random.Random(5) in that order. The air's haze at eye level (`_hz`) is still to come, which the buildings do
-// not take yet either.
+// at night). Each building and part within 16 m of a quay edge (the tiles' near_water flag), not hidden, with a height,
+// its mirrored middle 2 m or more ahead of the eye: every wall of 0.3 m or more facing the camera, mirrored (2 WY - y),
+// in the light of the sample at the real wall's middle 0.2 m out (K8's reflection samples), darkened as the bright sky
+// the water mirrors would show it (0.74 by day, 0.62 under cloud, 0.5 at night) and edged by its own .3 stroke; a
+// gabled roof's gable on each wall across its ridge, mirrored as a downward triangle; within 520 m the window rows of a
+// building that is neither a houseboat nor a part, each level's on every wall over 2.2 m, one path at .55; and every
+// tree within 9 m of a quay edge, from 30 m on, five circles (random.Random(its id)) in `<g filter="url(#leaf)">`. Each
+// as face() keeps it (Camera.poly at 300 px of margin, 0.12 px² of area at least; a window row over 0.3), sorted far to
+// near by its building's (its tree's) mirrored middle, a gable 0.01 nearer and the rows 0.02. At night, after them, the
+// streaks: each street lamp (S['nodes']'s order) and each lit road's point within 12 m of a quay edge (S['roads']'s,
+// every 13 m or so along each segment), where the eye sees its reflection (4.5 m up for a lamp, 5.5 for a road) through
+// the water and on the picture, an ellipse of the streak gradient below it, its size, place and opacity drawn from one
+// random.Random(5) in that order. The air's haze at eye level (`_hz`) is still to come, which the buildings do not take
+// yet either.
 //
 // On the GPU each face is a record of the quay walls' layout at its element's painter slot (a tree's circle its
 // centre and radius in CSS px), drawn in the renders' order in the translucent phase at the reflections' order, inside
@@ -835,7 +834,6 @@ void Ground::decide_reflections(const frame::FrameState& state) {
         for (std::uint32_t h = 0; h < g.mirror_heads.size(); ++h) {
             const geo::MirrorHead& hd = g.mirror_heads[h];
             const sun::Mirror& m = g.casters->mirrors[hd.mirror];
-            if (f.engine && beyond_radius(hd.centre.x, hd.centre.z, f.target_x, f.target_z, f.radius)) continue;
             const auto grouped = static_cast<MirrorBox>(s.group_box[own.group_of[h]]);
             if (grouped == MirrorBox::beyond) continue;
             const double depth = cam.cam({hd.centre.x, hd.depth_y, hd.centre.z}).z;
@@ -1018,7 +1016,6 @@ void Ground::decide_reflections(const frame::FrameState& state) {
         const view::Camera& cam = *f.tiles[tr.tile].cam;
         const double x = tt.x[tr.index];
         const double z = tt.z[tr.index];
-        if (f.engine && beyond_radius(x, z, f.target_x, f.target_z, f.radius)) continue;
         const view::Vec3 kz = cam.cam({x, (2 * g.water_y) - (tt.h[tr.index] * 0.68), z});
         if (kz.z < 30) continue; // from 30 m on (and so 2 m ahead)
         const view::Vec2 p = cam.pc(kz);
@@ -1132,7 +1129,6 @@ void Ground::decide_streaks() {
     };
     for (const ReflectionsKept::Ref& l : k.lamps) {
         const geo::P2& at = f.tiles[l.tile].ground->lamps[l.index].at;
-        if (f.engine && beyond_radius(at.x, at.z, f.target_x, f.target_z, f.radius)) continue;
         streak(l.tile, at.x, 4.5, at.z, 0.95);
     }
     if (!k.roads.empty() && !k.roads_near) lay_roads_near(f, kept);
@@ -1142,7 +1138,6 @@ void Ground::decide_streaks() {
         const std::vector<std::uint8_t>& near = k.drawn[r.tile]->road_near;
         for (std::uint32_t i = 0; i < road.count; ++i) {
             const geo::P2& q = g.lit_points[road.first + i];
-            if (f.engine && beyond_radius(q.x, q.z, f.target_x, f.target_z, f.radius)) continue;
             if (near[road.first + i] == 0U) continue; // within 12 m of a quay edge
             streak(r.tile, q.x, 5.5, q.z, 0.7);
         }

@@ -148,7 +148,7 @@ TEST_CASE("the engine camera projects as render/city.py's Camera, and its device
     CHECK_FALSE(c.proj(e).has_value()); // the eye itself is nearer than the near plane
     // The float block the GPU reads, through the shared camera.slang: within 1e-3 CSS px of the double's projection
     // for points across the frame (L2's allowance), relative to the eye through a tile's place.
-    const shaders::FrameCamera b = v.block(false, false, 1);
+    const shaders::FrameCamera b = v.block(false, 1);
     const shaders::TilePlace place = v.tile_place({-400, 0, -400}, 1.0, 1.0);
     double worst = 0;
     for (int i = 0; i < 2000; ++i) {

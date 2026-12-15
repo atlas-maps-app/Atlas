@@ -32,12 +32,6 @@ object CameraWriter {
     /** The camera rests: the frame snaps to the SVG's precision (D4). */
     const val REST = 1
 
-    /** Engine mode: every per-camera rule of the renders, the radius cut included (the likeness cases). */
-    const val ENGINE_MODE = 2
-
-    /** The radius cut alone (D9). */
-    const val RADIUS_CUT = 4
-
     /** Follow mode: the camera follows the location. */
     const val FOLLOW = 8
 
@@ -202,7 +196,7 @@ object CameraWriter {
     /** A direct, little-endian buffer for one camera state, all zeros (made once, then reused for every frame). */
     fun allocate(): ByteBuffer = ByteBuffer.allocateDirect(SIZE).order(ByteOrder.LITTLE_ENDIAN)
 
-    /** The version, the [flags] (REST, ENGINE_MODE, RADIUS_CUT, FOLLOW, WORLD_UNDER, LIGHT_CASCADES) and the frame's [sequence] number. */
+    /** The version, the [flags] (REST, FOLLOW, WORLD_UNDER, LIGHT_CASCADES) and the frame's [sequence] number. */
     fun header(out: ByteBuffer, sequence: Long, flags: Int) {
         check(out)
         out.putInt(VERSION_AT, VERSION)

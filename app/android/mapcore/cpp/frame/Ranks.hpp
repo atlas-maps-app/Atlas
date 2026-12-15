@@ -36,8 +36,8 @@ namespace atlas::frame {
 struct RankOptions {
     /// The slots the ground takes before every item (its ground keys' count).
     std::uint32_t ground_slots = 0;
-    /// The renders' radius cut (engine mode, D9): items whose cut point lies beyond `radius` of (`cut_x`, `cut_z`) are
-    /// not drawn. Off in map mode.
+    /// The renders' radius cut (D9): items whose cut point lies beyond `radius` of (`cut_x`, `cut_z`) are not drawn. On
+    /// in the buildings' test of the Main board alone (style::camera_flag::engine_mode).
     bool radius_cut = false;
     double radius = 0;
     double cut_x = 0;
