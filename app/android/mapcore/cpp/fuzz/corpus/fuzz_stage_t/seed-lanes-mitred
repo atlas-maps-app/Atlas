@@ -1,0 +1,2 @@
+{"version": 0.6, "elements": [{"type": "way", "id": 60, "tags": {"highway": "motorway", "lanes": "64"}, "geometry": [{"lat": 52.3635248, "lon": 4.8801270}, {"lat": 52.3635248, "lon": 4.8977051}, {"lat": 52.3742576, "lon": 4.8977051}]},
+{"type": "way", "id": 61, "tags": {"highway": "motorway", "lanes": "64"}, "geometry": [{"lat": 52.3639273, "lon": 4.8807861}, {"lat": 52.3639273, "lon": 4.8983643}, {"lat": 52.3746601, "lon": 4.8983643}]}]}

@@ -199,10 +199,12 @@ TEST_CASE("ground: a tile's lane lines take at most most_tile_dashes dashes, the
     std::vector<std::uint64_t> kept;
     std::vector<geo::Shown> shown;
     std::size_t copies = 0;
+    std::uint64_t copied = 0;
     for (const geo::Stroke& s : t.g.strokes) {
         if (s.kind != geo::StrokeKind::lanes) continue;
         if (s.shown == geo::Shown::app) {
             ++copies;
+            copied += s.count;
             continue;
         }
         kept.push_back(s.count);
@@ -225,6 +227,9 @@ TEST_CASE("ground: a tile's lane lines take at most most_tile_dashes dashes, the
     ATLAS_REQUIRE(shown.size() == 2);
     CHECK(shown[0] == geo::Shown::renders);
     CHECK(shown[1] == geo::Shown::both);
+    // so the tile holds more dashes than the bound with that copy, each of the two within it: at most twice
+    CHECK(copied <= geo::most_tile_dashes);
+    CHECK(dashes + copied > geo::most_tile_dashes);
 }
 
 TEST_CASE("ground: a tile's runways' centre lines share most_tile_dashes, a runway past it without its centre line") {

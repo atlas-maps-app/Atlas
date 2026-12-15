@@ -126,13 +126,18 @@ void build_tile(const tl::Tile& tile, const tl::RenderHead& head, const tl::Styl
     geo::GroundTile ground = geo::build_ground(tile, head, style, level, {.x = ox, .z = oz});
     {
         std::uint64_t setts = 0;
+        // the renders' dashes, and those of the app's map's mitred copies of lane lines (Shown::app), which take the
+        // room left beside them: each within the bound, so the two together may pass it
         std::uint64_t dashes = 0;
+        std::uint64_t copied = 0;
         for (const geo::Stroke& s : ground.strokes) {
             if (s.kind == geo::StrokeKind::setts) setts += ground.polylines[s.first].count / 2;
-            if (s.kind == geo::StrokeKind::lanes || s.kind == geo::StrokeKind::centre) dashes += s.count;
+            if (s.kind == geo::StrokeKind::lanes || s.kind == geo::StrokeKind::centre) {
+                (s.shown == geo::Shown::app ? copied : dashes) += s.count;
+            }
         }
         ATLAS_ASSERT(setts <= geo::most_tile_sett_lines && dashes <= geo::most_tile_dashes &&
-                         ground.lit_points.size() <= geo::most_tile_lit_points,
+                         copied <= geo::most_tile_dashes && ground.lit_points.size() <= geo::most_tile_lit_points,
                      "a tile's sett lines, dashes or lit points past the most a tile takes");
     }
     atlas::passes::prepare_reflections(ground);
