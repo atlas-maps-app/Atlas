@@ -475,8 +475,8 @@ TEST_CASE("ground: the reflections composite as their group over the water, samp
         {{"home by day, the sun set", day}, {"home at night", test::night_weather()}}};
     for (const auto& [label, theme] : moments) {
         const std::optional<Home> drawn = home(*session, dir, theme);
-        ATLAS_REQUIRE(drawn.has_value(), label);
-        const std::array<std::pair<const char*, const Tally*>, 2> held{
+        ATLAS_REQUIRE(drawn.has_value(), std::string(label));
+        const std::array<std::pair<std::string, const Tally*>, 2> held{
             {{"the twin's", &drawn->twins}, {"as decided", &drawn->decided}}};
         for (const auto& [whose, tally] : held) {
             const Tally& t = *tally;
