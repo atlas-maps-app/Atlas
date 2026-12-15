@@ -59,8 +59,11 @@ data class Outlook(
         }
     }
 
-    /** The warmest of the hours ahead by day, for a lake on a cool morning that warms by the afternoon. */
-    val warmest: HourAhead? get() = hours.filter { it.isDay }.maxByOrNull { it.tempC }
+    /**
+     * The warmest of the hours ahead by day, for a lake on a cool morning that warms by the afternoon: of those the
+     * forecast gives a temperature for (an hour it gives none is NaN, which would be the warmest: Search's G6).
+     */
+    val warmest: HourAhead? get() = hours.filter { it.isDay && it.tempC.isFinite() }.maxByOrNull { it.tempC }
 
     companion object {
         /** How many hours ahead it reads. */

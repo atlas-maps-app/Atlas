@@ -53,8 +53,12 @@ import java.util.zip.GZIPInputStream
  * country in a line of its own, the cleaning's counts and the most windows a tile can hold (the Architect's audit of
  * 19 November, 7.3). One of them is a gate (countries' gates, 23 November): a tile whose buildings can have more
  * windows than a frame draws ([TILE_WINDOWS], where stage T leaves the walls past them without) fails the run, named,
- * unless --allow-past lets that many through. The cleaning's counts stay a report, its windows named on a line of their
- * own: their gate waits for the Netherlands' last unsettled building to be fixed.
+ * unless --allow-past lets that many through: the message names the number that would and packs.yml's input for it.
+ * The gate reads the windows' tiles alone, as a cell's levels hold no windows by the core's rules, whatever the data:
+ * stage P leaves a level's buildings without the columns windows read (their storeys among them), and stage T builds
+ * every tile below L14 lean, without windowed walls (load/levels_test holds both). The cleaning's counts stay a report,
+ * each window it left one in named on a line of its own: their gate waits for the Netherlands' last unsettled building
+ * to be fixed.
  */
 object CountryTiles {
     const val USAGE = """packer country <region.windows> <region.windows.idx> <out-dir> --core <atlas_stagep> [--id ID] [--threads N] [--batch N] [--allow-failed N] [--allow-past N]
@@ -266,9 +270,10 @@ object CountryTiles {
      * and as many compress its packs. Throws, naming them, where more windows than [allowFailed] do not build; those it
      * lets through are left out of the index and [log]ged, each on a line beginning "not built". Throws too, naming them,
      * where more tiles than [allowPast] can pass the windows a frame draws ([Buildings.past]), having [log]ged the
-     * buildings' line; those it lets through are kept and logged, each on a line beginning "can pass". The tool's other
-     * failures, a pack that is not one the core writes or does not read back the same, and packs of two versions throw
-     * at once.
+     * buildings' line, and with the --allow-past that would let them through; those it lets through are kept and
+     * logged, each on a line beginning "can pass". The windows the cleaning left counts in are logged after a line that
+     * counts them, each on a line beginning "the cleaning left in". The tool's other failures, a pack that is not one
+     * the core writes or does not read back the same, and packs of two versions throw at once.
      */
     fun build(
         data: File,
@@ -451,11 +456,10 @@ object CountryTiles {
             }
             // left out of the index: the phone builds them from their data, and its core (the same) refuses them as this one did
             for (f in failed) log("not built, left out: $f")
+            // each window on a line of its own, as the "not built" ones are: a country's hundreds stay lines a locating step reads
             if (uneasy.isNotEmpty()) {
-                log(
-                    "the cleaning left counts that should be 0 in ${uneasy.size} windows: " + uneasy.take(20).joinToString("; ") +
-                        if (uneasy.size > 20) "; and ${uneasy.size - 20} more" else "",
-                )
+                log("the cleaning left counts that should be 0 in ${uneasy.size} windows")
+                for (u in uneasy) log("the cleaning left in $u")
             }
             // the gate: past the windows a frame draws stage T leaves a tile's walls without them (the run's numbers first)
             if (past.size > allowPast) {
@@ -464,7 +468,7 @@ object CountryTiles {
                     "${past.size} of the ${windows.size} windows' tiles can pass the $TILE_WINDOWS windows a frame draws, " +
                         "where stage T leaves walls without them: " + past.take(20).joinToString("; ") +
                         (if (past.size > 20) "; and ${past.size - 20} more" else "") +
-                        if (allowPast > 0) " (--allow-past lets $allowPast through)" else "",
+                        "; --allow-past ${past.size} lets them through: packs.yml's input allow_past (this run's: $allowPast)",
                 )
             }
             for (p in past) log("can pass the $TILE_WINDOWS windows a frame draws, let through: $p")

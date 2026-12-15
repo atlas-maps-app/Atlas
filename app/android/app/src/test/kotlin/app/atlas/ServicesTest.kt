@@ -8,10 +8,18 @@ import app.atlas.model.Place
 import app.atlas.search.PlaceStore
 import app.atlas.services.AndroidLocationSource
 import app.atlas.testing.TempFiles
+import app.atlas.testing.TestNetwork
 import app.atlas.testing.testServices
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import mockwebserver3.Dispatcher
+import mockwebserver3.MockResponse
+import mockwebserver3.MockWebServer
+import mockwebserver3.RecordedRequest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -22,6 +30,8 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import java.io.File
+import java.net.URLDecoder
+import java.util.Collections
 
 /**
  * Every service builds, on its own folders, and the real (non-test) set-up starts without network or permissions; its
@@ -121,6 +131,109 @@ class ServicesTest {
         assertFalse(refused.getValue(cut).otherVersion)
         assertEquals(0L, cut.length())
         s.close()
+    }
+
+    /**
+     * The regions' change is told once the stores are synced (the app maintainer, 30 November 2026, batch 8 point 1a):
+     * it was told as the sync began on IO, so whoever counted the regions as it was told could find the stores as they
+     * were (Ask counts at it, the Map home and Eat rebuild at it). Here the real sync is held at its lock (the lock's
+     * field, read by reflection, is the test's one seam) for as long as the test likes: nothing is told while it is
+     * held, and the first value a collector sees finds the store the sync attached. Nothing is asked of the value till
+     * the sync's thread is blocked at the lock (batch 8 M5: asked at once, before IO had begun the sync, a version that
+     * told the change as the sync began passed most runs). The collector reads the regions as the change is told, in
+     * the thread that tells it (Unconfined): a change told in the sync before the store is attached finds none, every
+     * run (batch 8c, reader A's 6: read on Default, it found none only where the attach was slower than its waking).
+     */
+    @Test
+    fun theRegionsChangeIsToldOnceTheStoresAreSynced() = runBlocking {
+        val root = TempFiles.dir("atlas-told")
+        val s = Services(RuntimeEnvironment.getApplication(), ServicesConfig(root = root, offline = true, mapEngine = false))
+        try {
+            assertEquals("no region yet", 0, s.placeStores.size)
+            val told = s.regionsChanged.value
+            // the regions' size as a collector finds it at each change told after [told]
+            val found = Collections.synchronizedList(ArrayList<Int>())
+            val collecting = launch(Dispatchers.Unconfined) { s.regionsChanged.collect { if (it > told) found += s.placeStores.size } }
+            // a region's store, as a download leaves it
+            val raw = TempFiles.file("golf", ".json").apply {
+                writeText("""{"elements":[{"type":"node","id":1,"lat":52.37,"lon":4.88,"tags":{"leisure":"golf_course","name":"Spaarnwoude"}}]}""")
+            }
+            PlaceStore.open(File(root, "places/golf.db")).use { it.importOverpass(raw, regionName = "Golf") }
+            val lock = Services::class.java.getDeclaredField("openStores").apply { isAccessible = true }.get(s)!!
+            synchronized(lock) {
+                s.reloadRegions()
+                val end = System.currentTimeMillis() + 10_000
+                while (!syncWaits() && System.currentTimeMillis() < end) Thread.sleep(5)
+                assertTrue("the sync waits at its lock", syncWaits())
+                assertEquals("not told while the sync waits at its lock", told, s.regionsChanged.value)
+            }
+            withTimeout(10_000) { s.regionsChanged.first { it > told } }
+            withTimeout(10_000) { while (found.isEmpty()) delay(10) }
+            assertTrue("the first value a collector sees finds the store: $found", found.first() > 0)
+            assertEquals("one change told a reload", told + 1, s.regionsChanged.value)
+            collecting.cancel()
+        } finally {
+            s.close()
+        }
+    }
+
+    /** Whether a thread is blocked in the stores' sync, waiting for its lock. */
+    private fun syncWaits() =
+        Thread.getAllStackTraces().any { (t, stack) -> t.state == Thread.State.BLOCKED && stack.any { it.methodName == "syncPlaceStores" } }
+
+    /**
+     * The national parks a region keeps once the phone is online are told as a change of the regions (the app
+     * maintainer, 1 December 2026, batch 8 M4): nothing was told, so Ask, which plans again only at a change told, went
+     * on without them. Against an Overpass of the test's own: the first value a collector sees after the keep finds the
+     * parks, by their kind (a store's size is its filing's count, which the keep leaves as it was). The collector reads
+     * them as the change is told, in the thread that tells it (Unconfined): a change told before the keep finds none,
+     * every run (batch 8c, reader A's 7: read on Default, only the mock's round trip made it so). It does not hold that
+     * a keep that kept nothing, or failed, tells nothing: no wait on the keep's end can see it (it costs a plan more).
+     */
+    @Test
+    fun theParksKeptAreToldAsAChangeOfTheRegions() = runBlocking<Unit> {
+        val root = TempFiles.dir("atlas-parks")
+        // a region's store as a download from before its country's parks left it
+        val raw = TempFiles.file("golf", ".json").apply {
+            writeText("""{"elements":[{"type":"node","id":1,"lat":52.37,"lon":4.88,"tags":{"leisure":"golf_course","name":"Spaarnwoude"}}]}""")
+        }
+        PlaceStore.open(File(root, "places/golf.db")).use { it.importOverpass(raw, regionName = "Golf") }
+        val parks = """{"version":0.6,"elements":[
+            {"type":"relation","id":1,"bounds":{"minlat":52.04,"minlon":5.76,"maxlat":52.16,"maxlon":5.90},"tags":{"boundary":"national_park","name":"De Hoge Veluwe"}},
+            {"type":"way","id":2,"bounds":{"minlat":53.45,"minlon":6.10,"maxlat":53.51,"maxlon":6.32},"tags":{"boundary":"national_park","name":"Schiermonnikoog"}}
+        ]}"""
+        val asked = Collections.synchronizedList(ArrayList<String>())
+        MockWebServer().use { server ->
+            server.dispatcher = object : Dispatcher() {
+                override fun dispatch(request: RecordedRequest): MockResponse {
+                    asked += URLDecoder.decode(request.body?.utf8().orEmpty(), "UTF-8")
+                    return MockResponse.Builder().code(200).body(parks).build()
+                }
+            }
+            server.start()
+            val endpoint = server.url("/api/interpreter").toString()
+            val s = Services(
+                RuntimeEnvironment.getApplication(),
+                ServicesConfig(root = root, mapEngine = false, connectivity = TestNetwork(), overpassEndpoints = listOf(endpoint)),
+            )
+            try {
+                val told = s.regionsChanged.value
+                // the parks the regions hold as a collector finds them at each change told after [told]
+                val found = Collections.synchronizedList(ArrayList<Int>())
+                val collecting = launch(Dispatchers.Unconfined) {
+                    s.regionsChanged.collect { if (it > told) found += s.placeStores.byTag("boundary", "national_park").size }
+                }
+                // the store is attached, and its country's parks asked for in the background, the phone being online
+                s.placeStores
+                withTimeout(10_000) { s.regionsChanged.first { it > told } }
+                withTimeout(10_000) { while (found.isEmpty()) delay(10) }
+                assertTrue("Overpass was asked for the parks: $asked", asked.any { "national_park" in it })
+                assertEquals("the first value a collector sees finds the parks: $found", 2, found.first())
+                collecting.cancel()
+            } finally {
+                s.close()
+            }
+        }
     }
 
     @Test

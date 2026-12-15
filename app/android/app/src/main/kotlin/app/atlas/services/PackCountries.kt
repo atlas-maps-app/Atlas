@@ -8,6 +8,7 @@ import app.atlas.search.covers
 import app.atlas.tiles.Pack
 import app.atlas.tiles.PackCatalog
 import app.atlas.ui.mine.offline.RegionFiles
+import app.atlas.ui.mine.offline.RegionMeta
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -104,6 +105,9 @@ class PackCountries(
     /** A file's last-modified time and its length, which each write of a region's file changes: two stats. */
     private data class Stamp(val time: Long, val length: Long)
 
+    /** How a region's file is read, by its id ([RegionFiles.get]): a test holds it, to ask meanwhile. */
+    internal var read: (String) -> RegionMeta? = regions::get
+
     /**
      * How often a store's pack was found changed as its region's file was read again ([ofStore]): what the regions
      * said by the pack it named before is let go by it ([app.atlas.ui.search.HereContext]). Memory: the main thread
@@ -119,33 +123,33 @@ class PackCountries(
      * 18 November 2026, batch 5 A6: a typed search's hits read it for each kilometre cell), and again once it was
      * written since, as its time and length say (19 November 2026, batch 6 A1: a download names its pack at its end,
      * so a region asked while its routing came named none for the run); where there is no file, or it does not read,
-     * what was kept says, under its old stamp, and the next ask looks again (23 November 2026, batch 7 point 4: nothing
+     * what was kept says, under its old stamp, and the next ask reads again (23 November 2026, batch 7 point 4: nothing
      * was kept, so [recheck] passed the store by, and the read once the file came back had nothing to compare with: no
-     * [generation], and the kilometres asked meanwhile kept no country for the run). The list's copies as [of] reads
-     * them. Stats the file: off the main thread.
+     * [generation], and the kilometres asked meanwhile kept no country for the run). Nothing kept is let go before the
+     * read: what it found is kept with its stamp in one step, counted where it differs from what that step replaced (30
+     * November 2026, batch 8 point 3: the pack kept was taken out for the read and put back on a failure, so an ask
+     * meanwhile found nothing kept, and lost the count, or kept a kilometre with no pack for the run); two asks may
+     * both read, and the second replaces the first's, so one change counts once. The list's copies as [of] reads them.
+     * Stats the file: off the main thread.
      */
     fun ofStore(store: PlaceSource): String? {
         val id = (store as? PlaceStore)?.file?.nameWithoutExtension ?: return null
         // the file's time and length before it is read: a write after them is seen at the next ask
         val file = regions.meta(id)
         val stamp = Stamp(file.lastModified(), file.length())
-        val was = synchronized(packs) { if (stamps[store] == stamp) null else packs.remove(store) }
-        val pack = synchronized(packs) { packs[store] } ?: run {
-            val meta = runCatching { regions.get(id) }.getOrNull()
-            val found = meta?.packId.orEmpty()
+        val pack = synchronized(packs) { packs[store]?.takeIf { stamps[store] == stamp } } ?: run {
+            val meta = runCatching { read(id) }.getOrNull()
             synchronized(packs) {
-                when {
-                    meta != null -> {
-                        packs[store] = found
-                        stamps[store] = stamp
-                        if (was != null && was != found) generation++
-                        found
-                    }
-                    // it did not read (away for a moment as it is saved, or cut short): what was kept stays, its stamp
-                    // the old one, and nothing is counted; where another ask kept what it read meanwhile, that stays,
-                    // counted where it differs (it had nothing to compare with, this ask holding what was kept)
-                    was != null -> packs.putIfAbsent(store, was)?.also { if (it != was) generation++ } ?: was
-                    else -> null
+                if (meta == null) {
+                    // it did not read (away for a moment as it is saved, or cut short): what was kept says, its stamp
+                    // the old one, so the next ask reads again; nothing where nothing was
+                    packs[store]
+                } else {
+                    val found = meta.packId.orEmpty()
+                    val prior = packs.put(store, found)
+                    stamps[store] = stamp
+                    if (prior != null && prior != found) generation++
+                    found
                 }
             } ?: return null
         }

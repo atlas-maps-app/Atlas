@@ -6,6 +6,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.hasAnyAncestor
@@ -113,6 +114,30 @@ class SearchScreensTest {
         return f
     }
 
+    /**
+     * [capture] on a fixed beat of the test's clock, for a picture with a focused field. Its cursor blinks by that clock,
+     * half a second lit and half off from the field's focus on, and each look a wait takes moves the clock a frame: how
+     * long the machine needed would decide which half the picture caught (lit in one run, off in the next). Here the
+     * clock is held and moved on to its next whole second and [CURSOR_LIT_MS] past it, where the cursor is lit, and the
+     * picture is taken there: the search ready to type.
+     */
+    private fun captureOnTheBeat(name: String): File {
+        settleMap()
+        compose.mainClock.autoAdvance = false
+        try {
+            compose.mainClock.advanceTimeBy(1_000 - compose.mainClock.currentTime % 1_000 + CURSOR_LIT_MS, ignoreFrameDuration = true)
+            val f = File(shotsDir, "find_$name.png")
+            compose.onRoot().captureRoboImage(f.absolutePath)
+            assertTrue(f.isFile && f.length() > 1000)
+            return f
+        } finally {
+            compose.mainClock.autoAdvance = true
+        }
+    }
+
+    /** Where in each second of the test's clock the focused field's cursor is lit: its second half. */
+    private val CURSOR_LIT_MS = 500L
+
     private fun waitFor(text: String, timeout: Long = 15_000) =
         compose.waitUntil(timeout) { compose.onAllNodes(hasText(text, substring = true, ignoreCase = true)).fetchSemanticsNodes().isNotEmpty() }
 
@@ -158,7 +183,14 @@ class SearchScreensTest {
         compose.onNodeWithText("52.3745, 4.8838").assertExists()
         // the one search's collection of every kind of place, under the recents
         waitFor("Every kind")
-        capture("search_empty")
+        // the day's data comes after the grid's head: its closing shelf (with the lead's "Dinner" and the tiles' counts,
+        // in one write), then the kinds around. The picture waits for both: the evening is the fixed one of the app's
+        // clock (testServices' Fixtures.evening, read through Services.clock), never the machine's
+        waitFor("Before they close", 20_000)
+        waitFor(" kinds", 20_000)
+        // the field keeps the focus the entry gave it through the day's data, and the picture holds its cursor
+        compose.onNode(hasSetTextAction()).assertIsFocused()
+        captureOnTheBeat("search_empty")
         // The ways to find where they are used: the wheel first of the picks under the hero, a list among what is yours, the
         // brands around under the kinds, the quests last.
         compose.onNodeWithContentDescription("Where to?").performClick()

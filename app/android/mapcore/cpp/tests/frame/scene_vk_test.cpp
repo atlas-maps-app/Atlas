@@ -4829,45 +4829,40 @@ TEST_CASE("the sun left out while a run is under way: once it is out, no bits of
         w.update((*builder)->state());
         w.residency().wait_idle();
     };
-    // Each try a named moment of its own (a low sun: long marches), until the sun is left out with a run under way:
-    // a tile of it done and kept, none published, and its other tiles not done once it is out.
+    // A named moment (a low sun: long marches), its run held at the tests' gate after its first tile
+    // (SunGlobals::hold_runs_at), and the sun left out there: a tile of it done and kept, none published, and its other
+    // tiles not done once it is out. No tries, and no catching it in time.
     c.distance = 1500.0; // the pack's three tiles in view: a run of several tiles
-    bool caught = false;
-    for (int attempt = 0; attempt < 6 && !caught; ++attempt) {
-        style::ThemeBlock theme = sun_at(200.0 + (7.0 * attempt), 9.0);
-        theme.moment = style::MomentName::sunny;
-        c.parts = 0;
-        const std::size_t kept = files();
-        const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(120);
-        while (files() == kept && w.sun()->bits().size() == 0 && std::chrono::steady_clock::now() < until) {
-            frame(theme);
-            std::this_thread::sleep_for(std::chrono::milliseconds(1));
-        }
-        const std::size_t asked = w.sun()->stats().resident; // the run's tiles
-        const bool under_way = files() > kept && w.sun()->bits().size() == 0;
-        c.parts = style::camera_part::sun;
+    style::ThemeBlock theme = sun_at(200.0, 9.0);
+    theme.moment = style::MomentName::sunny;
+    c.parts = 0;
+    w.sun()->hold_runs_at(1);
+    const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(120);
+    while (!w.sun()->runs_held() && std::chrono::steady_clock::now() < until) {
         frame(theme);
-        w.sun()->wait_idle();
-        if (!under_way) continue; // ended before it was seen under way: tried again, the sun left out between
-        const std::size_t done = files() - kept;
-        caught = done < asked; // its other tiles not done
-        for (int k = 0; k < 4; ++k) frame(theme);
-        w.sun()->wait_idle();
-        CHECK_MESSAGE(w.sun()->bits().size() == 0,
-                      "bits of the run under way came after the sun was left out (try " << attempt << ")");
-        CHECK(drawn_without_bits(w).size() ==
-              static_cast<std::size_t>(std::ranges::count_if(
-                  w.cover()->tiles(), [](const scene::CoverTile& t) { return t.drawn->key.z == t.key.z; })));
-        // drawn again, its runs come as before
-        c.parts = 0;
-        for (int k = 0; k < 4; ++k) frame(theme);
-        w.sun()->wait_idle();
-        frame(theme);
-        CHECK(w.sun()->bits().size() > 0);
-        MESSAGE("try " << attempt << ": " << done << " of the run's " << asked
-                       << " tiles done as the sun was left out");
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
-    CHECK_MESSAGE(caught, "no run was seen under way as the sun was left out");
+    REQUIRE_MESSAGE(w.sun()->runs_held(), "no run came to the gate");
+    const std::size_t asked = w.sun()->stats().resident; // the run's tiles
+    c.parts = style::camera_part::sun;
+    frame(theme);
+    w.sun()->let_runs_go();
+    w.sun()->wait_idle();
+    const std::size_t done = files();
+    CHECK(done < asked); // its other tiles not done
+    for (int k = 0; k < 4; ++k) frame(theme);
+    w.sun()->wait_idle();
+    CHECK_MESSAGE(w.sun()->bits().size() == 0, "bits of the run under way came after the sun was left out");
+    CHECK(drawn_without_bits(w).size() ==
+          static_cast<std::size_t>(std::ranges::count_if(
+              w.cover()->tiles(), [](const scene::CoverTile& t) { return t.drawn->key.z == t.key.z; })));
+    // drawn again, its runs come as before
+    c.parts = 0;
+    for (int k = 0; k < 4; ++k) frame(theme);
+    w.sun()->wait_idle();
+    frame(theme);
+    CHECK(w.sun()->bits().size() > 0);
+    MESSAGE(done << " of the run's " << asked << " tiles done as the sun was left out");
     std::filesystem::remove_all(disk, ignored);
     (void)session->take_messages();
 }
@@ -5381,5 +5376,175 @@ TEST_CASE("the sun's scenes take a part at the level it was made at alone: a cel
                         whole.steps[2].contains(tower.packed()) ? whole.steps[2].at(tower.packed()).count : 0U,
                         kept.stats.scenes, kept.stats.parts_kept, kept.stats.parts_made, whole.stats.scenes,
                         whole.stats.parts_made));
+    (void)session->take_messages();
+}
+
+TEST_CASE("the sun's stale runs stop for the newer request: a named moment's run under way as the moment changes "
+          "finishes the tile it began and begins no other, and at rest every drawn tile's bits are those of runs let "
+          "end, word for word") {
+    // As the sun left out under a run (above): a named moment's run on one thread over the Westerkerk's three tiles,
+    // each kept on disk as it is done, so that the test sees it under way. The moment changes then (another sun, so
+    // another bucket), and the run under way is stale. Each world has a disk cache of its own, so that neither reads
+    // the other's tiles. (The canal ring's bundled pack makes its runs in milliseconds: none is ever under way as the
+    // next scene comes.)
+    const std::string dir = environment("ATLAS_TILES_DIR");
+    const std::filesystem::path westerkerk = std::filesystem::path(dir) / "amsterdam.atlas";
+    if (dir.empty()) {
+        MESSAGE("ATLAS_TILES_DIR has no Westerkerk's pack: the sun's stale runs are not checked here");
+        return;
+    }
+    // set, the folder must hold the pack (CI sets it only where it does): one missing fails, not skips
+    ATLAS_REQUIRE(std::filesystem::exists(westerkerk), "ATLAS_TILES_DIR has no " << westerkerk.string());
+    auto session = test::open_session();
+    if (!session) return;
+    auto cache = gpu::PipelineCache::open(session->device->handle(), session->device->facts(), {}, 0, false);
+    ATLAS_REQUIRE(cache.has_value(), cache.error().text());
+    struct Bits {
+        std::vector<std::uint64_t> words;
+        std::uint32_t count = 0;
+        std::uint32_t windows_from = 0;
+        std::uint32_t crowns_from = 0;
+        bool windows = false;
+        std::uint64_t bucket = 0;
+        std::uint64_t context = 0;
+        std::size_t quays = 0;
+        bool operator==(const Bits&) const = default;
+    };
+    struct Run {
+        bool caught = false;                   // the first moment's run seen under way: a tile done, none published
+        std::size_t done = 0;                  // its tiles done then
+        std::size_t asked = 0;                 // its tiles
+        double rest_ms = 0;                    // from the newer moment's frame to the sun at rest
+        scene::SunStats stats;                 // then
+        std::map<std::uint64_t, Bits> at_rest; // the drawn tiles' bits at rest, by packed key
+    };
+    const auto since = [](std::chrono::steady_clock::time_point from) {
+        return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - from).count();
+    };
+    // (filling `out`: a failed ATLAS_REQUIRE returns from the lambda)
+    const auto run = [&](bool stop, const style::ThemeBlock& first, const style::ThemeBlock& then, Run& out) {
+        std::vector<std::unique_ptr<frame::Pass>> passes;
+        passes.push_back(std::make_unique<BuildProbe>());
+        auto builder = frame::FrameBuilder::create(*session->device, *cache, std::move(passes));
+        ATLAS_REQUIRE(builder.has_value(), builder.error().text());
+        const std::filesystem::path disk =
+            std::filesystem::path(ATLAS_TEST_SCRATCH) / (stop ? "sun-stale-stopped" : "sun-stale-let-end");
+        std::error_code ignored;
+        std::filesystem::remove_all(disk, ignored);
+        std::atomic<double> now{0};
+        auto world = scene::World::create(
+            *session->device, (*builder)->passes(),
+            {.workers = 3, .sun = {.threads = 1, .cache_dir = disk.string()}, .clock = [&now] { return now.load(); }});
+        ATLAS_REQUIRE(world.has_value(), world.error().text());
+        scene::World& w = **world;
+        auto added = w.store().add({.id = "amsterdam", .kind = tiles::PackKind::bundled, .path = westerkerk.string()});
+        ATLAS_REQUIRE(added.has_value(), tiles::describe(added.error()));
+        ATLAS_REQUIRE(w.sun() != nullptr);
+        if (!stop) w.sun()->stop_stale(false); // stopped, as the library is made
+        w.sun()->hold_runs_at(1);              // a run waits after its first tile
+        const auto files = [&disk] {
+            std::error_code ec;
+            std::size_t count = 0;
+            for (auto it = std::filesystem::directory_iterator(disk, ec);
+                 !ec && it != std::filesystem::directory_iterator(); it.increment(ec)) {
+                ++count;
+            }
+            return count;
+        };
+        style::CameraState c = home();
+        c.distance = 1500.0; // the pack's three tiles in view: a run of several tiles
+        std::uint64_t n = 0;
+        const auto frame = [&](const style::ThemeBlock& theme) {
+            (*builder)->set_inputs({.camera = c, .theme = theme, .scene = &w});
+            ++n;
+            now = now.load() + 0.016;
+            ATLAS_REQUIRE((*builder)->derive(n, 0, nullptr));
+            w.update((*builder)->state());
+            w.residency().wait_idle();
+        };
+        const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(120);
+        while (!w.sun()->runs_held() && std::chrono::steady_clock::now() < until) {
+            frame(first);
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        out.asked = w.sun()->stats().resident;
+        out.done = files();
+        out.caught = w.sun()->runs_held();
+        const auto asked = std::chrono::steady_clock::now();
+        frame(then); // the newer moment: its scene asked, the run waiting at the gate stale
+        w.sun()->let_runs_go();
+        w.sun()->wait_idle();
+        out.rest_ms = since(asked);
+        out.stats = w.sun()->stats();
+        for (int k = 0; k < 4; ++k) {
+            frame(then);
+            w.sun()->wait_idle();
+        }
+        frame(then);
+        for (const scene::CoverTile& t : w.cover()->tiles()) {
+            if (t.drawn->key.z != t.key.z) continue; // a stand-in ancestor has no bits
+            const auto v = w.sun()->bits().view(t.key, now);
+            if (!v || !v->now) continue;
+            const sun::TileBits& b = *v->now;
+            out.at_rest[t.key.packed()] = {.words = b.words,
+                                           .count = b.count,
+                                           .windows_from = b.windows_from,
+                                           .crowns_from = b.crowns_from,
+                                           .windows = b.windows,
+                                           .bucket = b.bucket,
+                                           .context = b.context,
+                                           .quays = b.quays ? b.quays->size() : 0};
+        }
+        // every drawn tile at its own level has its bits
+        CHECK(out.at_rest.size() ==
+              static_cast<std::size_t>(std::ranges::count_if(
+                  w.cover()->tiles(), [](const scene::CoverTile& t) { return t.drawn->key.z == t.key.z; })));
+        std::filesystem::remove_all(disk, ignored);
+    };
+
+    // Two named moments of their own (a low sun: long marches), the first's run held at the tests' gate after its first
+    // tile (SunGlobals::hold_runs_at), the second's frame drawn there: no tries, and no catching it in time.
+    style::ThemeBlock first = sun_at(200.0, 9.0);
+    style::ThemeBlock then = sun_at(203.0, 9.0);
+    first.moment = style::MomentName::sunny;
+    then.moment = style::MomentName::sunny;
+    Run stopped;
+    run(true, first, then, stopped);
+    REQUIRE_MESSAGE(stopped.caught, "no run came to the gate");
+    CHECK(stopped.stats.stale.stopped >= 1);
+    Run ended;
+    run(false, first, then, ended);
+    // Stopped: it began at most the rest of its tile under way once told (on one thread, P - 1 + 1 pieces, P a tile's
+    // pieces), and dropped none. Let end, none was stopped.
+    std::uint64_t most = 0; // the most pieces of a tile
+    for (const auto& [key, bits] : stopped.at_rest) {
+        most = std::max<std::uint64_t>(most, (std::uint64_t{bits.count} + sun::piece_samples - 1) / sun::piece_samples);
+    }
+    const sun::StaleStats& st = stopped.stats.stale;
+    CHECK(st.late <= most);
+    CHECK(st.dropped == 0);
+    CHECK(ended.stats.stale.stopped == 0);
+    CHECK(ended.stats.stale.late == 0);
+    // at rest the same bits, word for word, whether the stale run stopped or went to its end
+    CHECK(!ended.at_rest.empty());
+    CHECK(stopped.at_rest.size() == ended.at_rest.size());
+    for (const auto& [key, bits] : ended.at_rest) {
+        const auto it = stopped.at_rest.find(key);
+        const tiles::TileKey k = tiles::TileKey::unpack(key);
+        CHECK_MESSAGE(it != stopped.at_rest.end(),
+                      std::format("{}/{}/{} has no bits with the stale run stopped", k.z, k.x, k.y));
+        if (it == stopped.at_rest.end()) continue;
+        CHECK_MESSAGE(it->second == bits,
+                      std::format("{}/{}/{}'s bits differ from those of runs let end", k.z, k.x, k.y));
+    }
+    MESSAGE(std::format(
+        "{} of the run's {} tiles done as the moment changed; {} drawn tiles' bits equal at rest (a tile at "
+        "most {} pieces). Stopped: {} runs ({:.0f} ms, {} tiles), {} stopped, the newer request waited {:.0f} ms, {} "
+        "pieces begun once told, {} dropped; at rest {:.0f} ms after the newer moment's frame. Let end: {} of {} done "
+        "then, {} runs ({:.0f} ms, {} tiles), the newer request waited {:.0f} ms; at rest {:.0f} ms after it",
+        stopped.done, stopped.asked, ended.at_rest.size(), most, stopped.stats.runs, stopped.stats.runs_ms,
+        stopped.stats.run_tiles, st.stopped, st.newer_wait_ms, st.late, st.dropped, stopped.rest_ms, ended.done,
+        ended.asked, ended.stats.runs, ended.stats.runs_ms, ended.stats.run_tiles, ended.stats.stale.newer_wait_ms,
+        ended.rest_ms));
     (void)session->take_messages();
 }
