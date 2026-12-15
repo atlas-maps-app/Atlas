@@ -2718,6 +2718,411 @@ TEST_CASE("buildings: the building the app asks about as the board's house under
     std::filesystem::remove(path, ignored);
 }
 
+TEST_CASE("buildings: the Westerkerk home drawn on the host's Vulkan, pixel for pixel the exact shapes of its twin") {
+    const std::string dir = environment("ATLAS_TILES_DIR");
+    if (dir.empty()) {
+        MESSAGE("ATLAS_TILES_DIR is not set: the Westerkerk home is not drawn here");
+        return;
+    }
+    check_frames(home(1080, 2400, 1080.0 / 412.0), "home", bundled_packs(dir), sunny(), 1000);
+}
+
+TEST_CASE(
+    "buildings: the Westerkerk home at night drawn on the host's Vulkan, the shop floors' glazing lit where one of "
+    "their places is open and dark where none is, pixel for pixel the exact shapes of its twin") {
+    const std::string dir = environment("ATLAS_TILES_DIR");
+    if (dir.empty()) {
+        MESSAGE("ATLAS_TILES_DIR is not set: the Westerkerk home is not drawn here");
+        return;
+    }
+    // Thursday 1 October 2026 at 21:30 (amsterdam.py's open_here): the cafés and bars open, the shops closed (of the
+    // 318 glazings in the view, 17 lit and 301 dark)
+    style::ThemeBlock night = sunny();
+    night.flags |= style::theme_flag::night;
+    night.hour = 21;
+    night.minute = 30;
+    const Glazings both{.open = 12, .closed = 250};
+    check_frames(home(1080, 2400, 1080.0 / 412.0), "home at night", bundled_packs(dir), night, 1000, nullptr, false, 0,
+                 nullptr, &both);
+}
+
+TEST_CASE("buildings: the Main board drawn on the host's Vulkan, pixel for pixel the exact shapes of its twin") {
+    const std::string dir = environment("ATLAS_TILES_DIR");
+    if (dir.empty()) {
+        MESSAGE("ATLAS_TILES_DIR is not set: the Main board is not drawn here");
+        return;
+    }
+    const auto cam = region_view(dir, "grachten_home", 1080, 2400, 1080.0 / 412.0);
+    ATLAS_REQUIRE(cam.has_value(), "the grachten pack has no grachten_home view");
+    // the canal ring's pack alone, as the board draws it
+    const std::array<PackFile, 1> packs{PackFile{.id = "grachten", .path = dir + "/grachten.atlas"}};
+    style::ThemeBlock later = sunny();
+    later.hour = 17;
+    later.sun = {.r = 0xFF, .g = 0xD9, .b = 0xA8, .a = 255};
+    later.sun_k = 0.9;
+    check_frames(*cam, "board", packs, sunny(), 1000, &later);
+}
+
+TEST_CASE("buildings: a pair the renders melt drawn by true depth as their geometry says, and by the painter switch as "
+          "the renders paint them") {
+    // fixture.hpp's melt_tile: the front bar of a long wing hides a tower's foot; the renders paint the tower over it
+    const std::string path = synthetic_pack(test::building::melt_tile(), test::building::melt_features, "melt");
+    const std::array<PackFile, 1> packs{PackFile{.id = "melt", .path = path}};
+    const style::CameraState cam = camera(52.37425, 4.88425, 0.0, 70.0, 300.0, 1080, 2400, 1080.0 / 412.0);
+    check_frames(cam, "melting pair", packs, sunny(), 4);
+    check_frames(cam, "melting pair", packs, sunny(), 4, nullptr, true);
+    // the two orders differ where the tower's foot lies behind the bar: drawn by true depth the bar covers it
+    auto session = test::open_session();
+    if (session) {
+        const gpu::Device& device = *session->device;
+        auto cache = gpu::PipelineCache::open(device.handle(), device.facts(), {}, 0, false);
+        ATLAS_REQUIRE(cache.has_value(), cache.error().text());
+        const gpu::Configuration x1{.config = gpu::FrameConfig::x1,
+                                    .route = gpu::Route::renderpass,
+                                    .form = gpu::FrameForm::composite,
+                                    .target = gpu::CompositeTarget::direct};
+        style::CameraState c = cam;
+        c.flags |= style::camera_flag::rest;
+        std::array<std::optional<gpu::Pixels>, 2> frames;
+        for (std::size_t mode = 0; mode < 2; ++mode) {
+            auto made = make_scene(*session, *cache, x1, c.width_px, c.height_px, packs, 0x808080);
+            ATLAS_REQUIRE(made.has_value());
+            made->builder->set_painter(mode == 1);
+            frames[mode] = draw(*made, c, sunny());
+            ATLAS_REQUIRE(frames[mode].has_value());
+            made->renderer.reset();
+        }
+        const std::optional<gpu::Pixels>& depth = frames[0];
+        const std::optional<gpu::Pixels>& painter = frames[1];
+        ATLAS_REQUIRE(depth.has_value() && painter.has_value());
+        std::size_t differ = 0;
+        for (std::size_t i = 0; i + 3 < depth->rgba.size(); i += 4) {
+            if (!std::equal(depth->rgba.begin() + static_cast<std::ptrdiff_t>(i),
+                            depth->rgba.begin() + static_cast<std::ptrdiff_t>(i + 3),
+                            painter->rgba.begin() + static_cast<std::ptrdiff_t>(i))) {
+                ++differ;
+            }
+        }
+        MESSAGE("the melting pair: " << differ << " pixels differ between true depth and the renders' painter's order");
+        CHECK(differ > 2000);
+        for (const std::string& m : session->take_messages()) CHECK_MESSAGE(false, m);
+    }
+    std::error_code ignored;
+    std::filesystem::remove(path, ignored);
+}
+
+TEST_CASE("buildings: a new moment lit ahead on the pass's own thread: every frame shows one moment whole, the new one "
+          "from the frame that takes it on, both frame slots, as a frame drawn from scratch at it") {
+    // the synthetic tile in a render pack of its own (so CI draws it without the bundled packs), at the Main board's
+    // change of moment: the sun's colour and strength of five o'clock, its place the same (so are the sun bits)
+    const std::string path = synthetic_pack();
+    const std::array<PackFile, 1> packs{PackFile{.id = "synthetic", .path = path}};
+    style::ThemeBlock later = sunny();
+    later.hour = 17;
+    later.sun = {.r = 0xFF, .g = 0xD9, .b = 0xA8, .a = 255};
+    later.sun_k = 0.9;
+    check_moments(camera(52.37422, 4.88486, 20.0, 50.0, 260.0, 1080, 2400, 1080.0 / 412.0), "synthetic near", packs,
+                  sunny(), later);
+    std::error_code ignored;
+    std::filesystem::remove(path, ignored);
+}
+
+TEST_CASE(
+    "buildings: a new moment at the Main board lit ahead on the pass's own thread, and the render thread's frames "
+    "around it") {
+    const std::string dir = environment("ATLAS_TILES_DIR");
+    if (dir.empty()) {
+        MESSAGE("ATLAS_TILES_DIR is not set: the Main board is not drawn here");
+        return;
+    }
+    const auto cam = region_view(dir, "grachten_home", 1080, 2400, 1080.0 / 412.0);
+    ATLAS_REQUIRE(cam.has_value(), "the grachten pack has no grachten_home view");
+    // the canal ring's pack alone, as the board draws it, and its moment change above
+    const std::array<PackFile, 1> packs{PackFile{.id = "grachten", .path = dir + "/grachten.atlas"}};
+    style::ThemeBlock later = sunny();
+    later.hour = 17;
+    later.sun = {.r = 0xFF, .g = 0xD9, .b = 0xA8, .a = 255};
+    later.sun_k = 0.9;
+    check_moments(*cam, "board", packs, sunny(), later);
+}
+
+TEST_CASE(
+    "buildings: a level's lean records drawn on the host's Vulkan, pixel for pixel the exact shapes of its twin") {
+    // the synthetic tile built as a level's tile is (ENGINE.md, one pack per country, step 7): each wall its one cell,
+    // no windowed walls, each primitive's corners and its face's test point in steps of the tile's grid, near and far
+    // and under the painter switch, so every stage that reads the records (the walls, the roofs, their thin edges, the
+    // cull) reads what the twin reads
+    const std::string path = synthetic_pack();
+    const std::array<PackFile, 1> packs{PackFile{.id = "synthetic", .path = path}};
+    const double d = 1080.0 / 412.0;
+    lean_tiles = true;
+    check_frames(camera(52.37422, 4.88486, 20.0, 50.0, 260.0, 1080, 2400, d), "synthetic near, lean", packs, sunny(),
+                 10);
+    check_frames(camera(52.37422, 4.88486, 300.0, 45.0, 650.0, 1080, 2400, d), "synthetic far, lean", packs, sunny(),
+                 10);
+    check_frames(camera(52.37422, 4.88486, 20.0, 50.0, 260.0, 1080, 2400, d), "synthetic near, lean", packs, sunny(),
+                 10, nullptr, true);
+    lean_tiles = false;
+    std::error_code ignored;
+    std::filesystem::remove(path, ignored);
+}
+
+TEST_CASE("buildings: in the app's map a level's tile's walls narrower on the screen than 2.5 device px are drawn at "
+          "their share of each pixel, with as much of their colour as on the samples, through a tile's fade too; a "
+          "finest tile's are as they were") {
+    // the synthetic tile from 9 km at 45°, where a 9 m wall is under 2 px tall: built as a level's tile is, in the
+    // app's map, at 4 samples a pixel, with the thin walls' draws and without, and without its walls; then built as
+    // a finest tile is, whose walls stay on the samples whatever their width
+    auto session = test::open_session();
+    if (!session) return;
+    const gpu::Device& device = *session->device;
+    auto cache = gpu::PipelineCache::open(device.handle(), device.facts(), {}, 0, false);
+    ATLAS_REQUIRE(cache.has_value(), cache.error().text());
+    const gpu::Configuration config{.config = gpu::FrameConfig::c,
+                                    .route = gpu::Route::renderpass,
+                                    .form = gpu::FrameForm::composite,
+                                    .target = gpu::CompositeTarget::resolve};
+    if (!device.facts().supports(config.config)) {
+        MESSAGE("the device has no frame of 4 samples a pixel: the thin walls are not drawn here");
+        return;
+    }
+    const std::string path = synthetic_pack();
+    const std::array<PackFile, 1> packs{PackFile{.id = "synthetic", .path = path}};
+    const double d = 1080.0 / 412.0;
+    style::CameraState cam = camera(52.37422, 4.88486, 300.0, 45.0, 9000.0, 1080, 2400, d);
+    cam.flags &= ~style::camera_flag::engine_mode;
+    cam.flags |= style::camera_flag::rest;
+    constexpr std::uint32_t clear = 0x808080;
+    struct Drawn {
+        gpu::Pixels pixels;
+        std::uint32_t chunks = 0;
+    };
+    const auto frame_of = [&](bool lean, bool thin, std::uint64_t parts_off,
+                              std::optional<std::array<float, 2>> fade = std::nullopt) -> std::optional<Drawn> {
+        lean_tiles = lean;
+        app_map = true;
+        auto made = make_scene(*session, *cache, config, cam.width_px, cam.height_px, packs, clear);
+        lean_tiles = false;
+        app_map = false;
+        ATLAS_REQUIRE_OR_RETURN(std::nullopt, made.has_value());
+        made->buildings->draw_thin_walls(thin);
+        made->buildings->fade_every(fade);
+        style::CameraState c = cam;
+        c.parts |= parts_off;
+        auto pixels = draw(*made, c, sunny());
+        ATLAS_REQUIRE_OR_RETURN(std::nullopt, pixels.has_value());
+        ATLAS_REQUIRE_OR_RETURN(std::nullopt, made->settled);
+        CHECK(made->builder->state().grounded);
+        Drawn out{.pixels = std::move(*pixels), .chunks = made->buildings->thin_wall_chunks()};
+        made->renderer.reset();
+        return out;
+    };
+    const auto thin = frame_of(true, true, 0);
+    const auto sampled = frame_of(true, false, 0);
+    const auto bare = frame_of(true, false, style::camera_part::walls);
+    ATLAS_REQUIRE(thin.has_value());
+    ATLAS_REQUIRE(sampled.has_value());
+    ATLAS_REQUIRE(bare.has_value());
+    CHECK(thin->chunks > 0);
+    CHECK(sampled->chunks == 0);
+    // the walls' colour over the frame: each channel's sum against the frame without walls
+    const auto sums = [](const gpu::Pixels& p) {
+        std::array<double, 3> out{};
+        for (std::size_t i = 0; i < p.rgba.size(); i += 4) {
+            for (std::size_t k = 0; k < 3; ++k) out[k] += p.rgba[i + k];
+        }
+        return out;
+    };
+    const std::array<double, 3> a = sums(thin->pixels);
+    const std::array<double, 3> b = sums(sampled->pixels);
+    const std::array<double, 3> none = sums(bare->pixels);
+    std::size_t changed = 0;
+    for (std::size_t i = 0; i < thin->pixels.rgba.size(); i += 4) {
+        changed += !std::equal(thin->pixels.rgba.begin() + static_cast<std::ptrdiff_t>(i),
+                               thin->pixels.rgba.begin() + static_cast<std::ptrdiff_t>(i + 3),
+                               sampled->pixels.rgba.begin() + static_cast<std::ptrdiff_t>(i))
+                       ? 1
+                       : 0;
+    }
+    double walls = 0;
+    double off = 0;
+    for (std::size_t k = 0; k < 3; ++k) {
+        walls += std::abs(b[k] - none[k]);
+        off += std::abs(a[k] - b[k]);
+    }
+    MESSAGE(std::format("from 9 km: the thin walls' draws over {} chunks change {} pixels; the walls' colour sums to "
+                        "{:.0f} levels over the frame without them on the samples, the thin walls' draws {:.0f} off "
+                        "({:.1f} %)",
+                        thin->chunks, changed, walls, off, walls > 0 ? 100.0 * off / walls : 0.0));
+    CHECK(changed > 20);
+    CHECK(walls > 1000.0);
+    CHECK(off < 0.1 * walls);
+    // while the tile fades (every tile's standing fade set, as the cover sets one fading in): half way the thin
+    // walls hold the pixels the dither keeps, as the samples' do, with as much of the walls' colour as on the samples
+    // there and about half of what they hold at rest; at the fade's start nothing is left of them
+    const std::array<float, 2> half{0.0F, 0.5F};
+    const std::array<float, 2> out{0.0F, 0.0F};
+    const auto thin_half = frame_of(true, true, 0, half);
+    const auto sampled_half = frame_of(true, false, 0, half);
+    const auto bare_half = frame_of(true, false, style::camera_part::walls, half);
+    const auto thin_out = frame_of(true, true, 0, out);
+    const auto sampled_out = frame_of(true, false, 0, out);
+    const auto bare_out = frame_of(true, false, style::camera_part::walls, out);
+    ATLAS_REQUIRE(thin_half.has_value());
+    ATLAS_REQUIRE(sampled_half.has_value());
+    ATLAS_REQUIRE(bare_half.has_value());
+    ATLAS_REQUIRE(thin_out.has_value());
+    ATLAS_REQUIRE(sampled_out.has_value());
+    ATLAS_REQUIRE(bare_out.has_value());
+    const std::array<double, 3> ah = sums(thin_half->pixels);
+    const std::array<double, 3> bh = sums(sampled_half->pixels);
+    const std::array<double, 3> none_half = sums(bare_half->pixels);
+    double walls_half = 0;
+    double thin_half_walls = 0;
+    double off_half = 0;
+    double thin_walls = 0;
+    for (std::size_t k = 0; k < 3; ++k) {
+        walls_half += std::abs(bh[k] - none_half[k]);
+        thin_half_walls += std::abs(ah[k] - none_half[k]);
+        off_half += std::abs(ah[k] - bh[k]);
+        thin_walls += std::abs(a[k] - none[k]);
+    }
+    MESSAGE(std::format("half way through a fade: the walls' colour sums to {:.0f} levels on the samples, the thin "
+                        "walls' draws {:.0f} off ({:.1f} %), {:.2f} of their sum at rest",
+                        walls_half, off_half, walls_half > 0 ? 100.0 * off_half / walls_half : 0.0,
+                        thin_walls > 0 ? thin_half_walls / thin_walls : 0.0));
+    CHECK(thin_half->chunks > 0);
+    CHECK(walls_half > 500.0);
+    CHECK(off_half < 0.1 * walls_half);
+    CHECK(thin_half_walls > 0.35 * thin_walls);
+    CHECK(thin_half_walls < 0.65 * thin_walls);
+    CHECK_MESSAGE(thin_out->pixels.rgba == sampled_out->pixels.rgba, "a thin wall left at its tile's fade's start");
+    CHECK_MESSAGE(thin_out->pixels.rgba == bare_out->pixels.rgba, "a wall left at its tile's fade's start");
+    // a finest tile's walls: no thin walls' draws, the same pixels with the switch and without
+    const auto fine = frame_of(false, true, 0);
+    const auto fine_sampled = frame_of(false, false, 0);
+    ATLAS_REQUIRE(fine.has_value());
+    ATLAS_REQUIRE(fine_sampled.has_value());
+    CHECK(fine->chunks == 0);
+    CHECK_MESSAGE(fine->pixels.rgba == fine_sampled->pixels.rgba, "a finest tile's walls changed");
+    std::error_code ignored;
+    std::filesystem::remove(path, ignored);
+}
+
+TEST_CASE("buildings: a guessed roof's shape drawn as the plain box in its place while the user's palette has Atlas's "
+          "guesses off, pixel for pixel the exact shapes of their twin") {
+    // the synthetic tile with each pitched roof's shape guessed (its `guessed` list naming roof:shape): with the
+    // guesses off (FRAME_PLAIN_ROOFS) each is drawn as its walls up to the roof's top under a flat top, from the south
+    // (near: the walls' top cells raised), far (each wall one cell), far as a level's lean records (the roof's top on
+    // the tile's grid) and straight down, the GPU's pixels the twin's; from the south each house's walls reach higher
+    // with the guesses off than with them on; straight down the twin draws the hipped roof's ends and the pyramid's
+    // faces as triangles with the guesses on, and with them off no triangle of the five, each roof a flat top
+    test::TileBytes t = test::building::tile();
+    const std::vector<std::string> shape{std::string(tiles::building::guessed_roof_shape)};
+    t.layers[0].columns.push_back(
+        {"guessed", tiles::Codec::strs,
+         test::columns::strs(t, {std::nullopt, shape, shape, shape, shape, shape, std::nullopt})});
+    const std::string path = synthetic_pack(std::move(t), test::building::tile_features, "guessed");
+    const std::array<PackFile, 1> packs{PackFile{.id = "synthetic", .path = path}};
+    const double d = 1080.0 / 412.0;
+    // the five guessed houses' row (20 to 117 m east of the tile's corner, 0 to 20 m north) in view about the frame's
+    // origin (52.3746° N, 4.884° E, 46 to 66 m north of the row), which a synthetic pack's frames are drawn about
+    // wherever the camera is (its head's one view names no target, so the pack has no ladder): looking north-west at
+    // 50° from 400 m, the houses 284 to 363 m away; at 45° from 650 m, 540 to 616 m away; straight down from 460 m
+    const style::CameraState south = camera(52.3746, 4.884, 308.0, 50.0, 400.0, 1080, 2400, d);
+    const style::CameraState far = camera(52.3746, 4.884, 308.0, 45.0, 650.0, 1080, 2400, d);
+    const style::CameraState down = camera(52.3746, 4.884, 312.0, 0.0, 460.0, 1080, 2400, d);
+    style::PaletteBlock plain{};
+    plain.flags = style::palette_flag::no_guesses;
+    {
+        const WithPalette with(&plain);
+        check_frames(south, "guessed shapes from the south, guesses off", packs, sunny(), 15);
+        check_frames(far, "guessed shapes far, guesses off", packs, sunny(), 15);
+        lean_tiles = true;
+        check_frames(far, "guessed shapes far, lean, guesses off", packs, sunny(), 10);
+        lean_tiles = false;
+        check_frames(down, "guessed shapes straight down, guesses off", packs, sunny(), 20);
+    }
+    auto session = test::open_session();
+    if (session) {
+        const gpu::Device& device = *session->device;
+        auto cache = gpu::PipelineCache::open(device.handle(), device.facts(), {}, 0, false);
+        ATLAS_REQUIRE(cache.has_value(), cache.error().text());
+        const gpu::Configuration config{.config = gpu::FrameConfig::x1,
+                                        .route = gpu::Route::renderpass,
+                                        .form = gpu::FrameForm::composite,
+                                        .target = gpu::CompositeTarget::direct};
+        ATLAS_REQUIRE(device.facts().supports(config.config));
+        // the twin's elements of each guessed building (ids 101 to 105), its closed paths of three points among them,
+        // and the topmost point (CSS px) of its walls' (each filled and edged in one colour, 0.3 px wide)
+        constexpr float none = std::numeric_limits<float>::infinity();
+        struct Shapes {
+            std::array<std::size_t, 5> elements{};
+            std::size_t triangles = 0;
+            std::array<float, 5> wall_top{none, none, none, none, none};
+        };
+        const auto shapes = [&](style::CameraState cam, const style::PaletteBlock* palette) {
+            const WithPalette with(palette);
+            cam.flags |= style::camera_flag::rest;
+            Shapes out;
+            auto made = make_scene(*session, *cache, config, cam.width_px, cam.height_px, packs, 0x808080);
+            ATLAS_REQUIRE_OR_RETURN(out, made.has_value());
+            Scene& s = *made;
+            const auto pixels = draw(s, cam, sunny());
+            ATLAS_REQUIRE_OR_RETURN(out, pixels.has_value());
+            CHECK(s.settled);
+            twin::Stream stream;
+            s.buildings->emit(s.builder->state(), stream, passes::Buildings::draw_phase);
+            const twin::Decoded decoded = twin::decode(stream.bytes());
+            ATLAS_REQUIRE_OR_RETURN(out, decoded.error.empty(), decoded.error);
+            for (const twin::Element& e : decoded.document.elements) {
+                if (e.item < 0 || e.clip != twin::none || e.kind != twin::Op::path) continue;
+                const std::int64_t id = decoded.document.items[static_cast<std::size_t>(e.item)].id;
+                if (id < 101 || id > 105) continue;
+                const auto k = static_cast<std::size_t>(id - 101);
+                ++out.elements.at(k);
+                const bool closed = !e.closed.empty() && e.closed.front() != 0;
+                if (e.points.size() == 3 && closed) ++out.triangles;
+                if (std::abs(e.style.stroke_width - 0.3F) < 1e-6F) {
+                    for (const twin::Point& q : e.points) out.wall_top.at(k) = std::min(out.wall_top.at(k), q.y);
+                }
+            }
+            s.renderer.reset();
+            return out;
+        };
+        const auto listed = [](const auto& n) { return std::format("{} {} {} {} {}", n[0], n[1], n[2], n[3], n[4]); };
+        const Shapes on = shapes(down, nullptr);
+        const Shapes off = shapes(down, &plain);
+        MESSAGE(std::format("straight down, the guessed buildings' elements {} with the guesses on ({} triangles), {} "
+                            "with them off ({} triangles)",
+                            listed(on.elements), on.triangles, listed(off.elements), off.triangles));
+        CHECK(on.triangles >= 6);
+        CHECK(off.triangles == 0);
+        for (std::size_t k = 0; k < on.elements.size(); ++k) {
+            CAPTURE(k);
+            CHECK(on.elements.at(k) > 0);
+            CHECK(off.elements.at(k) > 0);
+        }
+        const Shapes south_on = shapes(south, nullptr);
+        const Shapes south_off = shapes(south, &plain);
+        MESSAGE(
+            std::format("from the south, the guessed buildings' walls' tops at {} px with the guesses on, {} px with "
+                        "them off",
+                        listed(south_on.wall_top), listed(south_off.wall_top)));
+        std::size_t higher = 0;
+        for (std::size_t k = 0; k < south_on.wall_top.size(); ++k) {
+            CAPTURE(k);
+            REQUIRE(south_on.wall_top.at(k) < none);
+            REQUIRE(south_off.wall_top.at(k) < none);
+            CHECK(south_off.wall_top.at(k) <= south_on.wall_top.at(k));
+            if (south_off.wall_top.at(k) < south_on.wall_top.at(k) - 2.0F) ++higher;
+        }
+        CHECK(higher >= 4);
+    }
+    std::error_code ignored;
+    std::filesystem::remove(path, ignored);
+}
+
 namespace {
 
 /// Two frames of `cam` at moment `th` at `seconds` (both frame slots), with what is chosen (`chosen`; null: nothing)
@@ -3143,411 +3548,6 @@ TEST_CASE("buildings: a chosen building behind another still reads: its walls' t
     CHECK(most > 100);
     CHECK(most_bluer > 15.0);
     s.renderer.reset();
-    std::error_code ignored;
-    std::filesystem::remove(path, ignored);
-}
-
-TEST_CASE("buildings: the Westerkerk home drawn on the host's Vulkan, pixel for pixel the exact shapes of its twin") {
-    const std::string dir = environment("ATLAS_TILES_DIR");
-    if (dir.empty()) {
-        MESSAGE("ATLAS_TILES_DIR is not set: the Westerkerk home is not drawn here");
-        return;
-    }
-    check_frames(home(1080, 2400, 1080.0 / 412.0), "home", bundled_packs(dir), sunny(), 1000);
-}
-
-TEST_CASE(
-    "buildings: the Westerkerk home at night drawn on the host's Vulkan, the shop floors' glazing lit where one of "
-    "their places is open and dark where none is, pixel for pixel the exact shapes of its twin") {
-    const std::string dir = environment("ATLAS_TILES_DIR");
-    if (dir.empty()) {
-        MESSAGE("ATLAS_TILES_DIR is not set: the Westerkerk home is not drawn here");
-        return;
-    }
-    // Thursday 1 October 2026 at 21:30 (amsterdam.py's open_here): the cafés and bars open, the shops closed (of the
-    // 318 glazings in the view, 17 lit and 301 dark)
-    style::ThemeBlock night = sunny();
-    night.flags |= style::theme_flag::night;
-    night.hour = 21;
-    night.minute = 30;
-    const Glazings both{.open = 12, .closed = 250};
-    check_frames(home(1080, 2400, 1080.0 / 412.0), "home at night", bundled_packs(dir), night, 1000, nullptr, false, 0,
-                 nullptr, &both);
-}
-
-TEST_CASE("buildings: the Main board drawn on the host's Vulkan, pixel for pixel the exact shapes of its twin") {
-    const std::string dir = environment("ATLAS_TILES_DIR");
-    if (dir.empty()) {
-        MESSAGE("ATLAS_TILES_DIR is not set: the Main board is not drawn here");
-        return;
-    }
-    const auto cam = region_view(dir, "grachten_home", 1080, 2400, 1080.0 / 412.0);
-    ATLAS_REQUIRE(cam.has_value(), "the grachten pack has no grachten_home view");
-    // the canal ring's pack alone, as the board draws it
-    const std::array<PackFile, 1> packs{PackFile{.id = "grachten", .path = dir + "/grachten.atlas"}};
-    style::ThemeBlock later = sunny();
-    later.hour = 17;
-    later.sun = {.r = 0xFF, .g = 0xD9, .b = 0xA8, .a = 255};
-    later.sun_k = 0.9;
-    check_frames(*cam, "board", packs, sunny(), 1000, &later);
-}
-
-TEST_CASE("buildings: a pair the renders melt drawn by true depth as their geometry says, and by the painter switch as "
-          "the renders paint them") {
-    // fixture.hpp's melt_tile: the front bar of a long wing hides a tower's foot; the renders paint the tower over it
-    const std::string path = synthetic_pack(test::building::melt_tile(), test::building::melt_features, "melt");
-    const std::array<PackFile, 1> packs{PackFile{.id = "melt", .path = path}};
-    const style::CameraState cam = camera(52.37425, 4.88425, 0.0, 70.0, 300.0, 1080, 2400, 1080.0 / 412.0);
-    check_frames(cam, "melting pair", packs, sunny(), 4);
-    check_frames(cam, "melting pair", packs, sunny(), 4, nullptr, true);
-    // the two orders differ where the tower's foot lies behind the bar: drawn by true depth the bar covers it
-    auto session = test::open_session();
-    if (session) {
-        const gpu::Device& device = *session->device;
-        auto cache = gpu::PipelineCache::open(device.handle(), device.facts(), {}, 0, false);
-        ATLAS_REQUIRE(cache.has_value(), cache.error().text());
-        const gpu::Configuration x1{.config = gpu::FrameConfig::x1,
-                                    .route = gpu::Route::renderpass,
-                                    .form = gpu::FrameForm::composite,
-                                    .target = gpu::CompositeTarget::direct};
-        style::CameraState c = cam;
-        c.flags |= style::camera_flag::rest;
-        std::array<std::optional<gpu::Pixels>, 2> frames;
-        for (std::size_t mode = 0; mode < 2; ++mode) {
-            auto made = make_scene(*session, *cache, x1, c.width_px, c.height_px, packs, 0x808080);
-            ATLAS_REQUIRE(made.has_value());
-            made->builder->set_painter(mode == 1);
-            frames[mode] = draw(*made, c, sunny());
-            ATLAS_REQUIRE(frames[mode].has_value());
-            made->renderer.reset();
-        }
-        const std::optional<gpu::Pixels>& depth = frames[0];
-        const std::optional<gpu::Pixels>& painter = frames[1];
-        ATLAS_REQUIRE(depth.has_value() && painter.has_value());
-        std::size_t differ = 0;
-        for (std::size_t i = 0; i + 3 < depth->rgba.size(); i += 4) {
-            if (!std::equal(depth->rgba.begin() + static_cast<std::ptrdiff_t>(i),
-                            depth->rgba.begin() + static_cast<std::ptrdiff_t>(i + 3),
-                            painter->rgba.begin() + static_cast<std::ptrdiff_t>(i))) {
-                ++differ;
-            }
-        }
-        MESSAGE("the melting pair: " << differ << " pixels differ between true depth and the renders' painter's order");
-        CHECK(differ > 2000);
-        for (const std::string& m : session->take_messages()) CHECK_MESSAGE(false, m);
-    }
-    std::error_code ignored;
-    std::filesystem::remove(path, ignored);
-}
-
-TEST_CASE("buildings: a new moment lit ahead on the pass's own thread: every frame shows one moment whole, the new one "
-          "from the frame that takes it on, both frame slots, as a frame drawn from scratch at it") {
-    // the synthetic tile in a render pack of its own (so CI draws it without the bundled packs), at the Main board's
-    // change of moment: the sun's colour and strength of five o'clock, its place the same (so are the sun bits)
-    const std::string path = synthetic_pack();
-    const std::array<PackFile, 1> packs{PackFile{.id = "synthetic", .path = path}};
-    style::ThemeBlock later = sunny();
-    later.hour = 17;
-    later.sun = {.r = 0xFF, .g = 0xD9, .b = 0xA8, .a = 255};
-    later.sun_k = 0.9;
-    check_moments(camera(52.37422, 4.88486, 20.0, 50.0, 260.0, 1080, 2400, 1080.0 / 412.0), "synthetic near", packs,
-                  sunny(), later);
-    std::error_code ignored;
-    std::filesystem::remove(path, ignored);
-}
-
-TEST_CASE(
-    "buildings: a new moment at the Main board lit ahead on the pass's own thread, and the render thread's frames "
-    "around it") {
-    const std::string dir = environment("ATLAS_TILES_DIR");
-    if (dir.empty()) {
-        MESSAGE("ATLAS_TILES_DIR is not set: the Main board is not drawn here");
-        return;
-    }
-    const auto cam = region_view(dir, "grachten_home", 1080, 2400, 1080.0 / 412.0);
-    ATLAS_REQUIRE(cam.has_value(), "the grachten pack has no grachten_home view");
-    // the canal ring's pack alone, as the board draws it, and its moment change above
-    const std::array<PackFile, 1> packs{PackFile{.id = "grachten", .path = dir + "/grachten.atlas"}};
-    style::ThemeBlock later = sunny();
-    later.hour = 17;
-    later.sun = {.r = 0xFF, .g = 0xD9, .b = 0xA8, .a = 255};
-    later.sun_k = 0.9;
-    check_moments(*cam, "board", packs, sunny(), later);
-}
-
-TEST_CASE(
-    "buildings: a level's lean records drawn on the host's Vulkan, pixel for pixel the exact shapes of its twin") {
-    // the synthetic tile built as a level's tile is (ENGINE.md, one pack per country, step 7): each wall its one cell,
-    // no windowed walls, each primitive's corners and its face's test point in steps of the tile's grid, near and far
-    // and under the painter switch, so every stage that reads the records (the walls, the roofs, their thin edges, the
-    // cull) reads what the twin reads
-    const std::string path = synthetic_pack();
-    const std::array<PackFile, 1> packs{PackFile{.id = "synthetic", .path = path}};
-    const double d = 1080.0 / 412.0;
-    lean_tiles = true;
-    check_frames(camera(52.37422, 4.88486, 20.0, 50.0, 260.0, 1080, 2400, d), "synthetic near, lean", packs, sunny(),
-                 10);
-    check_frames(camera(52.37422, 4.88486, 300.0, 45.0, 650.0, 1080, 2400, d), "synthetic far, lean", packs, sunny(),
-                 10);
-    check_frames(camera(52.37422, 4.88486, 20.0, 50.0, 260.0, 1080, 2400, d), "synthetic near, lean", packs, sunny(),
-                 10, nullptr, true);
-    lean_tiles = false;
-    std::error_code ignored;
-    std::filesystem::remove(path, ignored);
-}
-
-TEST_CASE("buildings: in the app's map a level's tile's walls narrower on the screen than 2.5 device px are drawn at "
-          "their share of each pixel, with as much of their colour as on the samples, through a tile's fade too; a "
-          "finest tile's are as they were") {
-    // the synthetic tile from 9 km at 45°, where a 9 m wall is under 2 px tall: built as a level's tile is, in the
-    // app's map, at 4 samples a pixel, with the thin walls' draws and without, and without its walls; then built as
-    // a finest tile is, whose walls stay on the samples whatever their width
-    auto session = test::open_session();
-    if (!session) return;
-    const gpu::Device& device = *session->device;
-    auto cache = gpu::PipelineCache::open(device.handle(), device.facts(), {}, 0, false);
-    ATLAS_REQUIRE(cache.has_value(), cache.error().text());
-    const gpu::Configuration config{.config = gpu::FrameConfig::c,
-                                    .route = gpu::Route::renderpass,
-                                    .form = gpu::FrameForm::composite,
-                                    .target = gpu::CompositeTarget::resolve};
-    if (!device.facts().supports(config.config)) {
-        MESSAGE("the device has no frame of 4 samples a pixel: the thin walls are not drawn here");
-        return;
-    }
-    const std::string path = synthetic_pack();
-    const std::array<PackFile, 1> packs{PackFile{.id = "synthetic", .path = path}};
-    const double d = 1080.0 / 412.0;
-    style::CameraState cam = camera(52.37422, 4.88486, 300.0, 45.0, 9000.0, 1080, 2400, d);
-    cam.flags &= ~style::camera_flag::engine_mode;
-    cam.flags |= style::camera_flag::rest;
-    constexpr std::uint32_t clear = 0x808080;
-    struct Drawn {
-        gpu::Pixels pixels;
-        std::uint32_t chunks = 0;
-    };
-    const auto frame_of = [&](bool lean, bool thin, std::uint64_t parts_off,
-                              std::optional<std::array<float, 2>> fade = std::nullopt) -> std::optional<Drawn> {
-        lean_tiles = lean;
-        app_map = true;
-        auto made = make_scene(*session, *cache, config, cam.width_px, cam.height_px, packs, clear);
-        lean_tiles = false;
-        app_map = false;
-        ATLAS_REQUIRE_OR_RETURN(std::nullopt, made.has_value());
-        made->buildings->draw_thin_walls(thin);
-        made->buildings->fade_every(fade);
-        style::CameraState c = cam;
-        c.parts |= parts_off;
-        auto pixels = draw(*made, c, sunny());
-        ATLAS_REQUIRE_OR_RETURN(std::nullopt, pixels.has_value());
-        ATLAS_REQUIRE_OR_RETURN(std::nullopt, made->settled);
-        CHECK(made->builder->state().grounded);
-        Drawn out{.pixels = std::move(*pixels), .chunks = made->buildings->thin_wall_chunks()};
-        made->renderer.reset();
-        return out;
-    };
-    const auto thin = frame_of(true, true, 0);
-    const auto sampled = frame_of(true, false, 0);
-    const auto bare = frame_of(true, false, style::camera_part::walls);
-    ATLAS_REQUIRE(thin.has_value());
-    ATLAS_REQUIRE(sampled.has_value());
-    ATLAS_REQUIRE(bare.has_value());
-    CHECK(thin->chunks > 0);
-    CHECK(sampled->chunks == 0);
-    // the walls' colour over the frame: each channel's sum against the frame without walls
-    const auto sums = [](const gpu::Pixels& p) {
-        std::array<double, 3> out{};
-        for (std::size_t i = 0; i < p.rgba.size(); i += 4) {
-            for (std::size_t k = 0; k < 3; ++k) out[k] += p.rgba[i + k];
-        }
-        return out;
-    };
-    const std::array<double, 3> a = sums(thin->pixels);
-    const std::array<double, 3> b = sums(sampled->pixels);
-    const std::array<double, 3> none = sums(bare->pixels);
-    std::size_t changed = 0;
-    for (std::size_t i = 0; i < thin->pixels.rgba.size(); i += 4) {
-        changed += !std::equal(thin->pixels.rgba.begin() + static_cast<std::ptrdiff_t>(i),
-                               thin->pixels.rgba.begin() + static_cast<std::ptrdiff_t>(i + 3),
-                               sampled->pixels.rgba.begin() + static_cast<std::ptrdiff_t>(i))
-                       ? 1
-                       : 0;
-    }
-    double walls = 0;
-    double off = 0;
-    for (std::size_t k = 0; k < 3; ++k) {
-        walls += std::abs(b[k] - none[k]);
-        off += std::abs(a[k] - b[k]);
-    }
-    MESSAGE(std::format("from 9 km: the thin walls' draws over {} chunks change {} pixels; the walls' colour sums to "
-                        "{:.0f} levels over the frame without them on the samples, the thin walls' draws {:.0f} off "
-                        "({:.1f} %)",
-                        thin->chunks, changed, walls, off, walls > 0 ? 100.0 * off / walls : 0.0));
-    CHECK(changed > 20);
-    CHECK(walls > 1000.0);
-    CHECK(off < 0.1 * walls);
-    // while the tile fades (every tile's standing fade set, as the cover sets one fading in): half way the thin
-    // walls hold the pixels the dither keeps, as the samples' do, with as much of the walls' colour as on the samples
-    // there and about half of what they hold at rest; at the fade's start nothing is left of them
-    const std::array<float, 2> half{0.0F, 0.5F};
-    const std::array<float, 2> out{0.0F, 0.0F};
-    const auto thin_half = frame_of(true, true, 0, half);
-    const auto sampled_half = frame_of(true, false, 0, half);
-    const auto bare_half = frame_of(true, false, style::camera_part::walls, half);
-    const auto thin_out = frame_of(true, true, 0, out);
-    const auto sampled_out = frame_of(true, false, 0, out);
-    const auto bare_out = frame_of(true, false, style::camera_part::walls, out);
-    ATLAS_REQUIRE(thin_half.has_value());
-    ATLAS_REQUIRE(sampled_half.has_value());
-    ATLAS_REQUIRE(bare_half.has_value());
-    ATLAS_REQUIRE(thin_out.has_value());
-    ATLAS_REQUIRE(sampled_out.has_value());
-    ATLAS_REQUIRE(bare_out.has_value());
-    const std::array<double, 3> ah = sums(thin_half->pixels);
-    const std::array<double, 3> bh = sums(sampled_half->pixels);
-    const std::array<double, 3> none_half = sums(bare_half->pixels);
-    double walls_half = 0;
-    double thin_half_walls = 0;
-    double off_half = 0;
-    double thin_walls = 0;
-    for (std::size_t k = 0; k < 3; ++k) {
-        walls_half += std::abs(bh[k] - none_half[k]);
-        thin_half_walls += std::abs(ah[k] - none_half[k]);
-        off_half += std::abs(ah[k] - bh[k]);
-        thin_walls += std::abs(a[k] - none[k]);
-    }
-    MESSAGE(std::format("half way through a fade: the walls' colour sums to {:.0f} levels on the samples, the thin "
-                        "walls' draws {:.0f} off ({:.1f} %), {:.2f} of their sum at rest",
-                        walls_half, off_half, walls_half > 0 ? 100.0 * off_half / walls_half : 0.0,
-                        thin_walls > 0 ? thin_half_walls / thin_walls : 0.0));
-    CHECK(thin_half->chunks > 0);
-    CHECK(walls_half > 500.0);
-    CHECK(off_half < 0.1 * walls_half);
-    CHECK(thin_half_walls > 0.35 * thin_walls);
-    CHECK(thin_half_walls < 0.65 * thin_walls);
-    CHECK_MESSAGE(thin_out->pixels.rgba == sampled_out->pixels.rgba, "a thin wall left at its tile's fade's start");
-    CHECK_MESSAGE(thin_out->pixels.rgba == bare_out->pixels.rgba, "a wall left at its tile's fade's start");
-    // a finest tile's walls: no thin walls' draws, the same pixels with the switch and without
-    const auto fine = frame_of(false, true, 0);
-    const auto fine_sampled = frame_of(false, false, 0);
-    ATLAS_REQUIRE(fine.has_value());
-    ATLAS_REQUIRE(fine_sampled.has_value());
-    CHECK(fine->chunks == 0);
-    CHECK_MESSAGE(fine->pixels.rgba == fine_sampled->pixels.rgba, "a finest tile's walls changed");
-    std::error_code ignored;
-    std::filesystem::remove(path, ignored);
-}
-
-TEST_CASE("buildings: a guessed roof's shape drawn as the plain box in its place while the user's palette has Atlas's "
-          "guesses off, pixel for pixel the exact shapes of their twin") {
-    // the synthetic tile with each pitched roof's shape guessed (its `guessed` list naming roof:shape): with the
-    // guesses off (FRAME_PLAIN_ROOFS) each is drawn as its walls up to the roof's top under a flat top, from the south
-    // (near: the walls' top cells raised), far (each wall one cell), far as a level's lean records (the roof's top on
-    // the tile's grid) and straight down, the GPU's pixels the twin's; from the south each house's walls reach higher
-    // with the guesses off than with them on; straight down the twin draws the hipped roof's ends and the pyramid's
-    // faces as triangles with the guesses on, and with them off no triangle of the five, each roof a flat top
-    test::TileBytes t = test::building::tile();
-    const std::vector<std::string> shape{std::string(tiles::building::guessed_roof_shape)};
-    t.layers[0].columns.push_back(
-        {"guessed", tiles::Codec::strs,
-         test::columns::strs(t, {std::nullopt, shape, shape, shape, shape, shape, std::nullopt})});
-    const std::string path = synthetic_pack(std::move(t), test::building::tile_features, "guessed");
-    const std::array<PackFile, 1> packs{PackFile{.id = "synthetic", .path = path}};
-    const double d = 1080.0 / 412.0;
-    // the five guessed houses' row (20 to 117 m east of the tile's corner, 0 to 20 m north) in view about the frame's
-    // origin (52.3746° N, 4.884° E, 46 to 66 m north of the row), which a synthetic pack's frames are drawn about
-    // wherever the camera is (its head's one view names no target, so the pack has no ladder): looking north-west at
-    // 50° from 400 m, the houses 284 to 363 m away; at 45° from 650 m, 540 to 616 m away; straight down from 460 m
-    const style::CameraState south = camera(52.3746, 4.884, 308.0, 50.0, 400.0, 1080, 2400, d);
-    const style::CameraState far = camera(52.3746, 4.884, 308.0, 45.0, 650.0, 1080, 2400, d);
-    const style::CameraState down = camera(52.3746, 4.884, 312.0, 0.0, 460.0, 1080, 2400, d);
-    style::PaletteBlock plain{};
-    plain.flags = style::palette_flag::no_guesses;
-    {
-        const WithPalette with(&plain);
-        check_frames(south, "guessed shapes from the south, guesses off", packs, sunny(), 15);
-        check_frames(far, "guessed shapes far, guesses off", packs, sunny(), 15);
-        lean_tiles = true;
-        check_frames(far, "guessed shapes far, lean, guesses off", packs, sunny(), 10);
-        lean_tiles = false;
-        check_frames(down, "guessed shapes straight down, guesses off", packs, sunny(), 20);
-    }
-    auto session = test::open_session();
-    if (session) {
-        const gpu::Device& device = *session->device;
-        auto cache = gpu::PipelineCache::open(device.handle(), device.facts(), {}, 0, false);
-        ATLAS_REQUIRE(cache.has_value(), cache.error().text());
-        const gpu::Configuration config{.config = gpu::FrameConfig::x1,
-                                        .route = gpu::Route::renderpass,
-                                        .form = gpu::FrameForm::composite,
-                                        .target = gpu::CompositeTarget::direct};
-        ATLAS_REQUIRE(device.facts().supports(config.config));
-        // the twin's elements of each guessed building (ids 101 to 105), its closed paths of three points among them,
-        // and the topmost point (CSS px) of its walls' (each filled and edged in one colour, 0.3 px wide)
-        constexpr float none = std::numeric_limits<float>::infinity();
-        struct Shapes {
-            std::array<std::size_t, 5> elements{};
-            std::size_t triangles = 0;
-            std::array<float, 5> wall_top{none, none, none, none, none};
-        };
-        const auto shapes = [&](style::CameraState cam, const style::PaletteBlock* palette) {
-            const WithPalette with(palette);
-            cam.flags |= style::camera_flag::rest;
-            Shapes out;
-            auto made = make_scene(*session, *cache, config, cam.width_px, cam.height_px, packs, 0x808080);
-            ATLAS_REQUIRE_OR_RETURN(out, made.has_value());
-            Scene& s = *made;
-            const auto pixels = draw(s, cam, sunny());
-            ATLAS_REQUIRE_OR_RETURN(out, pixels.has_value());
-            CHECK(s.settled);
-            twin::Stream stream;
-            s.buildings->emit(s.builder->state(), stream, passes::Buildings::draw_phase);
-            const twin::Decoded decoded = twin::decode(stream.bytes());
-            ATLAS_REQUIRE_OR_RETURN(out, decoded.error.empty(), decoded.error);
-            for (const twin::Element& e : decoded.document.elements) {
-                if (e.item < 0 || e.clip != twin::none || e.kind != twin::Op::path) continue;
-                const std::int64_t id = decoded.document.items[static_cast<std::size_t>(e.item)].id;
-                if (id < 101 || id > 105) continue;
-                const auto k = static_cast<std::size_t>(id - 101);
-                ++out.elements.at(k);
-                const bool closed = !e.closed.empty() && e.closed.front() != 0;
-                if (e.points.size() == 3 && closed) ++out.triangles;
-                if (std::abs(e.style.stroke_width - 0.3F) < 1e-6F) {
-                    for (const twin::Point& q : e.points) out.wall_top.at(k) = std::min(out.wall_top.at(k), q.y);
-                }
-            }
-            s.renderer.reset();
-            return out;
-        };
-        const auto listed = [](const auto& n) { return std::format("{} {} {} {} {}", n[0], n[1], n[2], n[3], n[4]); };
-        const Shapes on = shapes(down, nullptr);
-        const Shapes off = shapes(down, &plain);
-        MESSAGE(std::format("straight down, the guessed buildings' elements {} with the guesses on ({} triangles), {} "
-                            "with them off ({} triangles)",
-                            listed(on.elements), on.triangles, listed(off.elements), off.triangles));
-        CHECK(on.triangles >= 6);
-        CHECK(off.triangles == 0);
-        for (std::size_t k = 0; k < on.elements.size(); ++k) {
-            CAPTURE(k);
-            CHECK(on.elements.at(k) > 0);
-            CHECK(off.elements.at(k) > 0);
-        }
-        const Shapes south_on = shapes(south, nullptr);
-        const Shapes south_off = shapes(south, &plain);
-        MESSAGE(
-            std::format("from the south, the guessed buildings' walls' tops at {} px with the guesses on, {} px with "
-                        "them off",
-                        listed(south_on.wall_top), listed(south_off.wall_top)));
-        std::size_t higher = 0;
-        for (std::size_t k = 0; k < south_on.wall_top.size(); ++k) {
-            CAPTURE(k);
-            REQUIRE(south_on.wall_top.at(k) < none);
-            REQUIRE(south_off.wall_top.at(k) < none);
-            CHECK(south_off.wall_top.at(k) <= south_on.wall_top.at(k));
-            if (south_off.wall_top.at(k) < south_on.wall_top.at(k) - 2.0F) ++higher;
-        }
-        CHECK(higher >= 4);
-    }
     std::error_code ignored;
     std::filesystem::remove(path, ignored);
 }
