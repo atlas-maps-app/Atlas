@@ -905,7 +905,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: ${{ fromJSON(github.event_name == 'workflow_dispatch' && inputs.screens != '' && '["all"]' || '["bench", "vk", "screens-1", "screens-2", "screens-3"]') }}
+        part: ${{ fromJSON(github.event_name == 'workflow_dispatch' && inputs.screens != '' && '["all"]' || '["plant"]') }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
@@ -913,7 +913,7 @@ jobs:
           name: atlas-debug-apk
           path: apk
       - uses: actions/download-artifact@v8
-        if: matrix.part == 'bench' || matrix.part == 'all'
+        if: matrix.part == 'bench' || matrix.part == 'all' || matrix.part == 'plant'
         continue-on-error: true
         with:
           name: atlas-bench-apk
@@ -963,6 +963,7 @@ jobs:
               all) echo "ATLAS_SCREENS=$SCREENS" ;;
               bench) echo "ATLAS_SCREENS=home"; echo "ATLAS_PHASES=screens truth" ;;
               vk) echo "ATLAS_PHASES=vk pills map world" ;;
+              plant) echo "ATLAS_SCREENS=home"; echo "ATLAS_PHASES=plant" ;;
               screens-*) echo "ATLAS_SCREENS_SKIP=home"; echo "ATLAS_SCREENS_PART=${PART#screens-}/3"; echo "ATLAS_PHASES=screens" ;;
               *) echo "::error::no part $PART"; exit 1 ;;
             esac
@@ -1097,7 +1098,7 @@ jobs:
   # exactly once.
   emulator-coverage:
     needs: emulator
-    if: ${{ !cancelled() && needs.emulator.result != 'skipped' && !(github.event_name == 'workflow_dispatch' && inputs.screens != '') }}
+    if: ${{ false }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:

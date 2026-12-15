@@ -744,6 +744,41 @@ if has_phase vk; then
   adb logcat -d > "$OUT/logcat.vk.txt"
 fi
 
+# --- a stop of libc++'s hardening, planted (hardening-measure alone; never lands) -------------------------------------
+
+# An index one past a span's end in the guard's frames stage (`atlas.vk.plant frames:index`), twice, then VK facts: in the
+# debug build (extensive) and the bench build (fast, what an alpha is). Of each: the core's lines, the tombstone as the
+# phone writes it, and ndk-stack's lines with the APK's own library.
+plant_phase() {
+  local build apk attempt label
+  for build in debug bench; do
+    apk=$APK; [ "$build" = bench ] && apk=$BENCH_APK
+    [ -n "$apk" ] || { echo "PLANT FAILED: no $build APK"; FAIL=1; continue; }
+    install_apk "$apk" || { echo "INSTALL FAILED: $apk"; FAIL=1; continue; }
+    read_perms; fresh_state; rm -rf "$OUT/.symbols"
+    for attempt in 1 2; do
+      label="plant-$build$attempt"
+      adb logcat -b crash -c
+      vk_launch "$label" --es atlas.screen vkbench --es atlas.vk.bench ci --es atlas.vk.plant frames:index
+      wait_line "$label" 180 "vk guard planted index past a span's end" ||
+        { echo "PLANT FAILED: $label did not reach the planted index"; since_marker "$label" | tail -20; FAIL=1; }
+      sleep 6
+      since_marker "$label" | grep "read past the span's end" && { echo "PLANT FAILED: $label read on"; FAIL=1; }
+      logcat_dump -b crash > "$OUT/$label.crash.txt"
+      echo "=== $label: the tombstone"; sed 's/^.* F DEBUG *: //' "$OUT/$label.crash.txt" | head -70
+      echo "=== $label: ndk-stack with the APK's library"; APK=$apk native_trace "$OUT/$label.crash.txt" "$OUT/$label.native.txt"
+    done
+    vk_launch "plant-$build-after" --es atlas.screen vkfacts
+    wait_line "plant-$build-after" 120 "vkfacts done" || echo "VK FACTS: no 'vkfacts done' within 120 s"
+    echo "=== $build: the core's guard lines, over the three starts"
+    since_marker "plant-${build}1" | grep -E 'AtlasMap: (run-marker|vk guard|vkfacts vulkan|vkfacts guard|vkfacts core)' | sed 's/.*AtlasMap: //'
+  done
+}
+if has_phase plant; then
+  plant_phase
+  adb logcat -d > "$OUT/logcat.plant.txt"
+fi
+
 # --- the frosted pills (plan-vector D5.1, K11b) -----------------------------------------------------------------------
 
 # The glass the map's core draws under the chrome's frosted pills (CP/passes/Frosted.cpp), judged on screen captures by
