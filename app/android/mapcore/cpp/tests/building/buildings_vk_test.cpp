@@ -26,7 +26,10 @@
 // slots, its light copied in and none of it lit on the render thread. With the user's palette's guesses off, a guessed
 // roof's shape is drawn as the plain box in its place, held to the twin alike. At night the shop floors' glazing is
 // lit where one of its building's places is open and dark where none is (the Westerkerk home at 21:30), held to the
-// twin alike. The validation layer stays silent.
+// twin alike. Each of these frames is held to a second raster too, beside the twin's and within the same bounds: that
+// of what the frame drew itself, its tiles' words in the heap and the records its own decide stages wrote, each through
+// the functions its vertex stage takes it through (frame_elements.hpp; an n-gon there is its pieces, as the GPU fills
+// it). The validation layer stays silent.
 #if !defined(__ANDROID__)
 
 #include "base/pymath/PyMath.hpp"
@@ -48,6 +51,7 @@
 #include "style/Theme.hpp"
 #include "sun/Buckets.hpp"
 #include "tests/building/fixture.hpp"
+#include "tests/building/frame_elements.hpp"
 #include "tests/fx/stroke_area.hpp"
 #include "tests/gpu/gpu_fixture.hpp"
 #include "tests/tiles/support.hpp"
@@ -987,6 +991,148 @@ struct KitWalls {
     return out;
 }
 
+/// What a frame's exact raster takes: its opaque shapes, in the order that settles two of one depth (by true depth the
+/// first stays; under the painter switch the last of all); then what is blended over them, each list in its draws'
+/// order: a kit's walls' lines, its eaves' shadows and the material faces, the roofs' thin strokes, a kit's roofs'
+/// lines.
+struct Reference {
+    std::vector<Shape> shapes;
+    std::vector<RoofLine> kit_lines;
+    std::vector<MaterialPath> materials;
+    std::vector<StrokeSeg> segs;
+    std::vector<RoofLine> roof_lines;
+};
+
+/// The twin's document `doc`'s, whose elements' depths are `depths`, drawn with frame block `block` (its camera and
+/// strokes) over cover tiles at `distances` from the eye.
+[[nodiscard]] Reference reference_of(const twin::Document& doc, std::span<const twin::ElementDepth> depths,
+                                     std::span<const double> distances, const shaders::FrameBlock& block,
+                                     double density) {
+    const shaders::FrameCamera& cam = block.camera;
+    KitWalls kits = kit_walls_of(doc, density, depths, cam);
+    Reference r{.shapes = shapes_of(doc, density, depths, cam, block.strokes.widths.w),
+                .kit_lines = std::move(kits.lines),
+                .materials = std::move(kits.shadows),
+                .segs = strokes_of(doc, depths, distances, cam),
+                .roof_lines = roof_lines_of(doc, density, depths, cam)};
+    for (MaterialPath& m : materials_of(doc, density, depths, cam)) r.materials.push_back(std::move(m));
+    return r;
+}
+
+/// A point of the frame's CSS px in device px.
+[[nodiscard]] Pt device_point(hlsl::float2 css, double density) noexcept {
+    return {.x = static_cast<double>(css.x) * density, .y = static_cast<double>(css.y) * density};
+}
+
+/// A shape the frame draws (frame_elements.hpp) as the raster takes it: the polygon it fills, its triangles its vertex
+/// stage's own.
+[[nodiscard]] Shape shape_of(const test::building::FrameShape& e, double density, const shaders::FrameCamera& cam) {
+    Shape sh;
+    for (const hlsl::float2 c : e.corners) sh.poly.push_back(device_point(c, density));
+    for (const hlsl::float2 c : e.hole) sh.hole.push_back(device_point(c, density));
+    sh.stroke = static_cast<double>(e.grown) * density;
+    sh.colour = levels_of(e.paint.top);
+    sh.sliver = e.part != test::building::Part::glass && turns_both_ways(sh.poly);
+    sh.depth.edged = e.on_plane;
+    sh.depth.shape = e.shape;
+    for (const test::building::Triangle& t : e.triangles) {
+        std::array<Vertex, 3>& to = sh.triangles.emplace_back();
+        for (std::size_t k = 0; k < 3; ++k) {
+            to.at(k) = {static_cast<double>(t.at(k).x), static_cast<double>(t.at(k).y), static_cast<double>(t.at(k).z)};
+        }
+    }
+    sh.slack = slack_of(cam, sh.depth, sh.triangles);
+    sh.glass = e.paint.gradient;
+    sh.paint = e.paint;
+    sh.top = e.box.x;
+    sh.bottom = e.box.y;
+    return sh;
+}
+
+/// A shape it blends over the others, a path of its own.
+[[nodiscard]] MaterialPath path_of(const test::building::FrameShape& e, double density,
+                                   const shaders::FrameCamera& cam) {
+    MaterialPath path{.shapes = {},
+                      .lines = e.part == test::building::Part::line,
+                      .slot = e.shape.slot,
+                      .paint = e.paint,
+                      .top = e.box.x,
+                      .bottom = e.box.y,
+                      .opacity = e.opacity};
+    path.shapes.push_back(shape_of(e, density, cam));
+    return path;
+}
+
+/// A line it blends.
+[[nodiscard]] RoofLine line_of(const test::building::FrameLine& e, double density, const shaders::FrameCamera& cam) {
+    const test::building::FrameShape quad{.triangles = {e.triangles.begin(), e.triangles.end()}, .shape = e.shape};
+    return {.shape = shape_of(quad, density, cam),
+            .a = device_point(e.a, density),
+            .b = device_point(e.b, density),
+            .half = static_cast<double>(e.half) * density,
+            .round = e.round,
+            .colour = levels_of(e.colour),
+            .opacity = e.opacity,
+            .slot = e.shape.slot};
+}
+
+/// A segment of the roofs' thin strokes as roof_strokes_vs draws it at frame camera `cam` (strokes.slang's
+/// stroke_quad, the tests' outputs not turned), into `out`: none where its ends fall on one point.
+void add_segment(std::vector<StrokeSeg>& out, const test::building::FrameStroke& e, const shaders::FrameCamera& cam) {
+    namespace sh = atlas::shaders;
+    const hlsl::float2 scale = {cam.device.x, cam.device.y};
+    // a point in output px, its reciprocal depth kept
+    const auto output = [&](hlsl::float3 p) -> hlsl::float3 {
+        const hlsl::float4 c = sh::clip_of(cam, {p.x, p.y}, 1.0F, 0.0F);
+        return {((c.x / c.w) + 1.0F) / scale.x, ((c.y / c.w) + 1.0F) / scale.y, p.z};
+    };
+    const hlsl::float3 a = output(e.a);
+    const hlsl::float3 b = output(e.b);
+    const hlsl::float3 c = output(e.c);
+    const hlsl::float2 d = {b.x - a.x, b.y - a.y};
+    const float len = std::sqrt((d.x * d.x) + (d.y * d.y));
+    if (!(len > 0.0F)) return;
+    const hlsl::float2 u = {d.x / len, d.y / len};
+    const hlsl::float2 nrm = {-u.y, u.x};
+    StrokeSeg g{.ax = a.x,
+                .ay = a.y,
+                .bx = b.x,
+                .by = b.y,
+                .hw = 0.5F * e.width * cam.frame.z,
+                .colour = levels_of(hlsl::float3{e.colour.x, e.colour.y, e.colour.z}),
+                .slot = e.slot};
+    for (std::uint32_t q = 0; q < 4; ++q) {
+        const float along = (q & 1U) != 0U ? len + stroke_margin : -stroke_margin;
+        const float across = (q & 2U) != 0U ? g.hw + stroke_margin : -(g.hw + stroke_margin);
+        const hlsl::float2 px = {a.x + (u.x * along) + (nrm.x * across), a.y + (u.y * along) + (nrm.y * across)};
+        g.quad.at(q) = {px.x, px.y};
+        // the vertex stage's corner in output px, back from its normalised coordinates
+        const hlsl::float2 ndc = {(px.x * scale.x) - 1.0F, (px.y * scale.y) - 1.0F};
+        const hlsl::float2 here = {(ndc.x + 1.0F) / scale.x, (ndc.y + 1.0F) / scale.y};
+        g.depth.at(q) = sh::building_stroke_depth(cam, e.slot, sh::building_stroke_recip(a, b, c, here), e.lead);
+    }
+    out.push_back(g);
+}
+
+/// The frame's own (frame_elements.hpp: what its tiles' words and its records say it drew, through its vertex stages'
+/// functions).
+[[nodiscard]] Reference reference_of(const test::building::FrameElements& drawn, const shaders::FrameCamera& cam,
+                                     double density) {
+    Reference r;
+    for (const test::building::FrameShape& e : drawn.opaque) r.shapes.push_back(shape_of(e, density, cam));
+    if ((cam.flags.x & shaders::CAMERA_PAINTER) != 0U) {
+        // the nearest by its slot's depth, and of one depth the first drawn (the depth test is GREATER): the last here
+        std::ranges::reverse(r.shapes);
+        std::ranges::stable_sort(r.shapes, {}, [](const Shape& s) { return s.depth.shape.depth; });
+    }
+    for (const test::building::FrameLine& e : drawn.kit_lines) r.kit_lines.push_back(line_of(e, density, cam));
+    for (const test::building::FrameShape& e : drawn.fills) r.materials.push_back(path_of(e, density, cam));
+    for (const test::building::FrameShape& e : drawn.lines) r.materials.push_back(path_of(e, density, cam));
+    for (const test::building::FrameStroke& e : drawn.strokes) add_segment(r.segs, e, cam);
+    for (const test::building::FrameLine& e : drawn.roof_lines) r.roof_lines.push_back(line_of(e, density, cam));
+    return r;
+}
+
 /// What the strokes leave each sample of a raster: its colour (levels, rounded after each blend as the attachment
 /// keeps them), how many strokes blended over it (at most 255), and whether a stroke's depth there was tied with the
 /// sample's shape's.
@@ -1437,24 +1583,20 @@ struct Compared {
     std::size_t wrong = 0;   ///< pixels that differ otherwise
     std::size_t slivers = 0; ///< such quads in the frame
     std::size_t ngons = 0;   ///< n-gons in the frame
-    std::size_t segments = 0; ///< the roofs' thin strokes' segments the twin's elements give
+    std::size_t segments = 0; ///< the roofs' thin strokes' segments the reference draws
     double quads = 0;         ///< the area their quads cover, full frames (the fragments their draws shade)
     std::size_t stroked = 0;  ///< pixels a stroke reaches in the reference (held to it within the blends' rounding)
     std::string first;
 };
 
-/// The GPU's frame `got` against the exact raster of the twin's document `doc`, whose elements' depths are `depths`,
-/// drawn with frame block `block` (its camera and strokes) over cover tiles at `distances` from the eye.
-[[nodiscard]] Compared compare(const gpu::Pixels& got, const twin::Document& doc,
-                               std::span<const twin::ElementDepth> depths, std::span<const double> distances,
-                               const shaders::FrameBlock& block, const gpu::Configuration& config, double density,
-                               std::uint32_t clear) {
-    const shaders::FrameCamera& cam = block.camera;
+/// The GPU's frame `got` against the exact raster of `wanted`, drawn at frame camera `cam`.
+[[nodiscard]] Compared compare(const gpu::Pixels& got, const Reference& wanted, const shaders::FrameCamera& cam,
+                               const gpu::Configuration& config, double density, std::uint32_t clear) {
     const std::vector<Pt> samples = sample_positions(config.samples());
     const std::uint32_t w = got.width;
     const std::uint32_t h = got.height;
     constexpr double tolerance = 0.02;
-    const std::vector<Shape> shapes = shapes_of(doc, density, depths, cam, block.strokes.widths.w);
+    const std::vector<Shape>& shapes = wanted.shapes;
     const Raster exact_raster = raster(shapes, w, h, samples, 0.0, cam, density, true);
     const std::vector<std::int32_t>& exact = exact_raster.shape;
     const Raster grown_raster = raster(shapes, w, h, samples, tolerance, cam, density);
@@ -1462,19 +1604,15 @@ struct Compared {
     const std::vector<std::int32_t>& grown = grown_raster.shape;
     const std::vector<std::int32_t>& shrunk = shrunk_raster.shape;
     const std::vector<std::int32_t> near_sliver = raster(shapes, w, h, samples, 0.0, cam, density, false, true).shape;
-    // a kit's walls' lines and eaves' shadows, the material faces, then the roofs' thin strokes, over each of them
-    KitWalls kits = kit_walls_of(doc, density, depths, cam);
-    std::vector<MaterialPath> materials = std::move(kits.shadows);
-    for (MaterialPath& m : materials_of(doc, density, depths, cam)) materials.push_back(std::move(m));
-    const std::vector<StrokeSeg> segs = strokes_of(doc, depths, distances, cam);
-    // and a kit roof's lines after them
-    const std::vector<RoofLine> roof_lines = roof_lines_of(doc, density, depths, cam);
-    const Stroked exact_stroked =
-        stroke(exact_raster, shapes, kits.lines, materials, segs, roof_lines, w, h, samples, cam, clear, density, 0.0);
-    const Stroked grown_stroked = stroke(grown_raster, shapes, kits.lines, materials, segs, roof_lines, w, h, samples,
-                                         cam, clear, density, tolerance);
-    const Stroked shrunk_stroked = stroke(shrunk_raster, shapes, kits.lines, materials, segs, roof_lines, w, h, samples,
-                                          cam, clear, density, -tolerance);
+    // what is blended over each of them
+    const std::vector<StrokeSeg>& segs = wanted.segs;
+    const auto stroked = [&](const Raster& r, double grow) {
+        return stroke(r, shapes, wanted.kit_lines, wanted.materials, segs, wanted.roof_lines, w, h, samples, cam, clear,
+                      density, grow);
+    };
+    const Stroked exact_stroked = stroked(exact_raster, 0.0);
+    const Stroked grown_stroked = stroked(grown_raster, tolerance);
+    const Stroked shrunk_stroked = stroked(shrunk_raster, -tolerance);
     const std::size_t n = samples.size();
     const auto resolved = [&](const Stroked& r, std::size_t i) {
         // the composite's mean of the samples' levels, rounded half to even (passes/Composite.hpp's composite_pixel)
@@ -1646,6 +1784,7 @@ bool app_map = false; // NOLINT(cppcoreguidelines-avoid-non-const-global-variabl
     std::vector<std::unique_ptr<frame::Pass>> passes = frame::make_passes(composite);
     auto owned = std::make_unique<passes::Buildings>();
     owned->lean_every_tile(lean_tiles);
+    owned->set_readable(true);
     s.buildings = owned.get();
     passes.push_back(std::move(owned));
     // and the asked building's house's, after it as in the registry (it draws nothing until a frame has a house)
@@ -1688,8 +1827,30 @@ struct Glazings {
     std::size_t closed = 0;
 };
 
+/// Holds frame `got`, named `name`, to the exact raster of `drawn`, what it drew itself, at frame camera `cam`: every
+/// pixel but those within 0.02 px of a shape's boundary and those two tied in depth (each at most one in a hundred) and
+/// the few near a shape snapping made concave or crossed.
+void check_drawn(const gpu::Pixels& got, const test::building::FrameElements& drawn, const shaders::FrameCamera& cam,
+                 const gpu::Configuration& config, double density, std::uint32_t clear, const std::string& name) {
+    const Compared r = compare(got, reference_of(drawn, cam, density), cam, config, density, clear);
+    MESSAGE(name << ", as drawn: " << drawn.primitives << " primitives and their windows' parts, "
+                 << drawn.opaque.size() << " shapes in all, " << r.segments << " stroke segments, "
+                 << drawn.kit_lines.size() + drawn.roof_lines.size() << " lines, "
+                 << drawn.fills.size() + drawn.lines.size() << " faces blended; " << r.pixels
+                 << " pixels of buildings (" << r.stroked << " reached by a stroke), " << r.agree
+                 << " the exact raster's, " << r.boundary << " within 0.02 px of a shape's boundary, " << r.tie
+                 << " where two are tied in depth, " << r.sliver << " near the " << r.slivers
+                 << " shapes snapping made concave or crossed, " << r.seam << " on the composite's seam, " << r.wrong
+                 << " otherwise");
+    CHECK_MESSAGE(r.wrong == 0, name << ", as drawn: " << r.first);
+    CHECK(static_cast<double>(r.boundary) <= 0.01 * static_cast<double>(r.pixels));
+    CHECK(static_cast<double>(r.tie) <= 0.01 * static_cast<double>(r.pixels));
+    CHECK(r.sliver <= (4 * r.slivers) + 4); // a few pixels each at most
+}
+
 /// Draws `cam` in X1 and C, at rest and moving, at moment `th` over `packs`, and holds every pixel to the exact raster
-/// of the pass's twin; the twin emits at least `least` elements. With `then`, the first frame's moment changes to it
+/// of the pass's twin, and to that of what the frame drew itself (check_drawn); the twin emits at least `least`
+/// elements, and the frame draws as many primitives. With `then`, the first frame's moment changes to it
 /// (the CPU's light lights every drawn tile again) and that frame is held to the twin too. With `painter`, under the
 /// painter switch: the renders' order, held to the twin's painter order. The frame lays at least `least_kit` records of
 /// a kit's walls' lines and eaves' shadows. Each windows' decide stage runs where the frame has its part, over the
@@ -1754,10 +1915,16 @@ void check_frames(const style::CameraState& cam, const std::string& view, std::s
             s.buildings->emit(s.builder->state(), stream, passes::Buildings::draw_phase);
             const twin::Decoded decoded = twin::decode(stream.bytes());
             ATLAS_REQUIRE(decoded.error.empty(), decoded.error);
-            const Compared r = compare(*pixels, decoded.document, s.buildings->depths(), distances(s),
-                                       s.builder->state().block, config, c.density, clear);
+            const shaders::FrameBlock& block = s.builder->state().block;
+            const Compared r =
+                compare(*pixels, reference_of(decoded.document, s.buildings->depths(), distances(s), block, c.density),
+                        block.camera, config, c.density, clear);
             const std::string name = std::format("{} {} {}{}", view, gpu::name_of(config), rest ? "at rest" : "moving",
                                                  painter ? " (painter's order)" : "");
+            // and against that of what it drew itself: its tiles' words and the records its own stages wrote
+            const test::building::FrameElements drawn =
+                test::building::frame_elements(*s.buildings, s.builder->state());
+            check_drawn(*pixels, drawn, block.camera, config, c.density, clear, name);
             const passes::Buildings::StrokeCounts strokes = s.buildings->stroke_counts();
             MESSAGE(name << ": " << stream.elements() << " elements, " << r.segments << " stroke segments from "
                          << strokes.records << " records in " << strokes.jobs << " jobs, their quads " << r.quads
@@ -1808,6 +1975,20 @@ void check_frames(const style::CameraState& cam, const std::string& view, std::s
                 CHECK(closed >= glazings->closed);
                 CHECK(open + closed == glazed);
             }
+            // and those the frame's records draw, of each wall that has any
+            const auto glazed_in = [&](hlsl::float3 colour) {
+                return static_cast<std::size_t>(
+                    std::ranges::count_if(drawn.glazings, [&](hlsl::float3 g) { return is(g, colour); }));
+            };
+            const std::size_t drawn_open = glazed_in(shaders::building_rgb(paints.open));
+            const std::size_t drawn_closed = glazed_in(shaders::building_rgb(paints.closed));
+            MESSAGE(name << ": as drawn, " << drawn.glazings.size() << " walls' shop glazings, " << drawn_open
+                         << " lit as open and " << drawn_closed << " dark as closed");
+            if (glazings != nullptr) {
+                CHECK(drawn_open >= glazings->open);
+                CHECK(drawn_closed >= glazings->closed);
+                CHECK(drawn_open + drawn_closed == drawn.glazings.size());
+            }
             // each decide stage dispatched where it has walls (its lanes), and those its part's alone: the windows'
             // where the frame decides windows, the churches' where church windows, the material faces' where their
             // records; none past the frame's facade walls
@@ -1844,6 +2025,7 @@ void check_frames(const style::CameraState& cam, const std::string& view, std::s
             CHECK(kept.kept[1] <= kept.submitted[1]);
             CHECK(kept.kept[2] <= kept.submitted[2]);
             CHECK(stream.elements() >= least);
+            CHECK(drawn.primitives >= least);
             // the roofs' thin edges drawn: a record a plain primitive of the drawn runs
             CHECK(s.buildings->strokes());
             CHECK(strokes.records >= r.segments / 5);
@@ -1852,6 +2034,9 @@ void check_frames(const style::CameraState& cam, const std::string& view, std::s
             MESSAGE(name << ": " << emitted.sunlit << " of " << emitted.elements << " elements lit by their sun bit");
             CHECK(emitted.elements == stream.elements());
             if (s.lit) CHECK(emitted.sunlit > emitted.elements / 20);
+            MESSAGE(name << ": as drawn, " << drawn.sunlit << " of " << drawn.primitives
+                         << " faces' primitives lit by their sun bit");
+            if (s.lit) CHECK(drawn.sunlit > drawn.primitives / 20);
             CHECK_MESSAGE(r.wrong == 0, name << ": " << r.first);
             CHECK(static_cast<double>(r.boundary) <= 0.01 * static_cast<double>(r.pixels));
             CHECK(static_cast<double>(r.tie) <= 0.01 * static_cast<double>(r.pixels));
@@ -1924,8 +2109,10 @@ void check_frames(const style::CameraState& cam, const std::string& view, std::s
                 s.buildings->emit(s.builder->state(), after, passes::Buildings::draw_phase);
                 const twin::Decoded d2 = twin::decode(after.bytes());
                 ATLAS_REQUIRE(d2.error.empty(), d2.error);
-                const Compared r2 = compare(*again, d2.document, s.buildings->depths(), distances(s),
-                                            s.builder->state().block, config, c.density, clear);
+                const shaders::FrameBlock& lit = s.builder->state().block;
+                const Compared r2 =
+                    compare(*again, reference_of(d2.document, s.buildings->depths(), distances(s), lit, c.density),
+                            lit.camera, config, c.density, clear);
                 MESSAGE(name << ", the moment changed: lit ahead " << l.ahead_tiles << " tiles, " << l.ahead_faces
                              << " faces, in " << l.ahead_ms << " ms; the render thread copied " << l.copied
                              << " tiles in " << l.copy_ms << " ms and lit " << l.tiles << " tiles, " << l.faces
@@ -1934,6 +2121,8 @@ void check_frames(const style::CameraState& cam, const std::string& view, std::s
                 CHECK(l.copied > 0);
                 CHECK(l.tiles == 0);
                 CHECK_MESSAGE(r2.wrong == 0, name << ", the moment changed: " << r2.first);
+                check_drawn(*again, test::building::frame_elements(*s.buildings, s.builder->state()), lit.camera,
+                            config, c.density, clear, name + ", the moment changed");
             }
             s.renderer.reset();
         }
@@ -3041,27 +3230,33 @@ TEST_CASE("buildings: a guessed roof's shape drawn as the plain box in its place
                                         .target = gpu::CompositeTarget::direct};
         ATLAS_REQUIRE(device.facts().supports(config.config));
         // the twin's elements of each guessed building (ids 101 to 105), its closed paths of three points among them,
-        // and the topmost point (CSS px) of its walls' (each filled and edged in one colour, 0.3 px wide)
+        // and the topmost point (CSS px) of its walls' (each filled and edged in one colour, 0.3 px wide); and the
+        // same of the primitives the frame draws (frame_elements.hpp), the triangles those that are no n-gon's piece
         constexpr float none = std::numeric_limits<float>::infinity();
         struct Shapes {
             std::array<std::size_t, 5> elements{};
             std::size_t triangles = 0;
             std::array<float, 5> wall_top{none, none, none, none, none};
         };
+        struct Both {
+            Shapes twin;
+            Shapes drawn;
+        };
         const auto shapes = [&](style::CameraState cam, const style::PaletteBlock* palette) {
             const WithPalette with(palette);
             cam.flags |= style::camera_flag::rest;
-            Shapes out;
+            Both both;
+            Shapes& out = both.twin;
             auto made = make_scene(*session, *cache, config, cam.width_px, cam.height_px, packs, 0x808080);
-            ATLAS_REQUIRE_OR_RETURN(out, made.has_value());
+            ATLAS_REQUIRE_OR_RETURN(both, made.has_value());
             Scene& s = *made;
             const auto pixels = draw(s, cam, sunny());
-            ATLAS_REQUIRE_OR_RETURN(out, pixels.has_value());
+            ATLAS_REQUIRE_OR_RETURN(both, pixels.has_value());
             CHECK(s.settled);
             twin::Stream stream;
             s.buildings->emit(s.builder->state(), stream, passes::Buildings::draw_phase);
             const twin::Decoded decoded = twin::decode(stream.bytes());
-            ATLAS_REQUIRE_OR_RETURN(out, decoded.error.empty(), decoded.error);
+            ATLAS_REQUIRE_OR_RETURN(both, decoded.error.empty(), decoded.error);
             for (const twin::Element& e : decoded.document.elements) {
                 if (e.item < 0 || e.clip != twin::none || e.kind != twin::Op::path) continue;
                 const std::int64_t id = decoded.document.items[static_cast<std::size_t>(e.item)].id;
@@ -3074,37 +3269,54 @@ TEST_CASE("buildings: a guessed roof's shape drawn as the plain box in its place
                     for (const twin::Point& q : e.points) out.wall_top.at(k) = std::min(out.wall_top.at(k), q.y);
                 }
             }
+            for (const test::building::FrameShape& e :
+                 test::building::frame_elements(*s.buildings, s.builder->state()).opaque) {
+                using test::building::Part;
+                const bool wall = e.part == Part::wall || e.part == Part::cell;
+                if ((!wall && e.part != Part::roof) || e.building < 101 || e.building > 105) continue;
+                const auto k = static_cast<std::size_t>(e.building - 101);
+                ++both.drawn.elements.at(k);
+                if (e.corners.size() == 3 && (e.flags & shaders::BUILDING_POLYGON) == 0U) ++both.drawn.triangles;
+                for (const hlsl::float2 q : e.corners) {
+                    if (wall) both.drawn.wall_top.at(k) = std::min(both.drawn.wall_top.at(k), q.y);
+                }
+            }
             s.renderer.reset();
-            return out;
+            return both;
         };
         const auto listed = [](const auto& n) { return std::format("{} {} {} {} {}", n[0], n[1], n[2], n[3], n[4]); };
-        const Shapes on = shapes(down, nullptr);
-        const Shapes off = shapes(down, &plain);
-        MESSAGE(std::format("straight down, the guessed buildings' elements {} with the guesses on ({} triangles), {} "
-                            "with them off ({} triangles)",
-                            listed(on.elements), on.triangles, listed(off.elements), off.triangles));
-        CHECK(on.triangles >= 6);
-        CHECK(off.triangles == 0);
-        for (std::size_t k = 0; k < on.elements.size(); ++k) {
-            CAPTURE(k);
-            CHECK(on.elements.at(k) > 0);
-            CHECK(off.elements.at(k) > 0);
-        }
-        const Shapes south_on = shapes(south, nullptr);
-        const Shapes south_off = shapes(south, &plain);
-        MESSAGE(
-            std::format("from the south, the guessed buildings' walls' tops at {} px with the guesses on, {} px with "
-                        "them off",
-                        listed(south_on.wall_top), listed(south_off.wall_top)));
-        std::size_t higher = 0;
-        for (std::size_t k = 0; k < south_on.wall_top.size(); ++k) {
-            CAPTURE(k);
-            REQUIRE(south_on.wall_top.at(k) < none);
-            REQUIRE(south_off.wall_top.at(k) < none);
-            CHECK(south_off.wall_top.at(k) <= south_on.wall_top.at(k));
-            if (south_off.wall_top.at(k) < south_on.wall_top.at(k) - 2.0F) ++higher;
-        }
-        CHECK(higher >= 4);
+        const Both on_down = shapes(down, nullptr);
+        const Both off_down = shapes(down, &plain);
+        const Both on_south = shapes(south, nullptr);
+        const Both off_south = shapes(south, &plain);
+        const auto held = [&](const char* whose, const Shapes& on, const Shapes& off, const Shapes& south_on,
+                              const Shapes& south_off) {
+            MESSAGE(
+                std::format("{}: straight down, the guessed buildings' elements {} with the guesses on ({} triangles), "
+                            "{} with them off ({} triangles)",
+                            whose, listed(on.elements), on.triangles, listed(off.elements), off.triangles));
+            CHECK(on.triangles >= 6);
+            CHECK(off.triangles == 0);
+            for (std::size_t k = 0; k < on.elements.size(); ++k) {
+                CAPTURE(k);
+                CHECK(on.elements.at(k) > 0);
+                CHECK(off.elements.at(k) > 0);
+            }
+            MESSAGE(std::format("{}: from the south, the guessed buildings' walls' tops at {} px with the guesses on, "
+                                "{} px with them off",
+                                whose, listed(south_on.wall_top), listed(south_off.wall_top)));
+            std::size_t higher = 0;
+            for (std::size_t k = 0; k < south_on.wall_top.size(); ++k) {
+                CAPTURE(k);
+                CHECK(south_on.wall_top.at(k) < none);
+                CHECK(south_off.wall_top.at(k) < none);
+                CHECK(south_off.wall_top.at(k) <= south_on.wall_top.at(k));
+                if (south_off.wall_top.at(k) < south_on.wall_top.at(k) - 2.0F) ++higher;
+            }
+            CHECK(higher >= 4);
+        };
+        held("the twin", on_down.twin, off_down.twin, on_south.twin, off_south.twin);
+        held("as drawn", on_down.drawn, off_down.drawn, on_south.drawn, off_south.drawn);
     }
     std::error_code ignored;
     std::filesystem::remove(path, ignored);
