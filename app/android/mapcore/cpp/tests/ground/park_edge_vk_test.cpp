@@ -7,11 +7,15 @@
 // step on both sides of the cut, and the frame draws nothing beyond the twin's stroke. A park of 1,001 points keeps its
 // dashes' places on the ground as the camera comes nearer within a step and as the pitched map pans, and drawn in runs
 // of 97 segments (Ground::cut_lines_at) gives the same bytes as drawn whole. So do, in the app's map, a park of four
-// points drawn close up in runs of 2, the near plane cutting the start of a piece's one segment (whose place in the
-// dashes stroke_vs reads from its start's, table + 3 + seg, on by the ground's metres to the near plane), and a big
-// road's edge lines and a taxiway's line, a line px wide in their metres there (LINE_METRES), drawn in runs of 2 from
-// near, the near plane cutting a piece's segment, and from far. A park in a neighbouring frame cell's window, drawn at
-// the frame drawn's scale along x and through a blend of frames, keeps its dashes where the ground has them.
+// points drawn close up in runs of 2, the near plane cutting the start of a piece's one segment (its start's place read
+// from its piece's slice of the line's one table, table + 3 + seg: the same bytes show the slice holds the whole
+// table's place, not that the place is the ground's), and a big road's edge lines and a taxiway's line, a line px wide
+// in their metres there (LINE_METRES), drawn in runs of 2 from near, the near plane cutting a piece's segment, and
+// from far. Seen pitched along that park's segment, 283 m long and cut by the near plane, each of its dashes begins
+// and ends on the frame where the host projects its ground point. A park in a neighbouring frame cell's window, drawn
+// at the frame drawn's scale along x and through a blend of frames, keeps its dashes where the ground has them; one
+// running to the horizon is drawn at its dashes' mean where a period spans under 2 px; and at a step's threshold both
+// patterns are drawn, each at its share.
 #if !defined(__ANDROID__)
 
 #include "base/arena.hpp"
@@ -177,14 +181,15 @@ struct DrawnLine {
 
 /// The park's edge as a frame placed it: its polyline's points in its tile's metres at its height, its tile's place
 /// relative to the eye (TilePlace, whose scale along x is the frame drawn's metres a tile metre) and the frame's view,
-/// so a point along it lies on the frame where stroke_vs puts it (unsnapped); each point's device px and its metres
-/// from the first along them (the tile's, as dash_table counts them); the dash and the period (metres:
-/// passes::ground_dash's at the metres a CSS px takes at the target).
+/// so a point along it lies on the frame where stroke_vs puts it (unsnapped); each point's metres from the first along
+/// them (the tile's, as dash_table counts them) and, where every one lies ahead of the near plane (`whole`), its device
+/// px; the dash and the period (metres: passes::ground_dash's at the metres a CSS px takes at the target).
 struct PlacedEdge {
     std::vector<geometry::P2> points;
     double y = 0;
     shaders::TilePlace place{};
     std::optional<view::View> view;
+    bool whole = true;
     std::vector<std::array<double, 2>> path;
     std::vector<double> metres;
     std::array<double, 2> dash{};
@@ -203,7 +208,7 @@ struct PlacedEdge {
 };
 
 /// The park's edge as the frame `decided` in `view` placed it: its one polyline, drawn once; nothing where there is
-/// none, or more, or a point of it lies nearer than the near plane.
+/// none, or more.
 [[nodiscard]] std::optional<PlacedEdge> placed_park(const passes::GroundFrame& decided, const view::View& view) {
     std::optional<PlacedEdge> out;
     for (const passes::DrawnTile& t : decided.tiles) {
@@ -223,11 +228,12 @@ struct PlacedEdge {
                 const geometry::P2 q = tile.points[pl.first + k];
                 if (k > 0) along += pm::hypot(q.x - e.points.back().x, q.z - e.points.back().z);
                 const std::optional<std::array<double, 2>> px = e.at(q.x, q.z);
-                if (!px) return std::nullopt;
+                e.whole = e.whole && px.has_value();
                 e.points.push_back(q);
                 e.metres.push_back(along);
-                e.path.push_back(*px);
+                if (px) e.path.push_back(*px);
             }
+            if (!e.whole) e.path.clear();
             out = std::move(e);
         }
     }
@@ -238,7 +244,7 @@ struct PlacedEdge {
 /// lines, the pair polylines left out, the twin's park edge (its subpaths in device px, the stroke's width there, the
 /// device px a CSS px), the polylines its lines drew, the park's edge's dashes on the ground (passes::ground_dash's
 /// dash and period, metres, at the metres a CSS px takes at the camera's target), and the park's edge as the frame
-/// placed it (where it lies whole ahead of the near plane).
+/// placed it.
 struct EdgeDraw {
     gpu::Packed packed;
     gpu::Pixels pixels;
@@ -818,9 +824,10 @@ TEST_CASE("ground: in the app's map a park's edge cut by the near plane gives th
     if (!session) return;
     // looking down segment 2 (west to south, a bearing of 135°) at 60° from 60 m, at the point 60 % along it: its
     // start lies behind the near plane, its end ahead (off the frame's top), and the frame shows it alone. The app's
-    // map draws it from the near plane on, its place in the dashes there point 2's on by the ground's metres to the
-    // near plane: in pieces, its piece's table's entry for its one segment's start, the line's whole table's, where a
-    // slice cut short gives another point's place
+    // map draws it from the near plane on, its place there read from its start's entry in the table: in pieces, its
+    // piece's slice of the line's one table, whose bytes are the same only where the slice holds the whole table's
+    // entry for that start (one cut short gives another point's). The bytes compare the code with itself: that the
+    // place is the ground's is the pitched case's
     const std::array<double, 2> w = diamond.at(2);
     const std::array<double, 2> s = diamond.at(3);
     style::CameraState camera =
@@ -974,7 +981,8 @@ struct CornerDraw {
         const frame::FrameState& state = (*builder)->state();
         ATLAS_REQUIRE_OR_RETURN(std::nullopt, state.view.has_value());
         std::optional<PlacedEdge> edge = placed_park(g->decided(), *state.view);
-        ATLAS_REQUIRE_OR_RETURN(std::nullopt, edge.has_value(), "the park's edge drawn once, ahead of the near plane");
+        ATLAS_REQUIRE_OR_RETURN(std::nullopt, edge.has_value() && edge->whole,
+                                "the park's edge drawn once, ahead of the near plane");
         ATLAS_REQUIRE_OR_RETURN(std::nullopt, edge->points.size() == corner_park.size(), "the park's edge whole");
         d.edge = std::move(*edge);
         d.weight = (*world)->frames().weight(now);
@@ -1302,7 +1310,7 @@ namespace {
 /// both.
 [[nodiscard]] std::array<std::vector<double>, 4> inks_by_pattern(const EdgeDraw& drawn, const EdgeDraw& ground) {
     std::array<std::vector<double>, 4> out;
-    ATLAS_REQUIRE_OR_RETURN(out, drawn.park.has_value());
+    ATLAS_REQUIRE_OR_RETURN(out, drawn.park.has_value() && drawn.park->whole);
     const PlacedEdge& e = *drawn.park;
     const gpu::Pixels& px = drawn.pixels;
     for (std::size_t k = 0; k + 1 < e.path.size(); ++k) {
@@ -1376,6 +1384,95 @@ TEST_CASE("ground: in the app's map a park's edge at a step's threshold draws bo
     CHECK(std::ranges::count_if(inks[0], [](double x) { return x > 2; }) == 0);
     CHECK(std::abs((mean(inks[1]) / mean(inks[3])) - 0.5) <= 0.15);
     CHECK(std::abs((mean(inks[2]) / mean(inks[3])) - 0.5) <= 0.15);
+}
+
+TEST_CASE("ground: in the app's map a park's edge cut by the near plane, seen pitched along it, begins each dash where "
+          "the host projects its ground point") {
+    // The park of four points (200 m about the middle), looking down its segment 2 (283 m, west to south) at 60° from
+    // 70 m at the point 60 % along it (at rest, its points snapped within a tenth of a CSS px): the segment's start
+    // behind the near plane, its end ahead off the frame's top. A CSS px some 0.050 m at the target: the step of 0.0625
+    // m, dashes of 0.4375 m in 0.75. stroke_vs takes the drawn part's ends back to the ground by their depths, on from
+    // point 2's place by the near plane's share of the segment; the fragment takes a point between them to the ground
+    // by their ratio. Each dash that begins or ends on the frame where a period spans 6 CSS px or more, the dash and
+    // the gap beside that end 8 device px or more: the frame leaves the ground 3 device px before the host's projection
+    // of its ground point and draws 3 device px after (the other way at a dash's end). A wrong depth ratio, a place
+    // dropped at the near plane or a wrong share moves them along the line (the near plane's case compares the code
+    // with itself)
+    const Ring diamond{.points = 4, .radius = 200.0};
+    const std::string path = park_window(diamond, "park-edge-pitched");
+    ATLAS_REQUIRE(!path.empty());
+    ATLAS_REQUIRE(edge_points(path) == diamond.points + 1);
+    auto session = test::open_session();
+    if (!session) return;
+    const std::array<double, 2> w = diamond.at(2);
+    const std::array<double, 2> s = diamond.at(3);
+    style::CameraState camera =
+        test::s1_camera(w[0] + (0.6 * (s[0] - w[0])), w[1] + (0.6 * (s[1] - w[1])), 135.0, 60.0, 70.0);
+    camera.flags &= static_cast<std::uint32_t>(~style::camera_flag::engine_mode);
+    const auto drawn = draw_edge(*session, path, camera, true, passes::run_segments_most);
+    ATLAS_REQUIRE(drawn.has_value(), "the frame draws");
+    const auto ground = draw_edge(*session, path, without_lines(camera), true, passes::run_segments_most);
+    ATLAS_REQUIRE(ground.has_value(), "the frame without the lines draws");
+    for (const std::string& m : drawn->messages) CHECK_MESSAGE(false, m);
+    CHECK(drawn->dash == std::array<double, 2>{0.4375, 0.75});
+    CHECK(passes::dash_twice(drawn->metres_per_px) == 0.0);
+    ATLAS_REQUIRE(drawn->park.has_value(), "the park's edge drawn");
+    const PlacedEdge& e = *drawn->park;
+    // the segment whose start lies behind the near plane, its end ahead
+    std::size_t k = e.points.size();
+    for (std::size_t i = 0; i + 1 < e.points.size(); ++i) {
+        if (!e.at(e.points[i].x, e.points[i].z) && e.at(e.points[i + 1].x, e.points[i + 1].z)) k = i;
+    }
+    ATLAS_REQUIRE(k + 1 < e.points.size(), "a segment cut by the near plane");
+    const geometry::P2 a = e.points[k];
+    const geometry::P2 b = e.points[k + 1];
+    const double len = pm::hypot(b.x - a.x, b.z - a.z);
+    const auto ground_at = [&](double m) {
+        const double f = m / len;
+        return e.at(a.x + ((b.x - a.x) * f), a.z + ((b.z - a.z) * f));
+    };
+    const auto apart = [](const std::array<double, 2>& p, const std::array<double, 2>& q) {
+        return pm::hypot(q[0] - p[0], q[1] - p[1]);
+    };
+    const double dash = e.dash[0];
+    const double period = e.dash[1];
+    const gpu::Pixels& px = drawn->pixels;
+    std::size_t checked = 0;
+    std::size_t wrong = 0;
+    // each dash's start (its place 0 in the pattern) and end (its place `dash`), metres along the segment
+    const double start = std::fmod(period - std::fmod(e.metres[k], period), period);
+    const auto periods = static_cast<std::int64_t>(std::ceil((len - start) / period));
+    for (std::int64_t j = 0; j < periods; ++j) {
+        for (const bool begins : {true, false}) {
+            const double m = start + (static_cast<double>(j) * period) + (begins ? 0.0 : dash);
+            const auto q = ground_at(m);
+            const auto behind = ground_at(m - 0.01);
+            const auto ahead = ground_at(m + 0.01);
+            const auto p0 = ground_at(m - (period / 2));
+            const auto p1 = ground_at(m + (period / 2));
+            const auto before = ground_at(m - (begins ? period - dash : dash));
+            const auto after = ground_at(m + (begins ? dash : period - dash));
+            if (!q || !behind || !ahead || !p0 || !p1 || !before || !after) continue;
+            if ((*q)[0] < 8 || (*q)[1] < 8 || (*q)[0] > px.width - 8.0 || (*q)[1] > px.height - 8.0) continue;
+            if (apart(*p0, *p1) / drawn->density < 6.0 || apart(*before, *q) < 8.0 || apart(*q, *after) < 8.0) continue;
+            const double along = apart(*behind, *ahead);
+            if (!(along > 0)) continue;
+            const std::array<double, 2> u{((*ahead)[0] - (*behind)[0]) / along, ((*ahead)[1] - (*behind)[1]) / along};
+            const int back = mark_at(px, ground->pixels, {(*q)[0] - (3 * u[0]), (*q)[1] - (3 * u[1])});
+            const int on = mark_at(px, ground->pixels, {(*q)[0] + (3 * u[0]), (*q)[1] + (3 * u[1])});
+            ++checked;
+            if (back == (begins ? 0 : 1) && on == (begins ? 1 : 0)) continue;
+            ++wrong;
+            if (wrong <= 10) {
+                MESSAGE(std::format("the dash {} {:.3f} m along the segment, at ({:.1f}, {:.1f}): 3 px before it the "
+                                    "frame's mark {}, 3 px after {}",
+                                    begins ? "beginning" : "ending", m, (*q)[0], (*q)[1], back, on));
+            }
+        }
+    }
+    MESSAGE(std::format("{} dashes' ends checked on the frame, {} not where the host projects them", checked, wrong));
+    CHECK(checked >= 20);
+    CHECK(wrong == 0);
 }
 
 #endif

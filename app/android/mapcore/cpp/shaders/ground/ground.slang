@@ -1336,13 +1336,6 @@ float3 ahead_toward(float3 end, float3 k, float near) {
     return k.z < near ? at_depth(end, k, near) : k;
 }
 
-/// The ground's share of a segment at share `s` of it on the screen, its ends `za` and `zb` deep (a perspective's: the
-/// screen's share is t · zb / ((1 − t) · za + t · zb)).
-float ground_share(float s, float za, float zb) {
-    float d = (1.0f - s) * zb + s * za;
-    return d > 0.0f ? s * za / d : s;
-}
-
 /// How far from `o` toward `e` (device px, `len` apart) a segment need go to cover the frame with `spare` px beyond:
 /// past the frame's middle's place along it by the frame's diagonal and the spare, at most `len`.
 float kept_along(float2 o, float2 e, float len, float spare) {

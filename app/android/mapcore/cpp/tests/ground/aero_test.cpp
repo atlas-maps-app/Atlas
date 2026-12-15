@@ -202,6 +202,22 @@ TEST_CASE("ground: a dashed line going away keeps its dashes where the ground ha
     CHECK(!sh::in_dash(g, dash, coming, {5.0F, 0.0F}));
 }
 
+TEST_CASE("ground: the ground's share of a segment undoes the screen's, a perspective's by its ends' depths") {
+    namespace sh = atlas::shaders;
+    // a segment from 10 m deep to 30 m: the ground's share t lies at the screen's t · 30 / ((1 − t) · 10 + t · 30)
+    for (const float t : {0.0F, 0.1F, 0.25F, 0.5F, 0.75F, 0.9F, 1.0F}) {
+        const float s = t * 30.0F / (((1.0F - t) * 10.0F) + (t * 30.0F));
+        CHECK(sh::ground_share(s, 10.0F, 30.0F) == doctest::Approx(t).epsilon(1e-5));
+        // as dash_place takes it, the ends' ratio over 1
+        CHECK(sh::ground_share(s, 10.0F / 30.0F, 1.0F) == doctest::Approx(t).epsilon(1e-5));
+        // coming nearer, from 30 m to 10 m
+        const float nearer = t * 10.0F / (((1.0F - t) * 30.0F) + (t * 10.0F));
+        CHECK(sh::ground_share(nearer, 30.0F, 10.0F) == doctest::Approx(t).epsilon(1e-5));
+    }
+    // ends as deep: the screen's share
+    CHECK(sh::ground_share(0.3F, 20.0F, 20.0F) == doctest::Approx(0.3F));
+}
+
 TEST_CASE("ground: a dashed line's pattern fades to its mean where a period spans 4 to 2 CSS px, the mean below") {
     namespace sh = atlas::shaders;
     // 2 device px a CSS px. Flat, a segment 40 px long: over 10 m a period of 12 m spans 24 CSS px and over 40 m 6 (the

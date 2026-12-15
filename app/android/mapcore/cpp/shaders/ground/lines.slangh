@@ -228,12 +228,19 @@ inline float hair_coverage(Seg g, float2 pixel, float width) {
     return max(0.0f, 1.0f - abs(v + 0.5f - m)) * span * width;
 }
 
+/// The ground's share of a segment at share `s` of it on the screen, its ends `za` and `zb` deep (a perspective's: the
+/// screen's share is t · zb / ((1 − t) · za + t · zb)). stroke_vs takes a dashed run's drawn ends back to the ground by
+/// it, and dash_place a point between them (its ends' ratio, a's over b's, and 1).
+inline float ground_share(float s, float za, float zb) {
+    float d = (1.0f - s) * zb + s * za;
+    return d > 0.0f ? s * za / d : s;
+}
+
 /// A dashed run's place in its pattern at point x (device px) of its segment (metres on from its line's first point,
 /// modulo twice the period at the segment's start): in_dash's.
 inline float dash_place(Seg g, float4 dash, float2 ground, float2 x) {
     float s = g.len > 0.0f ? clamp(dot(x - g.a, g.u), 0.0f, g.len) / g.len : 0.0f;
-    float d = (1.0f - s) + s * ground.y;
-    return dash.x + (d > 0.0f ? s * ground.y / d : s) * ground.x;
+    return dash.x + ground_share(s, ground.y, 1.0f) * ground.x;
 }
 
 /// Whether point x (device px) of a dashed run's segment lies in a dash, the pattern on the ground (G2): `dash` holds
