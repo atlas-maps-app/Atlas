@@ -10,6 +10,7 @@
 #include "gen/spirv/item/draw.hpp"
 #include "gen/spirv/text/slug.hpp"
 #include "gpu/Descriptors.hpp"
+#include "passes/ItemShader.hpp"
 #include "scene/Cover.hpp"
 #include "scene/ItemTable.hpp"
 #include "scene/Packs.hpp"
@@ -20,7 +21,6 @@
 #include "text/Utf8.hpp"
 #include "twin/Twin.hpp"
 #include "twin/door/DoorTwin.hpp"
-#include "twin/item/ItemShader.hpp"
 #include "view/Frames.hpp"
 #include "view/Ladder.hpp"
 

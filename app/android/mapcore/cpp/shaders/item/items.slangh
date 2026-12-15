@@ -1,6 +1,6 @@
 // A region's items (ENGINE.md step 4, "Trees and things"; render/regions.py's draw_items; CP/geometry/Items.hpp),
 // shared by the GPU (shaders/item/draw.slang's kinds' stages, towers_cs to woods_cs, roof_masts_cs and its draw
-// stages) and the twin (CP/twin/item/ItemShader.hpp compiles it as C++ after tree.slangh, whose coverage tests and
+// stages) and the twin (CP/passes/ItemShader.hpp compiles it as C++ after tree.slangh, whose coverage tests and
 // prints it uses). Not a module.
 //
 // An item in the points heap is ITEM_VECTORS uint4: its foot tile-local (a segment's first end) and its kind and flags,

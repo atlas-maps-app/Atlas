@@ -15,6 +15,7 @@
 #include "load/Cut.hpp"
 #include "load/Regions.hpp"
 #include "load/Window.hpp"
+#include "passes/ItemShader.hpp"
 #include "passes/Items.hpp"
 #include "style/Palette.hpp"
 #include "style/Theme.hpp"
@@ -24,7 +25,6 @@
 #include "tiles/Payload.hpp"
 #include "tiles/Source.hpp"
 #include "tiles/TileWriter.hpp"
-#include "twin/item/ItemShader.hpp"
 
 #include <doctest/doctest.h>
 

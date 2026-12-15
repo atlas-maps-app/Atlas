@@ -12,6 +12,7 @@
 #include "geometry/Trees.hpp"
 #include "load/Window.hpp"
 #include "passes/Things.hpp"
+#include "passes/TreeShader.hpp"
 #include "passes/Trees.hpp"
 #include "style/Palette.hpp"
 #include "style/Theme.hpp"
@@ -23,7 +24,6 @@
 #include "tiles/Source.hpp"
 #include "tiles/layers/Lines.hpp"
 #include "tiles/layers/Points.hpp"
-#include "twin/tree/TreeShader.hpp"
 
 #include <doctest/doctest.h>
 

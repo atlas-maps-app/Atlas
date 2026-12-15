@@ -1,6 +1,6 @@
 // The trees' twin (plan-vector D16's L1; ENGINE.md step 4, "Trees and things"): what the trees pass draws at a frame,
 // as the port's SVG elements (render/closeup.py's tree_close, amsterdam.py's draw_tree3d), into the twin's stream
-// (twin/Twin.hpp). It decides each drawn tree as trees_cs does, with the shader's own text (twin/tree/TreeShader.hpp)
+// (twin/Twin.hpp). It decides each drawn tree as trees_cs does, with the shader's own text (passes/TreeShader.hpp)
 // over the points heap's words the GPU reads, and emits in the port's order, each in the tree's item (its OSM node):
 //   - tree_close: its trunk, a closed path of four points in the bark's colour (slot 0); its sunlit side, alike in its
 //     colour at its opacity (1); its limbs, one path of up to five open subpaths stroked in the bark's colour, round
@@ -13,9 +13,9 @@
 #pragma once
 
 #include "frame/FrameBlock.hpp"
+#include "passes/TreeShader.hpp"
 #include "passes/Trees.hpp"
 #include "twin/Twin.hpp"
-#include "twin/tree/TreeShader.hpp"
 
 #include <array>
 #include <cstdint>

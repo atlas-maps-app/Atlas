@@ -1,6 +1,6 @@
 // The street furniture (ENGINE.md step 4, "Trees and things"; render/amsterdam.py's draw_lamp, draw_bench, draw_box,
 // draw_bollard and draw_rack; CP/geometry/Things.hpp), shared by the GPU (shaders/tree/draw.slang's things_cs) and the
-// twin (CP/twin/tree/TreeShader.hpp compiles it as C++ after tree.slangh, whose records it writes). Not a module.
+// twin (CP/passes/TreeShader.hpp compiles it as C++ after tree.slangh, whose records it writes). Not a module.
 //
 // A thing in the points heap is two uint4: its foot tile-local (its ground's height in y) and its kind (a railing's
 // piece: its first end, its foot's height, its kind and its posts' gaps), then a railing's second end. Per frame the

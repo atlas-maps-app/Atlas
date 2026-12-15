@@ -14,7 +14,7 @@
 #include "gpu/Frames.hpp"
 #include "gpu/Offscreen.hpp"
 #include "passes/Composite.hpp"
-#include "twin/item/ItemShader.hpp"
+#include "passes/ItemShader.hpp"
 
 #include <algorithm>
 #include <array>

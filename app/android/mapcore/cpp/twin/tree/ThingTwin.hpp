@@ -1,7 +1,7 @@
 // The street furniture's twin (plan-vector D16's L1; ENGINE.md step 4, "Trees and things"): what the things pass draws
 // at a frame, as the port's SVG elements (render/amsterdam.py's draw_lamp, draw_bench, draw_box, draw_bollard,
 // draw_rack), into the twin's stream. It decides each drawn thing as things_cs does, with the shader's own text
-// (twin/tree/TreeShader.hpp's things.slangh) over the points heap's words, and emits in the port's order, each in the
+// (passes/TreeShader.hpp's things.slangh) over the points heap's words, and emits in the port's order, each in the
 // thing's item (its OSM node):
 //   - a lamp: its mast, one open subpath stroked round-capped (slot 1; its fill SVG's black, which a line paints
 //     nothing with), its lantern (2) and cap (3), closed paths, by day its glint, an open subpath at its opacity (4);
@@ -16,8 +16,8 @@
 
 #include "frame/FrameBlock.hpp"
 #include "passes/Things.hpp"
+#include "passes/TreeShader.hpp"
 #include "twin/Twin.hpp"
-#include "twin/tree/TreeShader.hpp"
 
 #include <array>
 #include <cstdint>

@@ -32,6 +32,7 @@
 #include "load/Amsterdam.hpp"
 #include "load/Window.hpp"
 #include "passes/Composite.hpp"
+#include "passes/ItemShader.hpp"
 #include "passes/Items.hpp"
 #include "scene/World.hpp"
 #include "style/Theme.hpp"
@@ -42,7 +43,6 @@
 #include "tiles/Payload.hpp"
 #include "tiles/Source.hpp"
 #include "twin/Twin.hpp"
-#include "twin/item/ItemShader.hpp"
 
 #include <doctest/doctest.h>
 
