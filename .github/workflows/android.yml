@@ -213,6 +213,30 @@ jobs:
           [ "$status" -eq 0 ] || exit 1
           echo "$lines"
           { echo "### The Rust libraries' bytes in libatlasmap.so"; echo "$lines" | sed 's/^/- /'; } >> "$GITHUB_STEP_SUMMARY"
+      # Each APK's libatlasmap.so is stripped, by the llvm-strip of the NDK that :app's ndkVersion names. Where the plugin
+      # finds no NDK it packages the library as it is, with a line in the log alone: every alpha up to 45 (333 MB). One
+      # that still holds .debug_* sections fails, and one that is not there, naming it.
+      - name: The APKs' libatlasmap.so are stripped
+        if: ${{ !cancelled() && steps.apk.outcome == 'success' }}
+        run: |
+          readelf=$(ls "$ANDROID_HOME/ndk/$(grep '^ndk.version=' mapcore/tools.properties | cut -d= -f2-)"/toolchains/llvm/prebuilt/*/bin/llvm-readelf)
+          echo "### The APKs' libatlasmap.so" >> "$GITHUB_STEP_SUMMARY"
+          status=0
+          for build in debug bench; do
+            mkdir -p "$RUNNER_TEMP/packaged/$build"
+            for abi in arm64-v8a x86_64; do
+              lib=lib/$abi/libatlasmap.so
+              unzip -q -o app/build/outputs/apk/$build/*.apk "$lib" -d "$RUNNER_TEMP/packaged/$build" ||
+                { echo "::error::the $build APK has no $lib"; status=1; continue; }
+              so=$RUNNER_TEMP/packaged/$build/$lib
+              sections=$("$readelf" -S -W "$so")
+              debug=$(grep -c ' \.debug_' <<< "$sections" || true)
+              echo "- $build, $abi: $(wc -c < "$so" | tr -d ' ') bytes, $debug .debug_* sections" | tee -a "$GITHUB_STEP_SUMMARY"
+              [ "$debug" -eq 0 ] ||
+                { echo "::error::the $build APK's $lib still holds its $debug .debug_* sections: :app did not strip it"; status=1; }
+            done
+          done
+          exit "$status"
       # The caches' entries, once the build is done: what this run's compilations used (the hits and the new units),
       # and nothing older, so each entry is one build's size however many runs came before. ccache marks a unit used
       # by its file's time.
