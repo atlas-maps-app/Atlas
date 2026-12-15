@@ -211,7 +211,8 @@ struct Fill {
     std::uint32_t first = 0;
     std::uint32_t count = 0;
     double y = 0;
-    /// The renders' cull: the margin (CSS px) and the least area (CSS px², strictly more is drawn).
+    /// The renders' cull: the margin (CSS px) and the least area (CSS px², strictly more is drawn; under 0 for a way's
+    /// cap, whose ring crosses itself at its node and has none: drawn where its way is, `with`).
     double margin = 900;
     double min_area = 0.2;
     /// Its ring's box on the ground (metres), for the frame's quick tests.
@@ -469,14 +470,14 @@ inline constexpr std::array<double, 5> setts_tolerances{0.5, 1.0, 2.0, 4.0, 8.0}
 /// (bergen's L12 tile 12/2108/1180), 13,762 lit points (paris's L13 tile 13/4149/2818). The dashes' most is 3,699
 /// (schiphol's L12 tile 12/2102/1346), but their bound is more than a frame draws runs of (passes/Lines.cpp's 2^18),
 /// so that one dense tile can still fill them (line_runs_vk_test's 345,000 lane dashes): some 64 MB a tile at most.
-/// The app's map's mitred copies of lane lines take only the dashes' room left beside the renders' (Ground.cpp's
-/// app_dashes_take), so the renders' are cut as without them and a tile holds at most twice most_tile_dashes.
 inline constexpr std::uint32_t most_tile_sett_lines = 1U << 19U;
 inline constexpr std::uint32_t most_tile_dashes = 1U << 19U;
 inline constexpr std::uint32_t most_tile_lit_points = 1U << 17U;
 
 /// What a tile left out past those bounds, in features: sett roads' lines, big roads' lane lines and runways' centre
-/// lines, lit roads' streaks (the road itself and its centreline stay).
+/// lines, lit roads' streaks (the road itself and its centreline stay). The app's map's mitred copies of lane lines
+/// count in none: they take only the dashes' room left beside the renders' (Ground.cpp's app_dashes_take), so the
+/// renders' are cut as without them and a tile holds at most twice most_tile_dashes.
 struct GroundCut {
     std::uint32_t setts = 0;
     std::uint32_t dashed = 0;
@@ -572,6 +573,12 @@ struct Words {
 /// A cap's steps round its node at most (geometry/Ground.cpp's Builder::cap, the app's map's alone, where ways meet and
 /// their square ends leave ground uncovered): 30°, so that a bend of 40° is two steps.
 inline constexpr double cap_most_step = std::numbers::pi / 6;
+
+/// How much further round a cap reaches past a wider way's end, half a degree: over that way's end, whose own corners
+/// lie further out on the same line, so that no sample falls between the two where their corners land on the screen's
+/// grid (a 256th of a pixel) apart; as much as covers it from a pixel from the node on. At an end as wide as the cap
+/// the two share their corners, and it reaches none.
+inline constexpr double cap_past = std::numbers::pi / 360;
 
 /// Half a pixel at the nearest view the app's map allows, in metres of ground at latitude `lat` (degrees): zoom 20.5
 /// (mapview's CameraOps.MAX_ZOOM), 4 px a dp (the densest screens), at the near edge of a view pitched 72° (MapCamera's
@@ -769,7 +776,7 @@ void build_shadows(const sun::TileCasters& casters, GroundTile& out);
 [[nodiscard]] tiles::Result<std::uint64_t> ground_check(const tiles::Pack& pack);
 
 /// The host build's hash of the ground's check.
-inline constexpr std::uint64_t ground_check_expected = 0x01E3'573D'0BC8'0F5FULL;
+inline constexpr std::uint64_t ground_check_expected = 0x4F96'C793'603A'609AULL;
 
 /// `ground <hash> ok`, or `ground <hash> FAIL expected <hash>`, or `ground unavailable: <why>`, for the bundled pack in
 /// `pack`.
