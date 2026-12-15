@@ -4,9 +4,10 @@
 // wall's columns and rows, tl::building::most_wall_cols), a shed 2.6 km long, whose long walls would be 288 bays of
 // 9 m, as a node mapped a degree off makes one: drawn as its one cell near and far, its walls and sun samples making
 // none of its cells, each other wall keeping its cells; the windows of a job's walls, whose sum passes 32 bits where
-// the tile's running count wraps; a building past an item's 65,535 painter slots (a relation's joined ring of
-// thousands of walls), whose walls past them are drawn as one cell each, every wall's cells reading their own sun
-// samples (the sun's samples of the cells it does not draw passed over); the windows' bounds
+// the tile's running count wraps; a run of windowed walls past the tile's, or a column of theirs a wall short, which
+// stops the jobs before they read a wall of it; a building past an item's 65,535 painter slots (a relation's joined
+// ring of thousands of walls), whose walls past them are drawn as one cell each, every wall's cells reading their own
+// sun samples (the sun's samples of the cells it does not draw passed over); the windows' bounds
 // (tl::building::most_levels, most_window_cols, most_tile_windows), which a building's walls and their sun samples keep
 // alike: levels no building has (201, 2^31 - 1, -7) as unmapped, a wall 140 km long without windows, and a tile's
 // windows stopped at the most a frame draws; and a tile's kit boards and roof courses stopped at most_tile_boards and
@@ -17,6 +18,7 @@
 #include "load/Amsterdam.hpp"
 #include "load/Window.hpp"
 #include "sun/Samples.hpp"
+#include "tests/base/death.hpp"
 #include "tests/base/require.hpp"
 #include "tests/building/fixture.hpp"
 #include "tests/tiles/support.hpp"
@@ -227,11 +229,55 @@ TEST_CASE("buildings: a job's windows are counted exactly though the tile's runn
     atlas::passes::BuildingTile layout;
     constexpr std::uint64_t each = 4'000'000'000;
     layout.window_at = {0, static_cast<std::uint32_t>(each), static_cast<std::uint32_t>((2 * each) & 0xFFFF'FFFFU)};
-    CHECK(layout.windows_of(0, 1) == each);
-    CHECK(layout.windows_of(1, 1) == each);
-    CHECK(layout.windows_of(0, 2) == 2 * each);
+    layout.window_items.resize(2);
+    layout.window_flags.resize(2);
+    layout.window_styles.resize(2);
+    const atlas::passes::BuildingTile::WindowColumns columns = layout.window_columns(2);
+    CHECK(columns.windows_of(0, 1) == each);
+    CHECK(columns.windows_of(1, 1) == each);
+    CHECK(columns.windows_of(0, 2) == 2 * each);
     // what the jobs' cap read before (the running count's difference in 32 bits): far below the frame's 2^20
     CHECK(layout.window_at[2] - layout.window_at[0] == 3'705'032'704U);
+}
+
+// The frame's jobs read four columns of a run's windowed walls by the walls' own numbers without a check a read
+// (BuildingTile::WindowColumns): what stops them is the check of each column's length against the run's end, before the
+// run's first wall is read.
+TEST_CASE("buildings: a run of windowed walls stops at a column a wall short, and past the tile's walls") {
+    namespace gm = atlas::geometry;
+    using atlas::passes::BuildingTile;
+    BuildingTile whole;
+    whole.window_at = {0, 4, 10, 11};
+    whole.window_items = {7, 8, 9};
+    whole.window_flags = {gm::window_flag::glazing, 0, gm::window_flag::plinth};
+    whole.window_styles = {gm::WindowStyle::plain, gm::WindowStyle::cabin, gm::WindowStyle::plain};
+    const BuildingTile::WindowColumns columns = whole.window_columns(3);
+    CHECK(columns.at == whole.window_at.data());
+    CHECK(columns.items == whole.window_items.data());
+    CHECK(columns.flags == whole.window_flags.data());
+    CHECK(columns.styles == whole.window_styles.data());
+    CHECK(columns.windows_of(1, 2) == 7);
+    const auto run_to = [](const BuildingTile& tile, std::uint32_t end) {
+        return atlas::test::run_in_child([&tile, end] { (void)tile.window_columns(end); });
+    };
+    for (const std::uint32_t end : {1U, 2U, 3U}) CHECK(run_to(whole, end).signal == 0);
+    for (const std::uint32_t end : {4U, 0xFFFF'FFFFU}) {
+        const atlas::test::Death past = run_to(whole, end);
+        INFO("a run to wall " << end << ": signal " << past.signal << ", stderr: " << past.stderr_text);
+        CHECK(past.trapped());
+    }
+    const auto short_of = [&](const std::string& name, auto BuildingTile::* column) {
+        BuildingTile tile = whole;
+        (tile.*column).pop_back();
+        CHECK(run_to(tile, 2).signal == 0); // the walls before the missing one
+        const atlas::test::Death death = run_to(tile, 3);
+        INFO(name << " a wall short: signal " << death.signal << ", stderr: " << death.stderr_text);
+        CHECK(death.trapped());
+    };
+    short_of("window_at", &BuildingTile::window_at);
+    short_of("window_items", &BuildingTile::window_items);
+    short_of("window_flags", &BuildingTile::window_flags);
+    short_of("window_styles", &BuildingTile::window_styles);
 }
 
 namespace {

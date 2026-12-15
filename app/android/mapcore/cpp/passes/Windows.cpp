@@ -322,8 +322,11 @@ void Buildings::write_window_jobs(std::uint32_t slot, const frame::FrameState& s
         // open_here): the tile's hours answered once a minute
         std::span<const std::int8_t> answers;
         if (night && weather && !b.hours.empty()) answers = hours_.of(b.serial, b.hours, state.theme);
+        // the windowed walls' columns, for the run in hand (its end checked against each one's length below): the
+        // loops over its walls read them many times a wall
+        BuildingTile::WindowColumns columns;
         const auto row_of = [&](std::uint32_t wall) {
-            const std::uint16_t item = b.window_items[wall];
+            const std::uint16_t item = columns.items[wall];
             return item < d.rows.size() ? d.rows[item] : shaders::RANK_NONE;
         };
         const auto detail_of = [&](std::uint32_t wall) {
@@ -336,17 +339,17 @@ void Buildings::write_window_jobs(std::uint32_t slot, const frame::FrameState& s
         // a cabin's here: its reach is a church's own windows'. A cabin's wall has no shop glazing, the one record a
         // stage places after the wall's windows as the GPU counts them, so no stage writes past what is laid here.
         const auto count_of = [&](std::uint32_t wall, std::uint32_t detail) {
-            const bool cabin = b.window_styles[wall] == geometry::WindowStyle::cabin;
-            if (cabin && (!weather || (no_windows && (b.window_flags[wall] & geometry::window_flag::glazing) == 0U))) {
+            const bool cabin = columns.styles[wall] == geometry::WindowStyle::cabin;
+            if (cabin && (!weather || (no_windows && (columns.flags[wall] & geometry::window_flag::glazing) == 0U))) {
                 return 0U;
             }
             const std::uint32_t reach = cabin ? shaders::BUILDING_DETAIL_CHURCH : shaders::BUILDING_DETAIL_WINDOWS;
-            return (detail & reach) != 0U ? b.window_at[wall + 1] - b.window_at[wall] : 0U;
+            return (detail & reach) != 0U ? columns.at[wall + 1] - columns.at[wall] : 0U;
         };
         // a church's own windows, where it has any (building_church_drawn but its wall's turn): with weather, its item
         // nearer than 520 m
         const auto church_of = [&](std::uint32_t wall, std::uint32_t detail) {
-            return weather && !no_churches && (b.window_flags[wall] & geometry::window_flag::church) != 0U &&
+            return weather && !no_churches && (columns.flags[wall] & geometry::window_flag::church) != 0U &&
                    (detail & shaders::BUILDING_DETAIL_CHURCH) != 0U && wall < b.window_churches.size() &&
                    b.window_churches[wall] != 0U;
         };
@@ -368,7 +371,7 @@ void Buildings::write_window_jobs(std::uint32_t slot, const frame::FrameState& s
             const std::uint32_t detail = detail_of(wall);
             if (count_of(wall, detail) > 0 || church_of(wall, detail) ||
                 (weather && (detail & shaders::BUILDING_DETAIL_FACADES) != 0U &&
-                 (b.window_flags[wall] & detailed) != 0U)) {
+                 (columns.flags[wall] & detailed) != 0U)) {
                 return true;
             }
             const MaterialChoice m = material_of(wall, detail);
@@ -382,6 +385,7 @@ void Buildings::write_window_jobs(std::uint32_t slot, const frame::FrameState& s
         const std::uint32_t first_run = d.runs_first + d.edged_runs + d.cell_runs + d.plain_runs;
         for (std::uint32_t r = 0; r < d.window_runs; ++r) {
             const Run& run = runs_[first_run + r];
+            columns = b.window_columns(run.end);
             for (std::uint32_t i = run.first; i < run.end;) {
                 if (!decided(i)) {
                     ++i;
@@ -392,7 +396,7 @@ void Buildings::write_window_jobs(std::uint32_t slot, const frame::FrameState& s
                 const std::uint32_t n = i - first;
                 // the job's records (its windows and at most a pane of glazing a wall) counted in 64 bits: up to 64
                 // walls of 4,095 levels and 65,535 bays each pass 32
-                if (std::uint64_t{records} + b.windows_of(first, n) + n > max_windows) {
+                if (std::uint64_t{records} + columns.windows_of(first, n) + n > max_windows) {
                     if (!windows_capped_) {
                         log::warn("vk buildings: a frame's windows pass {}: the farther ones are left out",
                                   max_windows);
@@ -413,14 +417,14 @@ void Buildings::write_window_jobs(std::uint32_t slot, const frame::FrameState& s
                     const std::uint32_t wall = first + k;
                     const std::uint32_t row = row_of(wall);
                     const std::uint32_t detail = detail_of(wall);
-                    const std::uint8_t flags = b.window_flags[wall];
+                    const std::uint8_t flags = columns.flags[wall];
                     // building_window_records: its windows within their reach, its shop glazing within 760 m
                     const std::uint32_t windows = count_of(wall, detail);
                     const bool glazing = (flags & geometry::window_flag::glazing) != 0U &&
                                          (detail & shaders::BUILDING_DETAIL_FACADES) != 0U;
                     w[at + job_records + k] = records;
                     records += windows + (glazing ? 1U : 0U);
-                    if (glazing && shop_open(b, b.window_items[wall], answers)) {
+                    if (glazing && shop_open(b, columns.items[wall], answers)) {
                         w[at + job_open + (k / 32)] |= 1U << (k % 32);
                     }
                     // no material face, unless one is reserved below (a church's cap passes over the rest)
@@ -428,7 +432,7 @@ void Buildings::write_window_jobs(std::uint32_t slot, const frame::FrameState& s
                     w[at + job_material_lines + k] = no_near;
                     w[at + job_nears + k] = no_near;
                     if ((detail & shaders::BUILDING_DETAIL_DEEP) != 0U && windows > 0 &&
-                        b.window_styles[wall] != geometry::WindowStyle::cabin) {
+                        columns.styles[wall] != geometry::WindowStyle::cabin) {
                         w[at + job_nears + k] = nears;
                         nears += windows;
                     }
@@ -484,7 +488,7 @@ void Buildings::write_window_jobs(std::uint32_t slot, const frame::FrameState& s
                 for (std::uint32_t k = 0; k < n; ++k) {
                     const std::uint32_t wall = first + k;
                     const std::uint32_t detail = detail_of(wall);
-                    const bool glazing = (b.window_flags[wall] & geometry::window_flag::glazing) != 0U &&
+                    const bool glazing = (columns.flags[wall] & geometry::window_flag::glazing) != 0U &&
                                          (detail & shaders::BUILDING_DETAIL_FACADES) != 0U;
                     std::array<bool, window_stages> parts{};
                     parts[std::to_underlying(WindowStage::windows)] = count_of(wall, detail) > 0;

@@ -26,10 +26,12 @@
 // Plain data: no Vulkan, so the twin and its tests read it as the GPU does.
 #pragma once
 
+#include "base/column.hpp"
 #include "geometry/Walls.hpp"
 #include "style/Palette.hpp"
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <span>
 #include <string>
@@ -96,14 +98,6 @@ struct BuildingTile {
     std::vector<std::uint16_t> near_items;
     /// Each windowed wall's first window among the tile's by cell (its windows: [window_at[i], window_at[i + 1])).
     std::vector<std::uint32_t> window_at;
-    /// The windows of windowed walls [first, first + n), exact: each wall's count is its levels times its bays (below
-    /// 2^32, as the shader counts them), so its difference in window_at is exact though the running count may wrap;
-    /// their sum, which may not fit 32 bits, in 64.
-    [[nodiscard]] std::uint64_t windows_of(std::uint32_t first, std::uint32_t n) const noexcept {
-        std::uint64_t sum = 0;
-        for (std::uint32_t i = first; i < first + n; ++i) sum += window_at[i + 1] - window_at[i];
-        return sum;
-    }
     /// Each windowed wall's item (its wall's), so the frame's jobs take only the walls whose windows it draws.
     std::vector<std::uint16_t> window_items;
     /// Each windowed wall's face (its wall's), whose light inputs its reveals' colour comes from.
@@ -112,6 +106,31 @@ struct BuildingTile {
     /// (geometry::WindowStyle: a houseboat cabin's windows have a reach of their own).
     std::vector<std::uint8_t> window_flags;
     std::vector<geometry::WindowStyle> window_styles;
+    /// The four columns above as a loop over a run of windowed walls reads them, by the walls' own numbers under the
+    /// run's end: window_columns has checked their lengths.
+    struct WindowColumns {
+        const std::uint32_t* at = nullptr; ///< window_at, a place past the run's end too
+        const std::uint16_t* items = nullptr;
+        const std::uint8_t* flags = nullptr;
+        const geometry::WindowStyle* styles = nullptr;
+
+        /// The windows of windowed walls [first, first + n), exact: each wall's count is its levels times its bays
+        /// (below 2^32, as the shader counts them), so its difference in window_at is exact though the running count
+        /// may wrap; their sum, which may not fit 32 bits, in 64.
+        [[nodiscard]] std::uint64_t windows_of(std::uint32_t first, std::uint32_t n) const noexcept {
+            std::uint64_t sum = 0;
+            for (std::uint32_t i = first; i < first + n; ++i) sum += at[i + 1] - at[i];
+            return sum;
+        }
+    };
+    /// The columns for a run of windowed walls that ends before wall `end`: each one's length is checked here, once,
+    /// before the loop over the run (base/column.hpp), so a run past the tile's windowed walls stops here.
+    [[nodiscard]] WindowColumns window_columns(std::uint32_t end) const noexcept {
+        return {.at = column(std::span(window_at), std::size_t{end} + 1),
+                .items = column(std::span(window_items), end),
+                .flags = column(std::span(window_flags), end),
+                .styles = column(std::span(window_styles), end)};
+    }
     /// Each windowed wall's church windows (geometry::WindowWall's, each count at most 255, as the frame's jobs carry
     /// them): how many, bits 0-15, each one's transoms, 16-31; 0 where it has none.
     std::vector<std::uint32_t> window_churches;
