@@ -127,13 +127,11 @@ struct RegionItem {
     std::array<double, 3> sag{};
 };
 
-/// A coaster track's pieces in a tile's items, its kind and its gap between posts, and the points the radius cut tests
-/// (`tr['pts'][::4] + [tr['pts'][-1]]`, frame metres).
+/// A coaster track's pieces in a tile's items, and its kind.
 struct CoasterTrackSpan {
     std::uint32_t first = 0;
     std::uint32_t count = 0;
     std::uint8_t kind = 0;
-    std::vector<std::array<double, 2>> cut;
 };
 
 /// A tile's region items, in the tile's order, and their items; its coaster tracks.

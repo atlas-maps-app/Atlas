@@ -97,30 +97,6 @@ std::uint64_t dash_turns(std::span<const P2> pts, double on, double off, std::ui
     return n;
 }
 
-bool near_radius(std::span<const P2> pts, double tx, double tz, double radius) noexcept {
-    const std::size_t n = pts.size();
-    if (n == 0) return false;
-    const std::size_t step = n / 8 > 1 ? n / 8 : 1;
-    auto within = [&](const P2& p) { return !(pm::hypot(p.x - tx, p.z - tz) > radius); };
-    for (std::size_t i = 0; i < n; i += step) {
-        if (within(pts[i])) return true;
-    }
-    return within(pts[n - 1]);
-}
-
-std::array<double, 4> near_box(std::span<const P2> pts) noexcept {
-    const std::size_t n = pts.size();
-    if (n == 0) return {0, -1, 0, 0};
-    const std::size_t step = n / 8 > 1 ? n / 8 : 1;
-    std::array<double, 4> b{pts[0].x, pts[0].x, pts[0].z, pts[0].z};
-    auto add = [&](const P2& p) {
-        b = {pm::min(b[0], p.x), pm::max(b[1], p.x), pm::min(b[2], p.z), pm::max(b[3], p.z)};
-    };
-    for (std::size_t i = 0; i < n; i += step) add(pts[i]);
-    add(pts[n - 1]);
-    return b;
-}
-
 double signed_area(std::span<const P2> ring) noexcept {
     double s = 0.0; // `s = 0; s += ...`: plain float addition in order, whatever the Python
     const std::size_t n = ring.size();
@@ -130,17 +106,6 @@ double signed_area(std::span<const P2> ring) noexcept {
         s += (p.x * q.z) - (q.x * p.z);
     }
     return s / 2;
-}
-
-P2 centroid(std::span<const P2> ring) noexcept {
-    pm::Summer sx;
-    pm::Summer sz;
-    for (const P2& p : ring) {
-        sx.add(p.x);
-        sz.add(p.z);
-    }
-    const auto n = static_cast<double>(ring.size());
-    return {.x = sx.value() / n, .z = sz.value() / n};
 }
 
 } // namespace atlas::geometry

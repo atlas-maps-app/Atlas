@@ -310,15 +310,13 @@ gpu::Result<void> Things::build(scene::TileBuild& b) const {
     auto layout = std::make_shared<ThingTile>();
     layout->things = static_cast<std::uint32_t>(g.things.size());
     layout->kinds.reserve(g.things.size());
-    layout->ids.reserve(g.things.size());
     layout->posts.reserve(g.things.size());
     for (const geometry::Thing& t : g.things) {
         layout->kinds.push_back(t.kind);
-        layout->ids.push_back(t.id);
         layout->posts.push_back(static_cast<std::uint8_t>(t.posts));
     }
     for (const scene::ItemSpec& item : g.items) b.add_item(item);
-    const std::size_t bytes = sizeof(ThingTile) + (g.things.size() * (2 + sizeof(std::int64_t)));
+    const std::size_t bytes = sizeof(ThingTile) + (g.things.size() * 2);
     b.keep(std::shared_ptr<const ThingTile>(std::move(layout)), bytes);
     return {};
 }

@@ -51,7 +51,6 @@ TEST_CASE("ground: a park's coaster tracks and woods' trees keep what their shad
         CHECK(pl.heights);
         CHECK(pl.y == 0.12);
         REQUIRE(pl.count == span.count + 1);
-        CHECK(st.cut == span.cut);
         CHECK(st.wooden == (span.kind == 1));
         wooden += st.wooden ? 1U : 0U;
         for (std::uint32_t k = 0; k < span.count; ++k) {
@@ -66,10 +65,12 @@ TEST_CASE("ground: a park's coaster tracks and woods' trees keep what their shad
     }
     CHECK(wooden == 1);
     // every planted tree: its 12-gon after the casters' shadows, moved by the shadow of 0.72 of its height
-    std::size_t trees = 0;
-    for (const geo::RegionItem& it : items.items) trees += it.kind == geo::RegionItemKind::wood ? 1U : 0U;
-    REQUIRE(trees > 50);
-    REQUIRE(g.woods.size() == trees);
+    std::vector<double> crowns;
+    for (const geo::RegionItem& it : items.items) {
+        if (it.kind == geo::RegionItemKind::wood) crowns.push_back(it.crown);
+    }
+    REQUIRE(crowns.size() > 50);
+    REQUIRE(g.woods.size() == crowns.size());
     CHECK(g.woods_first() + g.woods.size() == g.shadows.size());
     for (std::size_t i = 0; i < g.woods.size(); ++i) {
         const geo::Shadow& sh = g.shadows[g.woods_first() + i];
@@ -79,9 +80,8 @@ TEST_CASE("ground: a park's coaster tracks and woods' trees keep what their shad
         CHECK(sh.count == 12);
         CHECK(sh.y == 0.12);
         CHECK(sh.h == n.h * 0.72);
-        CHECK(sh.at.x == n.x);
         // woods.draw's r · 0.95 about the trunk, the first corner at a = 0
-        CHECK(g.shadow_points[sh.first].x == n.x + (n.r * 0.95));
+        CHECK(g.shadow_points[sh.first].x == n.x + ((crowns[i] / 2) * 0.95));
         CHECK(g.shadow_points[sh.first].z == n.z);
     }
     // packed: the tracks' points as (x, z, height) triples, the woods' fans a union of their own

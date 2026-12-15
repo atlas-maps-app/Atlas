@@ -142,16 +142,16 @@ TEST_CASE("ground: a window's runway, taxiways, stand and park edge build as dra
     REQUIRE(lead.size() == 1);
     CHECK(lead[0]->width.metres == 0.25);
     CHECK(lead[0]->order > pavement.order);
-    CHECK(lead[0]->width.at.x == g.points[lead[0]->line].x);
-    CHECK(lead[0]->width.at.z == g.points[lead[0]->line].z);
-    // the park's edge: 2.2 wide, dashed 7 on 5 off at .85, no radius cut
+    const geo::P2& lead_start = g.points[g.polylines[lead[0]->first].first];
+    CHECK(lead[0]->width.at.x == lead_start.x);
+    CHECK(lead[0]->width.at.z == lead_start.z);
+    // the park's edge: 2.2 wide, dashed 7 on 5 off at .85
     const auto park = strokes_of(g, geo::StrokeKind::park);
     REQUIRE(park.size() == 1);
     CHECK(park[0]->group == geo::group::over + 5);
     CHECK(park[0]->width.css == 2.2);
     CHECK(park[0]->dash == std::array<double, 2>{7.0, 5.0});
     CHECK(park[0]->opacity == 0.85);
-    CHECK(park[0]->line_count == 0);
     CHECK(g.polylines[park[0]->first].y == 0.15);
     CHECK(g.polylines[park[0]->first].count >= 4);
 }
@@ -240,7 +240,8 @@ TEST_CASE("ground: a big road's lanes and width that no road has, or that cannot
         BigRoad& r = roads.at(id - 40);
         seen.at(id - 40) = true;
         if (s.kind == geo::StrokeKind::edges) {
-            const geo::P2 c = g.points[s.line];
+            ATLAS_REQUIRE(s.fill.has_value());
+            const geo::P2 c = g.points[g.fills.at(*s.fill).line]; // its asphalt's centreline's start
             const geo::P2 e = g.points[g.polylines[s.first].first];
             r.edge = atlas::pymath::hypot(e.x - c.x, e.z - c.z);
             continue;

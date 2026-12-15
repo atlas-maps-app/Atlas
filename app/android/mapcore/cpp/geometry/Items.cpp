@@ -196,7 +196,7 @@ void points(const tl::Layer& layer, const tl::Frame& frame, std::uint16_t kind, 
 }
 
 /// A coaster track's pieces: coasters.draw's subdivide(tr['pts'], tr['ys'], 3.0), each piece an item at its middle (its
-/// heights' mean), from 3 m; the track's points its radius cut tests.
+/// heights' mean), from 3 m.
 void coaster(const tl::Layer& layer, const tl::Frame& frame, std::uint16_t kind, std::uint32_t i, std::uint64_t& made,
              TileRegionItems& out) {
     const tl::RingView r = layer.ring(tl::line::line, i);
@@ -222,9 +222,7 @@ void coaster(const tl::Layer& layer, const tl::Frame& frame, std::uint16_t kind,
     const std::string_view name = layer.string(tl::line::kind, i).value_or("steel");
     const std::uint8_t ck = name == "wood" ? 1 : (name == "mono" ? 2 : 0);
     const auto index = static_cast<std::uint32_t>(layer.integer(tl::line::index, i));
-    CoasterTrackSpan span{.first = static_cast<std::uint32_t>(out.items.size()), .count = 0, .kind = ck, .cut = {}};
-    for (std::size_t k = 0; k < pts.size(); k += 4) span.cut.push_back(pts[k]); // tr['pts'][::4] + [tr['pts'][-1]]
-    span.cut.push_back(pts.back());
+    CoasterTrackSpan span{.first = static_cast<std::uint32_t>(out.items.size()), .count = 0, .kind = ck};
     std::vector<std::array<double, 2>> p{pts[0]};
     std::vector<double> y{ys[0]};
     for (std::size_t k = 1; k < pts.size(); ++k) {
@@ -276,7 +274,7 @@ void coaster(const tl::Layer& layer, const tl::Frame& frame, std::uint16_t kind,
         out.items.push_back(it);
     }
     span.count = static_cast<std::uint32_t>(out.items.size()) - span.first;
-    out.tracks.push_back(std::move(span));
+    out.tracks.push_back(span);
 }
 
 void lines(const tl::Layer& layer, const tl::Frame& frame, std::uint16_t kind, TileRegionItems& out) {

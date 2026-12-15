@@ -521,8 +521,6 @@ private:
                                 .count = 2,
                                 .width = {.css = style_.rails_width},
                                 .paint = {.day = rgba(style_.rails.day), .night = rgba(style_.rails.night)},
-                                .line = c0,
-                                .line_count = n,
                                 .key = key_});
     }
 
@@ -562,8 +560,6 @@ private:
                                 .width = sw,
                                 .paint = line_paint,
                                 .fill = asphalt,
-                                .line = c0,
-                                .line_count = n,
                                 .key = key_});
         if (lanes <= 1) return;
         // the lane lines: dashes (the style's, 3 on and 9 off) along offset(x0 + lw · i) for i in 1 to lanes - 1
@@ -599,8 +595,6 @@ private:
                                 .width = sw,
                                 .paint = line_paint,
                                 .fill = asphalt,
-                                .line = c0,
-                                .line_count = n,
                                 .key = key_});
     }
 
@@ -644,8 +638,6 @@ private:
                                 .count = 1,
                                 .width = {.css = 0, .metres = metres, .at = at},
                                 .paint = paint_of(style_.taxiway_lines),
-                                .line = c0,
-                                .line_count = n,
                                 .key = key_});
     }
 
@@ -686,8 +678,6 @@ private:
                                     .width = {.css = 0, .metres = style_.runway_centre_width, .at = centre_[n / 2]},
                                     .paint = marks,
                                     .fill = pavement,
-                                    .line = c0,
-                                    .line_count = n,
                                     .key = key_});
         }
         constexpr int nb = 8;
@@ -974,7 +964,7 @@ void build_shadows(const sun::TileCasters& casters, GroundTile& out) {
         if (xs.empty() || xs.size() + 2 > most || out.shadows.size() >= most) continue;
         ring.clear();
         for (std::size_t k = 0; k < xs.size(); ++k) ring.push_back({xs[k], zs[k]});
-        Shadow sh{.h = s.h[i], .y = 0.1, .at = centroid(ring), .owner = i};
+        Shadow sh{.h = s.h[i], .y = 0.1, .owner = i};
         sh.first = static_cast<std::uint32_t>(out.shadow_points.size());
         if (s.min[i] > 0) {
             // a raised part: its top's outline moved (`if bot > 0`), as the ring is
@@ -1008,7 +998,6 @@ void build_shadows(const sun::TileCasters& casters, GroundTile& out) {
                   .count = 16,
                   .h = t.h[i] * 0.7,
                   .y = t.gy[i] + 0.1,
-                  .at = {.x = t.x[i], .z = t.z[i]},
                   .owner = i};
         for (int k = 0; k < 16; ++k) {
             const double a = (k * pm::pi) / 8;
@@ -1373,7 +1362,6 @@ void park_shadows(const tl::Tile& tile, const tl::RenderHead& head, GroundTile& 
             {.first = first, .count = span.count + 1, .y = 0.12, .heights = true, .height = height});
         out.tracks.push_back({.polyline = static_cast<std::uint32_t>(out.polylines.size() - 1),
                               .wooden = span.kind == 1,
-                              .cut = span.cut,
                               .index = start.index});
     }
     // a shadow's place in the tile is 16 bits on the GPU
@@ -1387,13 +1375,12 @@ void park_shadows(const tl::Tile& tile, const tl::RenderHead& head, GroundTile& 
                                .count = 12,
                                .h = it.h * 0.72,
                                .y = 0.12,
-                               .at = {.x = it.x, .z = it.z},
                                .owner = it.index});
         for (int k = 0; k < 12; ++k) {
             const double a = (k * pm::pi) / 6;
             out.shadow_points.push_back({.x = it.x + (r * 0.95 * pm::cos(a)), .z = it.z + (r * 0.95 * pm::sin(a))});
         }
-        out.woods.push_back({.x = it.x, .z = it.z, .h = it.h, .r = r, .index = it.index});
+        out.woods.push_back({.x = it.x, .z = it.z, .h = it.h});
     }
 }
 
@@ -1405,13 +1392,6 @@ GroundTile build_ground(const tiles::Tile& tile, const tiles::RenderHead& head, 
     out.origin = origin;
     out.far_corner = {.x = head.frame.x(tile.header.east), .z = head.frame.z(tile.header.north)};
     Builder(tile, head, style, level, out).build();
-    // the boxes of the lines draw_over's radius cut samples
-    for (Fill& f : out.fills) {
-        if (f.line_count > 0) f.near = near_box(std::span<const P2>(out.points).subspan(f.line, f.line_count));
-    }
-    for (Stroke& s : out.strokes) {
-        if (s.line_count > 0) s.near = near_box(std::span<const P2>(out.points).subspan(s.line, s.line_count));
-    }
     // each cell's box over its fills, at their heights, and their widest and narrowest margins; and its core's, over
     // those no wider than core_side
     const auto grow = [](CellBox& c, const Fill& f) {
@@ -1467,14 +1447,6 @@ GroundTile build_ground(const tiles::Tile& tile, const tiles::RenderHead& head, 
     }
     build_shadows(*casters, out);
     out.casters = std::move(casters);
-    for (const Shadow& sh : out.shadows) {
-        std::array<double, 4>& b = out.shadow_at;
-        if (b[1] < b[0]) {
-            b = {sh.at.x, sh.at.x, sh.at.z, sh.at.z};
-            continue;
-        }
-        b = {pm::min(b[0], sh.at.x), pm::max(b[1], sh.at.x), pm::min(b[2], sh.at.z), pm::max(b[3], sh.at.z)};
-    }
     park_shadows(tile, head, out);
     return out;
 }

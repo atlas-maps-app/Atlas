@@ -111,7 +111,7 @@ struct ParkItems {
         gm::TileRegionItems g = gm::build_region_items({.tile = &*tile, .head = &head, .kind = 7});
         for (gm::CoasterTrackSpan& span : g.tracks) {
             span.first += static_cast<std::uint32_t>(out.items.items.size());
-            out.items.tracks.push_back(std::move(span));
+            out.items.tracks.push_back(span);
         }
         for (gm::RegionItem& it : g.items) {
             if (it.kind == gm::RegionItemKind::coaster)
@@ -145,7 +145,7 @@ TEST_CASE("items: a theme park's coaster tracks in 3 m pieces and its woods' tre
     const gm::TileRegionItems& g = park.items;
     REQUIRE(g.items.size() == g.specs.size());
     // each track's pieces as subdivide makes them: every edge in max(1, int(Lg / 3)) pieces, end to end, the heights
-    // between its points' heights; the radius cut at every fourth of its points and its last
+    // between its points' heights
     REQUIRE(g.tracks.size() == park.scene.coasters.size());
     for (const gm::CoasterTrackSpan& span : g.tracks) {
         REQUIRE(span.count > 0);
@@ -161,7 +161,6 @@ TEST_CASE("items: a theme park's coaster tracks in 3 m pieces and its woods' tre
                 1, atlas::pymath::to_int(atlas::geometry::dist(tr->pts[k - 1], tr->pts[k]) / gm::coaster_step)));
         }
         CHECK(span.count == pieces);
-        CHECK(span.cut.size() == ((tr->pts.size() + 3) / 4) + 1);
         CHECK(span.kind == (tr->kind == "mono" ? 2 : (tr->kind == "wood" ? 1 : 0)));
         CHECK(first.ya == tr->ys.front());
         const gm::RegionItem& last = g.items[span.first + span.count - 1];

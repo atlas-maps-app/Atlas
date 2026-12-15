@@ -150,13 +150,6 @@ TEST_CASE("ground: ribbons, offset lines and dashes are the port's") {
     REQUIRE(d.size() == 2);
     CHECK(d[1].a == geo::P2{12, 0});
     CHECK(d[1].b == geo::P2{13, 0});
-    // draw_over's near: every len // 8th point and the last
-    std::vector<geo::P2> line;
-    line.reserve(17);
-    for (int i = 0; i < 17; ++i) line.push_back({.x = static_cast<double>(i) * 100, .z = 0});
-    CHECK(geo::near_radius(line, 1600, 0, 10));      // the last point
-    CHECK(geo::near_radius(line, 200, 0, 10));       // point 2 (step 2)
-    CHECK_FALSE(geo::near_radius(line, 300, 0, 10)); // point 3 is not sampled
     CHECK(geo::signed_area(std::vector<geo::P2>{{0, 0}, {1, 0}, {1, 1}}) == 0.5);
 }
 
@@ -399,7 +392,6 @@ TEST_CASE("ground: the shadows before the sun, and the vertex stage's swept hull
     CHECK(g.shadows[4].tree);
     CHECK(g.shadows[4].count == 16);
     CHECK(g.shadows[4].h == 7.0);
-    CHECK(g.shadows[0].at == geo::P2{5, 5});
     for (const geo::Shadow& sh : g.shadows) {
         if (sh.move == geo::ShadowMove::sweep && sh.count > 2) {
             CHECK(geo::signed_area(std::span(g.shadow_points).subspan(sh.first, sh.count)) > 0);

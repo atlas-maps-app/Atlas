@@ -38,15 +38,14 @@ struct TreeRecord;
 
 namespace atlas::passes {
 
-/// A tile's trees as the pass keeps them (PassTile::cpu): each tree's crown radius (its job's choices, in double),
-/// whether its leaves stay green, and its OSM node (the twin's items); and whether its records are lean (a frame cell's
-/// level's tile: TREE_LEAN_VECTORS a tree, drawn as small crowns).
+/// A tile's trees as the pass keeps them (PassTile::cpu): each tree's crown radius (its job's choices, in double) and
+/// whether its leaves stay green; and whether its records are lean (a frame cell's level's tile: TREE_LEAN_VECTORS a
+/// tree, drawn as small crowns).
 struct TreeTile {
     std::uint32_t trees = 0;
     bool lean = false;
     std::vector<double> r;
     std::vector<std::uint8_t> evergreen;
-    std::vector<std::int64_t> ids;
 };
 
 /// The points heap's words of a tile's trees (TREE_VECTORS uint4 a tree), tile-local from its origin; `lean`, a frame

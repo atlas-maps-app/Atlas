@@ -161,7 +161,7 @@ struct Paint {
 
 // ---------------------------------------------------------------- the elements
 
-/// What a fill is, for the frame's decisions and the twin.
+/// What a fill is, for the frame's decisions.
 enum class FillKind : std::uint8_t {
     land,    ///< draw_under: gpoly(cam, poly, 0.01), margin 600, area over 0.3; grouped by kind
     canopy,  ///< draw_under's canopy: gpoly(cam, poly, 0.02) of forest, wood and scrub
@@ -197,7 +197,7 @@ struct Fill {
     /// The tile cell its feature's reference point lies in (the cover draws a tile's visible cells).
     std::uint8_t cell = 0;
     std::uint32_t order = 0;
-    /// Its ring for the frame's tests and the twin, [first, first + count) of the tile's points, at height y.
+    /// Its ring for the frame's tests, [first, first + count) of the tile's points, at height y.
     std::uint32_t first = 0;
     std::uint32_t count = 0;
     double y = 0;
@@ -209,11 +209,10 @@ struct Fill {
     double x1 = 0;
     double z0 = 0;
     double z1 = 0;
-    /// The line it stands for (a ribbon's centreline, a region line's points), [line, line + line_count) of the
-    /// tile's points, for draw_over's radius cut (near_radius); empty for the others.
+    /// The line it stands for (a ribbon's centreline, a region line's points: a runway's designators lie by its
+    /// pavement's), [line, line + line_count) of the tile's points; empty for the others.
     std::uint32_t line = 0;
     std::uint32_t line_count = 0;
-    std::array<double, 4> near{0, -1, 0, 0}; ///< near_box of the line (empty while near[1] < near[0])
     /// Its paint (not drawn: crane rails, whose ballast is tested only).
     Paint paint;
     bool drawn = true;
@@ -240,7 +239,7 @@ struct Width {
     P2 at;
 };
 
-/// What a stroke is, for the frame's decisions and the twin.
+/// What a stroke is, for the frame's decisions.
 enum class StrokeKind : std::uint8_t {
     rail,   ///< draw_over: a rail's two rails (offset_line ±0.72 at 0.08), stroke .7
     edges,  ///< draw_over: a big road's edge lines (offset_line ±(w / 2 − 0.5) at y + 0.01), px(0.18) when over 0.3
@@ -296,10 +295,6 @@ struct Stroke {
     /// px; none: 0), restarting at each of its runs as the SVG's stroke-dasharray does.
     double opacity = 1.0;
     std::array<double, 2> dash{};
-    /// For draw_over's radius cut: its feature's line, as Fill::line.
-    std::uint32_t line = 0;
-    std::uint32_t line_count = 0;
-    std::array<double, 4> near{0, -1, 0, 0};
     /// A sett road's first point: its courses are drawn while its depth at the ground is under setts_depth.
     P2 from;
     /// Its place in the ground's order across scenes (its feature's).
@@ -351,10 +346,10 @@ struct QuayEdge {
 };
 
 /// A building or part the water mirrors (the casters' mirror `mirror`), as the reflections read it whatever the camera
-/// (passes::prepare_reflections, as its tile is built): its footprint's centroid (the radius cut's) and box, its walls'
-/// base and top as Amsterdam.reflections takes them (a houseboat's from the water's level), the mirrored heights its
-/// depth, its walls' middles, faces and gable apexes take ((2 WY) - y), and its walls of 0.3 m or more, [first, first
-/// + count) of the tile's mirror walls.
+/// (passes::prepare_reflections, as its tile is built): its footprint's centroid and box, its walls' base and top as
+/// Amsterdam.reflections takes them (a houseboat's from the water's level), the mirrored heights its depth, its walls'
+/// middles, faces and gable apexes take ((2 WY) - y), and its walls of 0.3 m or more, [first, first + count) of the
+/// tile's mirror walls.
 struct MirrorHead {
     std::uint32_t mirror = 0;
     std::uint32_t first = 0;
@@ -418,24 +413,20 @@ struct Polyline {
 
 /// A theme park's coaster track whose shadow the frame draws on the ground (draw_over's: coasters.draw's shadows): its
 /// subdivided points (coasters.py's subdivide, every 3 m) with their heights, a polyline of the tile's
-/// (Polyline::heights); whether it is a wooden coaster's (its posts every 2.6 m), the points its radius cut tests
-/// (`tr['pts'][::4] + [tr['pts'][-1]]`) and its place in S['coasters'].
+/// (Polyline::heights); whether it is a wooden coaster's (its posts every 2.6 m), and its place in S['coasters'].
 struct ShadowTrack {
     std::uint32_t polyline = 0;
     bool wooden = false;
-    std::vector<std::array<double, 2>> cut;
     std::uint32_t index = 0;
 };
 
-/// A park's or a zoo's planted tree whose shadow the frame draws (draw_over's: woods.draw's): where it stands, its
-/// height and its crown's radius, and its place in S['woods']; its shadow (a 12-gon moved by the shadow of 0.72 of
-/// its height) is the tile's shadow woods_first() + its place in the tile's woods.
+/// A park's or a zoo's planted tree whose shadow the frame draws (draw_over's: woods.draw's): where it stands and its
+/// height; its shadow (a 12-gon moved by the shadow of 0.72 of its height) is the tile's shadow woods_first() + its
+/// place in the tile's woods.
 struct ShadowTree {
     double x = 0;
     double z = 0;
     double h = 0;
-    double r = 0;
-    std::uint32_t index = 0;
 };
 
 /// A sett road's courses (amsterdam.py's road loop): every setts_step metres along each segment, from its start.
@@ -483,7 +474,7 @@ enum class ShadowMove : std::uint8_t {
 };
 
 /// One caster's ground shadow before the sun (D8): its polygon, how the sun moves it and by which height's shadow,
-/// the height it is drawn at, and where the renders' radius cut measures it from.
+/// and the height it is drawn at.
 struct Shadow {
     ShadowMove move = ShadowMove::sweep;
     bool tree = false;
@@ -492,7 +483,6 @@ struct Shadow {
     std::uint32_t count = 0;
     double h = 0;            ///< the height whose shadow moves it: the solid's top, 0.7 of a tree's height
     double y = 0.1;          ///< the height it is drawn at: 0.1, a tree's ground + 0.1
-    P2 at;                   ///< the solid's centroid (render/real.py:92), the tree's trunk
     std::uint32_t owner = 0; ///< its solid's place in the tile's casters' solids, or its tree's in their trees
 };
 
@@ -630,20 +620,19 @@ struct GroundTile {
     std::vector<std::uint32_t> polyline_words;
     /// The pair polylines' lines' reaches (Polyline::reach).
     std::vector<std::uint32_t> reaches;
-    /// The ground shadows' casters (sun::solids_of: the solids the sun's march reads, then the trees), for the twin's
-    /// shadows (sun::shadows_of: the port's own hulls for the frame's sun), and the region's no_shadows.
+    /// The ground shadows' casters (sun::solids_of: the solids the sun's march reads, then the trees), which the
+    /// reflections and the night's light on the ground read too, and the region's no_shadows.
     std::shared_ptr<const sun::TileCasters> casters;
     std::size_t casters_bytes = 0;
     bool no_shadows = false;
-    /// Each caster's place in the renders' shadow loops ((loop << 40) | its source order: S['buildings'] 0,
-    /// S['parts'] 1, S['trees'] 2), by its place in the casters' solids and trees: the twin's order over every tile.
+    /// Each caster's place in the renders' shadow loops ((loop << 40) | its source order: S['buildings'] 0, S['parts']
+    /// 1, S['trees'] 2), by its place in the casters' solids and trees: the reflections' order over every tile.
     std::vector<std::uint64_t> solid_order;
     std::vector<std::uint64_t> tree_order;
     /// The shadows before the sun: the solids' in the casters' order, then the trees'; their points (emptied once
-    /// packed: the GPU and the twin draw them from their own); the box of their radius cut's points.
+    /// packed: the GPU draws them from its own).
     std::vector<Shadow> shadows;
     std::vector<P2> shadow_points;
-    std::array<double, 4> shadow_at{0, -1, 0, 0}; ///< x0, x1, z0, z1 of every Shadow::at (empty while x1 < x0)
     /// The runways whose designators the frame lays on the ground (draw_over's runway_ends: passes/Ground.cpp).
     std::vector<RunwayRef> runways;
     /// Its quay layer's edges, row by row (the sun's quay pieces name them by row: sun::QuayPiece::record), and their

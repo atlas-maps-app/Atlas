@@ -35,12 +35,10 @@ struct TreeRecord;
 
 namespace atlas::passes {
 
-/// A tile's things as the pass keeps them (PassTile::cpu): each thing's kind, OSM node (a railing's: its road's way)
-/// and a railing's piece's posts' gaps.
+/// A tile's things as the pass keeps them (PassTile::cpu): each thing's kind and a railing's piece's posts' gaps.
 struct ThingTile {
     std::uint32_t things = 0;
     std::vector<geometry::ThingKind> kinds;
-    std::vector<std::int64_t> ids;
     std::vector<std::uint8_t> posts;
 };
 

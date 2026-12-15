@@ -342,14 +342,12 @@ gpu::Result<void> Trees::build(scene::TileBuild& b) const {
     layout->lean = lean;
     layout->r.reserve(g.trees.size());
     layout->evergreen.reserve(g.trees.size());
-    layout->ids.reserve(g.trees.size());
     for (const geometry::Tree& t : g.trees) {
         layout->r.push_back(t.r);
         layout->evergreen.push_back(t.evergreen ? 1U : 0U);
-        layout->ids.push_back(t.id);
     }
     for (const scene::ItemSpec& item : g.items) b.add_item(item);
-    const std::size_t bytes = sizeof(TreeTile) + (g.trees.size() * (sizeof(double) + 1 + sizeof(std::int64_t)));
+    const std::size_t bytes = sizeof(TreeTile) + (g.trees.size() * (sizeof(double) + 1));
     b.keep(std::shared_ptr<const TreeTile>(std::move(layout)), bytes);
     return {};
 }

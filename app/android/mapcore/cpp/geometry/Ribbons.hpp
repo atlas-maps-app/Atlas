@@ -7,13 +7,10 @@
 //   - offset_line: render/regions.py:548 offset_line, a polyline moved sideways by `off` (left positive).
 //   - dashes: render/regions.py:566 dashes, world-metre dashes along a polyline, `on` painted and `off` gap, measured
 //     along the whole line from its start, each dash a segment of its own.
-//   - near_radius: render/regions.py:587 draw_over's `near`, the engine's radius cut for a line (any of every
-//     len // 8th point and the last within the radius).
 // Everything here is plain data in double: stage T keeps it and the frame projects it (the ground's per-frame
 // decisions, passes/Ground.cpp).
 #pragma once
 
-#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <span>
@@ -67,17 +64,7 @@ template <class Next>
 /// The turns `dashes` takes along `pts` (each makes at most one dash), at most `most` + 1 (turns_upto).
 [[nodiscard]] std::uint64_t dash_turns(std::span<const P2> pts, double on, double off, std::uint64_t most);
 
-/// draw_over's `near(pts)`: whether any of pts[::max(1, len // 8)] and the last point lies within `radius` of
-/// (tx, tz) (CPython's hypot, the port's), the engine's radius cut for the region's lines.
-[[nodiscard]] bool near_radius(std::span<const P2> pts, double tx, double tz, double radius) noexcept;
-
-/// The box (x0, x1, z0, z1) of the points draw_over's `near` samples (near_radius's): what a frame tests first.
-[[nodiscard]] std::array<double, 4> near_box(std::span<const P2> pts) noexcept;
-
 /// render/real.py:79 signed_area: half the shoelace sum of a ring, summed in order (Python's float addition).
 [[nodiscard]] double signed_area(std::span<const P2> ring) noexcept;
-
-/// render/real.py:92 centroid: the vertices' means, each a Python sum() in order, over the count.
-[[nodiscard]] P2 centroid(std::span<const P2> ring) noexcept;
 
 } // namespace atlas::geometry
