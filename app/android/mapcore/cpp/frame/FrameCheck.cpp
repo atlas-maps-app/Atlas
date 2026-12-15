@@ -164,13 +164,12 @@ void add_stage_f(const FrameBuilder& builder, Parts& parts) {
     const scene::ItemTable& items = *state.items;
     out.items = ranks.order().size();
     std::vector<std::uint64_t> words;
-    words.reserve(out.items * 9);
+    words.reserve(out.items * 8);
     for (const std::uint32_t row : ranks.order()) {
         const auto place = place_of.find(items.tile()[row]);
         words.push_back(place != place_of.end() ? place->second : ~std::uint64_t{0});
         words.push_back(items.kind()[row]);
         words.push_back(items.order()[row]);
-        words.push_back(items.owner()[row]);
         words.push_back(items.building()[row]);
         words.push_back(ranks.first_slot()[row]);
         words.push_back(ranks.table()[row]);

@@ -13,9 +13,9 @@
 //     follow the order the workers finish in), and the pass's cells, numbers and triangles;
 //   - stage F's: `block`, the frame's block, but for the frame's number and the item table's length, which follow how
 //     the world settled; `tiles`, the tiles drawn with their cells, fades, places and sun bits; `order`, the painter's
-//     order, each item by what it is (its tile, its kind, its place in the gather order, its owner, its building) with
-//     its first slot, its detail, its band and its depth in double; `slots`, the kinds' thresholds and where each
-//     pass's ground slots begin.
+//     order, each item by what it is (its tile, its kind, its place in the gather order, its building) with its first
+//     slot, its detail, its band and its depth in double; `slots`, the kinds' thresholds and where each pass's ground
+//     slots begin.
 // The vertex stage's maths, which the GPU does, is not in it, nor the passes' own lists of a frame.
 //
 // The frame's passes are the ground, the buildings, the trees, the street furniture and the composite. The canal names
