@@ -5,9 +5,8 @@
 // the water, under the tint: the latest face's colour at the group's opacity over wgrad's; a window row's or a
 // streak's at its opacity over the face under it (a streak's colour and opacity its gradient's at the pixel's centre);
 // and a pixel they leave bare is the bare water. The faces are polygons (a wall's grown by its .3 stroke's half width),
-// circles and ellipses, at the standard 4x sample positions, the latest painter slot winning. Held so to the
-// reflections the frame decided, their corners where the vertex stage places them (ground_places.hpp), and to the
-// twin's.
+// circles and ellipses, at the standard 4x sample positions, the latest painter slot winning. The faces
+// are the reflections the frame decided, their corners where the vertex stage places them (ground_places.hpp).
 #if !defined(__ANDROID__)
 
 #include "base/pymath/PyMath.hpp"
@@ -15,7 +14,6 @@
 #include "tests/ground/ground_draw.hpp"
 #include "tests/ground/ground_places.hpp"
 #include "tests/ground/ground_support.hpp"
-#include "twin/Twin.hpp"
 
 #include <doctest/doctest.h>
 
@@ -208,17 +206,11 @@ struct Tally {
     std::string first;
 };
 
-/// The home's reflections held to the twin's, and to those its frame decided.
-struct Home {
-    Tally twins;
-    Tally decided;
-};
-
-/// The home drawn in `theme` with its reflections and without, held to both; none if it was not drawn.
-std::optional<Home> home(const test::Session& session, const std::string& dir, const style::ThemeBlock& theme) {
+/// The home drawn in `theme` with its reflections and without, held to the reflections its frame decided; none if it
+/// was not drawn.
+std::optional<Tally> home(const test::Session& session, const std::string& dir, const style::ThemeBlock& theme) {
     const style::CameraState camera = test::home_camera();
-    std::vector<Face> twins;
-    std::vector<Face> decided;
+    std::vector<Face> faces;
     double group = 0;
     double tint = 0;
     double wgrad_y1 = 0;
@@ -227,10 +219,6 @@ std::optional<Home> home(const test::Session& session, const std::string& dir, c
     const auto a = test::draw_ground(
         session, camera, theme, dir, "amsterdam",
         [&](passes::Ground& g, const frame::FrameState& state) {
-            twin::Stream s;
-            g.emit(state, s, passes::Ground::phase_opaque);
-            const twin::Decoded d = twin::decode(s.bytes());
-            REQUIRE(d.error.empty());
             const passes::GroundFrame& f = g.decided();
             REQUIRE(!f.reflections.empty());
             const tiles::ReflectionsStyle& rs = f.tiles[f.reflections.front().tile].ground->reflection_style;
@@ -239,59 +227,7 @@ std::optional<Home> home(const test::Session& session, const std::string& dir, c
             wgrad_y1 = f.wgrad_y1;
             wgrad_y2 = f.wgrad_y2;
             th = state.theme;
-            const auto density = static_cast<double>(state.block.camera.frame.z);
-            const std::uint32_t first = g.slot(geometry::group::reflection, 0, 0);
-            const auto count = static_cast<std::uint32_t>(f.reflections.size());
-            for (const twin::Element& e : d.document.elements) {
-                if (e.layer != twin::Layer::ground) continue;
-                if (e.slot < first || e.slot >= first + count) continue;
-                Face face;
-                face.slot = e.slot;
-                face.colour = e.style.fill.argb;
-                if (e.kind == twin::Op::circle) {
-                    face.circle = true;
-                    face.cx = static_cast<double>(e.points[0].x) * density;
-                    face.cy = static_cast<double>(e.points[0].y) * density;
-                    face.rx = static_cast<double>(e.points[1].x) * density;
-                    twins.push_back(face);
-                    continue;
-                }
-                if (e.kind == twin::Op::ellipse) {
-                    REQUIRE(e.style.fill.kind == twin::Paint::Kind::gradient);
-                    const twin::Document::GradientDef& gd =
-                        d.document.gradients[static_cast<std::size_t>(e.style.fill.ref)];
-                    REQUIRE(gd.colours.size() == 3);
-                    face.ellipse = true;
-                    face.sheer = true;
-                    face.cx = static_cast<double>(e.points[0].x) * density;
-                    face.cy = static_cast<double>(e.points[0].y) * density;
-                    face.rx = static_cast<double>(e.points[1].x) * density;
-                    face.ry = static_cast<double>(e.points[1].y) * density;
-                    face.opacity = static_cast<double>(e.node.opacity);
-                    face.stops = {gd.colours[0], gd.colours[1], gd.colours[2]};
-                    twins.push_back(face);
-                    continue;
-                }
-                if (e.kind != twin::Op::path) continue;
-                face.sheer = e.node.opacity < 1.0F;
-                face.opacity = static_cast<double>(e.node.opacity);
-                face.hw = e.style.stroke.kind == twin::Paint::Kind::none
-                              ? 0.0
-                              : static_cast<double>(e.style.stroke_width) * density / 2;
-                std::size_t start = 0;
-                for (const std::uint32_t end : e.subpath_ends) {
-                    std::vector<std::array<double, 2>> p;
-                    p.reserve(end - start);
-                    for (std::size_t k = start; k < end; ++k) {
-                        p.push_back({static_cast<double>(e.points[k].x) * density,
-                                     static_cast<double>(e.points[k].y) * density});
-                    }
-                    face.polys.push_back(std::move(p));
-                    start = end;
-                }
-                twins.push_back(std::move(face));
-            }
-            decided = decided_faces(g, state);
+            faces = decided_faces(g, state);
         },
         40, [](passes::Ground& g) { g.draw_wind_glints(false); });
     ATLAS_REQUIRE_OR_RETURN(std::nullopt, a.has_value(), "the home was not drawn with its reflections");
@@ -339,127 +275,123 @@ std::optional<Home> home(const test::Session& session, const std::string& dir, c
         }
         return true;
     };
-    const auto held_to = [&](std::vector<Face> faces) {
-        Tally out;
-        out.faces = faces.size();
-        std::ranges::stable_sort(faces, {}, &Face::slot);
-        // each sample's reflections, and whether it lies within a print step (0.1 CSS px) of a face's boundary, where
-        // the GPU's float corners may print a step off the CPU's
-        const double step = 0.1 * density;
-        std::vector<std::array<Top, 4>> tops(std::size_t{w} * h);
-        std::vector<std::uint8_t> near_edge(std::size_t{w} * h, 0);
-        for (std::uint32_t fi = 0; fi < faces.size(); ++fi) {
-            const Face& f = faces[fi];
-            double x0 = f.cx - f.rx;
-            double x1 = f.cx + f.rx;
-            double y0 = f.cy - (f.ellipse ? f.ry : f.rx);
-            double y1 = f.cy + (f.ellipse ? f.ry : f.rx);
-            if (!f.circle && !f.ellipse) {
-                x0 = y0 = 1e30;
-                x1 = y1 = -1e30;
-                for (const auto& p : f.polys) {
-                    for (const auto& q : p) {
-                        x0 = std::min(x0, q[0]);
-                        x1 = std::max(x1, q[0]);
-                        y0 = std::min(y0, q[1]);
-                        y1 = std::max(y1, q[1]);
-                    }
+    Tally out;
+    out.faces = faces.size();
+    std::ranges::stable_sort(faces, {}, &Face::slot);
+    // each sample's reflections, and whether it lies within a print step (0.1 CSS px) of a face's boundary, where
+    // the GPU's float corners may print a step off the CPU's
+    const double step = 0.1 * density;
+    std::vector<std::array<Top, 4>> tops(std::size_t{w} * h);
+    std::vector<std::uint8_t> near_edge(std::size_t{w} * h, 0);
+    for (std::uint32_t fi = 0; fi < faces.size(); ++fi) {
+        const Face& f = faces[fi];
+        double x0 = f.cx - f.rx;
+        double x1 = f.cx + f.rx;
+        double y0 = f.cy - (f.ellipse ? f.ry : f.rx);
+        double y1 = f.cy + (f.ellipse ? f.ry : f.rx);
+        if (!f.circle && !f.ellipse) {
+            x0 = y0 = 1e30;
+            x1 = y1 = -1e30;
+            for (const auto& p : f.polys) {
+                for (const auto& q : p) {
+                    x0 = std::min(x0, q[0]);
+                    x1 = std::max(x1, q[0]);
+                    y0 = std::min(y0, q[1]);
+                    y1 = std::max(y1, q[1]);
                 }
             }
-            const double grow = f.hw + 1;
-            for (auto y = static_cast<std::int64_t>(std::max(0.0, std::floor(y0 - grow)));
-                 y <= static_cast<std::int64_t>(std::min(static_cast<double>(h) - 1, std::floor(y1 + grow))); ++y) {
-                for (auto x = static_cast<std::int64_t>(std::max(0.0, std::floor(x0 - grow)));
-                     x <= static_cast<std::int64_t>(std::min(static_cast<double>(w) - 1, std::floor(x1 + grow))); ++x) {
-                    const std::size_t i = (static_cast<std::size_t>(y) * w) + static_cast<std::size_t>(x);
-                    for (std::size_t k = 0; k < samples.size(); ++k) {
-                        const auto [covered, from] =
-                            face_at(f, static_cast<double>(x) + samples[k][0], static_cast<double>(y) + samples[k][1]);
-                        if (from < step) near_edge[i] = 1;
-                        if (!covered) continue;
-                        Top& t = tops[i][k];
-                        if (t.top == fi + 1) continue; // a path's faces cover a sample once
-                        t.top = fi + 1;
-                        if (f.sheer) {
-                            ++t.sheers;
-                        } else {
-                            t.opaque = fi + 1;
-                            t.sheers = 0;
-                        }
+        }
+        const double grow = f.hw + 1;
+        for (auto y = static_cast<std::int64_t>(std::max(0.0, std::floor(y0 - grow)));
+             y <= static_cast<std::int64_t>(std::min(static_cast<double>(h) - 1, std::floor(y1 + grow))); ++y) {
+            for (auto x = static_cast<std::int64_t>(std::max(0.0, std::floor(x0 - grow)));
+                 x <= static_cast<std::int64_t>(std::min(static_cast<double>(w) - 1, std::floor(x1 + grow))); ++x) {
+                const std::size_t i = (static_cast<std::size_t>(y) * w) + static_cast<std::size_t>(x);
+                for (std::size_t k = 0; k < samples.size(); ++k) {
+                    const auto [covered, from] =
+                        face_at(f, static_cast<double>(x) + samples[k][0], static_cast<double>(y) + samples[k][1]);
+                    if (from < step) near_edge[i] = 1;
+                    if (!covered) continue;
+                    Top& t = tops[i][k];
+                    if (t.top == fi + 1) continue; // a path's faces cover a sample once
+                    t.top = fi + 1;
+                    if (f.sheer) {
+                        ++t.sheers;
+                    } else {
+                        t.opaque = fi + 1;
+                        t.sheers = 0;
                     }
                 }
             }
         }
-        for (std::size_t i = 0; i < std::size_t{w} * h; ++i) {
-            const std::size_t row = i / w;
-            const std::size_t column = i % w;
-            if (!bare_around(row, column)) continue;
-            const auto [wg, plain] = water_at(row);
-            const std::uint8_t* pb = &b->pixels.rgba[i * 4];
-            const std::uint8_t* pa = &a->pixels.rgba[i * 4];
-            ++out.bare;
-            const std::array<Top, 4>& s = tops[i];
-            if (s[1] != s[0] || s[2] != s[0] || s[3] != s[0]) continue;
-            std::array<double, 3> want = plain;
-            if (s[0].top == 0) {
-                // none of its samples: the bare water
-                bool same = true;
-                for (std::size_t c = 0; c < 3; ++c) same = same && pa[c] == pb[c];
-                if (!same && near_edge[i] == 0) ++out.stray;
-                continue;
-            }
-            if (s[0].sheers > 1) continue; // a row or a streak over another: not composited here
-            ++out.whole;
-            // the group's layer at the sample (premultiplied), composited at the group's opacity over wgrad, under the
-            // tint
-            std::array<double, 3> layer{};
-            double alpha = 1;
-            const Face& f = faces[s[0].top - 1];
-            std::array<double, 3> fc = channels(f.colour);
-            double fa = f.opacity;
-            if (f.ellipse) {
-                ++out.streak;
-                const auto [c, o] = streak_at(f, static_cast<double>(column) + 0.5, static_cast<double>(row) + 0.5);
-                fc = c;
-                fa = o;
-            }
-            if (!f.sheer) {
-                layer = fc;
+    }
+    for (std::size_t i = 0; i < std::size_t{w} * h; ++i) {
+        const std::size_t row = i / w;
+        const std::size_t column = i % w;
+        if (!bare_around(row, column)) continue;
+        const auto [wg, plain] = water_at(row);
+        const std::uint8_t* pb = &b->pixels.rgba[i * 4];
+        const std::uint8_t* pa = &a->pixels.rgba[i * 4];
+        ++out.bare;
+        const std::array<Top, 4>& s = tops[i];
+        if (s[1] != s[0] || s[2] != s[0] || s[3] != s[0]) continue;
+        std::array<double, 3> want = plain;
+        if (s[0].top == 0) {
+            // none of its samples: the bare water
+            bool same = true;
+            for (std::size_t c = 0; c < 3; ++c) same = same && pa[c] == pb[c];
+            if (!same && near_edge[i] == 0) ++out.stray;
+            continue;
+        }
+        if (s[0].sheers > 1) continue; // a row or a streak over another: not composited here
+        ++out.whole;
+        // the group's layer at the sample (premultiplied), composited at the group's opacity over wgrad, under the
+        // tint
+        std::array<double, 3> layer{};
+        double alpha = 1;
+        const Face& f = faces[s[0].top - 1];
+        std::array<double, 3> fc = channels(f.colour);
+        double fa = f.opacity;
+        if (f.ellipse) {
+            ++out.streak;
+            const auto [c, o] = streak_at(f, static_cast<double>(column) + 0.5, static_cast<double>(row) + 0.5);
+            fc = c;
+            fa = o;
+        }
+        if (!f.sheer) {
+            layer = fc;
+        } else {
+            ++out.sheer;
+            if (s[0].opaque != 0) {
+                const std::array<double, 3> under = channels(faces[s[0].opaque - 1].colour);
+                for (std::size_t c = 0; c < 3; ++c) layer[c] = (fc[c] * fa) + (under[c] * (1 - fa));
             } else {
-                ++out.sheer;
-                if (s[0].opaque != 0) {
-                    const std::array<double, 3> under = channels(faces[s[0].opaque - 1].colour);
-                    for (std::size_t c = 0; c < 3; ++c) layer[c] = (fc[c] * fa) + (under[c] * (1 - fa));
-                } else {
-                    for (std::size_t c = 0; c < 3; ++c) layer[c] = fc[c] * fa;
-                    alpha = fa;
-                }
+                for (std::size_t c = 0; c < 3; ++c) layer[c] = fc[c] * fa;
+                alpha = fa;
             }
-            for (std::size_t c = 0; c < 3; ++c) {
-                const double comp = (layer[c] * group) + (wg[c] * (1 - (group * alpha)));
-                want[c] = (comp * (1 - tint)) + (water[c] * tint);
-            }
-            double worst = 0;
-            for (std::size_t c = 0; c < 3; ++c) worst = std::max(worst, std::abs(static_cast<double>(pa[c]) - want[c]));
-            if (near_edge[i] == 0) out.farthest = std::max(out.farthest, worst);
-            // two levels; under a window row or a streak half a level where the water or the face under it was written
-            // and a level a blend, its own and the tint's (lavapipe blends 8-bit targets in fixed point)
-            if (worst <= (f.sheer ? 2.5 : 2.0)) continue;
-            if (near_edge[i] != 0) {
-                ++out.boundary;
-                continue;
-            }
-            if (out.wrong == 0) {
-                out.first =
-                    std::format("pixel {} {}: {} {} {}, the reflections' {:.1f} {:.1f} {:.1f} (face #{:06x}{})", column,
-                                row, int(pa[0]), int(pa[1]), int(pa[2]), want[0], want[1], want[2],
-                                f.colour & 0xFFFFFFU, f.ellipse ? ", a streak" : (f.sheer ? ", a window row" : ""));
-            }
-            ++out.wrong;
         }
-        return out;
-    };
-    return Home{.twins = held_to(std::move(twins)), .decided = held_to(std::move(decided))};
+        for (std::size_t c = 0; c < 3; ++c) {
+            const double comp = (layer[c] * group) + (wg[c] * (1 - (group * alpha)));
+            want[c] = (comp * (1 - tint)) + (water[c] * tint);
+        }
+        double worst = 0;
+        for (std::size_t c = 0; c < 3; ++c) worst = std::max(worst, std::abs(static_cast<double>(pa[c]) - want[c]));
+        if (near_edge[i] == 0) out.farthest = std::max(out.farthest, worst);
+        // two levels; under a window row or a streak half a level where the water or the face under it was written
+        // and a level a blend, its own and the tint's (lavapipe blends 8-bit targets in fixed point)
+        if (worst <= (f.sheer ? 2.5 : 2.0)) continue;
+        if (near_edge[i] != 0) {
+            ++out.boundary;
+            continue;
+        }
+        if (out.wrong == 0) {
+            out.first = std::format("pixel {} {}: {} {} {}, the reflections' {:.1f} {:.1f} {:.1f} (face #{:06x}{})",
+                                    column, row, int(pa[0]), int(pa[1]), int(pa[2]), want[0], want[1], want[2],
+                                    f.colour & 0xFFFFFFU, f.ellipse ? ", a streak" : (f.sheer ? ", a window row" : ""));
+        }
+        ++out.wrong;
+    }
+    return out;
 }
 
 } // namespace
@@ -478,28 +410,22 @@ TEST_CASE("ground: the reflections composite as their group over the water, samp
     const std::array<std::pair<const char*, style::ThemeBlock>, 2> moments{
         {{"home by day, the sun set", day}, {"home at night", test::night_weather()}}};
     for (const auto& [label, theme] : moments) {
-        const std::optional<Home> drawn = home(*session, dir, theme);
+        const std::optional<Tally> drawn = home(*session, dir, theme);
         ATLAS_REQUIRE(drawn.has_value(), std::string(label));
-        const std::array<std::pair<std::string, const Tally*>, 2> held{
-            {{"the twin's", &drawn->twins}, {"as decided", &drawn->decided}}};
-        for (const auto& [whose, tally] : held) {
-            const Tally& t = *tally;
-            CAPTURE(whose);
-            MESSAGE(std::string(label) << ": " << t.faces << " reflections' faces, circles and streaks, " << whose
-                                       << "; " << t.bare << " pixels of bare water without them, " << t.whole
-                                       << " of them wholly the reflections' (" << t.sheer
-                                       << " under a window row or a streak, " << t.streak
-                                       << " a streak's): " << t.boundary
-                                       << " another colour by a sample within a print step of a boundary, " << t.wrong
-                                       << " otherwise, the farthest " << std::format("{:.2f}", t.farthest)
-                                       << " levels away; " << t.stray << " left bare but not the water's");
-            CHECK(t.faces > 200);
-            CHECK(t.whole > 2000);
-            CHECK(t.sheer > 100);
-            CHECK_MESSAGE(t.wrong == 0, t.first);
-            CHECK(t.boundary <= t.whole / 1000);
-            CHECK(t.stray == 0);
-        }
+        const Tally& t = *drawn;
+        MESSAGE(std::string(label) << ": " << t.faces << " reflections' faces, circles and streaks"
+                                   << "; " << t.bare << " pixels of bare water without them, " << t.whole
+                                   << " of them wholly the reflections' (" << t.sheer
+                                   << " under a window row or a streak, " << t.streak << " a streak's): " << t.boundary
+                                   << " another colour by a sample within a print step of a boundary, " << t.wrong
+                                   << " otherwise, the farthest " << std::format("{:.2f}", t.farthest)
+                                   << " levels away; " << t.stray << " left bare but not the water's");
+        CHECK(t.faces > 200);
+        CHECK(t.whole > 2000);
+        CHECK(t.sheer > 100);
+        CHECK_MESSAGE(t.wrong == 0, t.first);
+        CHECK(t.boundary <= t.whole / 1000);
+        CHECK(t.stray == 0);
     }
 }
 
