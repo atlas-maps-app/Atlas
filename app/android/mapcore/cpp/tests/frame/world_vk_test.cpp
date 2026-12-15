@@ -3864,4 +3864,67 @@ TEST_CASE("the bend with the loads a step behind: the sweep from 1 km to 60,000 
     fs::remove_all(guard, ec);
 }
 
+TEST_CASE(
+    "the globe's resident levels: two frames drawn without a wait between them, then the world's worker idle, and "
+    "every tile of L0 to L3 the store holds is resident, each built behind the view's own") {
+    const std::string world_dir = environment("ATLAS_WORLD_DIR");
+    if (world_dir.empty()) {
+        MESSAGE("ATLAS_WORLD_DIR is not set: the globe's resident levels are not checked here");
+        return;
+    }
+    if (!test::open_session()) return;
+    std::vector<frame::MapPack> packs = world_packs(world_dir);
+    ATLAS_REQUIRE(packs.size() > 1);
+    const fs::path guard = fs::temp_directory_path() / std::format("atlas-resident-{}", ::getpid());
+    auto started = start_world(guard);
+    if (!started) {
+        // a Vulkan without a window system (CI's arm64 lavapipe) skips, as the map's other sessions do
+        if (auto instance = test::open_instance({}); instance) test::cannot_present(*instance, started.error().reason);
+        return;
+    }
+    {
+        frame::MapFrame map(2, [] {}, {.cache_dir = guard, .clear = green_clear});
+        standin::Session session(*started, {.cache_file = guard / "pipelines.bin", .spirv = 42});
+        CHECK(map.set_packs(std::move(packs)).find("world-globe listed") != std::string::npos);
+        CHECK(session.map(&map).empty());
+        std::string why;
+        ATLAS_REQUIRE(session.attach(std::make_unique<KeptWindow>(), size, why), why);
+        // one frame from `distance` over Amsterdam; the map's world tiles after it
+        const auto drawn_from = [&](double distance) {
+            style::CameraState cam = camera(52.37, 4.89, 0.0, 0.0, distance);
+            cam.pack_id = 0;
+            cam.flags = 0;
+            const standin::Drawn s = session.draw(cam, {});
+            if (s.stale) session.remake();
+            return map.world() != nullptr ? map.world()->world_tiles() : nullptr;
+        };
+        // the first frame that has the world's tiles, from 60,000 km, whose view wants L0 alone
+        scene::WorldTiles* world = nullptr;
+        for (int i = 0; i < 8 && world == nullptr; ++i) world = drawn_from(60'000'000.0);
+        ATLAS_REQUIRE(world != nullptr);
+        // the second at once, from 600 km, whose view wants finer ones; the tiles the worker takes from here on, in
+        // turn
+        std::vector<tiles::TileKey> taken;
+        world->hold_for_tests([&taken](const tiles::TileKey& k) {
+            if (taken.empty() || taken.back() != k) taken.push_back(k);
+            return true;
+        });
+        (void)drawn_from(600'000.0);
+        world->wait_idle();
+        world->hold_for_tests({});
+        (void)drawn_from(600'000.0); // it takes in what was built
+        CHECK_MESSAGE(globe_missing(*world).empty(), "not resident:" << globe_missing(*world));
+        const auto finer = [](const tiles::TileKey& k) { return k.z > globe_resident; };
+        const auto first = std::ranges::find_if(taken, finer);
+        ATLAS_REQUIRE(first != taken.end());
+        const auto after = std::find_if(taken.rbegin(), taken.rend(), finer).base(); // past the view's last
+        CHECK_MESSAGE(std::ranges::all_of(first, after, finer),
+                      "one of the globe's levels was built before the view's own");
+        MESSAGE(std::format("the view's own {} tiles, then {} of the globe's levels; {} bytes pinned", after - first,
+                            taken.end() - after, world->stats().pinned_bytes));
+    }
+    std::error_code ec;
+    fs::remove_all(guard, ec);
+}
+
 } // namespace atlas
