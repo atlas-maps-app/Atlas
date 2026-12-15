@@ -204,6 +204,7 @@ struct Tally {
     std::size_t boundary = 0;
     std::size_t wrong = 0;
     std::size_t stray = 0;
+    double farthest = 0; ///< the most levels a wholly covered pixel away from every boundary lies from its colour
     std::string first;
 };
 
@@ -440,7 +441,10 @@ std::optional<Home> home(const test::Session& session, const std::string& dir, c
             }
             double worst = 0;
             for (std::size_t c = 0; c < 3; ++c) worst = std::max(worst, std::abs(static_cast<double>(pa[c]) - want[c]));
-            if (worst <= 2) continue;
+            if (near_edge[i] == 0) out.farthest = std::max(out.farthest, worst);
+            // two levels; under a window row or a streak half a level where the water or the face under it was written
+            // and a level a blend, its own and the tint's (lavapipe blends 8-bit targets in fixed point)
+            if (worst <= (f.sheer ? 2.5 : 2.0)) continue;
             if (near_edge[i] != 0) {
                 ++out.boundary;
                 continue;
@@ -487,7 +491,8 @@ TEST_CASE("ground: the reflections composite as their group over the water, samp
                                        << " under a window row or a streak, " << t.streak
                                        << " a streak's): " << t.boundary
                                        << " another colour by a sample within a print step of a boundary, " << t.wrong
-                                       << " otherwise; " << t.stray << " left bare but not the water's");
+                                       << " otherwise, the farthest " << std::format("{:.2f}", t.farthest)
+                                       << " levels away; " << t.stray << " left bare but not the water's");
             CHECK(t.faces > 200);
             CHECK(t.whole > 2000);
             CHECK(t.sheer > 100);
