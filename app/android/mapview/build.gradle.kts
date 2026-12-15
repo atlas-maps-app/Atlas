@@ -23,9 +23,12 @@ android {
                 it.systemProperty("robolectric.graphicsMode", "NATIVE")
                 it.systemProperty("robolectric.pixelCopyRenderMode", "hardware")
                 it.systemProperty("atlas.repo", rootProject.file("../..").absolutePath)
-                // The canal ring's pack, which TextShapingTest is skipped without: a run without it is not taken for one with it.
+                // Two of the files TextShapingTest reads outside the module: the canal ring's pack, which it is skipped
+                // without, and the file it holds Android's shaping to. A change to either alone runs the tests again.
                 it.inputs.files(rootProject.file("../../cache/packs/regions/grachten.atlas"))
                     .withPropertyName("canalRingPack").withPathSensitivity(PathSensitivity.NONE)
+                it.inputs.files(rootProject.file("mapcore/cpp/tests/text/android_shaping.txt"))
+                    .withPropertyName("androidShaping").withPathSensitivity(PathSensitivity.NONE)
                 // Screenshot tests always record, so a plain test run leaves the PNGs to look at (CI keeps them).
                 it.systemProperty("roborazzi.test.record", "true")
                 it.systemProperty("atlas.shots", layout.buildDirectory.dir("outputs/roborazzi").get().asFile.absolutePath)
