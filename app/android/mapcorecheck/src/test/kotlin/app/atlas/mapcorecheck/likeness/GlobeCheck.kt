@@ -478,11 +478,13 @@ class GlobeCheckTest {
  * The world's references at the style ladder's knots (ENGINE.md step 5, "The style ladder": held by references at
  * each knot): the app's map over the board's Earth ([BoardGlobe]) at 18, 75, 600, 2,000 and 6,000 km and from the
  * board's camera, by day and at night, straight down and pitched, as the phone draws it (every effect, at the phone's
- * size), stored per version in `likeness/world.json` as the SHA-256 of each frame's pixels on each platform, as the
- * engine's own references are (EngineRefs.kt): on a platform that has references of the current version every frame
- * must come out the same, pixel for pixel. A deliberate change to the world's look is a new version, recorded with
- * `-Datlas.engine.record=true`; a platform without frames of the current version prints its own and leaves them in
- * the report's `world/world.json`, to paste in. Every run leaves its frames there as PNGs, to look at.
+ * size), stored per version in `likeness/world.json` as the SHA-256 of each frame's pixels on each platform that drew
+ * them, as the engine's own references are (EngineRefs.kt); from version 8 a version holds CI's frames
+ * (lavapipe-x86_64) alone. On a platform that has references of the current version every frame must come out the
+ * same, pixel for pixel. A deliberate change to the world's look is a new version, its frames pasted in from CI's
+ * report (`world/world.json`) or recorded with `-Datlas.engine.record=true`; a platform without frames of the current
+ * version says so and skips, neither held nor failed, and leaves its own there too. Every run leaves its frames there
+ * as PNGs, to look at.
  */
 class WorldRefsTest {
     @Test
@@ -524,7 +526,11 @@ class WorldRefsTest {
             return
         }
         if (stored == null) {
-            println("world refs: version $version has no frames of $platform yet; this run's are in ${File(out, "world.json")}")
+            // nothing to hold the frames to here: skipped, not passed (from version 8 a version holds CI's frames alone)
+            val skip = "world refs: version $version holds no frames of $platform: neither held nor failed; this run's are in " +
+                "${File(out, "world.json")}"
+            println(skip)
+            assumeTrue(skip, false)
             return
         }
         val changed = drawn.filter { (name, hash) -> stored[name]?.jsonPrimitive?.content != hash }.keys

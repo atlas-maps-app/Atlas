@@ -358,6 +358,25 @@ struct Records {
 
 } // namespace
 
+PoolShape open_pool_of(const view::Camera& cam, double x, double z, bool likeness) noexcept {
+    const view::Vec3 g0 = cam.cam({x, 0.05, z});
+    const view::Vec2 pg = cam.pc(g0);
+    // the port's rule, kept for parity until the parity cut: 11 m along z (amsterdam.py:862), in the likeness alone
+    view::Vec3 edge{x, 0.05, z + 11};
+    if (!likeness) {
+        // 11 m from the foot toward the eye along the ground, as the lamps' pools (passes/Pools.cpp's pool_of): north
+        // up it is +z to the bit, the port's 11 m along z (the forward's x is 0, its length on the ground its z's size)
+        const view::Vec3& ahead = cam.forward();
+        const double flat = std::sqrt((ahead.x * ahead.x) + (ahead.z * ahead.z));
+        edge = {x + (11 * -(ahead.x / flat)), 0.05, z + (11 * -(ahead.z / flat))};
+    }
+    const std::optional<view::Vec2> qg = cam.proj(edge);
+    return PoolShape{.cx = pg.x,
+                     .cy = pg.y,
+                     .rx = 11 * cam.focal() / g0.z,
+                     .ry = pymath::max(1.0, std::abs((qg ? qg->y : pg.y) - pg.y))};
+}
+
 ShopFrame shop_shapes(const frame::FrameState& state, std::uint32_t pass, const ShopKinds& kinds,
                       const tiles::ShopfrontsStyle& style, OpenHours& hours) {
     ShopFrame out;
@@ -478,15 +497,12 @@ ShopFrame shop_shapes(const frame::FrameState& state, std::uint32_t pass, const 
                     // (no ellipse where the camera asks for the night's light by the ground's maps, which lay the
                     // open places' pools cut by the buildings: passes/LightMap.hpp)
                     if (!mapped_light) {
-                        const view::Vec3 g0 = cam.cam({n.x, 0.05, n.z});
-                        const view::Vec2 pg = cam.pc(g0);
-                        const std::optional<view::Vec2> qg = cam.proj({n.x, 0.05, n.z + 11});
-                        out.pools.push_back({.node = p.node,
-                                             .cx = pg.x,
-                                             .cy = pg.y,
-                                             .rx = 11 * cam.focal() / g0.z,
-                                             .ry = pymath::max(1.0, std::abs((qg ? qg->y : pg.y) - pg.y)),
-                                             .fade = fade});
+                        // the likeness (engine mode's radius cut, the frames L1 holds to the port) keeps the port's
+                        // height
+                        PoolShape pool = open_pool_of(cam, n.x, n.z, cut.has_value());
+                        pool.node = p.node;
+                        pool.fade = fade;
+                        out.pools.push_back(pool);
                     }
                     r = pymath::max(4.0, 8 * cam.focal() / k.z);
                 }

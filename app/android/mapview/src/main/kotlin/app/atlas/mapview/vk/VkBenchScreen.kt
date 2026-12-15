@@ -1354,9 +1354,8 @@ private class BenchRun(
                         battery = (if (level >= 0) "$level %" else "?") + (if (plugged) ", plugged in" else ", unplugged") +
                             (celsius?.let { ", %.1f °C".format(java.util.Locale.ROOT, it) } ?: ""),
                         thermal = "$thermalFrom at the first lap, ${headroom()} at the end (1 is throttling)",
-                        look = "The sunny moment; the app's palette and Look settings (haze ${if (MapEngine.haze) "on" else "off"}, " +
-                            "vignette ${if (MapEngine.vignette) "on" else "off"}, grain ${if (MapEngine.grain) "on" else "off"}, " +
-                            "${java.lang.Long.bitCount(MapParts.cameraBits(MapEngine.leftOut))} parts left out); the world's names; pills on",
+                        look = "The sunny moment; the app's palette and Look settings (" +
+                            MapBench.lookWords(MapEngine.haze, MapEngine.vignette, MapEngine.grain, MapEngine.leftOut) + "); the world's names; pills on",
                         refresh = refreshWords(),
                         glyphs = MapBench.glyphs(withContext(Dispatchers.Default) { runCatching { core.stats() }.getOrDefault("") }),
                     )
