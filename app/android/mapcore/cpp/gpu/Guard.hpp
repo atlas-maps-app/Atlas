@@ -226,6 +226,9 @@ public:
     ///   `<stage>`                 as the stage is entered (`facts`, `surface`, `frames`, `profiles`, `close`,
     ///                             `refused`, …), but `pipelines` and `colour` at the stage's first pipeline, so the
     ///                             marker names it;
+    ///   `<stage>:index`           where `<stage>` aborts as it is entered: an index one past a span's end, which
+    ///                             libc++'s hardening stops by a trap (cmake/Toolchains.cmake): how a stop of the
+    ///                             core's own looks in a trace, and to the guard, which counts it as the driver's;
     ///   `<stage>:<name>`          in the pipelines or the colour stage, as the pipeline or shader module <name> is
     ///                             made (`pipelines:composite`, `colour:standin_composite`: in the colour stage only
     ///                             the 10-bit frame's are made, the stand-in's shared ones before it opens);
@@ -269,8 +272,9 @@ public:
     /// Once the driver is known (before the device): Vulkan off for this driver and version.
     [[nodiscard]] GuardVerdict check_driver(std::string_view driver, std::string_view version);
 
-    /// Writes the marker for `stage` (synced), then aborts there if the stage is planted. Inside the colour stage the
-    /// marker stays the colour stage's. `Stage::colour` opens the colour stage (enter_colour).
+    /// Writes the marker for `stage` (synced), then aborts there, or indexes past a span's end, if the stage is
+    /// planted. Inside the colour stage the marker stays the colour stage's. `Stage::colour` opens the colour stage
+    /// (enter_colour).
     void enter(Stage stage);
     /// In the pipelines stage or the colour stage: writes the pipeline about to be made into the marker (synced), with
     /// every call other threads have under way, so that a crash in the driver's compiler names it at the next start;
@@ -364,6 +368,8 @@ private:
     /// `planted`.
     void note(std::string what, bool planted);
     [[noreturn]] void abort_planted(std::string_view where) const;
+    /// Indexes one past a span's end (the plant `<stage>:index`); returns, saying so, only in a core without hardening.
+    void index_planted(std::string_view where) const;
     /// The name of the stage the marker names now ("" for none).
     [[nodiscard]] std::string_view marked() const noexcept;
     /// What the marker names besides its stage: each thread's innermost call named and not returned yet, in the order

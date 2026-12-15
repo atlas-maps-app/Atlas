@@ -7,6 +7,7 @@
 #include <array>
 #include <charconv>
 #include <chrono>
+#include <cstddef>
 #include <cstdlib>
 #include <fcntl.h>
 #include <format>
@@ -493,6 +494,16 @@ void Guard::abort_planted(std::string_view where) const {
     std::abort();
 }
 
+[[gnu::noinline]] void Guard::index_planted(std::string_view where) const {
+    log::error("vk guard planted index past a span's end at {} (attempt {})", where, attempt_);
+    // The element read lies inside `four`: only the hardening stops it.
+    const std::array<int, 4> four{};
+    const std::span<const int> three(four.data(), 3);
+    const volatile std::size_t past = three.size();
+    [[maybe_unused]] const volatile int value = three[past];
+    log::error("vk guard planted index read past the span's end: this core has no hardening");
+}
+
 void Guard::enter(Stage stage) {
     if (stage == Stage::colour) {
         enter_colour();
@@ -504,8 +515,10 @@ void Guard::enter(Stage stage) {
     write_marker();
     // The pipelines stage's plant waits for its first pipeline, so that the marker names it; inside the colour stage
     // no other stage's plant fires (its marker is the colour stage's).
-    if (!colour_ && stage != Stage::pipelines && !plant_.empty() && plant_ == name_of(stage) && plant_here())
-        abort_planted(where());
+    if (!colour_ && stage != Stage::pipelines && !plant_.empty() && plant_here()) {
+        if (plant_ == name_of(stage)) abort_planted(where());
+        if (plant_ == std::format("{}:index", name_of(stage))) index_planted(where());
+    }
 }
 
 void Guard::note(std::string what, bool planted) {

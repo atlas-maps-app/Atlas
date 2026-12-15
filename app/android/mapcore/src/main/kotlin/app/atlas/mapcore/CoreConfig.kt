@@ -13,6 +13,7 @@ import java.io.File
  * purpose (debug and bench builds, the planted-crash tests; `CP/gpu/Guard.hpp` names them all):
  *  - `<stage>` aborts as the stage begins (`instance`, `facts`, `device`, `cache`, `surface`, `frames`, `profiles`,
  *    `close`, `refused`), but `pipelines` and `colour` at their first pipeline;
+ *  - `<stage>:index` indexes past a span's end where `<stage>` aborts, which libc++'s hardening stops (`frames:index`);
  *  - `pipelines:<name>` and `colour:<name>` as that pipeline or shader module is made (`pipelines:composite`; in the
  *    colour stage only the 10-bit frame's are made, `colour:composite`, the stand-in's shared ones before it opens);
  *  - `<stage>:release` as the stage's first thing goes, and `<stage>:release:<kind>` as its first of that kind does
