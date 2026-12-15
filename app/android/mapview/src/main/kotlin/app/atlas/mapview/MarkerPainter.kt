@@ -20,6 +20,8 @@ import kotlin.math.min
  * - a chip is the charging point's white 32 px pill: a 24 px disc of its colour with a 13 px symbol, its value 13 px
  *   bold (`0 4px 12px rgba(20,22,27,0.2)`);
  * - a value under a pin is the board's "4′" chip: white at 92 %, radius 10, 12 px semibold;
+ * - a pin or a brand's sign that hides others ([MarkerLayout.worn]) wears their count at its corner, a small cluster's
+ *   bubble drawn as a pill as high as the badge, in the marker's own colour;
  * - a closed place's marker ([Marker.faded]) is sunk into the map: by day all of it half way to white, lighter, its
  *   shadow half as dark; by [night] its colour its own and its white (ring, symbol, count) half way into the night;
  * - a place of a kind people come to its category for most ([Marker.outlined], a supermarket among the groceries) has
@@ -49,6 +51,7 @@ class MarkerPainter(val density: Float) {
     private val rect = RectF()
     private val path = Path()
     private val metricsBuf = Paint.FontMetrics()
+    private val wornBuf = IntArray(3)
 
     /** The boards' sans, Geist, at a weight; the system's sans until the map's fonts are known. */
     var sans: (Int) -> Typeface = { w -> Typeface.create(Typeface.SANS_SERIF, w, false) }
@@ -97,9 +100,31 @@ class MarkerPainter(val density: Float) {
     /** Where the name [w] pixels wide of pin [m] at [x] starts: right of the disc, or left of it near the right edge. */
     private fun labelLeft(m: Marker, x: Float, w: Float): Float {
         val gap = metrics.pinDiameter(m.selected) / 2 + 6f * density
+        return if (nameLeft(m, x, w)) x - gap - w else x + gap
+    }
+
+    /** Whether the name [w] pixels wide of pin [m] at [x] is written left of its disc (Metrics::name_left). */
+    private fun nameLeft(m: Marker, x: Float, w: Float): Boolean {
+        val gap = metrics.pinDiameter(m.selected) / 2 + 6f * density
         val right = x + gap
         val left = x - gap - w
-        return if (right + w + 2f * density <= viewWidth || left < 0f) right else left
+        return !(right + w + 2f * density <= viewWidth || left < 0f)
+    }
+
+    /** Where [m] at [x] wears its count ([MarkerMetrics.wornAt]), into [wornBuf]. */
+    private fun wornAt(m: Marker, x: Float, count: Int) {
+        val left = m.style == MarkerStyle.PIN && m.label != null && nameLeft(m, x, labelText.measureText(m.label))
+        metrics.wornAt(m, count, left, wornBuf)
+    }
+
+    /** The box of the [count] marker [m] wears, into [out] at [o] (left, top, right, bottom). */
+    fun wornBox(m: Marker, x: Float, y: Float, count: Int, out: FloatArray, o: Int) {
+        wornAt(m, x, count)
+        val r = metrics.badge / 2
+        out[o] = x + wornBuf[0] - wornBuf[2] - r
+        out[o + 1] = y + wornBuf[1] - r
+        out[o + 2] = x + wornBuf[0] + wornBuf[2] + r
+        out[o + 3] = y + wornBuf[1] + r
     }
 
     /** The width of pin [m]'s name in pixels, as it is written beside the pin; -1 for none. */
@@ -271,8 +296,17 @@ class MarkerPainter(val density: Float) {
     }
 
     /**
+     * Draws the [count] of the markers that pin or brand's sign [m] at ([x], [y]) hides ([MarkerLayout.worn]) over it, at
+     * its corner ([MarkerMetrics.wornAt]): a cluster's bubble in its colour, ring, shadow and ink, as a pill.
+     */
+    fun drawWorn(canvas: Canvas, m: Marker, x: Float, y: Float, count: Int) {
+        wornAt(m, x, count) // not yet
+    }
+
+    /**
      * A cluster's count centred on ([x], [y]) in [ink] (white on dark colours, ink on light ones): 14 px bold for two
-     * figures, 12 px for more. The core draws a cluster's bubble itself and this as its sprite over it.
+     * figures, 12 px for more. The core draws a cluster's bubble itself and this as its sprite over it, and a worn
+     * count's ([drawWorn]) alike.
      */
     fun drawCount(canvas: Canvas, count: Int, x: Float, y: Float, ink: Int) {
         val label = countLabel(count)

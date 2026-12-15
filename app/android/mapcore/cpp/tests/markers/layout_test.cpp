@@ -2,8 +2,8 @@
 // case (apart they all show; the higher priority wins and is drawn last; the chosen one wins whatever its priority;
 // dots fold into a cluster of their counts and a pin hides what it meets; a pin or a chain's sign that wins wears the
 // count of what it hides; hidden ones take no room; the boxes follow the styles), and the counts' keys as
-// MarkerPainter.countLabel writes them, a cluster's bubble growing with its count, and a pin's name on the side
-// MarkerPainter writes it with the box the labels keep clear of.
+// MarkerPainter.countLabel writes them, a cluster's bubble growing with its count, a pin's name on the side
+// MarkerPainter writes it with the box the labels keep clear of, and a worn count's pill where WornCountTest has it.
 #include "markers/Layout.hpp"
 #include "markers/Markers.hpp"
 
@@ -158,4 +158,54 @@ TEST_CASE("markers: a pin's name on the side MarkerPainter writes it, and its bo
     pin.selected = true;
     const labels::Box s = metrics.name_box(pin, 400.0F, 500.0F, view_width);
     CHECK((s.t + s.b) / 2.0F == doctest::Approx(500.0F - 4.0F - 20.0F - 44.0F).epsilon(1e-6));
+}
+
+TEST_CASE(
+    "markers: a worn count's pill stands on the pixels MarkerPainter draws it on, and the labels keep clear of it") {
+    // countLabel's characters: "7", "42", "128", "1k", "1.2k", "15k", "123k"
+    CHECK(count_length(count_key(7)) == 1);
+    CHECK(count_length(count_key(42)) == 2);
+    CHECK(count_length(count_key(128)) == 3);
+    CHECK(count_length(count_key(1'049)) == 2);
+    CHECK(count_length(count_key(1'234)) == 4);
+    CHECK(count_length(count_key(15'400)) == 3);
+    CHECK(count_length(count_key(123'456)) == 4);
+    // WornCountTest's table, number for number: the centre from the place, and half the straight part
+    struct Stand {
+        float density;
+        Style style;
+        bool selected;
+        bool left;
+        std::uint64_t count;
+        std::array<std::int32_t, 3> at;
+    };
+    constexpr Style p = Style::pin;
+    constexpr Style b = Style::brand;
+    const std::vector<Stand> stands{
+        {2.0F, p, false, false, 3, {-24, -18, 0}},         {2.0F, p, false, false, 12, {-27, -18, 7}},
+        {2.0F, p, false, true, 128, {-28, -38, 12}},       {2.0F, p, true, false, 1'234, {-43, -94, 16}},
+        {2.0F, p, true, true, 4, {-24, -106, 0}},          {2.0F, b, false, false, 15'400, {-36, -30, 12}},
+        {2.0F, b, true, false, 1'000, {-39, -36, 7}},      {2.625F, p, false, false, 3, {-31, -24, 0}},
+        {2.625F, p, false, false, 12, {-36, -24, 9}},      {2.625F, p, false, true, 128, {-37, -50, 16}},
+        {2.625F, p, true, false, 1'234, {-57, -124, 21}},  {2.625F, p, true, true, 4, {-32, -139, 0}},
+        {2.625F, b, false, false, 15'400, {-47, -39, 16}}, {2.625F, b, true, false, 1'000, {-52, -47, 9}},
+        {3.5F, p, false, false, 3, {-42, -32, 0}},         {3.5F, p, false, false, 12, {-48, -32, 12}},
+        {3.5F, p, false, true, 128, {-50, -67, 21}},       {3.5F, p, true, false, 1'234, {-76, -165, 28}},
+        {3.5F, p, true, true, 4, {-42, -186, 0}},          {3.5F, b, false, false, 15'400, {-63, -52, 21}},
+        {3.5F, b, true, false, 1'000, {-69, -63, 12}},
+    };
+    for (const Stand& s : stands) {
+        const Metrics m{.density = s.density};
+        const Metrics::Worn got = m.worn(marker(s.style, 0, s.selected), s.count, s.left);
+        CAPTURE(s.density);
+        CAPTURE(s.count);
+        CHECK(std::array{got.x, got.y, got.half} == s.at);
+        CHECK(got.radius == 10.0F * s.density);
+    }
+    // the labels' box: the pill's, by the side the pin's name takes on the view
+    Marker pin = marker();
+    check_box(metrics.worn_box(pin, 400.0F, 500.0F, 12, view_width), {346.0F, 462.0F, 400.0F, 502.0F});
+    pin.name = 100.0F;
+    check_box(metrics.worn_box(pin, 400.0F, 500.0F, 128, view_width), {338.0F, 462.0F, 402.0F, 502.0F});
+    check_box(metrics.worn_box(pin, 700.0F, 500.0F, 128, view_width), {640.0F, 442.0F, 704.0F, 482.0F});
 }

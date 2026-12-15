@@ -102,6 +102,21 @@ labels::Box Metrics::name_box(const Marker& m, float x, float y, float width) co
             .b = cy + (name_size() * 0.7F)};
 }
 
+Metrics::Worn Metrics::worn(const Marker& m, std::uint64_t count, bool left) const noexcept {
+    (void)m;
+    (void)count;
+    (void)left;
+    return {}; // not yet
+}
+
+labels::Box Metrics::worn_box(const Marker& m, float x, float y, std::uint64_t count, float width) const noexcept {
+    const Worn p = worn(m, count, m.style == Style::pin && m.name >= 0.0F && name_left(m, x, width));
+    const float cx = x + static_cast<float>(p.x);
+    const float cy = y + static_cast<float>(p.y);
+    const float reach = static_cast<float>(p.half) + p.radius;
+    return {.l = cx - reach, .t = cy - p.radius, .r = cx + reach, .b = cy + p.radius};
+}
+
 void Layout::place(std::span<const Marker> markers, std::span<const float> xs, std::span<const float> ys,
                    std::span<const std::uint8_t> visible, const Metrics& metrics, float width, float height) {
     const std::size_t n = std::min({markers.size(), xs.size(), ys.size(), visible.size()});

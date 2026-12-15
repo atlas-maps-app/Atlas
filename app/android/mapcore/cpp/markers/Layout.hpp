@@ -8,7 +8,7 @@
 // of their counts, a pin or a brand's sign wears their count at its corner, a chip simply hides them. The markers are
 // drawn in the reverse order, the most important on top. What the labels keep clear of (OverlayPainter.layoutMarkers'
 // boxes) is each placed marker's box and, beside a named pin drawn as itself, its name's (MarkerPainter.labelBox, on
-// the side MarkerPainter writes it).
+// the side MarkerPainter writes it), and a worn count's pill (MarkerPainter.wornBox).
 #pragma once
 
 #include "labels/Collision.hpp"
@@ -53,6 +53,24 @@ struct Metrics {
     [[nodiscard]] bool name_left(const Marker& m, float x, float width) const noexcept;
     /// MarkerPainter.labelBox: the box of a pin's name beside it, with its place at (x, y).
     [[nodiscard]] labels::Box name_box(const Marker& m, float x, float y, float width) const noexcept;
+
+    /// The pill a pin or a brand's sign wears its count in (Layout::worn): its centre from the marker's place and half
+    /// the length of its straight part, whole px, and the radius of its ends.
+    struct Worn {
+        std::int32_t x = 0;
+        std::int32_t y = 0;
+        std::int32_t half = 0;
+        float radius = 0.0F;
+    };
+    /// The badge's size (the board's check badge), which the worn count's pill is as high as.
+    [[nodiscard]] float badge() const noexcept { return 20.0F * density; }
+    /// MarkerMetrics.wornAt: `count`'s pill on `m`, its width by how many characters the count's text has, at the
+    /// marker's top left: the badge has the top right, a value chip stands below, and a pin's name is right of it. Over
+    /// a name on the left (`left`) it stands higher, just above the name.
+    [[nodiscard]] Worn worn(const Marker& m, std::uint64_t count, bool left) const noexcept;
+    /// MarkerPainter.wornBox: the box of `count`'s pill on `m` with its place at (x, y), on a view `width` px wide.
+    [[nodiscard]] labels::Box worn_box(const Marker& m, float x, float y, std::uint64_t count,
+                                       float width) const noexcept;
 };
 
 /// A frame's markers, placed.

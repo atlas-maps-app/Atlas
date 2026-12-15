@@ -35,8 +35,23 @@ class MarkerMetrics(val density: Float) {
     val outline = 2f * density
     val badge = 20f * density
 
+    /** Half the height a pin's name is kept clear by: 0.7 of its 13 dp size (MarkerPainter.labelBox). */
+    val nameHalf = 13f * density * 0.7f
+
     /** The smallest a marker's touch target is, either way. */
     val touch = 44f * density
+
+    /**
+     * Where the count a pin or a brand's sign wears ([MarkerLayout.worn]) goes, into [out]: its centre from the marker's
+     * place (x, y) and half the length of its straight part, whole px, so the core puts the count's sprite on its texels
+     * where the canvas writes it (`CP/markers/Layout.hpp`, Metrics::worn). A pill as high as the [badge], its width by how
+     * many characters the count's text has (the core knows no text's width), at the marker's top left: the badge has the
+     * top right, a value chip stands below, and a pin's name is right of it. Over a name on the left ([nameLeft], near the
+     * view's right edge) it stands higher, just above the name.
+     */
+    fun wornAt(m: Marker, count: Int, nameLeft: Boolean, out: IntArray) {
+        out.fill(0) // not yet
+    }
 
     /** The chip's width for a value [textWidth] pixels wide: padding, symbol disc, gap, value, end padding. */
     fun chipWidth(selected: Boolean, textWidth: Float): Float =

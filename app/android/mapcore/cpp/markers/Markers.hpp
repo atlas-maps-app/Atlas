@@ -81,6 +81,14 @@ struct CountImage {
     return static_cast<std::uint32_t>(std::min<std::uint64_t>(n / 1'000U, 999U) * 1'000U);
 }
 
+/// How many characters MarkerPainter.countLabel writes for count_key `key`: "7" 1, "42" and "1k" 2, "128" and "12k" 3,
+/// "1.2k" and "123k" 4.
+[[nodiscard]] constexpr std::uint32_t count_length(std::uint32_t key) noexcept {
+    if (key < 1'000U) return key < 10U ? 1U : (key < 100U ? 2U : 3U);
+    if (key < 10'000U) return key % 1'000U == 0U ? 2U : 4U;
+    return key < 100'000U ? 3U : 4U;
+}
+
 /// Why a set of markers was refused.
 enum class MarkerError : std::uint8_t {
     size,    ///< an image's pixels are not its width x height, or an image is empty

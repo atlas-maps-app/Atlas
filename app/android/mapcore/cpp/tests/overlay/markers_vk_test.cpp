@@ -161,7 +161,7 @@ TEST_CASE("the app's markers drawn: their looks on whole pixels, a cluster's bub
     const auto lon_of = [&](double x) { return lon0 + (x / ground.kx); };
     // A pin at the view's target (its look 24 x 20 px, its place at 12, 10), priority 5; two dots 60 m west, half a
     // metre apart, which fold into a cluster of two (a bubble of #E8612B, its count in white); the count's sprite an
-    // opaque yellow 6 x 8.
+    // opaque yellow 6 x 8. And a green pin 60 m east, priority 4, over a dot that counts 12, which it hides and wears.
     const std::uint32_t colour = 0xFFE8'612BU;
     const std::uint32_t white = 0xFFFF'FFFFU;
     std::vector<markers::Marker> list{
@@ -180,10 +180,28 @@ TEST_CASE("the app's markers drawn: their looks on whole pixels, a cluster's bub
          .ink = white,
          .look = 1,
          .look_left = 1},
+        {.latitude = lat0,
+         .longitude = lon_of(60.0),
+         .priority = 4,
+         .style = markers::Style::pin,
+         .colour = 0xFF00'704AU,
+         .ink = white,
+         .look = 1,
+         .look_left = 1},
+        {.latitude = lat0,
+         .longitude = lon_of(60.5),
+         .style = markers::Style::dot,
+         .count = 12,
+         .colour = colour,
+         .ink = white,
+         .look = 1,
+         .look_left = 1},
     };
     const std::uint32_t yellow = 0xFF00'FFFFU; // R and G
     auto set = markers::MarkerSet::make(list, {image(24, 20, 12, 10, 1), image(10, 10, 5, 5, 2)},
-                                        {{.ink = white, .key = 2, .image = solid(6, 8, yellow)}}, density, 1);
+                                        {{.ink = white, .key = 2, .image = solid(6, 8, yellow)},
+                                         {.ink = white, .key = 12, .image = solid(6, 8, yellow)}},
+                                        density, 1);
     ATLAS_REQUIRE(set.has_value(), markers::describe(set.error()));
     // a label at the pin's place
     const auto label_set = labels::LabelSet::make({label(31, 13, lat0, lon0)}, 1, 0.0F, 0.0F);
@@ -228,25 +246,33 @@ TEST_CASE("the app's markers drawn: their looks on whole pixels, a cluster's bub
             return std::fabs(a[0] - b[0]) <= levels && std::fabs(a[1] - b[1]) <= levels &&
                    std::fabs(a[2] - b[2]) <= levels;
         };
-        // placed: the cluster of two (the first dot, the second folded into it) under the pin, drawn first
+        // placed: the cluster of two (the first dot, the second folded into it), the green pin over its dot, the pin
         const auto placed = markers->layout().placed();
-        ATLAS_REQUIRE(placed.size() == 2);
+        ATLAS_REQUIRE(placed.size() == 3);
         CHECK(placed[0] == 1);
-        CHECK(placed[1] == 0);
+        CHECK(placed[1] == 3);
+        CHECK(placed[2] == 0);
         CHECK(markers->layout().clusters()[0] == 2);
         CHECK(markers->layout().clusters()[1] == 0);
+        CHECK(markers->layout().clusters()[2] == 0);
+        CHECK(markers->layout().worn()[1] == 12);
+        CHECK(markers->layout().worn()[2] == 0);
         const auto draws = markers->draws();
-        ATLAS_REQUIRE(draws.size() == 3); // the bubble, its count, the pin
+        ATLAS_REQUIRE(draws.size() == 6); // the bubble, its count, the green pin, its pill, the pill's count, the pin
         CHECK(draws[0].source[3] == 1U);
+        CHECK(draws[0].source[1] == 0U); // a disc
         CHECK(draws[1].source[3] == 0U);
         CHECK(draws[2].source[3] == 0U);
+        CHECK(draws[3].source[3] == 1U);
+        CHECK(draws[4].source[3] == 0U);
+        CHECK(draws[5].source[3] == 0U);
         // the pin's texels on whole pixels at its place, over the frame, exactly
         pin_x = markers->xs()[0];
         pin_y = markers->ys()[0];
         const auto px = static_cast<std::int32_t>(std::floor(static_cast<double>(pin_x) + 0.5));
         const auto py = static_cast<std::int32_t>(std::floor(static_cast<double>(pin_y) + 0.5));
-        CHECK(draws[2].target[0] == static_cast<float>(px - 12));
-        CHECK(draws[2].target[1] == static_cast<float>(py - 10));
+        CHECK(draws[5].target[0] == static_cast<float>(px - 12));
+        CHECK(draws[5].target[1] == static_cast<float>(py - 10));
         const markers::Image pin = image(24, 20, 12, 10, 1);
         std::size_t wrong = 0;
         for (std::int32_t y = 0; y < 20; ++y) {
@@ -281,6 +307,20 @@ TEST_CASE("the app's markers drawn: their looks on whole pixels, a cluster's bub
                             above[2]));
         CHECK(below[2] < above[2] - 4.0);
         CHECK(above[2] <= background[2]);
+        // the green pin's pill (Metrics::worn): its count's yellow at its centre, its colour 3 dp inside its end, where
+        // a disc would have its ring, and the white ring 1 dp in
+        const auto wx = static_cast<std::int32_t>(std::floor(static_cast<double>(markers->xs()[3]) + 0.5)) - 27;
+        const auto wy = static_cast<std::int32_t>(std::floor(static_cast<double>(markers->ys()[3]) + 0.5)) - 18;
+        CHECK(draws[3].target[0] == static_cast<float>(wx));
+        CHECK(draws[3].target[1] == static_cast<float>(wy));
+        CHECK(draws[3].target[2] == 20.0F);
+        CHECK(draws[3].source[0] == 0xFF00'704AU);
+        CHECK(draws[3].source[1] == 7U);
+        CHECK(draws[4].target[0] == static_cast<float>(wx - 3));
+        CHECK(draws[4].target[1] == static_cast<float>(wy - 4));
+        CHECK_MESSAGE(near(at(wx, wy), Rgb{255.0, 255.0, 0.0}, 1.0), gpu::name_of(config));
+        CHECK_MESSAGE(near(at(wx - 7 - 14, wy), Rgb{0.0, 112.0, 74.0}, 1.0), gpu::name_of(config));
+        CHECK_MESSAGE(near(at(wx - 7 - 18, wy), Rgb{255.0, 255.0, 255.0}, 1.0), gpu::name_of(config));
         // the label at the pin's place keeps clear of it: not placed
         CHECK(labels->drawn().empty());
         renderer->reset();

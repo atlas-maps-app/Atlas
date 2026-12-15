@@ -175,6 +175,21 @@ class MarkerSpritesTest {
         }
     }
 
+    @Test
+    fun aPinsWornCountHasItsSprite() {
+        // pins and signs alone: every count they can hide, in the ink of each one's colour; chips wear none
+        val pins = listOf(
+            Marker("a", at, "cafe", 0xFF00704A), Marker("b", at, "cafe", 0xFF00704A), Marker("c", at, "cafe", 0xFFF2F2F2),
+            Marker("d", at, "cafe", 0xFFF2F2F2, style = MarkerStyle.BRAND, logo = "nobrand", label = "Hema"),
+            Marker("e", at, "charging_station", 0xFF1F9D55, style = MarkerStyle.CHIP, value = "150"),
+        )
+        val read = read(MarkerSprites(MarkerPainter(2f)).block(pins))
+        for (ink in listOf(-1, MarkerPainter.INK)) assertEquals((1..5).toList(), read.counts.filter { it.ink == ink }.map { it.key })
+        assertEquals(setOf(-1, MarkerPainter.INK), read.counts.map { it.ink }.toSet())
+        // a pin alone hides none
+        assertTrue(read(MarkerSprites(MarkerPainter(2f)).block(pins.take(1))).counts.isEmpty())
+    }
+
     /**
      * A closed place's marker ([Marker.faded]) sinks into the map: by day all of it half way to white, its colour lighter
      * (Palette.closed) and its ring white still; by night its colour its own and its ring half way into the night's
