@@ -12,8 +12,8 @@
 // ground's slots have none yet.
 //
 // The case buffer (256 bytes, little-endian; MT/likeness/Candidate.kt writes it): 0 magic "LKC1", 4 version, 8 width
-// px, 12 height px, 16 density (f64), 24 clear colour (ARGB), 28 mode (0 structural, 1 full, 2 effect), 32 flags (bit
-// 0: engine mode), 36 moment kind (0 named, 1 live), 40 lat, 48 lon, 56 zoom, 64 bearing, 72 map pitch, 80 principal
+// px, 12 height px, 16 density (f64), 24 clear colour (ARGB), 28 mode (0 structural, 1 full, 2 effect), 32 flags
+// (none: 0), 36 moment kind (0 named, 1 live), 40 lat, 48 lon, 56 zoom, 64 bearing, 72 map pitch, 80 principal
 // point in dp (f64 each), 88 width dp, 92 height dp, 96 the moment's name or instant (64 bytes), 160 the pack (64
 // bytes). The camera and the moment the frame draws are the camera state's and the theme block's; the case gives the
 // size, the clear colour, the mode and the pack. The packs are files in the folder TestCases.tiles names: the case's

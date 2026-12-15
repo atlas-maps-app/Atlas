@@ -90,7 +90,7 @@ internal object HostFrames {
         CameraWriter.revisions(camera, 0, 0, 0)
         CameraWriter.keepOuts(camera, 0)
         val theme = CaseState.theme(pack, JsonObject(mapOf("named" to JsonPrimitive(moment))))
-        val case = TestCases.caseBuffer(w, h, density, mode, false, v, moment, false, pack)
+        val case = TestCases.caseBuffer(w, h, density, mode, v, moment, false, pack)
         val pixels = ByteBuffer.allocateDirect(w * h * 4)
         val owners = ByteBuffer.allocateDirect(w * h * 8).order(ByteOrder.LITTLE_ENDIAN)
         val t0 = System.nanoTime()

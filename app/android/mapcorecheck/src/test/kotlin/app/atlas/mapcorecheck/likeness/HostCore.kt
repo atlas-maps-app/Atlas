@@ -64,21 +64,21 @@ internal object TestCases {
 
     /**
      * The case buffer the core reads (little-endian): 0 magic, 4 version, 8 width px, 12 height px, 16 density (f64),
-     * 24 clear colour (ARGB), 28 mode (0 structural, 1 full, 2 effect), 32 flags (bit 0: engine mode, the radius cut),
+     * 24 clear colour (ARGB), 28 mode (0 structural, 1 full, 2 effect), 32 flags (none: 0),
      * 36 moment kind (0 named, 1 live), 40 lat, 48 lon, 56 zoom, 64 bearing, 72 map pitch, 80 principal point (dp)
      * (f64 each), 88 width dp, 92 height dp, 96 the moment's name or instant (64 bytes, UTF-8, NUL-padded), 160 the pack
      * (64 bytes), 224 reserved.
      *
      * The case buffer of a frame of [w] × [h] px at [density], in [mode], of [view] at [moment] in [pack]. */
     fun caseBuffer(
-        w: Int, h: Int, density: Double, mode: String, engine: Boolean, view: LiveView?, moment: String, live: Boolean,
+        w: Int, h: Int, density: Double, mode: String, view: LiveView?, moment: String, live: Boolean,
         pack: String, clear: Int = 0xFFFFFFFF.toInt(),
     ): ByteBuffer {
         val b = ByteBuffer.allocateDirect(CASE_BYTES).order(ByteOrder.LITTLE_ENDIAN)
         b.putInt(0, MAGIC); b.putInt(4, ABI); b.putInt(8, w); b.putInt(12, h); b.putDouble(16, density)
         b.putInt(24, clear)
         b.putInt(28, when (mode) { "structural" -> 0; "full" -> 1; else -> 2 })
-        b.putInt(32, if (engine) 1 else 0)
+        b.putInt(32, 0)
         b.putInt(36, if (live) 1 else 0)
         if (view != null) {
             b.putDouble(40, view.lat); b.putDouble(48, view.lon); b.putDouble(56, view.zoom); b.putDouble(64, view.bearing)
@@ -196,11 +196,11 @@ class CaseBufferTest {
     @Test
     fun `the case buffer carries the size, density, camera and moment where TestCases cpp reads them`() {
         val view = LiveView(52.37, 4.88, 17.0, 52.0, 52.0, 412, 916, 440.0)
-        val b = TestCases.caseBuffer(1080, 2400, 1080 / 412.0, "structural", true, view, "sunny", false, "bundled")
+        val b = TestCases.caseBuffer(1080, 2400, 1080 / 412.0, "structural", view, "sunny", false, "bundled")
         assertEquals(TestCases.CASE_BYTES, b.capacity())
         assertEquals(TestCases.MAGIC, b.getInt(0)); assertEquals(TestCases.ABI, b.getInt(4))
         assertEquals(1080, b.getInt(8)); assertEquals(2400, b.getInt(12)); assertEquals(1080 / 412.0, b.getDouble(16), 0.0)
-        assertEquals(0, b.getInt(28)); assertEquals(1, b.getInt(32)); assertEquals(0, b.getInt(36))
+        assertEquals(0, b.getInt(28)); assertEquals(0, b.getInt(32)); assertEquals(0, b.getInt(36))
         assertEquals(52.37, b.getDouble(40), 0.0); assertEquals(17.0, b.getDouble(56), 0.0); assertEquals(440.0, b.getDouble(80), 0.0)
         assertEquals(412, b.getInt(88)); assertEquals(916, b.getInt(92))
         assertEquals('s'.code.toByte(), b.get(96)); assertEquals(0.toByte(), b.get(96 + "sunny".length))

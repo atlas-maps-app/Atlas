@@ -34,11 +34,11 @@ ANDROID = Path("app/android")
 CHECK_PACKAGES = {
     "base": ["numerics"], "osm": ["load"], "load": ["load"], "tiles": ["tiles", "load"],
     "style": ["style", "likeness"], "sun": ["sun", "likeness"], "text": ["likeness"], "fx": ["likeness"],
-    "geometry": ["twin", "likeness"], "stagep": ["load"],
+    "geometry": ["likeness"], "stagep": ["load"],
 }
-# the areas whose code draws the frame: the twin, the engine's references, the frame's own checks
+# the areas whose code draws the frame: the engine's references, the frame's own checks
 for _area in ["frame", "passes", "scene", "gpu", "view", "labels", "markers", "routes", "standin", "twin", "shaders"]:
-    CHECK_PACKAGES[_area] = ["twin", "likeness", "frame"]
+    CHECK_PACKAGES[_area] = ["likeness", "frame"]
 
 
 def git(*args):
