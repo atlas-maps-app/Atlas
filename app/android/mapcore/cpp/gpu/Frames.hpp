@@ -15,6 +15,7 @@
 #include <cstdint>
 #include <memory>
 #include <span>
+#include <utility>
 #include <vector>
 
 namespace atlas::gpu {
@@ -74,6 +75,34 @@ public:
     /// can (0: as soon as possible). Offscreen, the image just becomes the latest.
     [[nodiscard]] virtual Acquired present(std::uint32_t index, std::uint64_t frame, std::uint64_t desired_ns) = 0;
 };
+
+/// How many quarter turns a surface transform is, 0 to 3: the pre-rotation the frame applies (frame/FrameBuilder.cpp).
+[[nodiscard]] inline std::uint32_t quarter_turns_of(vk::SurfaceTransformFlagBitsKHR transform) noexcept {
+    using T = vk::SurfaceTransformFlagBitsKHR;
+    switch (transform) {
+    case T::eRotate90:
+    case T::eHorizontalMirrorRotate90: return 1;
+    case T::eRotate180:
+    case T::eHorizontalMirrorRotate180: return 2;
+    case T::eRotate270:
+    case T::eHorizontalMirrorRotate270: return 3;
+    default: return 0;
+    }
+}
+
+/// Whether `transform` turns the image a quarter one way or the other: a swapchain's extent is then the window's
+/// turned (gpu/Swapchain.cpp).
+[[nodiscard]] inline bool quarter_turn(vk::SurfaceTransformFlagBitsKHR transform) noexcept {
+    return quarter_turns_of(transform) % 2 == 1;
+}
+
+/// The output's size as its window sees it: its extent, turned back where its transform turns a quarter (a phone held
+/// sideways). What the session compares with the window's size and what its lines say.
+[[nodiscard]] inline vk::Extent2D window_extent(const Output& output) noexcept {
+    vk::Extent2D e = output.extent();
+    if (quarter_turn(output.transform())) std::swap(e.width, e.height);
+    return e;
+}
 
 /// The GPU's times of one frame (nanoseconds; zero where the device has no timestamps).
 struct GpuTimes {

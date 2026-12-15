@@ -61,20 +61,6 @@ struct Candidate {
 [[nodiscard]] std::int64_t floor_of(double v) noexcept { return static_cast<std::int64_t>(std::floor(v)); }
 [[nodiscard]] std::int64_t ceil_of(double v) noexcept { return static_cast<std::int64_t>(std::ceil(v)); }
 
-/// How many quarter turns a surface transform is (the frame's pre-rotation).
-[[nodiscard]] std::uint32_t quarter_turns_of(vk::SurfaceTransformFlagBitsKHR transform) noexcept {
-    using T = vk::SurfaceTransformFlagBitsKHR;
-    switch (transform) {
-    case T::eRotate90:
-    case T::eHorizontalMirrorRotate90: return 1;
-    case T::eRotate180:
-    case T::eHorizontalMirrorRotate180: return 2;
-    case T::eRotate270:
-    case T::eHorizontalMirrorRotate270: return 3;
-    default: return 0;
-    }
-}
-
 /// The regions of the shapes at their blocks, merged where one σ's regions overlap with no waste: each shape's region
 /// index in `region`. Shapes whose region would be empty (smaller than a block of the frame) get none (~0).
 std::uint32_t build_regions(FrostPlan& plan, vk::Extent2D output, std::array<Candidate, style::max_keep_outs>& cand,
@@ -467,7 +453,7 @@ gpu::Result<void> FrostedBackdrops::prepare_targets(const Target& target) {
     const gpu::Output& output = target.output;
     extent_ = output.extent();
     final_layout_ = output.final_layout();
-    quarter_turns_ = quarter_turns_of(output.transform());
+    quarter_turns_ = gpu::quarter_turns_of(output.transform());
     images_.assign(output.images().begin(), output.images().end());
     if (!*glass_pipeline_) return {}; // the output cannot be copied from (prepare): nothing made to draw with
     const vk::raii::Device& d = target.device.handle();
