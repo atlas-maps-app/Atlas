@@ -818,11 +818,16 @@ void FrameBuilder::owner_map(std::span<const std::uint8_t> rgba, std::span<std::
     }
 }
 
+bool FrameBuilder::decide(std::uint64_t number) {
+    for (PassCounters& c : counters_) c.clear();
+    if (!derive(number, 0, nullptr)) return false;
+    stage_f();
+    return true;
+}
+
 void FrameBuilder::emit(twin::Stream& out, std::uint64_t number) {
     out.clear();
-    for (PassCounters& c : counters_) c.clear();
-    if (!derive(number, 0, nullptr)) return;
-    stage_f();
+    if (!decide(number)) return;
     // The frame's root group: the SVG's clip to the frame (`<g clip-path="url(#vb)">`), which every layer's elements
     // hang from; then every pass's phases in the frame's order.
     const float width = state_.block.camera.frame.x;

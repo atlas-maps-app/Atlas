@@ -388,8 +388,12 @@ public:
     /// derived without an output (the twin's, which has no frames to keep even), show the inputs' at once.
     bool derive(std::uint64_t number, std::uint32_t slot, const gpu::Output* output);
 
-    /// The twin of frame `number` (D16's L1): stage F as record runs it (the world's update, set 1's globals, the
-    /// selections, ground slots, ranks and the passes' updates), then every pass's phases emitted in the frame's order
+    /// Frame `number` decided and not drawn, for what reads it on the CPU: derived without an output, then stage F as
+    /// record runs it (the world's update, set 1's globals, the selections, ground slots, ranks and the passes'
+    /// updates). It records nothing; false, and nothing decided, when the camera state names no frame size.
+    bool decide(std::uint64_t number);
+
+    /// The twin of frame `number` (D16's L1): the frame decided, then every pass's phases emitted in the frame's order
     /// into `out` (cleared first), under the frame's groups (twin::Stream::root, the SVG's clip to the frame;
     /// objects, the objects' shared group; ground, the ground's). It records nothing; `out` is left empty when the
     /// camera state names no frame size.
