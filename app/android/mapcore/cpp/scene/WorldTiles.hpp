@@ -512,7 +512,7 @@ private:
     std::vector<std::shared_ptr<const tiles::StorePack>> seen_packs_;
     std::vector<const tiles::StorePack*> seen_world_; ///< the world packs among seen_packs_
     std::unordered_set<std::uint64_t> open_blocks_;   ///< their blocks, packed (their ids, tiles::world_pack_id)
-    bool pinned_asked_ = false;
+    std::vector<tiles::TileKey> globe_; ///< the globe's levels kept resident: every tile the store holds there
 
     mutable std::mutex mutex_; // queue_, building_, built_, roomless_, idle_, the stats, style_pack_'s writes
     std::condition_variable wake_worker_;

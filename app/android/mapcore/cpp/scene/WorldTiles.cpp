@@ -1422,7 +1422,7 @@ void WorldTiles::update(const view::View& view, const view::GroundFrame& frame, 
         if (world_changed) {
             roomless_.clear();
             // other world packs (a new version of the world, a block's head come): what failed or was absent is tried
-            // again from them, and the globe's levels are asked for again where its pack changed
+            // again from them
             failed_keys_.clear();
             absent_.clear();
         }
@@ -1435,7 +1435,15 @@ void WorldTiles::update(const view::View& view, const view::GroundFrame& frame, 
     }
     if (world_changed) {
         let_go_of_gone();
-        if (std::ranges::none_of(resident_, [](const auto& r) { return r.second->pinned; })) pinned_asked_ = false;
+        globe_.clear();
+        for (std::uint8_t z = 0; z <= pinned_last; ++z) {
+            const std::uint32_t n = 1U << z;
+            for (std::uint32_t y = 0; y < n; ++y) {
+                for (std::uint32_t x = 0; x < n; ++x) {
+                    if (world_hit(store_, tl::TileKey(z, x, y))) globe_.emplace_back(z, x, y);
+                }
+            }
+        }
     }
     drawing_ = false;
     frame_.draws.clear();
@@ -1452,18 +1460,12 @@ void WorldTiles::update(const view::View& view, const view::GroundFrame& frame, 
         blocks_.clear();
         return;
     }
-    // The globe's coarse levels, kept resident from the first frame on: every tile the store holds there.
+    // The globe's coarse levels, kept resident from the first frames on: each tile of them that is not yet is wanted in
+    // every frame, behind the view's own. (The worker's queue is made anew in each: one wanted in the first alone and
+    // not built by the second would never be.)
     std::vector<tl::TileKey> wanted;
-    if (!pinned_asked_) {
-        pinned_asked_ = true;
-        for (std::uint8_t z = 0; z <= pinned_last; ++z) {
-            const std::uint32_t n = 1U << z;
-            for (std::uint32_t y = 0; y < n; ++y) {
-                for (std::uint32_t x = 0; x < n; ++x) {
-                    if (world_hit(store_, tl::TileKey(z, x, y))) wanted.emplace_back(z, x, y);
-                }
-            }
-        }
+    for (const tl::TileKey& k : globe_) {
+        if (!resident_.contains(k.packed())) wanted.push_back(k);
     }
     std::vector<tl::TileKey> blocks;
     // each wanted tile's stand-in, by the wanted tile's key, and the tiles the frame draws for a place of their own,
@@ -1677,21 +1679,9 @@ void WorldTiles::update(const view::View& view, const view::GroundFrame& frame, 
         const std::uint64_t frees = heaps_->frees();
         bool making = false;                      // a piece is coming for one: the others wait for theirs
         std::uint32_t unmade = ~std::uint32_t{0}; // the fewest bytes no piece could be made for: none for more
-        std::vector<tl::TileKey> room_keys(wanted.begin(), wanted.begin() + static_cast<std::ptrdiff_t>(view_count));
-        // and the globe's that found none, kept resident from the first frame on, asked for once: in the keys' order
-        std::vector<tl::TileKey> globe;
-        for (const auto& [p, bytes] : roomless) {
-            const tl::TileKey k = tl::TileKey::unpack(p);
-            if (k.z <= pinned_last) globe.push_back(k);
-        }
-        std::ranges::sort(globe, {}, &tl::TileKey::packed);
-        room_keys.insert(room_keys.end(), globe.begin(), globe.end());
-        for (const tl::TileKey& k : globe) {
-            if (std::ranges::none_of(wanted, [&k](const tl::TileKey& w) { return w.packed() == k.packed(); }))
-                wanted.push_back(k);
-        }
-        for (std::size_t i = 0; i < room_keys.size(); ++i) {
-            const std::uint64_t p = room_keys[i].packed();
+        // the view's, then the globe's
+        for (std::size_t i = 0; i < wanted.size(); ++i) {
+            const std::uint64_t p = wanted[i].packed();
             const auto r = roomless.find(p);
             if (r == roomless.end()) continue; // never built, or built since: asked for as any
             const bool in_view = i < view_count;
@@ -1732,8 +1722,8 @@ void WorldTiles::update(const view::View& view, const view::GroundFrame& frame, 
             }
         }
         frame_.wanted -= frame_.held;
-        std::erase_if(room_waits_, [&room_keys](const auto& w) {
-            return std::ranges::none_of(room_keys, [&w](const tl::TileKey& k) { return k.packed() == w.first; });
+        std::erase_if(room_waits_, [&wanted](const auto& w) {
+            return std::ranges::none_of(wanted, [&w](const tl::TileKey& k) { return k.packed() == w.first; });
         });
     }
     bool queued = false;

@@ -3570,9 +3570,8 @@ constexpr std::uint8_t globe_resident = 3;
 
 /// The map's world tiles, which the first frame drawn with a world pack open makes (World::update_world), the globe's
 /// resident levels in: drawn here from 60,000 km, whose view wants nothing finer than those. The worker is waited for
-/// after each frame, as the sweep waits for it at the start: the levels are asked for in one frame alone, and the next
-/// one clears the worker's queue. They are whole whatever the clock, so no tile's fade starts before the test's clock
-/// and hold are in place. Null where eight frames made none.
+/// after each frame, as the sweep waits for it at the start. They are whole whatever the clock, so no tile's fade
+/// starts before the test's clock and hold are in place. Null where eight frames made none.
 [[nodiscard]] scene::WorldTiles* first_world_tiles(standin::Session& session, frame::MapFrame& map) {
     style::CameraState cam = camera(52.37, 4.89, 0.0, 0.0, 60'000'000.0);
     cam.pack_id = 0;
@@ -3917,7 +3916,7 @@ TEST_CASE(
         const auto finer = [](const tiles::TileKey& k) { return k.z > globe_resident; };
         const auto first = std::ranges::find_if(taken, finer);
         ATLAS_REQUIRE(first != taken.end());
-        const auto after = std::find_if(taken.rbegin(), taken.rend(), finer).base(); // past the view's last
+        const auto after = std::ranges::find_if(taken.rbegin(), taken.rend(), finer).base(); // past the view's last
         CHECK_MESSAGE(std::ranges::all_of(first, after, finer),
                       "one of the globe's levels was built before the view's own");
         MESSAGE(std::format("the view's own {} tiles, then {} of the globe's levels; {} bytes pinned", after - first,
