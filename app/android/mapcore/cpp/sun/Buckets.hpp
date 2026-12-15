@@ -20,6 +20,7 @@
 
 #include <atomic>
 #include <bit>
+#include <chrono>
 #include <condition_variable>
 #include <cstddef>
 #include <cstdint>
@@ -125,7 +126,7 @@ public:
     /// Where tile `t`'s solids begin in the grid.
     [[nodiscard]] PrismId base(std::size_t t) const noexcept { return base_[t]; }
     /// Tile `t`'s chunk hash, or nothing: the disk cache's key for its bits (the scene's maker may hash into it the
-    /// chunks within the march's reach of the tile, which its bits depend on: SunGlobals).
+    /// chunks within the march's reach of the tile, which its bits depend on: contexts).
     [[nodiscard]] const tiles::Sha256Digest* chunk(std::size_t t) const noexcept {
         return t < chunks_.size() ? &chunks_[t] : nullptr;
     }
@@ -140,6 +141,26 @@ private:
     std::vector<tiles::Sha256Digest> chunks_;
     std::shared_ptr<const Grid> grid_;
 };
+
+/// A tile a scene holds, as the contexts take it: its chunk's reach (the grid's units), its chunk, the ladder level its
+/// part is made at, and the cells it takes (all_cells: every cell).
+struct HeldTile {
+    tiles::GridBox reach;
+    tiles::Sha256Digest chunk{};
+    std::uint8_t level = 0;
+    std::uint64_t live = all_cells;
+};
+
+/// What each of a scene's tiles is made against (its chunks: Scene::context reads them, the disk cache keys the bits
+/// by them), `held` in the scene's order, its pack's first `own`: such a tile's chunk, its level (its samples are made
+/// at it) where that is not the finest (0), and the cells it takes, and every other tile whose reach comes within
+/// `dlat`, `dlon` of its own (the march's reach, the grid's units) with its level and cells, its own pack's or
+/// another's, hashed; so its bits are made again where it is drawn at another level, a window joins near it, a
+/// neighbouring cell's tile comes into the scene, or a place is drawn from another level. One at the finest level with
+/// none near that takes every cell keeps its chunk (its files on disk kept from before the level was hashed), and so
+/// do the other packs' tiles (after `own`: they want no bits).
+[[nodiscard]] std::vector<tiles::Sha256Digest> contexts(std::span<const HeldTile> held, std::size_t own,
+                                                        std::int32_t dlat, std::int32_t dlon);
 
 /// The tiles a sun scene holds for `resident` tiles of `pack`: every chunk of their level whose reach comes within
 /// `metres` (the march's reach) of a resident tile's reach, the resident among them, in the pack's order. The scene's
@@ -171,11 +192,65 @@ struct TileJob {
 [[nodiscard]] std::vector<TileJob> nearest_first(const Scene& scene, const tiles::Frame& frame, double cx, double cz,
                                                  std::span<const std::uint8_t> visible, double window_reach);
 
-/// A bucket over `jobs`, in their order, on `threads` threads (the caller among them): pieces of up to 4,096 samples
-/// taken in turn, each tile's bits handed to `done` (on whichever thread completed it) as soon as all its pieces are.
-/// Once `stop` (null: never) is set, no piece begins: the tiles not done by then are never handed on.
-void run(const Scene& scene, const Bucket& bucket, std::span<const TileJob> jobs, unsigned threads,
-         const std::function<void(std::uint32_t tile, TileBits bits)>& done, const std::atomic<bool>* stop = nullptr);
+/// The most samples of one tile a thread of a run evaluates at once (a piece): large enough that taking one costs
+/// nothing, small enough that four threads share a tile.
+inline constexpr std::uint32_t piece_samples = 4096;
+
+/// What a run did once told to end: the pieces its threads began after they saw `wind_up`, and the pieces it evaluated
+/// of tiles it never finished (their words dropped with them).
+struct RunEnd {
+    std::uint64_t late = 0;
+    std::uint64_t dropped = 0;
+};
+
+/// A bucket over `jobs`, in their order, on `threads` threads (the caller among them): pieces of up to piece_samples
+/// samples taken in turn, each tile's bits handed to `done` (on whichever thread completed it) as soon as all its
+/// pieces are.
+/// - Once `stop` (null: never) is set, no piece begins: the tiles not done by then are never handed on.
+/// - Once `wind_up` (null: never) is set, no tile begins: the tiles begun by then are finished and handed on, the
+///   others never are. So its threads begin at most P - 1 pieces more, P a tile's pieces (the rest of the tile being
+///   taken), and one each (the next tile's first, taken as they are told), dropped. Set before any piece is taken,
+///   the first tile is still made whole and handed on, so that a run made stale at once still makes one tile (a stream
+///   of requests, each making the run before it stale, goes on a tile a run).
+RunEnd run(const Scene& scene, const Bucket& bucket, std::span<const TileJob> jobs, unsigned threads,
+           const std::function<void(std::uint32_t tile, TileBits bits)>& done, const std::atomic<bool>* stop = nullptr,
+           const std::atomic<bool>* wind_up = nullptr);
+
+#if defined(ATLAS_TESTS)
+/// The tests' gate (Worker::hold_at): closed as a run begins, the run's threads wait before they take the piece it is
+/// closed at, every piece before it taken and made meanwhile, until it opens; open as a run begins, the run passes it
+/// as if it were not there. A thread let go reads the run's wind-up before it takes a piece, so a run a newer request
+/// made stale meanwhile winds up there.
+class RunGate {
+public:
+    /// Closes it at piece `nth` of a run's tile `tile` (its jobs' order; piece 0: at the tile's edge).
+    void close(std::size_t tile, std::uint32_t nth);
+    /// Opens it: the threads waiting go on, and the runs after them pass.
+    void open();
+    /// Whether a thread waits at it.
+    [[nodiscard]] bool waiting() const;
+    /// Waits until a thread waits at it, `most` at most; whether one does.
+    [[nodiscard]] bool wait_waiting(std::chrono::milliseconds most) const;
+    /// A run's side: the piece it is closed at, of a run whose jobs' pieces end at `after` (none: open, or past them).
+    [[nodiscard]] std::optional<std::size_t> edge(std::span<const std::size_t> after) const;
+    /// A run's side: its lock, held from a wind-up's read to the take, once `next` is past `edge` or it is open.
+    [[nodiscard]] std::unique_lock<std::mutex> take(const std::atomic<std::size_t>& next, std::size_t edge);
+
+private:
+    mutable std::mutex mutex_;
+    mutable std::condition_variable changed_;
+    bool closed_ = false;
+    std::size_t tile_ = 0;
+    std::uint32_t piece_ = 0;
+    int waiting_ = 0;
+};
+#endif
+
+/// Whether `bits` holds tile `j`'s bits for the bucket `bucket` (its key) made against what `scene` holds near it
+/// (Scene::context), its window group among them where `j` asks for it: a run need not make them again. `t` is the
+/// frame's time, for the view.
+[[nodiscard]] bool bits_there(const BitTiles& bits, const Scene& scene, const TileJob& j, std::uint64_t bucket,
+                              double t);
 
 /// Named moments' buckets kept per tile on disk (`<dir>/<key>.sun`, the key a hash of the chunk's SHA-256, the level,
 /// the samples' format and the sun's bits), at most `budget` bytes, the oldest dropped first.
@@ -235,6 +310,17 @@ inline constexpr std::uint64_t bundled_check_expected = 0x538B'B90B'B4F0'7E41ULL
 /// sun_line for the pack in `length` bytes of the open file `fd` from `offset` (an APK asset's descriptor).
 [[nodiscard]] std::string sun_line(int fd, std::uint64_t offset, std::uint64_t length);
 
+/// What a worker's stale runs did (a run under way as a newer request came: Worker::request), so far.
+struct StaleStats {
+    std::uint64_t stopped = 0; ///< stale runs stopped before their end (fewer tiles made than asked)
+    /// The longest a newer request waited for the run under way to publish, milliseconds of the wall clock (every run
+    /// a newer request came during, stopped or not).
+    double newer_wait_ms = 0;
+    std::uint64_t late = 0;     ///< pieces stale runs began after they were told (RunEnd::late)
+    std::uint64_t dropped = 0;  ///< pieces stale runs evaluated of tiles they never finished (RunEnd::dropped)
+    std::uint64_t left_out = 0; ///< tiles requests left out as they were taken, their bits there by then
+};
+
 /// The sun worker: a thread that runs the latest bucket asked for over the latest scene, publishing into `bits`; a
 /// named moment's tiles come from the disk cache when it holds them and go into it when computed.
 class Worker {
@@ -249,7 +335,10 @@ public:
     Worker& operator=(Worker&&) = delete;
 
     /// Asks for `bucket` over `scene`'s tiles in `jobs`' order, on `threads` threads (0: the worker's own count, at
-    /// most that); it replaces a request not yet begun.
+    /// most that); it replaces a request not yet begun. A run under way is stale then, always: it begins no tile more,
+    /// and publishes the tiles it made, those it had begun among them, its first at least (run's `wind_up`). This
+    /// request, as it is taken, leaves out the tiles whose bits are there by then (bits_there), so that none is made
+    /// twice.
     void request(std::shared_ptr<const Scene> scene, const Bucket& bucket, std::vector<TileJob> jobs,
                  unsigned threads = 0);
 
@@ -266,6 +355,22 @@ public:
     /// (the disk cache's loads among it; its helpers' time is within it), and the tiles their buckets computed.
     [[nodiscard]] double run_ms() const;
     [[nodiscard]] std::uint64_t run_tiles() const;
+    /// What its stale runs did so far.
+    [[nodiscard]] StaleStats stale() const;
+#if defined(ATLAS_TESTS)
+    /// The tests' switch: off, a run under way goes to its end whatever is asked after it (the base a stale run's stop
+    /// is held to), and a request asked meanwhile still leaves out the tiles it made as it is taken.
+    void stop_stale(bool on) noexcept { stop_stale_.store(on, std::memory_order_relaxed); }
+    /// The tests' gate (RunGate): every run from now on waits before it takes piece `piece` of its tile `tile` (its
+    /// jobs' order, once the tiles whose bits are there are left out; piece 0: at the tile's edge) until let_go.
+    void hold_at(std::size_t tile, std::uint32_t piece = 0) { gate_.close(tile, piece); }
+    /// Whether a run waits at the gate.
+    [[nodiscard]] bool held() const { return gate_.waiting(); }
+    /// Waits until a run waits at the gate, `most` at most; whether one does.
+    [[nodiscard]] bool wait_held(std::chrono::milliseconds most) const { return gate_.wait_waiting(most); }
+    /// Opens the gate: the run waiting at it goes on, a newer request's wind-up read first, and the runs after pass.
+    void let_go() { gate_.open(); }
+#endif
 
 private:
     struct Request {
@@ -273,6 +378,7 @@ private:
         Bucket bucket;
         std::vector<TileJob> jobs;
         unsigned threads = 0;
+        bool after_run = false; ///< asked while a run was under way: leaves out the tiles it made (bits_there)
     };
 
     void loop(const std::stop_token& stop);
@@ -287,10 +393,20 @@ private:
     std::optional<Request> next_;
     bool busy_ = false;
     std::atomic<bool> cancelled_{false}; ///< the run under way stops (cancel; cleared as a request is taken)
+    std::atomic<bool> stale_{false};     ///< the run under way winds up (a newer request; cleared as one is taken)
+    /// Whether a newer request makes the run under way stale: always, as the library is made. request reads it on the
+    /// same line in every build, and only a test turns it off (stop_stale).
+    std::atomic<bool> stop_stale_{true};
+#if defined(ATLAS_TESTS)
+    RunGate gate_; ///< the tests' (hold_at)
+#endif
+    /// When the first request after the one under way came (none: none came yet).
+    std::optional<std::chrono::steady_clock::time_point> newer_;
     std::uint64_t runs_ = 0;
     std::uint64_t cached_ = 0;
     double run_ms_ = 0;
     std::uint64_t run_tiles_ = 0;
+    StaleStats stale_stats_;
     std::jthread thread_; ///< last: it starts once every member above is made, and stops before they go
 };
 

@@ -17,9 +17,10 @@
 #
 # Which job runs for which paths: the core's matrix (the core job) runs when the push or pull request changes
 # app/android/mapcore/** (the building traditions the core compiles in among them), the Rust its stage P is built with
-# (app/android/rust-toolchain.toml), this file, the scripts its steps run (.github/scripts/**: the Rust's install and
-# lint among them) or .github/docker/lavapipe/** (core-changes decides, by a git diff), whatever else it changes, and
-# on every nightly and run by hand.
+# (app/android/rust-toolchain.toml), the regions the host tests load (data/regions/**: each region.json, which steers
+# load/regions_test, load/cut_test and others), this file, the scripts its steps run (.github/scripts/**: the Rust's
+# install and lint among them) or .github/docker/lavapipe/** (core-changes decides, by a git diff), whatever else it
+# changes, and on every nightly and run by hand.
 #
 # Only the extras need this file on the default branch, where GitHub keeps schedules and runs by hand: the nightly
 # (every fuzz target for up to 30 minutes, clang-tidy on every file without its cache; it checks out `app`), the MODS
@@ -33,10 +34,10 @@ name: Core
 on:
   push:
     branches: [main, app]
-    paths: ['app/android/mapcore/**', 'app/android/rust-toolchain.toml', '.github/workflows/core.yml', '.github/scripts/**', '.github/docker/lavapipe/**']
+    paths: ['app/android/mapcore/**', 'app/android/rust-toolchain.toml', 'data/regions/**', '.github/workflows/core.yml', '.github/scripts/**', '.github/docker/lavapipe/**']
   pull_request:
     branches: [main, app]
-    paths: ['app/android/mapcore/**', 'app/android/rust-toolchain.toml', '.github/workflows/core.yml', '.github/scripts/**', '.github/docker/lavapipe/**']
+    paths: ['app/android/mapcore/**', 'app/android/rust-toolchain.toml', 'data/regions/**', '.github/workflows/core.yml', '.github/scripts/**', '.github/docker/lavapipe/**']
   schedule:
     - cron: '23 2 * * *' # nightly: every fuzz target for up to 30 minutes, clang-tidy on every file
   workflow_dispatch:
@@ -126,7 +127,7 @@ jobs:
           core=true
           if [ "${{ github.event_name }}" = push ] || [ "${{ github.event_name }}" = pull_request ]; then
             if [ -n "$base" ] && [ "$base" != 0000000000000000000000000000000000000000 ] && git cat-file -e "$base^{commit}" 2> /dev/null; then
-              if git diff --quiet "$base" HEAD -- app/android/mapcore app/android/rust-toolchain.toml .github/workflows/core.yml .github/scripts .github/docker/lavapipe; then
+              if git diff --quiet "$base" HEAD -- app/android/mapcore app/android/rust-toolchain.toml data/regions .github/workflows/core.yml .github/scripts .github/docker/lavapipe; then
                 core=false
               fi
               echo "changed since $base:"
@@ -497,7 +498,9 @@ jobs:
       # The regions' cases (load/window_test, load/regions_test, building/geometry_test, frame/scene_vk_test and others):
       # ATLAS_REGIONS_DIR, the eleven regions' OpenStreetMap extracts (packs-renders' regions-osm-extracts.tar.gz, made by
       # tools/regions/pack.py, by its SHA-256), each raw.json unpacked beside its region.json in the checkout's
-      # data/regions. Without them, as without the render packs, the job runs its tests and then fails.
+      # data/regions. Without them, as without the render packs, the job runs its tests and then fails. Each try waits
+      # 30 s at most for the connection and 300 s for the 23 MB, so a stalled transfer is a try's failure, not the job's
+      # time.
       - uses: actions/cache@v6
         if: startsWith(matrix.task, 'host-')
         with:
@@ -509,7 +512,7 @@ jobs:
         working-directory: .
         run: |
           f="$RUNNER_TEMP/regions-osm-extracts.tar.gz"
-          [ -f "$f" ] || curl -fsSL --retry 5 --retry-all-errors -o "$f" \
+          [ -f "$f" ] || curl -fsSL --retry 5 --retry-all-errors --connect-timeout 30 --max-time 300 -o "$f" \
             "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/packs-renders/regions-osm-extracts.tar.gz" || rm -f "$f"
           if [ -f "$f" ] && echo "$REGIONS_SHA256  $f" | sha256sum -c --quiet - &&
             tar -xzf "$f" -C data/regions --wildcards '*/raw.json'; then
@@ -560,7 +563,9 @@ jobs:
           [ -s "$RUNNER_TEMP/shard.txt" ] || { echo "::error::shard $SHARD of $SHARDS takes no entry"; exit 1; }
           echo "LP_NUM_THREADS=1" >> "$RUNNER_TEMP/vulkan.env"
           # The JUnit file keeps every test's output, passed or not, for the skips below.
-          (set -a; . "$RUNNER_TEMP/vulkan.env"; set +a; ctest --test-dir "build/$TASK" --output-on-failure -j "$at_once" \
+          # An entry that hangs is ended at 60 minutes, named, its output in the JUnit file, and the shard's other
+          # results kept (the slowest entry takes a fraction of that); without it the job's own limit ends them all.
+          (set -a; . "$RUNNER_TEMP/vulkan.env"; set +a; ctest --test-dir "build/$TASK" --output-on-failure --timeout 3600 -j "$at_once" \
             --tests-from-file "$RUNNER_TEMP/shard.txt" --output-junit "$kept/tests.xml" --test-output-size-passed 8000000 --test-output-truncation middle)
           # A test case that finds no Vulkan where none is required skips what needs it and still counts as passed, so a
           # run without Vulkan (arm64's, until LAVAPIPE_IMAGE_ARM64 is pinned) says so in the summary, naming each case.
@@ -591,7 +596,7 @@ jobs:
             echo "== every ASan check, no Vulkan"
             cp "$RUNNER_TEMP/later-costs/novk.txt" "build/$TASK/Testing/Temporary/CTestCostData.txt"
             ATLAS_REQUIRE_VULKAN=0 ATLAS_VULKAN_LOADER=/nonexistent/libvulkan.so.1 \
-              ctest --test-dir "build/$TASK" --output-on-failure -j "$at_once" --tests-from-file "$RUNNER_TEMP/shard.txt" \
+              ctest --test-dir "build/$TASK" --output-on-failure --timeout 3600 -j "$at_once" --tests-from-file "$RUNNER_TEMP/shard.txt" \
               --output-junit "$kept/novk.xml" --test-output-size-passed 8000000 --test-output-truncation middle
           fi
           # Mesa's own shader cache, which lavapipe's processes on this runner share, if lavapipe keeps one.
@@ -651,7 +656,7 @@ jobs:
           out="$work/pictures"
           mkdir -p "$packs" "$out"
           for id in ${ARTIFACTS//,/ }; do
-            curl -fsSL --retry 5 -H "Authorization: Bearer $GH_TOKEN" -o "$work/terrain-$id.zip" \
+            curl -fsSL --retry 5 --retry-all-errors -H "Authorization: Bearer $GH_TOKEN" -o "$work/terrain-$id.zip" \
               "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip"
             unzip -q -o "$work/terrain-$id.zip" -d "$work/terrain-$id"
             rm "$work/terrain-$id.zip"
@@ -701,7 +706,8 @@ jobs:
           if-no-files-found: ignore
 
       # ---- fuzz: every fuzz/fuzz_*.cpp under libFuzzer, ASan and UBSan, as many at once as the runner has cores; 60 s
-      # each on a push, and nightly up to 30 minutes each within 120 minutes in all.
+      # each on a push, and nightly up to 30 minutes each within 120 minutes in all. A minute's run starts from its
+      # corpus less the inputs over 32 KiB, the nightly's from all of it; CTest replays all of it on every host build.
       - name: Fuzz targets
         id: fuzz_build
         if: matrix.task == 'fuzz'
@@ -721,8 +727,12 @@ jobs:
           if [ "${{ github.event_name }}" = schedule ]; then
             seconds=$(( 7200 / rounds ))
             if [ "$seconds" -gt 1800 ]; then seconds=1800; fi
+            most_kib=0
           else
             seconds=60
+            # A minute is too short for the biggest inputs: Groeneveen's 252 KB seed cut fuzz_load's runs in a minute
+            # to a third (gates2, 1 Dec 2026), and no smaller seed reaches its code. The nightly fuzzes it.
+            most_kib=32
           fi
           echo "${#targets[@]} targets, $jobs at a time, $seconds s each"
           mkdir -p build/crashes build/fuzz-logs
@@ -732,6 +742,10 @@ jobs:
             name=$(basename "$target")
             mkdir -p "build/corpus/$name"
             if [ -d "fuzz/corpus/$name" ]; then cp -R "fuzz/corpus/$name/." "build/corpus/$name/"; fi
+            if [ "$FUZZ_MOST_KIB" -gt 0 ]; then
+              find "build/corpus/$name" -type f -size +"${FUZZ_MOST_KIB}k" -print -delete |
+                sed "s|^build/corpus/|left out of this run, over $FUZZ_MOST_KIB KiB: |"
+            fi
             if "$target" -max_total_time="$FUZZ_SECONDS" -artifact_prefix="build/crashes/$name-" "build/corpus/$name" \
               > "build/fuzz-logs/$name.log" 2>&1; then
               echo "$name: no failure in $FUZZ_SECONDS s"
@@ -741,7 +755,7 @@ jobs:
             fi
           }
           export -f fuzz_one
-          export FUZZ_SECONDS=$seconds
+          export FUZZ_SECONDS=$seconds FUZZ_MOST_KIB=$most_kib
           status=0
           printf '%s\n' "${targets[@]}" | xargs -P "$jobs" -I '{}' bash -c 'fuzz_one "$1"' _ '{}' || status=1
           for log in build/fuzz-logs/*.log; do

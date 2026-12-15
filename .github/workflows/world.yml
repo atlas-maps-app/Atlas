@@ -213,8 +213,8 @@ jobs:
           mkdir -p "$P" "$RUNNER_TEMP/latest"
           # a file's size by a HEAD request, each try given 30 s (a request to Geofabrik can hang: 5 November's first
           # planet plan, World run 42100882444, ran out of its job's 30 minutes with no limit on a request)
-          size() { curl -fsSIL --max-time 30 --retry 3 --retry-delay 10 --retry-max-time 150 -A "$USER_AGENT" "$1" | tr -d '\r' | awk 'tolower($1) == "content-length:" { n = $2 } END { print n + 0 }'; }
-          curl -fsSL --max-time 120 --retry 5 --retry-delay 30 -A "$USER_AGENT" -o "$RUNNER_TEMP/index.json" https://download.geofabrik.de/index-v1.json
+          size() { curl -fsSIL --max-time 30 --retry 3 --retry-all-errors --retry-delay 10 --retry-max-time 150 -A "$USER_AGENT" "$1" | tr -d '\r' | awk 'tolower($1) == "content-length:" { n = $2 } END { print n + 0 }'; }
+          curl -fsSL --max-time 120 --retry 5 --retry-all-errors --retry-delay 30 -A "$USER_AGENT" -o "$RUNNER_TEMP/index.json" https://download.geofabrik.de/index-v1.json
           NAME=${AREA//\//-}
           if [ "$AREA" = planet ]; then
             # the whole world: OpenStreetMap's planet file, whose -latest goes on to the dated one (planet-YYMMDD.osm.pbf)
@@ -339,11 +339,11 @@ jobs:
           # europe-latest.osm.pbf.md5; 4 November: ftp5.gwdg.de's of 2 November), and its header, in its first 128 KB,
           # gives the time its data is current to (the planet's -latest goes to its dated file on the OSMF's open-data
           # copy, its MD5 file beside it, and its header has no sequence)
-          FROM=$(curl -fsSIL --retry 5 --retry-delay 30 -A "$USER_AGENT" -o /dev/null -w '%{url_effective}' "$URL")
-          curl -fsSL --retry 5 --retry-delay 30 -A "$USER_AGENT" -o "$RUNNER_TEMP/extract.md5" "$FROM.md5"
+          FROM=$(curl -fsSIL --retry 5 --retry-all-errors --retry-delay 30 -A "$USER_AGENT" -o /dev/null -w '%{url_effective}' "$URL")
+          curl -fsSL --retry 5 --retry-all-errors --retry-delay 30 -A "$USER_AGENT" -o "$RUNNER_TEMP/extract.md5" "$FROM.md5"
           read -r MD5 NAME < "$RUNNER_TEMP/extract.md5" || true
           if ! [[ "$MD5" =~ ^[0-9a-f]{32}$ && "$NAME" =~ ^[A-Za-z0-9_-]+\.osm\.pbf$ ]]; then echo "::error::$FROM.md5 names no extract"; exit 1; fi
-          curl -fsSL --retry 5 --retry-delay 30 -A "$USER_AGENT" -r 0-131071 -o "$RUNNER_TEMP/extract.head" "$FROM"
+          curl -fsSL --retry 5 --retry-all-errors --retry-delay 30 -A "$USER_AGENT" -r 0-131071 -o "$RUNNER_TEMP/extract.head" "$FROM"
           # the reader goes with the plan, for the filter job's check of the filtered file's header
           cat > "$RUNNER_TEMP/plan/header.py" << 'EOF'
           # the replication time and sequence of a PBF file's OSMHeader block (its fields 32 and 33), the time as
@@ -1109,7 +1109,7 @@ jobs:
           K="$RUNNER_TEMP/keep"
           mkdir -p "$K/polys" "$K/heads" "$K/packs" "$K/out"
           jq -r '.regions[] | select(.windows != false) | "\(.id) \(.url)"' app/android/packs/regions.json | while read -r id url; do
-            curl -fsSL --retry 5 --retry-delay 30 -A "$USER_AGENT" -o "$K/polys/$id.poly" "${url%-latest.osm.pbf}.poly" < /dev/null
+            curl -fsSL --retry 5 --retry-all-errors --retry-delay 30 -A "$USER_AGENT" -o "$K/polys/$id.poly" "${url%-latest.osm.pbf}.poly" < /dev/null
             head -1 "$K/polys/$id.poly"
           done
           # each range of a part fetched through the API, as a draft's assets have no public URL (the parts' asset ids as
@@ -1245,7 +1245,7 @@ jobs:
           f=cache/packs/regions/grachten.atlas
           if [ ! -f "$f" ]; then
             mkdir -p cache/packs/regions
-            curl -fsSL --retry 3 -A "$USER_AGENT" -o "$f" https://github.com/atlas-maps-app/Atlas/releases/download/packs-renders/grachten.atlas
+            curl -fsSL --retry 3 --retry-all-errors -A "$USER_AGENT" -o "$f" https://github.com/atlas-maps-app/Atlas/releases/download/packs-renders/grachten.atlas
           fi
           echo "3ec8629e2d3f5708a604ada1592b4bc4a5dd722e69c2aaefa1cbafe5811593ec  $f" | sha256sum -c -
       - name: The references drawn
