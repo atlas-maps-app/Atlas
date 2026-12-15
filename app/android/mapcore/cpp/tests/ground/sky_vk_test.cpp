@@ -217,8 +217,9 @@ TEST_CASE(
         if (fx::FieldWorker* sky = fields->sky_worker(); sky != nullptr) sky->wait_idle();
     };
     // the horizon in view (12° down), the sun behind the camera: no glow lies over the clouds by day; nor do the
-    // ground's shadows, drawn sharp here: their blur's grid holds them all as far as the horizon, so coarse there that
-    // it spreads them some 40 CSS px up the sky (fx::blur_grid's clamp)
+    // ground's shadows, drawn sharp here: this low, the ones beside the eye, cut at the near plane, reach 120,000 CSS
+    // px out of the frame, and the one grid their blur has for them all (fx::blur_grid) is then 33 CSS px a texel, so
+    // the blur would carry the shadows below the horizon up over the sky
     style::CameraState camera = test::s1_camera(52.3746, 4.8840, 52.0, 78.0, 200.0);
     camera.parts |= style::camera_part::shadow_blur;
     const double density = camera.density;
