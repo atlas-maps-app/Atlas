@@ -5,9 +5,9 @@
 #include "frame/FrameBuilder.hpp"
 #include "frame/FrameLayout.hpp"
 #include "gpu/Descriptors.hpp"
+#include "passes/BuildingShader.hpp"
 #include "passes/Ground.hpp"
 #include "passes/Walls.hpp"
-#include "twin/building/BuildingShader.hpp"
 
 #include <algorithm>
 #include <cstring>

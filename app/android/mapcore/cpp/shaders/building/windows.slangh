@@ -1,6 +1,6 @@
 // A wall's windows (ENGINE.md step 4, the facades; render/amsterdam.py's _draw_building, its window rows; CP/geometry/
 // Walls.hpp's WindowWall), shared by the GPU (shaders/building/draw.slang's windows_cs, window_near_vs,
-// window_glass_vs, window_frames_vs) and the twin (CP/twin/building/BuildingShader.hpp compiles it as C++ after
+// window_glass_vs, window_frames_vs) and the twin (CP/passes/BuildingShader.hpp compiles it as C++ after
 // building.slangh). Not a module: draw.slang includes it after building.slangh.
 //
 // A windowed wall's record (a uint4 of the walls heap: BuildingWindowWall) names its wall's one-cell primitive, its

@@ -16,13 +16,13 @@
 #include "geometry/Walls.hpp"
 #include "load/Amsterdam.hpp"
 #include "load/Window.hpp"
+#include "passes/BuildingShader.hpp"
 #include "sun/Samples.hpp"
 #include "tests/base/require.hpp"
 #include "tests/building/fixture.hpp"
 #include "tests/tiles/support.hpp"
 #include "tiles/Payload.hpp"
 #include "tiles/layers/Buildings.hpp"
-#include "twin/building/BuildingShader.hpp"
 #include "twin/building/BuildingTile.hpp"
 
 #include <doctest/doctest.h>

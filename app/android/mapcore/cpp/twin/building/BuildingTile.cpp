@@ -5,7 +5,7 @@
 #include "base/pymath/PyMath.hpp"
 #include "geometry/ChurchWindows.hpp"
 #include "geometry/Ground.hpp"
-#include "twin/building/BuildingShader.hpp"
+#include "passes/BuildingShader.hpp"
 
 #include <algorithm>
 #include <bit>

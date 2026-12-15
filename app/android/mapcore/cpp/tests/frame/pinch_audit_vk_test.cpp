@@ -98,6 +98,7 @@
 #include "gpu/Offscreen.hpp"
 #include "load/Window.hpp"
 #include "osm/Overpass.hpp"
+#include "passes/BuildingShader.hpp"
 #include "passes/Ground.hpp"
 #include "passes/Walls.hpp"
 #include "scene/Cells.hpp"
@@ -118,7 +119,6 @@
 #include "tiles/Grid.hpp"
 #include "tiles/WorldIndex.hpp"
 #include "tiles/layers/Buildings.hpp"
-#include "twin/building/BuildingShader.hpp"
 #include "twin/building/BuildingTile.hpp"
 
 #include <doctest/doctest.h>

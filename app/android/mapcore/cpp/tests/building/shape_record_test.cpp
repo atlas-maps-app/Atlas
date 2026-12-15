@@ -4,7 +4,7 @@
 // for bit: each of its 16 outline points, its face plane's reciprocal depth there and the depth it draws at; its
 // colour, and whether the app asks about its building. Over random shapes of every count, lead, slot and span, at rest
 // and moving, on float and 24-bit depth, and under the painter switch.
-#include "twin/building/BuildingShader.hpp"
+#include "passes/BuildingShader.hpp"
 #include "view/Camera.hpp"
 
 #include <doctest/doctest.h>

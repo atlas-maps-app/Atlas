@@ -12,6 +12,7 @@
 #include "geometry/Walls.hpp"
 #include "load/Window.hpp"
 #include "osm/Overpass.hpp"
+#include "passes/BuildingShader.hpp"
 #include "style/Palette.hpp"
 #include "sun/Samples.hpp"
 #include "tests/base/require.hpp"
@@ -21,7 +22,6 @@
 #include "tiles/Grid.hpp"
 #include "tiles/Payload.hpp"
 #include "tiles/layers/Buildings.hpp"
-#include "twin/building/BuildingShader.hpp"
 #include "twin/building/BuildingTile.hpp"
 
 #include <doctest/doctest.h>

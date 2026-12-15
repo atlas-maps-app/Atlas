@@ -1,7 +1,7 @@
 // The buildings' twin (twin/building/BuildingTwin.hpp).
 #include "twin/building/BuildingTwin.hpp"
 
-#include "twin/building/BuildingShader.hpp"
+#include "passes/BuildingShader.hpp"
 
 #include <algorithm>
 #include <array>

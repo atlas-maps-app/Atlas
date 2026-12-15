@@ -14,6 +14,7 @@
 #include "geometry/Walls.hpp"
 #include "load/Levels.hpp"
 #include "load/Window.hpp"
+#include "passes/BuildingShader.hpp"
 #include "scene/Cells.hpp"
 #include "sun/Buckets.hpp"
 #include "sun/Samples.hpp"
@@ -24,7 +25,6 @@
 #include "tiles/Source.hpp"
 #include "tiles/Store.hpp"
 #include "tiles/layers/Buildings.hpp"
-#include "twin/building/BuildingShader.hpp"
 #include "twin/building/BuildingTile.hpp"
 
 #include <doctest/doctest.h>

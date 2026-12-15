@@ -10,13 +10,13 @@
 #include "frame/Ranks.hpp"
 #include "frame/Selectors.hpp"
 #include "gen/spirv/building/draw.hpp"
+#include "passes/BuildingShader.hpp"
 #include "scene/Cover.hpp"
 #include "scene/Packs.hpp"
 #include "scene/Residency.hpp"
 #include "style/Palette.hpp"
 #include "tiles/Style.hpp"
 #include "twin/Twin.hpp"
-#include "twin/building/BuildingShader.hpp"
 #include "twin/building/BuildingTwin.hpp"
 
 #include <algorithm>

@@ -1,5 +1,5 @@
 // The buildings' vertex stage (plan-vector D6, D7, D10; K10), shared by the GPU (shaders/building/walls.slang,
-// roofs.slang) and the twin (CP/twin/building/BuildingShader.hpp compiles it as C++ after base/hlsl.hpp and
+// roofs.slang) and the twin (CP/passes/BuildingShader.hpp compiles it as C++ after base/hlsl.hpp and
 // frame/FrameBlock.hpp), so the twin computes what the vertex stage draws. Not a module (its extension keeps
 // cmake/Shaders.cmake from compiling it alone): every module that draws buildings includes it after
 // shared/frame.slang.

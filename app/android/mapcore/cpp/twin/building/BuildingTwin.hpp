@@ -1,6 +1,6 @@
 // The buildings' twin (plan-vector D16's L1, K10): what the buildings pass draws at a frame, as the port's SVG
 // elements, into the twin's stream (twin/Twin.hpp). Every primitive the vertex stage draws (its shader's own text,
-// twin/building/BuildingShader.hpp, over the records the GPU reads, twin/building/BuildingTile.hpp) is one element: a
+// passes/BuildingShader.hpp, over the records the GPU reads, twin/building/BuildingTile.hpp) is one element: a
 // closed path of its corners as the vertex stage places them (CSS px, snapped at rest), and an n-gon (a flat top, a
 // skillion roof, a mansard's top, a deck, a cabin roof) one element of its whole ring when the frame draws any of its
 // triangles; filled with its face's light, stroked as the port strokes it (a wall's cell, a skillion's or a houseboat's
@@ -22,8 +22,8 @@
 #pragma once
 
 #include "frame/FrameBlock.hpp"
+#include "passes/BuildingShader.hpp"
 #include "twin/Twin.hpp"
-#include "twin/building/BuildingShader.hpp"
 #include "twin/building/BuildingTile.hpp"
 
 #include <array>

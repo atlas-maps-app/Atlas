@@ -4,8 +4,8 @@
 // shape's boundary at every corner angle, needles included, and a dense grid of points must fall inside the outline
 // exactly where they fall inside the true shape, but for points that close to its boundary.
 #include "base/pymath/PyMath.hpp"
+#include "passes/BuildingShader.hpp"
 #include "tests/base/require.hpp"
-#include "twin/building/BuildingShader.hpp"
 
 #include <doctest/doctest.h>
 
