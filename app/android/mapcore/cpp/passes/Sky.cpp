@@ -61,11 +61,6 @@ namespace {
     return {folded(0xFF9E5AU, 0.0F), folded(0xFF9E5AU, 0.28F)};
 }
 
-/// The twin's ARGB of an RGBA8 stop.
-[[nodiscard]] std::uint32_t argb_of(std::uint32_t rgba) noexcept {
-    return (rgba & 0xFF00'FF00U) | ((rgba & 0xFFU) << 16U) | ((rgba >> 16U) & 0xFFU);
-}
-
 /// The sun's disc's colour (opaque).
 constexpr std::uint32_t sun_disc_rgb = 0xFFFDF4U;
 /// The disc's radius and the city's glow's rise above the horizon (CSS px).
@@ -232,76 +227,6 @@ void Ground::record_sky_layer(const frame::Recording& r) {
         push();
         cmd.draw(3, 1, 0, 0);
         r.counters.draw("ground city glow", 1);
-    }
-}
-
-void Ground::emit_sky(const frame::FrameState& state, twin::Stream& out) const {
-    if (!state.view) return;
-    const style::ThemeBlock& th = state.theme;
-    auto argb = [](const style::Rgb8& c) {
-        return 0xFF00'0000U | (std::uint32_t{c.r} << 16U) | (std::uint32_t{c.g} << 8U) | c.b;
-    };
-    const std::array<float, 2> offsets{0.0F, 1.0F};
-    const std::array<std::uint32_t, 2> colours{argb(th.sky_top), argb(th.sky_horizon)};
-    const std::int32_t sky = out.gradient(
-        {.id = "sky",
-         .radial = false,
-         .coords = {0.0F, static_cast<float>(frame_.sky_y1), 0.0F, static_cast<float>(frame_.sky_y2), 0.0F},
-         .units = twin::Units::user_space,
-         .offsets = offsets,
-         .colours = colours});
-    out.at(slot(geo::group::sky, 0, geo::sky_sub::gradient), out.root());
-    twin::Style s;
-    s.fill = twin::Paint::gradient(sky);
-    const auto width = static_cast<float>(state.view->camera().width());
-    out.rect(s, 0.0F, 0.0F, width, static_cast<float>(state.view->camera().height()));
-    // sky_layer: the clouds' shadows and the clouds, the sun's glow and its disc, the city's glow
-    // (ScreenLayers.skyLayer)
-    const GroundFrame& f = frame_;
-    if (f.clouds) {
-        out.at(slot(geo::group::sky, 0, geo::sky_sub::sun), out.root());
-        twin::Style c;
-        c.fill = twin::Paint::colour(0xFF00'0000U);
-        const auto bottom = static_cast<float>(f.sky_bottom);
-        out.rect(c, 0.0F, 0.0F, width, bottom, 0.0F, 0.0F, {.filter = out.filter("cloudsh2")});
-        out.rect(c, 0.0F, 0.0F, width, bottom, 0.0F, 0.0F, {.filter = out.filter("cloudf")});
-    }
-    if (f.glow) {
-        const std::array<std::uint32_t, 3> stops = sun_stops(f.overcast);
-        const std::array<std::uint32_t, 3> glow_colours{argb_of(stops[0]), argb_of(stops[1]), argb_of(stops[2])};
-        const std::array<float, 3> glow_offsets{0.0F, 0.25F, 1.0F};
-        const std::int32_t glow = out.gradient({.id = "sunglow",
-                                                .radial = true,
-                                                .coords = {0.5F, 0.5F, 0.5F, 0.5F, 0.5F},
-                                                .units = twin::Units::bounding_box,
-                                                .offsets = glow_offsets,
-                                                .colours = glow_colours});
-        out.at(slot(geo::group::sky, 0, geo::sky_sub::sun), out.root());
-        twin::Style g;
-        g.fill = twin::Paint::gradient(glow);
-        const auto x = static_cast<float>(f.glow_x);
-        const auto y = static_cast<float>(f.glow_y);
-        out.circle(g, x, y, static_cast<float>(f.glow_r));
-        if (!f.overcast) {
-            twin::Style d;
-            d.fill = twin::Paint::colour(0xFF00'0000U | sun_disc_rgb);
-            out.circle(d, x, y, static_cast<float>(sun_disc_r));
-        }
-    }
-    if (f.city_glow) {
-        const std::array<std::uint32_t, 2> stops = city_stops();
-        const std::array<std::uint32_t, 2> city_colours{argb_of(stops[0]), argb_of(stops[1])};
-        const std::int32_t city =
-            out.gradient({.id = "cityglow",
-                          .radial = false,
-                          .coords = {0.0F, static_cast<float>(f.city_y1), 0.0F, static_cast<float>(f.city_y2), 0.0F},
-                          .units = twin::Units::user_space,
-                          .offsets = offsets, // 0 and 1, as the sky's
-                          .colours = city_colours});
-        out.at(slot(geo::group::sky, 0, geo::sky_sub::city), out.root());
-        twin::Style c;
-        c.fill = twin::Paint::gradient(city);
-        out.rect(c, 0.0F, 0.0F, width, static_cast<float>(f.sky_bottom));
     }
 }
 

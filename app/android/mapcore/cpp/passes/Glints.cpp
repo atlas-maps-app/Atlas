@@ -218,14 +218,4 @@ void Ground::record_wind_glints(const frame::Recording& r) {
     r.counters.draw("ground glints", 1);
 }
 
-void Ground::emit_wind_glints(const frame::FrameState& state, twin::Stream& out, std::int32_t water) const {
-    if (!frame_.wind_glints || !state.view) return;
-    const view::Camera& cam = state.view->camera();
-    out.at(slot(geo::group::water_top, 0, geo::water_sub::glints), water);
-    twin::Style s;
-    s.fill = twin::Paint::colour(0xFF00'0000U);
-    out.rect(s, 0.0F, 0.0F, static_cast<float>(cam.width()), static_cast<float>(cam.height()), 0.0F, 0.0F,
-             {.opacity = static_cast<float>(frame_.wind_glints_opacity), .filter = out.filter("glint0")});
-}
-
 } // namespace atlas::passes

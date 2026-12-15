@@ -131,18 +131,4 @@ void Ground::record_glitter(const frame::Recording& r) {
     r.counters.draw("ground glitter", std::uint64_t{w.glint_count} * 2, w.glint_count);
 }
 
-void Ground::emit_glitter(const frame::FrameState& state, twin::Stream& out, std::int32_t water) const {
-    const GroundFrame& f = frame_;
-    if (f.glints.empty() || !state.view) return;
-    const tiles::ReflectionsStyle& rs = f.tiles.front().ground->reflection_style;
-    const std::int32_t group = out.group({.node = {.blend = twin::Blend::screen}, .parent = water});
-    out.at(slot(geo::group::water_top, 0, geo::water_sub::glitter), group);
-    twin::Style s;
-    s.fill = twin::Paint::colour(0xFF00'0000U | rs.glitter);
-    for (const Glint& g : f.glints) {
-        out.ellipse(s, static_cast<float>(g.cx), static_cast<float>(g.cy), static_cast<float>(g.rx),
-                    static_cast<float>(g.ry), {.opacity = static_cast<float>(g.opacity)});
-    }
-}
-
 } // namespace atlas::passes

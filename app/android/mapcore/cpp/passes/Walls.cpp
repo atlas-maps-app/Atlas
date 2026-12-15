@@ -552,11 +552,9 @@ void Buildings::emit(const frame::FrameState& state, twin::Stream& out, std::uin
     const std::uint32_t me = index();
     scene::Heaps& heaps = *state.heaps;
     // the objects group: the port's `<g stroke-linejoin="round">`, with its `mat` filter where the moment has weather
-    // (the renders' wx), under the frame's root (its clip to the frame). The frame will emit it for every objects pass
-    // (K7); until then the pass's own, shaped the same.
+    // (the renders' wx)
     const bool wx = (state.block.theme.flags.x & shaders::THEME_WEATHER) != 0U;
-    const std::int32_t objects =
-        out.group({.node = {.filter = wx ? out.filter("mat") : twin::none}, .parent = out.root()});
+    const std::int32_t objects = out.group({.node = {.filter = wx ? out.filter("mat") : twin::none}});
     const ShopGlass shop_glass = shop_glass_of(state);
     // the glass's gradients, by day with weather (amsterdam.py's defs: `glass` by the sky's cover, then `glassLit`)
     twin::WindowGradients gradients;

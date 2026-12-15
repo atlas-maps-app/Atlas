@@ -25,7 +25,6 @@
 #include <bit>
 #include <cmath>
 #include <cstdint>
-#include <format>
 #include <vector>
 
 namespace atlas::passes {
@@ -93,7 +92,7 @@ void Ground::decide_rings(const view::Camera& cam, const frame::FrameState& stat
     // the glints' bands at eye level: long and broad near the eye, thin toward the horizon
     const bool eye = cam.forward().y > -0.25 && 0 < hy && hy < h;
     if (!eye) {
-        f.ring_bands.push_back({.y0 = 0, .y1 = h, .tx = 0, .kx = 1, .ky = 1, .index = -1});
+        f.ring_bands.push_back({.y0 = 0, .y1 = h, .tx = 0, .kx = 1, .ky = 1});
         return;
     }
     double z = 4.0;
@@ -115,8 +114,7 @@ void Ground::decide_rings(const view::Camera& cam, const frame::FrameState& stat
                                         .y1 = y0p + printed(y1 - top, 1),
                                         .tx = 37.0 * static_cast<double>(band),
                                         .kx = printed(k, 3),
-                                        .ky = printed(k * fk, 3),
-                                        .index = band});
+                                        .ky = printed(k * fk, 3)});
             }
             ++band;
         }
@@ -199,21 +197,6 @@ void Ground::record_rings(const frame::Recording& r) {
     cmd.pushConstants<layouts::ground_ground::PushConstants>(*pipelines_->layout, frame::push_stages, 0, pc);
     cmd.draw(3, 1, 0, 0);
     r.counters.draw("ground rings", 1);
-}
-
-void Ground::emit_rings(const frame::FrameState& state, twin::Stream& out, std::int32_t water) const {
-    const GroundFrame& f = frame_;
-    if (f.ring_bands.empty() || !state.view) return;
-    const tiles::DrizzleStyle& d = f.tiles.front().ground->drizzle_style;
-    const auto w = static_cast<float>(state.view->camera().width());
-    const std::int32_t rings = out.pattern("rings");
-    out.at(slot(geo::group::water_top, 0, geo::water_sub::rings), water);
-    for (const RingBand& b : f.ring_bands) {
-        twin::Style s;
-        s.fill = twin::Paint::pattern(b.index < 0 ? rings : out.pattern(std::format("rings{}", b.index)));
-        out.rect(s, 0.0F, static_cast<float>(b.y0), w, static_cast<float>(b.y1 - b.y0), 0.0F, 0.0F,
-                 {.opacity = static_cast<float>(d.opacity)});
-    }
 }
 
 } // namespace atlas::passes

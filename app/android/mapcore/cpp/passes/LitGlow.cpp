@@ -732,37 +732,4 @@ void Ground::record_lit(const frame::Recording& r) {
     if (!plan.cores.empty()) draw(geo::pools_sub::cores, 2U, core_opacity, "ground lit cores");
 }
 
-void Ground::emit_lit(twin::Stream& out) const {
-    const GroundFrame& f = frame_;
-    if (f.lit_runs.empty()) return;
-    twin::Style s;
-    s.cap = twin::Cap::round;
-    s.join = twin::Join::round;
-    std::vector<twin::Point> points;
-    const auto runs = [&](bool core) {
-        for (const LitRun& r : f.lit_runs) {
-            points.clear();
-            for (std::uint32_t k = 0; k < r.count; ++k) {
-                const view::Vec2& q = f.lit_run_points[r.first + k];
-                points.push_back({.x = static_cast<float>(q.x), .y = static_cast<float>(q.y)});
-            }
-            s.stroke_width = static_cast<float>(core ? r.core : r.width);
-            out.path(s, points, false);
-        }
-    };
-    const std::int32_t glow = out.group({.node = {.opacity = static_cast<float>(f.lit_opacity),
-                                                  .blend = twin::Blend::screen,
-                                                  .filter = out.filter("litglow")},
-                                         .parent = out.root()});
-    out.at(slot(geo::group::pools, 0, geo::pools_sub::glow), glow);
-    s.stroke = twin::Paint::colour(0xFF00'0000U | glow_rgb);
-    runs(false);
-    if (!f.wet) return;
-    const std::int32_t cores =
-        out.group({.node = {.opacity = core_opacity, .blend = twin::Blend::screen}, .parent = out.root()});
-    out.at(slot(geo::group::pools, 0, geo::pools_sub::cores), cores);
-    s.stroke = twin::Paint::colour(0xFF00'0000U | core_rgb);
-    runs(true);
-}
-
 } // namespace atlas::passes

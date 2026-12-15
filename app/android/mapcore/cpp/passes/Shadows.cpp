@@ -13,9 +13,9 @@
 // stencil's shadow bit at the shadows' painter depth (not where a nearer object was drawn), and one triangle over the
 // frame composites th['shadow'] at shadow_op where the bit is set, clearing it.
 //
-// The twin draws the port's own polygons: sun::shadows_of over the tile's casters (K8's hull2 of the footprint and its
-// moved top, rounded to millimetres), each kept where Camera.poly keeps it (900 px of margin for a solid's, 40 for a
-// tree's), in `<g opacity fill filter>` at the shadows' slot.
+// The tests hold them to the port's own polygons: sun::shadows_of over the tile's casters (K8's hull2 of the footprint
+// and its moved top, rounded to millimetres), each kept where Camera.poly keeps it (900 px of margin for a solid's, 40
+// for a tree's).
 //
 // The soft shadows. Where the moment blurs them (th['shadow_blur']: 2.6 overcast, 0.6 with the sun between clouds, so
 // every daytime moment the app shows), the renders draw the group through `sblur`, and the port's raster blurs it on
@@ -85,10 +85,6 @@ namespace {
     if (d2 < r2 * (1 - 1e-9)) return false;
     if (d2 > r2 * (1 + 1e-9)) return true;
     return pm::hypot(dx, dz) > radius;
-}
-
-[[nodiscard]] std::uint32_t argb(const style::Rgb8& c) noexcept {
-    return 0xFF00'0000U | (std::uint32_t{c.r} << 16U) | (std::uint32_t{c.g} << 8U) | c.b;
 }
 
 using Push = layouts::ground_ground::PushConstants;
@@ -896,191 +892,6 @@ void Ground::record_woods(const frame::Recording& r) {
     cmd.pushConstants<layouts::ground_ground::PushConstants>(*pipelines_->layout, frame::push_stages, 0, pc);
     cmd.draw(3, 1, 0, 0);
     r.counters.draw("ground woods' shadows", 1);
-}
-
-void Ground::emit_park_shadows(const frame::FrameState& state, twin::Stream& out, std::int32_t above) const {
-    const GroundFrame& f = frame_;
-    if (!state.view || (!f.woods && f.track_shadows.empty())) return;
-    const view::Camera& cam = state.view->camera();
-    const style::ThemeBlock& th = state.theme;
-    TwinPlacer pr(state, cam);
-    std::vector<twin::Point> points;
-    std::vector<twin::Subpath> subpaths;
-    std::vector<std::uint32_t> ends;
-    const double l0 = f.light[0];
-    const double l1 = f.light[1];
-    const double l2 = f.light[2];
-    if (f.woods) {
-        // woods.draw's shadows, one path: each drawn tree's 12-gon about its trunk moved by the shadow of 0.72 of its
-        // height, as Camera.poly keeps it, in S['woods']'s order
-        struct Tree {
-            std::uint32_t index;
-            std::uint32_t tile;
-            std::uint32_t tree;
-        };
-        std::vector<Tree> trees;
-        for (std::uint32_t ti = 0; ti < f.tiles.size(); ++ti) {
-            const DrawnTile& t = f.tiles[ti];
-            const geo::GroundTile& g = *t.ground;
-            for (std::uint32_t i = 0; i < g.woods.size(); ++i) {
-                if (f.shadow_drawn[t.shadows + g.woods_first() + i] != 0) {
-                    trees.push_back({.index = g.woods[i].index, .tile = ti, .tree = i});
-                }
-            }
-        }
-        std::ranges::stable_sort(trees, {}, &Tree::index);
-        std::array<geo::P2, 12> ring{};
-        std::vector<view::Vec3> cs;
-        std::vector<view::Vec2> sp;
-        for (const Tree& e : trees) {
-            const DrawnTile& t = f.tiles[e.tile];
-            const geo::ShadowTree& n = t.ground->woods[e.tree];
-            // ox = -L[0] / L[1] * n['h'] * 0.72; (n['x'] + ox + r * 0.95 * math.cos(a), 0.12, ...) for a = k · π / 6
-            const double ox = -l0 / l1 * n.h * 0.72;
-            const double oz = -l2 / l1 * n.h * 0.72;
-            for (std::size_t k = 0; k < ring.size(); ++k) {
-                const double a = (static_cast<double>(k) * pm::pi) / 6;
-                ring.at(k) = {.x = n.x + ox + (n.r * 0.95 * pm::cos(a)), .z = n.z + oz + (n.r * 0.95 * pm::sin(a))};
-            }
-            const ProjectedPoly p = project_poly(cam, ring, 0.12, 40, cs, sp);
-            if (p.points < 3 || !p.inside) continue;
-            if (pr.ring(t, ring, 0.12, points) >= 3) ends.push_back(static_cast<std::uint32_t>(points.size()));
-        }
-        std::uint32_t start = 0;
-        for (const std::uint32_t e : ends) {
-            subpaths.push_back({.points = std::span<const twin::Point>(points).subspan(start, e - start)});
-            start = e;
-        }
-        if (!subpaths.empty()) {
-            out.at(slot(geo::group::over + 4, 0, 0), above);
-            twin::Style s;
-            s.fill = twin::Paint::colour(argb(th.shadow));
-            out.path(s, subpaths, {.opacity = static_cast<float>(printed(th.shadow_opacity, 2))});
-        }
-    }
-    // coasters.draw's shadows, each its own path: round-capped, at shadow_op · .9
-    const auto opacity = static_cast<float>(printed(th.shadow_opacity * 0.9, 2));
-    const double kx = -l0 / l1;
-    const double kz = -l2 / l1;
-    for (std::size_t j = 0; j < f.track_shadows.size(); ++j) {
-        const TrackShadow& e = f.track_shadows[j];
-        const DrawnTile& t = f.tiles[e.tile];
-        const geo::GroundTile& g = *t.ground;
-        const geo::Polyline& pl = g.polylines[g.tracks[e.track].polyline];
-        points.clear();
-        if (e.post) {
-            // from its foot along the ground: (b, 0.12) to (b + off(yb), 0.12)
-            const geo::P2 b = g.points[pl.first + e.first];
-            const double y = g.heights[pl.height + e.first];
-            const auto q0 = pr.at(t, b, 0.12);
-            const auto q1 = pr.at(t, {.x = b.x + (kx * y), .z = b.z + (kz * y)}, 0.12);
-            if (!q0 || !q1) continue;
-            points.push_back(*q0);
-            points.push_back(*q1);
-        } else {
-            for (std::uint32_t k = e.first; k < e.first + e.count; ++k) {
-                const geo::P2 p = g.points[pl.first + k];
-                const double y = g.heights[pl.height + k];
-                if (const auto q = pr.at(t, {.x = p.x + (kx * y), .z = p.z + (kz * y)}, 0.12)) points.push_back(*q);
-            }
-            if (points.size() < 2) continue;
-        }
-        const std::array<twin::Subpath, 1> path{{{.points = points, .closed = false}}};
-        out.at(slot(geo::group::over + 4, static_cast<std::uint32_t>(1 + j), 0), above);
-        twin::Style s;
-        s.fill = twin::Paint{};
-        s.stroke = twin::Paint::colour(argb(th.shadow));
-        s.stroke_width = static_cast<float>(e.width);
-        s.cap = twin::Cap::round;
-        out.path(s, path, {.opacity = opacity});
-    }
-}
-
-void Ground::emit_shadows(const frame::FrameState& state, twin::Stream& out) const {
-    if (!frame_.shadows || !state.view) return;
-    const style::ThemeBlock& th = state.theme;
-    const view::Camera& cam = state.view->camera();
-    TwinPlacer pr(state, cam);
-    const sun::Sun light{.x = frame_.sun_x, .y = frame_.sun_y, .z = frame_.sun_z};
-    // the port's polygons, per tile
-    struct Cast {
-        std::uint32_t tile;
-        sun::TileShadows shadows;
-    };
-    std::vector<Cast> all;
-    for (std::uint32_t t = 0; t < frame_.tiles.size(); ++t) {
-        const geo::GroundTile& g = *frame_.tiles[t].ground;
-        if (g.casters == nullptr || g.no_shadows) continue;
-        all.push_back({.tile = t, .shadows = sun::shadows_of(g.casters->solids, g.casters->trees, light, {})});
-    }
-    // the polygons in the renders' loops' order over every tile: S['buildings'], S['parts'], then S['trees']
-    struct Polygon {
-        std::uint64_t order;
-        std::uint32_t cast;
-        std::uint32_t index;
-    };
-    std::vector<Polygon> polygons;
-    for (std::uint32_t c = 0; c < all.size(); ++c) {
-        const geo::GroundTile& g = *frame_.tiles[all[c].tile].ground;
-        const sun::TileShadows& s = all[c].shadows;
-        for (std::uint32_t p = 0; p < s.size(); ++p) {
-            const bool tree = s.kind[p] == sun::ShadowKind::tree;
-            const std::vector<std::uint64_t>& order = tree ? g.tree_order : g.solid_order;
-            const std::uint32_t owner = s.owner[p];
-            polygons.push_back(
-                {.order = owner < order.size() ? order[owner] : ~std::uint64_t{0}, .cast = c, .index = p});
-        }
-    }
-    std::ranges::stable_sort(polygons, {}, &Polygon::order);
-    std::vector<geo::P2> ring;
-    std::vector<twin::Point> points;
-    std::vector<std::uint32_t> ends;
-    std::vector<view::Vec3> cs;
-    std::vector<view::Vec2> sp;
-    for (const Polygon& q : polygons) {
-        const DrawnTile& t = frame_.tiles[all[q.cast].tile];
-        const geo::GroundTile& g = *t.ground;
-        const sun::TileShadows& s = all[q.cast].shadows;
-        const std::uint32_t p = q.index;
-        const bool tree = s.kind[p] == sun::ShadowKind::tree;
-        // the radius cut by the caster's centroid or trunk
-        if (frame_.engine) {
-            geo::P2 at;
-            if (tree) {
-                at = {.x = g.casters->trees.x[s.owner[p]], .z = g.casters->trees.z[s.owner[p]]};
-            } else {
-                const std::span<const double> xs = g.casters->solids.xs(s.owner[p]);
-                const std::span<const double> zs = g.casters->solids.zs(s.owner[p]);
-                ring.clear();
-                for (std::size_t k = 0; k < xs.size(); ++k) ring.push_back({xs[k], zs[k]});
-                at = geo::centroid(ring);
-            }
-            if (far(at.x, at.z, frame_.target_x, frame_.target_z, frame_.radius)) continue;
-        }
-        // cam.poly(..., margin): kept where its near-clipped projection reaches within the margin
-        ring.clear();
-        const std::span<const double> xs = s.xs(p);
-        const std::span<const double> zs = s.zs(p);
-        for (std::size_t k = 0; k < xs.size(); ++k) ring.push_back({xs[k], zs[k]});
-        const ProjectedPoly pp = project_poly(cam, ring, s.y[p], tree ? 40.0 : 900.0, cs, sp);
-        if (pp.points < 3 || !pp.inside) continue;
-        if (pr.ring(t, ring, s.y[p], points) >= 3) {
-            ends.push_back(static_cast<std::uint32_t>(points.size()));
-        }
-    }
-    // `<g opacity="%.2f" fill="..." filter="url(#sblur)">` around one path each (the blur where the moment has one)
-    if (ends.empty()) return;
-    const std::int32_t blur = th.shadow_blur > 0 ? out.filter("sblur") : twin::none;
-    const std::int32_t group = out.group(
-        {.node = {.opacity = static_cast<float>(printed(th.shadow_opacity, 2)), .filter = blur}, .parent = out.root()});
-    out.at(slot(geo::group::shadow, 0, 0), group);
-    twin::Style style;
-    style.fill = twin::Paint::colour(argb(th.shadow));
-    std::uint32_t start = 0;
-    for (const std::uint32_t e : ends) {
-        out.path(style, std::span<const twin::Point>(points).subspan(start, e - start), true);
-        start = e;
-    }
 }
 
 } // namespace atlas::passes

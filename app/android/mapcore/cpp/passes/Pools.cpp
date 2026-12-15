@@ -48,11 +48,6 @@ namespace {
     return {folded(0xFFB45EU, 0.55F), folded(0xFFA848U, 0.18F), folded(0xFFA848U, 0.0F)};
 }
 
-/// The twin's ARGB of an RGBA8 stop.
-[[nodiscard]] std::uint32_t argb_of(std::uint32_t rgba) noexcept {
-    return (rgba & 0xFF00'FF00U) | ((rgba & 0xFFU) << 16U) | ((rgba >> 16U) & 0xFFU);
-}
-
 /// A pool's radius about its lamp's foot (m).
 constexpr double pool_reach = 10.0;
 
@@ -146,27 +141,6 @@ void Ground::record_pools(const frame::Recording& r) {
     cmd.pushConstants<layouts::ground_ground::PushConstants>(*pipelines_->layout, frame::push_stages, 0, pc);
     cmd.draw(6, w.lamp_pool_count, 0, 0);
     r.counters.draw("ground lamp pools", std::uint64_t{w.lamp_pool_count} * 2, w.lamp_pool_count);
-}
-
-void Ground::emit_pools(twin::Stream& out) const {
-    const GroundFrame& f = frame_;
-    if (f.lamp_pools.empty()) return;
-    const std::array<std::uint32_t, 3> stops = pool_stops();
-    const std::array<std::uint32_t, 3> colours{argb_of(stops[0]), argb_of(stops[1]), argb_of(stops[2])};
-    const std::array<float, 3> offsets{0.0F, 0.5F, 1.0F};
-    const std::int32_t pool = out.gradient({.id = "pool",
-                                            .radial = true,
-                                            .coords = {0.5F, 0.5F, 0.5F, 0.5F, 0.5F},
-                                            .units = twin::Units::bounding_box,
-                                            .offsets = offsets,
-                                            .colours = colours});
-    out.at(slot(geo::group::pools, 0, geo::pools_sub::lamps), out.root());
-    twin::Style s;
-    s.fill = twin::Paint::gradient(pool);
-    for (const LampPool& p : f.lamp_pools) {
-        out.ellipse(s, static_cast<float>(p.cx), static_cast<float>(p.cy), static_cast<float>(p.rx),
-                    static_cast<float>(p.ry));
-    }
 }
 
 } // namespace atlas::passes

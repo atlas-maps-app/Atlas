@@ -1,7 +1,7 @@
 // The frame's passes (plan-vector D19, D5.6, D5.12). Every pass of the renderer is a Pass in its own CP/passes/ file,
-// registered by one line in CP/frame/PassRegistry.cpp (the coordinator's lines), and owns its pipelines, its shaders,
-// its stage-T builder (build: a tile's geometry, once, on a worker) and its twin emitter (emit: the primitives it
-// draws, on the CPU, for L1 and VK check), so feature packages never edit each other's files or the core's base.
+// registered by one line in CP/frame/PassRegistry.cpp (the coordinator's lines), and owns its pipelines, its shaders
+// and its stage-T builder (build: a tile's geometry, once, on a worker), so feature packages never edit each other's
+// files or the core's base.
 //
 // A frame (CP/frame/FrameBuilder.cpp) records every pass's phases in D5.12's order: the offscreen passes; the main
 // pass's scene subpass, opaque objects front to back at their true depth with the objects bit, then the opaque ground
@@ -277,7 +277,8 @@ public:
         return {};
     }
 
-    /// The twin (D16's L1): the primitives phase `phase` draws at the frame, in its order, as G1's model, on the CPU.
+    /// The twin: the primitives phase `phase` draws at the frame, in its order, on the CPU. Two passes have one, the
+    /// buildings and the ground (its lines alone), and only their tests call it.
     virtual void emit(const FrameState& state, twin::Stream& out, std::uint32_t phase) const {
         (void)state;
         (void)out;

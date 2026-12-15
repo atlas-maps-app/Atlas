@@ -194,36 +194,8 @@ Box cell_test(const view::Camera& cam, const geo::CellBox& c) {
     return Box::unknown;
 }
 
-// ---------------------------------------------------------------- the twin's projections and prints
-
-std::size_t twin_ring(const twin::Projector& projector, const shaders::TilePlace& place, std::span<const geo::P2> ring,
-                      geo::P2 origin, double y, std::vector<twin::Point>& out) {
-    // the vertex stage's float camera coordinates of each point, clipped at the near plane as Camera.poly clips
-    const float near = projector.camera().frame.w;
-    std::vector<hlsl::float3> ks;
-    ks.reserve(ring.size() + 2);
-    auto k_of = [&](const geo::P2& p) {
-        const hlsl::float3 local = {static_cast<float>(p.x - origin.x), static_cast<float>(y),
-                                    static_cast<float>(p.z - origin.z)};
-        return projector.camera_of(place, local);
-    };
-    const std::size_t n = ring.size();
-    for (std::size_t i = 0; i < n; ++i) {
-        const hlsl::float3 a = k_of(ring[i]);
-        const hlsl::float3 b = k_of(ring[(i + 1) % n]);
-        const bool ai = a.z >= near;
-        const bool bi = b.z >= near;
-        if (ai) ks.push_back(a);
-        if (ai != bi) {
-            const float t = (near - a.z) / (b.z - a.z);
-            const hlsl::float3 c = {a.x + ((b.x - a.x) * t), a.y + ((b.y - a.y) * t), near};
-            ks.push_back(c);
-        }
-    }
-    if (ks.size() < 3) return 0;
-    for (const hlsl::float3& k : ks) out.push_back(projector.css(k));
-    return ks.size();
-}
+// ---------------------------------------------------------------- the lines' points as the renders place and print
+// them
 
 void twin_runs(const twin::Projector& projector, const shaders::TilePlace& place, std::span<const geo::P2> line,
                geo::P2 origin, double y, std::vector<twin::Point>& points, std::vector<std::uint32_t>& ends) {
@@ -258,35 +230,6 @@ bool TwinPlacer::exact(const DrawnTile& t) const noexcept {
     return t.tile != nullptr && state_.ground_frame && t.tile->frame == *state_.ground_frame;
 }
 
-std::size_t TwinPlacer::exact_ring(std::span<const geo::P2> ring, double y, std::vector<twin::Point>& out) {
-    // render/city.py:45 Camera.poly in double: each edge clipped at the near plane in camera coordinates, then pc
-    cs_.clear();
-    const std::size_t n = ring.size();
-    if (n == 0) return 0;
-    const double near = cam_.near();
-    const view::Vec3 first = cam_.cam({ring[0].x, y, ring[0].z});
-    view::Vec3 a = first;
-    for (std::size_t i = 1; i < n; ++i) {
-        const view::Vec3 b = cam_.cam({ring[i].x, y, ring[i].z});
-        ProjectedPoly::clip_edge(a, b, near, cs_);
-        a = b;
-    }
-    ProjectedPoly::clip_edge(a, first, near, cs_);
-    if (cs_.size() < 3) return 0;
-    for (const view::Vec3& k : cs_) out.push_back(point(cam_.pc(k)));
-    return cs_.size();
-}
-
-std::size_t TwinPlacer::ring(const DrawnTile& t, std::span<const geo::P2> ring, double y,
-                             std::vector<twin::Point>& out) {
-    if (exact(t)) return exact_ring(ring, y, out);
-    return twin_ring(projector_, t.place, ring, t.ground->origin, y, out);
-}
-
-std::size_t TwinPlacer::frame_ring(std::span<const geo::P2> ring, double y, std::vector<twin::Point>& out) {
-    return exact_ring(ring, y, out);
-}
-
 void TwinPlacer::runs(const DrawnTile& t, std::span<const geo::P2> line, double y, std::vector<twin::Point>& points,
                       std::vector<std::uint32_t>& ends) {
     if (!exact(t)) {
@@ -308,49 +251,6 @@ void TwinPlacer::runs(const DrawnTile& t, std::span<const geo::P2> line, double 
     }
     if (run == 1) points.pop_back();
     if (run > 1) ends.push_back(static_cast<std::uint32_t>(points.size()));
-}
-
-std::size_t TwinPlacer::poly(const DrawnTile& t, std::span<const view::Vec3> q, std::vector<twin::Point>& out) {
-    if (q.empty()) return 0;
-    cs_.clear();
-    if (exact(t)) {
-        // render/city.py:45 Camera.poly in double
-        const double near = cam_.near();
-        const view::Vec3 first = cam_.cam(q[0]);
-        view::Vec3 a = first;
-        for (std::size_t i = 1; i < q.size(); ++i) {
-            const view::Vec3 b = cam_.cam(q[i]);
-            ProjectedPoly::clip_edge(a, b, near, cs_);
-            a = b;
-        }
-        ProjectedPoly::clip_edge(a, first, near, cs_);
-        if (cs_.size() < 3) return 0;
-        for (const view::Vec3& k : cs_) out.push_back(point(cam_.pc(k)));
-        return cs_.size();
-    }
-    // the vertex stage's float camera, clipped as Camera.poly clips
-    const float near = projector_.camera().frame.w;
-    std::vector<hlsl::float3> ks;
-    auto k_of = [&](const view::Vec3& p) {
-        const hlsl::float3 local = {static_cast<float>(p.x - t.ground->origin.x), static_cast<float>(p.y),
-                                    static_cast<float>(p.z - t.ground->origin.z)};
-        return projector_.camera_of(t.place, local);
-    };
-    for (std::size_t i = 0; i < q.size(); ++i) {
-        const hlsl::float3 a = k_of(q[i]);
-        const hlsl::float3 b = k_of(q[(i + 1) % q.size()]);
-        const bool ai = a.z >= near;
-        const bool bi = b.z >= near;
-        if (ai) ks.push_back(a);
-        if (ai != bi) {
-            const float u = (near - a.z) / (b.z - a.z);
-            const hlsl::float3 c = {a.x + ((b.x - a.x) * u), a.y + ((b.y - a.y) * u), near};
-            ks.push_back(c);
-        }
-    }
-    if (ks.size() < 3) return 0;
-    for (const hlsl::float3& k : ks) out.push_back(projector_.css(k));
-    return ks.size();
 }
 
 std::optional<twin::Point> TwinPlacer::at(const DrawnTile& t, geo::P2 p, double y) const {
@@ -622,7 +522,7 @@ gpu::Result<void> Ground::build(scene::TileBuild& b) const {
                       .shadow_draw = gpu.shadow_draw,
                       .woods_draw = gpu.woods_draw};
     ground->thin_chunks = std::move(gpu.thin_chunks);
-    // the shadows' points are the GPU's now (the twin draws the port's own hulls from the casters)
+    // the shadows' points are the GPU's now
     ground->shadow_points = {};
     // every range first, then the writes (Heaps' writer holds a lock)
     scene::HeapRange ground_range;
@@ -2233,21 +2133,7 @@ void Ground::record_canopy(const frame::Recording& r) {
 void Ground::emit(const frame::FrameState& state, twin::Stream& out, std::uint32_t phase) const {
     if (phase != phase_opaque || !frame_.valid) return;
     out.layer(twin::Layer::ground);
-    // every element hangs from the frame's root group (the SVG's `<g clip-path="url(#vb)">`). render defines its `mat`
-    // filter with weather alone: draw_under's group names it always (without weather a reference to nothing, which
-    // the parser drops and the renders draw unfiltered), and render opens its group around the areas, the roads and
-    // draw_over only with weather
-    const std::int32_t mat = frame_.weather ? out.filter("mat") : twin::none;
-    const std::int32_t above = frame_.weather ? out.group({.node = {.filter = mat}, .parent = out.root()}) : out.root();
-    emit_sky(state, out);
-    emit_fills(state, out, mat, above);
-    emit_water(state, out);
-    emit_lines(state, out, above);
-    emit_park_shadows(state, out, above);
-    emit_shadows(state, out);
-    emit_quays(state, out);
-    emit_lit(out);
-    emit_pools(out);
+    emit_lines(state, out);
 }
 
 } // namespace atlas::passes

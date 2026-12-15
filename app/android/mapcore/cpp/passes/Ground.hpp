@@ -3,9 +3,9 @@
 // plate, the land cover and its canopy, the water (its two clips, its gradient and its tint), the areas, the roads,
 // the region's rails, big roads and marine works, the tram tracks and the bridges' lines, and the sun's shadows on the
 // ground as a stencil union. Its parts live in files of their own (Ground.cpp: the pass, the fills, the plate, the
-// decisions and the painter order; Roads.cpp: the roads' and the fills' twin; Lines.cpp: the lines; Water.cpp: the
-// water; Shadows.cpp: the shadows; Sky.cpp: the sky), and share one painter order, so every element of the ground takes
-// the slot the renders' order gives it (render/amsterdam.py:615 render; geometry/Ground.hpp's groups).
+// decisions and the painter order; Lines.cpp: the lines; Water.cpp: the water; Shadows.cpp: the shadows; Sky.cpp: the
+// sky), and share one painter order, so every element of the ground takes the slot the renders' order gives it
+// (render/amsterdam.py:615 render; geometry/Ground.hpp's groups).
 //
 // Each frame, on the render thread:
 //   - select: the renders' per-camera decisions over the fills of the cover's visible cells (stage F, in double, the
@@ -24,7 +24,7 @@
 //     shadows), each phase at its order among every pass's (ground_order below). Where the moment blurs the shadows,
 //     an offscreen phase first draws them into a mask on the port's filter grid and blurs it (Shadows.cpp).
 //
-// The twin (emit) writes the same elements as the port's SVG elements, at the frame's painter slots.
+// The twin (emit) writes the lines alone, at the frame's painter slots: a park's edge's test reads its dashes there.
 #pragma once
 
 #include "frame/FrameBlock.hpp"
@@ -244,7 +244,7 @@ struct QuayFace {
     double bz = 0;
     std::uint32_t bands = 0; ///< a bands' path's first sample, `columns` × 3 of them
     std::uint32_t columns = 0;
-    std::uint32_t colour = 0; ///< 0xRRGGBB, as the twin draws it (its sample's bit now)
+    std::uint32_t colour = 0; ///< 0xRRGGBB by its sample's bit now
     /// Its light lit and unlit (0xRRGGBB; a waterline's alike), and its sample's place where its light follows one (a
     /// wall's, a coping's), for the GPU's fade between a tile's bits.
     std::uint32_t lit = 0;
@@ -300,7 +300,7 @@ struct Reflection {
     std::uint32_t tile = 0;
     std::uint32_t first = 0;
     std::uint32_t count = 0;
-    std::uint32_t colour = 0; ///< 0xRRGGBB, as the twin draws it (its sample's bit now)
+    std::uint32_t colour = 0; ///< 0xRRGGBB by its sample's bit now
     std::uint32_t lit = 0;
     std::uint32_t unlit = 0;
     std::uint32_t sample = 0;
@@ -601,7 +601,6 @@ struct RingBand {
     double tx = 0;
     double kx = 1;
     double ky = 1;
-    std::int32_t index = -1; ///< its glint band's place (the pattern `rings%d`); -1: the whole frame's `rings`
 };
 
 /// A fill's decision byte: drawn (at the street's height for the water), drawn at its water level.
@@ -665,7 +664,6 @@ struct DecisionKey {
     [[nodiscard]] bool operator==(const DecisionKey&) const noexcept = default;
 };
 
-/// What the ground decided for a frame (select), shared by its parts and by the twin.
 /// Where the world draws (beyond 18 km, ENGINE.md step 5), the plate under one drawn tile's cell or tile: its entry in
 /// the tile table, and its west, north, east and south in the tile's metres (about its south-west corner).
 struct TilePlate {
@@ -676,6 +674,7 @@ struct TilePlate {
     float z1 = 0.0F;
 };
 
+/// What the ground decided for a frame (select), shared by its parts.
 struct GroundFrame {
     /// The parts the map leaves out this frame (the camera state's, style::camera_part): the ground decides none of
     /// its own of them, so none is laid or drawn.
@@ -850,30 +849,19 @@ struct PolyScratch {
     std::vector<view::Vec2> sp;
 };
 
-/// The twin's Camera.poly: a tile-local ring at height y as the vertex stage projects it (twin::Projector: the float
-/// camera, snapped at rest), clipped at the near plane in its camera coordinates as Camera.poly clips. Appends its CSS
-/// points to `out`; returns how many.
-std::size_t twin_ring(const twin::Projector& projector, const shaders::TilePlace& place,
-                      std::span<const geometry::P2> ring, geometry::P2 origin, double y, std::vector<twin::Point>& out);
-
 /// The twin's line_d: a polyline's runs of points ahead of the near plane, each a subpath of two points or more.
 /// Appends the points to `points` and each run's end (one past its last point) to `ends`.
 void twin_runs(const twin::Projector& projector, const shaders::TilePlace& place, std::span<const geometry::P2> line,
                geometry::P2 origin, double y, std::vector<twin::Point>& points, std::vector<std::uint32_t>& ends);
 
-/// Where the twin puts a tile's points (L1 holds them to the port's prints): for a tile in the frame drawn, the port's
-/// own arithmetic, the frame's double camera (view::Camera) with Camera.poly's near clip and line_d's runs, each point
-/// as the SVG prints it ('%.1f') when the camera rests, as the vertex stage snaps it; for a tile still in another frame
-/// while the frames blend, the vertex stage's float maths (twin::Projector over the tile's place).
+/// Where the twin puts a tile's lines' points: for a tile in the frame drawn, the port's own arithmetic, the frame's
+/// double camera (view::Camera) with line_d's runs, each point as the SVG prints it ('%.1f') when the camera rests, as
+/// the vertex stage snaps it; for a tile still in another frame while the frames blend, the vertex stage's float maths
+/// (twin::Projector over the tile's place).
 class TwinPlacer {
 public:
     /// The placer of a frame whose view is `cam` (state.view's camera).
     TwinPlacer(const frame::FrameState& state, const view::Camera& cam);
-    /// Camera.poly of tile `t`'s ring at height y (no margin test): appends its CSS points, returns how many (0 below
-    /// 3).
-    std::size_t ring(const DrawnTile& t, std::span<const geometry::P2> ring, double y, std::vector<twin::Point>& out);
-    /// A ring in the frame's own metres (the plate's).
-    std::size_t frame_ring(std::span<const geometry::P2> ring, double y, std::vector<twin::Point>& out);
     /// line_d of tile `t`'s polyline at height y: its runs of points ahead of the near plane, each of two points or
     /// more; appends the points and each run's end.
     void runs(const DrawnTile& t, std::span<const geometry::P2> line, double y, std::vector<twin::Point>& points,
@@ -884,20 +872,15 @@ public:
                 std::vector<std::uint32_t>& ends);
     /// Tile `t`'s point p at height y, as the vertex stage places it (none behind the near plane).
     [[nodiscard]] std::optional<twin::Point> at(const DrawnTile& t, geometry::P2 p, double y) const;
-    /// Camera.poly of tile `t`'s face of corners `q` (no margin test): appends its CSS points, returns how many (0
-    /// below 3).
-    std::size_t poly(const DrawnTile& t, std::span<const view::Vec3> q, std::vector<twin::Point>& out);
 
 private:
     [[nodiscard]] bool exact(const DrawnTile& t) const noexcept;
-    std::size_t exact_ring(std::span<const geometry::P2> ring, double y, std::vector<twin::Point>& out);
     /// A point of the port's arithmetic, printed at rest.
     [[nodiscard]] twin::Point point(view::Vec2 s) const;
 
     const frame::FrameState& state_;
     const view::Camera& cam_;
     twin::Projector projector_;
-    std::vector<view::Vec3> cs_;
 };
 
 /// render's `far` in engine mode: math.hypot(x - TX, z - TZ) > RAD, the squares deciding where they tell.
@@ -937,10 +920,6 @@ struct QuayColours {
 /// A colour between unlit and lit (0xRRGGBB) by `k`, as building_colour mixes them, packed RGBA8 opaque (r in the low
 /// byte).
 [[nodiscard]] std::uint32_t lit_mix(std::uint32_t lit, std::uint32_t unlit, double k) noexcept;
-
-/// A fill's or stroke's colour this frame as the SVG prints it (ARGB): its literal, or the theme's (a road's at night
-/// five times darker again).
-[[nodiscard]] std::uint32_t paint_argb(const geometry::Paint& paint, bool night, const style::ThemeBlock& th) noexcept;
 
 /// Python's '%.<decimals>f' of v read back as the SVG's reader reads it (the exact binary value rounded to nearest,
 /// ties to even): what the renders print.
@@ -1100,7 +1079,7 @@ public:
     [[nodiscard]] gpu::Result<void> build(scene::TileBuild& build) const override;
     void emit(const frame::FrameState& state, twin::Stream& out, std::uint32_t phase) const override;
 
-    /// The last frame's decisions (tests, and the twin).
+    /// The last frame's decisions (tests).
     [[nodiscard]] const GroundFrame& decided() const noexcept { return frame_; }
 #if defined(ATLAS_TESTS)
     /// The tests' look at the lines: the runs the last frame's words hold (at most 2^18, a segment's instance word's
@@ -1371,8 +1350,6 @@ private:
     /// stay) into the frame's words, its first word the theme colours' fourth (0: none).
     void write_palette(std::vector<std::uint32_t>& words, const frame::FrameState& state);
     void record_canopy(const frame::Recording& r);
-    // Roads.cpp: the fills' and the plate's twin
-    void emit_fills(const frame::FrameState& state, twin::Stream& out, std::int32_t mat, std::int32_t above) const;
     // Water.cpp
     [[nodiscard]] WaterPiece view_water(const view::Camera& cam, const geometry::GroundTile& g, std::uint32_t i,
                                         PolyScratch& s) const;
@@ -1412,12 +1389,10 @@ private:
     /// The water's clip cleared from the stencil: with weather (`weather`) after the water's elements, without after
     /// the app's map's streets, for which the water's plain draw keeps its count.
     void record_water_end(const frame::Recording& r, bool weather);
-    void emit_water(const frame::FrameState& state, twin::Stream& out) const;
     // Sky.cpp
     void decide_sky(const view::Camera& cam, const frame::FrameState& state);
     void record_sky(const frame::Recording& r);
     void record_sky_layer(const frame::Recording& r);
-    void emit_sky(const frame::FrameState& state, twin::Stream& out) const;
     /// Whether this frame draws the clouds through their filters: the frame decided them (frame_.clouds, in full
     /// mode) and the fields are bound, the sky's among them (FRAME_FIELDS, FRAME_SKY_FIELD).
     [[nodiscard]] bool clouds_filtered(const frame::FrameState& state) const noexcept;
@@ -1428,7 +1403,7 @@ private:
     void write_lines(const frame::FrameState& state, std::vector<std::uint32_t>& words, std::uint32_t& runs,
                      std::array<std::uint32_t, 2>& instances);
     void record_lines(const frame::Recording& r, std::uint32_t phase);
-    void emit_lines(const frame::FrameState& state, twin::Stream& out, std::int32_t above) const;
+    void emit_lines(const frame::FrameState& state, twin::Stream& out) const;
     // Shadows.cpp
     void decide_shadows(const DrawnTile& t, TileDecisions& d) const;
     /// woods.draw's trees whose shadows are drawn: by the radius cut, from 4 m, their crowns' centres within 30 px of
@@ -1439,7 +1414,6 @@ private:
     void decide_tracks();
     /// The woods' shadows' union at their slot, composited at shadow_op, within the over lines' draw.
     void record_woods(const frame::Recording& r);
-    void emit_park_shadows(const frame::FrameState& state, twin::Stream& out, std::int32_t above) const;
     // Quays.cpp
     /// water_layer's quay walls at the frame: each piece facing the camera within the radius cut, its wall lit by its
     /// sample, its bands, its waterline and its coping, as face() keeps them (frame_.quays).
@@ -1448,7 +1422,6 @@ private:
     /// direction) and the palette's quay walls.
     using QuaysMoment = std::array<std::uint8_t, sizeof(shaders::Theme) + (3 * sizeof(double)) + sizeof(std::uint32_t)>;
     [[nodiscard]] QuaysMoment quays_moment(const frame::FrameState& state) const;
-    void emit_quays(const frame::FrameState& state, twin::Stream& out) const;
     /// The quay walls' faces' records into the frame's words (each band of a bands' path its own), their colours lit
     /// and unlit mixed by their samples' bits and the tiles' fades.
     void write_quays(std::vector<std::uint32_t>& words);
@@ -1478,8 +1451,6 @@ private:
     /// and unlit mixed by their samples' bits and the tiles' fades.
     void write_reflections(std::vector<std::uint32_t>& words);
     void record_reflections(const frame::Recording& r);
-    /// The reflections' group (`<g filter="url(#ripple)" opacity=".92">`) in the water's clip group `water`.
-    void emit_reflections(const frame::FrameState& state, twin::Stream& out, std::int32_t water) const;
     // Ripple.cpp
     /// The ripple's objects (p.ripple), then its targets (make_ripple_targets: the layer, the buffers, the sets'
     /// writes).
@@ -1516,8 +1487,6 @@ private:
     /// The filter's 256 results at the moment (fx::glint_table) into the frame's words.
     void write_wind_glints(std::vector<std::uint32_t>& words, const frame::FrameState& state);
     void record_wind_glints(const frame::Recording& r);
-    /// The glints' rect (`<rect filter="url(#glint0)" opacity=rip/>`) in the water's clip group `water`.
-    void emit_wind_glints(const frame::FrameState& state, twin::Stream& out, std::int32_t water) const;
     // Glitter.cpp
     /// water_layer's sun glitter at the frame: by day under a clear sky, 260 glints about the point of the water that
     /// mirrors the sun to the eye, where it projects within reach of the picture (frame_.glints).
@@ -1525,8 +1494,6 @@ private:
     /// The glints' records into the frame's words, and each one's list of the glints whose boxes meet its.
     void write_glitter(std::vector<std::uint32_t>& words);
     void record_glitter(const frame::Recording& r);
-    /// The glitter's group (`<g fill="#FFF7E2" style="mix-blend-mode:screen">`) in the water's clip group `water`.
-    void emit_glitter(const frame::FrameState& state, twin::Stream& out, std::int32_t water) const;
     // Rings.cpp
     /// water_layer's drizzle on the canals at the frame: with th['wet'], the rings' pattern over the frame, or at eye
     /// level a band of it per glint band, scaled by the band's distance (frame_.ring_bands).
@@ -1550,12 +1517,10 @@ private:
     void record_lit_layer(const frame::Recording& r);
     /// The glow and the cores screened over the ground at their slots.
     void record_lit(const frame::Recording& r);
-    void emit_lit(twin::Stream& out) const;
     // Pools.cpp
     void decide_pools();
     void write_pools(std::vector<std::uint32_t>& words);
     void record_pools(const frame::Recording& r);
-    void emit_pools(twin::Stream& out) const;
     [[nodiscard]] gpu::Result<void> make_pool_pipelines(const frame::PassContext& context, Pipelines& p) const;
     /// The night's light by the maps (LightMap.cpp): which tiles' maps the frame draws, asking the baker for those it
     /// lacks; their words (each map's grid in camera coordinates, a word a lit block) with their blocks into the
@@ -1570,8 +1535,6 @@ private:
     void record_light(const frame::Recording& r);
     [[nodiscard]] gpu::Result<void> make_light_pipelines(const frame::PassContext& context, Pipelines& p) const;
     void record_rings(const frame::Recording& r);
-    /// The rings' rects (`<rect fill="url(#rings)" opacity=".55">`) in the water's clip group `water`.
-    void emit_rings(const frame::FrameState& state, twin::Stream& out, std::int32_t water) const;
     /// The soft shadows' objects (p.soft), then their targets (make_soft_targets: the samples, each entry's mask,
     /// grid and blur's buffers, the sets' writes).
     [[nodiscard]] gpu::Result<void> make_soft_shadows(const frame::PassContext& context, Pipelines& p) const;
@@ -1581,7 +1544,6 @@ private:
     [[nodiscard]] bool soft(const frame::FrameState& state) const noexcept;
     void record_shadow_mask(const frame::Recording& r);
     void record_shadows(const frame::Recording& r);
-    void emit_shadows(const frame::FrameState& state, twin::Stream& out) const;
 
     GroundFrame frame_;
     /// One element's place among the drawn tiles' (rank_across_scenes), its tile's pack aside: its group, its

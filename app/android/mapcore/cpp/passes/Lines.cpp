@@ -428,7 +428,7 @@ void Ground::record_lines(const frame::Recording& r, std::uint32_t phase) {
     lines(split, count - split);
 }
 
-void Ground::emit_lines(const frame::FrameState& state, twin::Stream& out, std::int32_t above) const {
+void Ground::emit_lines(const frame::FrameState& state, twin::Stream& out) const {
     if (!state.view) return;
     TwinPlacer placer(state, state.view->camera());
     std::vector<twin::Point> points;
@@ -463,7 +463,7 @@ void Ground::emit_lines(const frame::FrameState& state, twin::Stream& out, std::
                     {.points = std::span<const twin::Point>(points).subspan(start, e - start), .closed = false});
                 start = e;
             }
-            out.at(slot(s.group, stroke_order(t, i), s.sub), over_phase(s) ? above : out.root());
+            out.at(slot(s.group, stroke_order(t, i), s.sub));
             twin::Style st;
             st.fill = twin::Paint{};
             const geo::Rgba c = frame_.night ? s.paint.night : s.paint.day;

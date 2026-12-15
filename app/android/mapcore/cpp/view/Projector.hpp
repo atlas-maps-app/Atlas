@@ -2,8 +2,8 @@
 // compiled as C++ (shaders/shared/camera.slang, by frame/FrameBlock.hpp) from the frame block's float camera: a
 // tile-local point placed relative to the eye (the tile's TilePlace, composed in double), projected in float, snapped
 // to the SVG's print precision when the camera rests. What needs the GPU's own points on the CPU takes them from here:
-// the ground's placer (passes/Ground.hpp), the tests, and the passes' twins, whose emit (frame::Pass::emit) writes into
-// the twin's stream (twin/Twin.hpp) the CSS px its vertex stage computes.
+// the ground's placer (passes/Ground.hpp), the tests, and the two emitters left (frame::Pass::emit), which write into
+// the twin's stream (twin/Twin.hpp) the CSS px their vertex stages compute.
 #pragma once
 
 #include "frame/FrameBlock.hpp"
