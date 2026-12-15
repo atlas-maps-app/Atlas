@@ -6,7 +6,7 @@
 // outlines' segments), then the numbers' glyphs blended over it in their order on the samples their dilated quads cover
 // and their depth passes, each at the CPU's Slug coverage at the pixel's centre (text/SlugBands, through the identity
 // table), two levels apart at most there. The twin's elements are held to the port's by L1; here the GPU draws the
-// pass's records.
+// pass's records, and every plate among them (a face stroked in its own colour) has its number's glyphs.
 #if !defined(__ANDROID__)
 
 #include "base/pymath/PyMath.hpp"
@@ -32,8 +32,11 @@
 #include <doctest/doctest.h>
 
 #include <algorithm>
+#include <cstddef>
+#include <cstdint>
 #include <format>
 #include <memory>
+#include <set>
 #include <span>
 #include <string>
 #include <vector>
@@ -176,6 +179,14 @@ void check_frames(const style::CameraState& cam, const std::string& view, const 
                     texts += e.kind == twin::Op::text ? 1U : 0U;
                 }
                 const passes::Doors::Counts counts = s.doors->counts();
+                // the plates among the pass's faces, the only ones stroked, and the doors whose numbers' glyphs it
+                // draws (a number's glyphs lie in its door's own slot)
+                const auto drawn_plates =
+                    static_cast<std::size_t>(std::ranges::count_if(s.doors->faces(), [](const shaders::ItemRecord& f) {
+                        return (f.a.x & shaders::ITEM_STROKED) != 0U;
+                    }));
+                std::set<std::uint32_t> numbered;
+                for (const layouts::text_slug::GlyphDraw& g : s.doors->glyphs()) numbered.insert(g.info[1]);
                 test::items::Raster r = test::items::raster(s.doors->faces(), s.doors->parts(), {}, {}, state.block,
                                                             config, pixels->width, pixels->height, clear);
                 const test::items::Blended b = test::items::blend_glyphs(r, s.doors->glyphs(), state.block.camera);
@@ -183,7 +194,8 @@ void check_frames(const style::CameraState& cam, const std::string& view, const 
                 const std::string name = std::format("{} {} {}{}", view, gpu::name_of(config),
                                                      rest ? "at rest" : "moving", painter ? " (painter's order)" : "");
                 MESSAGE(name << ": " << counts.doors << " doors, " << rects << " plates and " << texts
-                             << " numbers in the twin; " << counts.faces << " faces, " << counts.parts
+                             << " numbers in the twin, " << drawn_plates << " and " << numbered.size()
+                             << " in the pass's records; " << counts.faces << " faces, " << counts.parts
                              << " outlines' segments, " << counts.glyphs << " glyphs (" << b.pixels << " pixels, "
                              << b.samples << " samples blended); " << got.pixels << " pixels of doors, " << got.agree
                              << " the exact raster's, " << got.boundary << " within 0.02 px of a shape's boundary, "
@@ -191,8 +203,10 @@ void check_frames(const style::CameraState& cam, const std::string& view, const 
                              << " on the composite's seam, " << got.wrong << " otherwise");
                 CHECK(counts.doors >= least);
                 CHECK(rects == texts);
+                CHECK(drawn_plates == numbered.size());
                 if (plates) {
                     CHECK(rects > 0);
+                    CHECK(drawn_plates > 0);
                     CHECK(counts.glyphs > 0);
                     CHECK(b.pixels > 0);
                 }
