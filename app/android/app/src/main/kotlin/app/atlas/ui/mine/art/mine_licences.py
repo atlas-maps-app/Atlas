@@ -78,7 +78,14 @@ LIBRARIES = [
     ('J2ObjC annotations', 'Google', 'Apache License 2.0'),
     ('JSpecify annotations', 'JSpecify (jspecify.org)', 'Apache License 2.0'),
     ('JetBrains Java Annotations', 'JetBrains', 'Apache License 2.0'),
-    ('Protocol Buffers, as DataStore carries them', 'The Android Open Source Project', 'BSD 3-Clause License'),
+    # Google Inc.'s protobuf, which the Android Open Source Project packages as androidx.datastore's
+    # datastore-preferences-external-protobuf 1.2.1. That jar's LICENSE.txt
+    # (META-INF/androidx/datastore/datastore-preferences-external-protobuf/LICENSE.txt, sha256
+    # a01b712fbb30f80b86851468b6fa58e80eab68f69f325e88bbc7ddf47cf1b063) has the words of the generic BSD 3-Clause text
+    # About opens, but for the list marks, and leaves out the first line of protobuf's own LICENSE, its notice:
+    # "Copyright 2008 Google Inc.  All rights reserved." (read on the project's page by App, 15 Dec 2026). Under that
+    # line, "the copyright holder" of the third condition is Google Inc., as protobuf's own text names it.
+    ('Protocol Buffers, as DataStore carries them', 'Google Inc.', 'BSD 3-Clause License'),
     # MPL 2.0, section 3.2: where the list's source form is, and the licence's address (no MPL text is carried)
     ('Public Suffix List, in OkHttp and Guava', 'Mozilla and the list\'s contributors. Its source form: https://publicsuffix.org. The Mozilla Public License 2.0: https://mozilla.org/MPL/2.0/', 'Mozilla Public License 2.0'),
     ('Rust core and alloc', 'The Rust Project Developers (https://thanks.rust-lang.org)', 'Apache License 2.0 or MIT License'),

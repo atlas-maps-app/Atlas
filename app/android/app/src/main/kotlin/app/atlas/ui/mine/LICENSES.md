@@ -81,3 +81,4 @@ Each line of a notice is in the file it is taken from, word for word.
 | Skia | Copyright (c) 2011 Google Inc. All rights reserved.<br>Copyright 2018 Google LLC | `mapcore/cpp/LICENSES.md` | |
 | WebKit's composite and clamp | Copyright (C) 2011 University of Szeged<br>Copyright (C) 2011 Felician Marton<br>Copyright (C) 2022 Apple Inc. All rights reserved.<br>Copyright (C) 2009 Dirk Schulze <krit@webkit.org><br>Copyright (C) Research In Motion Limited 2011. All rights reserved.<br>Copyright (C) 2016-2024 Apple Inc. All rights reserved. | `mapcore/cpp/LICENSES.md` | |
 | cheap-ruler, in BRouter | Copyright (c) 2016, Mapbox | `brouter/LICENSES.md` | |
+| Protocol Buffers, as DataStore carries them | Copyright 2008 Google Inc.  All rights reserved. | `app/src/main/kotlin/app/atlas/ui/mine/art/mine_licences.py` | |

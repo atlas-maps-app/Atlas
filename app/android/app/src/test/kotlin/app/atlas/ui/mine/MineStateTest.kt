@@ -442,6 +442,8 @@ class MineStateTest {
                 "Copyright (C) 2021-2022 Apple Inc. All rights reserved.",
             ),
             ("cheap-ruler, in BRouter" to "ISC License") to listOf("Copyright (c) 2016, Mapbox"),
+            // the first line of protobuf's LICENSE, which the jar's copy leaves out: two spaces after "Inc."
+            ("Protocol Buffers, as DataStore carries them" to "BSD 3-Clause License") to listOf("Copyright 2008 Google Inc.  All rights reserved."),
         )
         for ((line, lines) in owed) {
             val found = Licences.line(list, line.first, line.second)
