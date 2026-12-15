@@ -658,22 +658,24 @@ void Buildings::write_window_jobs(std::uint32_t slot, const frame::FrameState& s
     };
     auto jobs_made =
         fit(device, s.jobs[slot], w.size() * sizeof(std::uint32_t), B::eStorageBuffer, gpu::MemoryUse::upload);
+    gpu::MemoryUse kept = gpu::MemoryUse::gpu; // the records the decide stages write
+#if defined(ATLAS_TESTS)
+    if (readable_) kept = gpu::MemoryUse::readback; // where a test reads them (read_records)
+#endif
     auto records_made = fit(device, s.records[slot], vectors(records, shaders::BUILDING_WINDOW_RECORD_VECTORS),
-                            B::eStorageBuffer, gpu::MemoryUse::gpu);
-    auto walls_made = fit(device, s.walls[slot], vectors(walls, shaders::BUILDING_WALL_RECORD_VECTORS),
-                          B::eStorageBuffer, gpu::MemoryUse::gpu);
-    auto nears_made = fit(device, s.nears[slot], vectors(nears, shaders::BUILDING_NEAR_RECORD_VECTORS),
-                          B::eStorageBuffer, gpu::MemoryUse::gpu);
+                            B::eStorageBuffer, kept);
+    auto walls_made =
+        fit(device, s.walls[slot], vectors(walls, shaders::BUILDING_WALL_RECORD_VECTORS), B::eStorageBuffer, kept);
+    auto nears_made =
+        fit(device, s.nears[slot], vectors(nears, shaders::BUILDING_NEAR_RECORD_VECTORS), B::eStorageBuffer, kept);
     auto facades_made = fit(device, s.facades[slot], vectors(facades, shaders::BUILDING_FACADE_RECORD_VECTORS),
-                            B::eStorageBuffer, gpu::MemoryUse::gpu);
+                            B::eStorageBuffer, kept);
     auto churches_made = fit(device, s.churches[slot], vectors(churches, shaders::BUILDING_CHURCH_RECORD_VECTORS),
-                             B::eStorageBuffer, gpu::MemoryUse::gpu);
-    auto fills_made =
-        fit(device, s.material_fills[slot], vectors(material_fills, shaders::BUILDING_MATERIAL_FILL_VECTORS),
-            B::eStorageBuffer, gpu::MemoryUse::gpu);
-    auto lines_made =
-        fit(device, s.material_lines[slot], vectors(material_lines, shaders::BUILDING_MATERIAL_LINE_VECTORS),
-            B::eStorageBuffer, gpu::MemoryUse::gpu);
+                             B::eStorageBuffer, kept);
+    auto fills_made = fit(device, s.material_fills[slot],
+                          vectors(material_fills, shaders::BUILDING_MATERIAL_FILL_VECTORS), B::eStorageBuffer, kept);
+    auto lines_made = fit(device, s.material_lines[slot],
+                          vectors(material_lines, shaders::BUILDING_MATERIAL_LINE_VECTORS), B::eStorageBuffer, kept);
     auto beams_made = fit(device, s.beams[slot], vectors(beam_count, shaders::BUILDING_BEAM_VECTORS), B::eStorageBuffer,
                           gpu::MemoryUse::upload);
     auto roof_made = fit(device, s.roof_lines[slot], vectors(line_count, shaders::BUILDING_ROOF_LINE_VECTORS),
@@ -772,6 +774,41 @@ void Buildings::write_window_jobs(std::uint32_t slot, const frame::FrameState& s
                       .kit_shadows = s.kit_shadows_now,
                       .stage_walls = s.lanes_now};
 }
+
+#if defined(ATLAS_TESTS)
+Buildings::Records Buildings::read_records() const {
+    Records out;
+    if (!readable_) return out;
+    const auto read = [](const gpu::Buffer& b, std::uint32_t n, std::uint32_t vectors, std::vector<hlsl::uint4>& to) {
+        const std::size_t bytes = std::size_t{n} * vectors * sizeof(hlsl::uint4);
+        if (bytes == 0) return;
+        b.invalidate();
+        const std::span<const std::byte> mapped = b.bytes();
+        if (mapped.size() < bytes) return;
+        to.resize(std::size_t{n} * vectors);
+        std::memcpy(to.data(), mapped.data(), bytes);
+    };
+    if (strokes_ != nullptr) {
+        const Strokes& s = *strokes_;
+        read(s.records[s.slot], s.records_now, shaders::BUILDING_STROKE_RECORD_VECTORS, out.strokes);
+    }
+    if (windows_ == nullptr) return out;
+    const Windows& s = *windows_;
+    read(s.records[s.slot], s.records_now, shaders::BUILDING_WINDOW_RECORD_VECTORS, out.windows);
+    read(s.walls[s.slot], s.walls_now, shaders::BUILDING_WALL_RECORD_VECTORS, out.walls);
+    read(s.nears[s.slot], s.nears_now, shaders::BUILDING_NEAR_RECORD_VECTORS, out.nears);
+    read(s.facades[s.slot], s.facades_now, shaders::BUILDING_FACADE_RECORD_VECTORS, out.facades);
+    read(s.churches[s.slot], s.churches_now, shaders::BUILDING_CHURCH_RECORD_VECTORS, out.churches);
+    read(s.material_fills[s.slot], s.material_fills_now, shaders::BUILDING_MATERIAL_FILL_VECTORS, out.material_fills);
+    read(s.material_lines[s.slot], s.material_lines_now, shaders::BUILDING_MATERIAL_LINE_VECTORS, out.material_lines);
+    // (the CPU's own lists, as it copied them into their buffers)
+    if (s.beams_now > 0) out.beams = s.beam_words;
+    if (s.kit_lines_now + s.kit_shadows_now + s.roof_lines_now > 0) out.lines = s.roof_line_words;
+    out.kit_lines = s.kit_lines_now;
+    out.kit_shadows = s.kit_shadows_now;
+    return out;
+}
+#endif
 
 void Buildings::record_window_decide(const frame::Recording& recording) {
     if (windows_ == nullptr || windows_->jobs_now == 0) return;

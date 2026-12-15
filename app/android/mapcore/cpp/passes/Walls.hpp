@@ -230,6 +230,29 @@ public:
     /// than 2.5 device px drawn at their share of each pixel (record_thin_walls; on by default), else on the samples
     /// as every other wall (tests/frame/pinch_audit_vk_test.cpp's ATLAS_PINCH_THIN_WALLS).
     void draw_thin_walls(bool draw) noexcept { thin_walls_ = draw; }
+    /// The tests' (buildings_vk_test): the records' lists in memory the CPU reads (read_records). Set before the first
+    /// frame.
+    void set_readable(bool on) noexcept { readable_ = on; }
+    /// The last frame's records as the GPU draws them, each list in its draws' order, a record's uint4s together: what
+    /// the strokes' and the windows' decide stages wrote (building.slangh's BuildingStrokeRecord, windows.slangh's
+    /// records), and what the CPU laid (the hoist beams; the lines: a kit's walls' boards' lines, then its eaves'
+    /// shadows, then its roofs' lines).
+    struct Records {
+        std::vector<hlsl::uint4> strokes;
+        std::vector<hlsl::uint4> windows;
+        std::vector<hlsl::uint4> walls;
+        std::vector<hlsl::uint4> nears;
+        std::vector<hlsl::uint4> facades;
+        std::vector<hlsl::uint4> churches;
+        std::vector<hlsl::uint4> material_fills;
+        std::vector<hlsl::uint4> material_lines;
+        std::vector<hlsl::uint4> beams;
+        std::vector<hlsl::uint4> lines;
+        std::uint32_t kit_lines = 0;
+        std::uint32_t kit_shadows = 0;
+    };
+    /// Them (set_readable; read once that frame has finished).
+    [[nodiscard]] Records read_records() const;
 #endif
     /// How many chunks the last frame's thin walls' list may fill (0: no job left it any wall).
     [[nodiscard]] std::uint32_t thin_wall_chunks() const noexcept;
@@ -401,6 +424,7 @@ private:
 #if defined(ATLAS_TESTS)
     bool lean_every_ = false;                        // lean_every_tile
     bool thin_walls_ = true;                         // draw_thin_walls
+    bool readable_ = false;                          // set_readable
     std::optional<std::array<float, 2>> fade_every_; // fade_every
 #endif
     bool grounded_ = false; ///< the frame is the app's map's (update)

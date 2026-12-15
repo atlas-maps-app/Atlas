@@ -182,10 +182,14 @@ void Buildings::write_jobs(std::uint32_t slot) {
     using B = vk::BufferUsageFlagBits;
     auto jobs_made =
         fit(device, s.jobs[slot], w.size() * sizeof(std::uint32_t), B::eStorageBuffer, gpu::MemoryUse::upload);
+    gpu::MemoryUse kept = gpu::MemoryUse::gpu; // the records
+#if defined(ATLAS_TESTS)
+    if (readable_) kept = gpu::MemoryUse::readback; // where a test reads them (read_records)
+#endif
     auto records_made =
         fit(device, s.records[slot],
             vk::DeviceSize{records} * shaders::BUILDING_STROKE_RECORD_VECTORS * 4 * sizeof(std::uint32_t),
-            B::eStorageBuffer, gpu::MemoryUse::gpu);
+            B::eStorageBuffer, kept);
     if (!jobs_made || !records_made) {
         log::error("vk buildings: the roofs' thin edges' {} jobs and {} records: {}", jobs, records,
                    (!jobs_made ? jobs_made.error() : records_made.error()).text());
