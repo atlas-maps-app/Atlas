@@ -106,6 +106,8 @@ internal class NaturalParser(
         var weekend = false
         var ambiguous = false
         var closed = false
+        /** A late shop's or a night pharmacy's name is among the words ([nightName]): a clock after it is the night's (Search's G8). */
+        var night = false
         val raw = ArrayList<Said>()
         val isEmpty get() = word == null && day == null && dayOffset == null && clock == null && !weekend
 
@@ -116,10 +118,11 @@ internal class NaturalParser(
             clock?.let { o.clock = it; o.ambiguous = ambiguous }
             if (weekend) o.weekend = true
             if (closed) o.closed = true
+            if (night) o.night = true
             o.raw += raw
         }
 
-        fun clear() { word = null; day = null; dayOffset = null; clock = null; weekend = false; ambiguous = false; closed = false; raw.clear() }
+        fun clear() { word = null; day = null; dayOffset = null; clock = null; weekend = false; ambiguous = false; closed = false; night = false; raw.clear() }
     }
 
     private class Target {
@@ -182,7 +185,7 @@ internal class NaturalParser(
 
     fun parse(text: String): ParsedQuery {
         val words = Words.split(text)
-        val items = outside(nightHours(scan(words)))
+        val items = outside(nightHours(scan(text, words)))
         return assemble(text, items, words.map { it.text })
     }
 
@@ -197,7 +200,9 @@ internal class NaturalParser(
      * A word of the night right after an hour belongs to the hour (Search's H2): 6 to 11 are the evening's, 12 is
      * midnight, 1 to 5 stay the night's. "voor 11 uur 's nachts" is 23:00, "vor 12 Uhr nachts" 00:00, "before 2 at
      * night" 02:00, and the night's word is no second ask. An hour that says its half of the day keeps it ("23 uur").
-     * And "away" after a distance is "within" it.
+     * A late shop's or a night pharmacy's name makes the hour right before it the night's the same way, whatever its
+     * words, and stays a word of its own, so the kind it names stays: "at 11 night shop" is the late shops at 23:00,
+     * "om 11 uur nachtapotheek" the pharmacies at 23:00 (Search's G8). And "away" after a distance is "within" it.
      */
     private fun nightHours(items: List<Item>): List<Item> {
         val out = ArrayList<Item>(items.size)
@@ -212,13 +217,14 @@ internal class NaturalParser(
                 k += 2
                 continue
             }
+            if (it is Item.Time && next != null && nightName(next) && (it.ambiguous || it.time.hour == 12)) {
+                out += Item.Time(nightHour(it.time), it.said, ambiguous = false)
+                out += next
+                k += 2
+                continue
+            }
             if (it is Item.Time && next != null && night(next) && (it.ambiguous || it.time.hour == 12)) {
-                val t = when {
-                    it.time.hour == 12 -> it.time.withHour(0)
-                    it.time.hour in 6..11 -> it.time.plusHours(12)
-                    else -> it.time
-                }
-                out += Item.Time(t, Said.of(listOf(it.said, next.said)), ambiguous = false)
+                out += Item.Time(nightHour(it.time), Said.of(listOf(it.said, next.said)), ambiguous = false)
                 k += 2
                 continue
             }
@@ -230,7 +236,7 @@ internal class NaturalParser(
 
     // ------------------------------------------------------------------------------------------------- words
 
-    private fun scan(words: List<Word>): List<Item> {
+    private fun scan(text: String, words: List<Word>): List<Item> {
         val texts = words.map { it.text }
         val out = ArrayList<Item>()
         var i = 0
@@ -241,7 +247,11 @@ internal class NaturalParser(
             if (w.text == "&" || w.text == "+") { out += Item.M(Meaning.Word(Meaning.Role.AND), one, null); i++; continue }
             time(words, i)?.let { c -> out += Item.Time(c.time, said(words, i, c.words), c.ambiguous); i += c.words; continue }
             years(words, i)?.let { (span, n) -> out += Item.Years(span.first, span.second, said(words, i, n)); i += n; continue }
-            level(words, i)?.let { (l, n) -> out += Item.Level(l, said(words, i, n)); i += n; continue }
+            level(text, words, i)?.let { (l, n) ->
+                // a floor below the ground typed as "level -1" says so on its chip, as typed: the words drop the minus (Search's G7)
+                val typed = said(words, i, n).let { if (l < 0 && n == 2 && texts[i] in FLOOR) Said(text.substring(it.start, it.end), it.start, it.end) else it }
+                out += Item.Level(l, typed); i += n; continue
+            }
             amount(words, i)?.let { (a, n) -> out += Item.Amount(a.first, a.second, said(words, i, n)); i += n; continue }
             distance(words, i)?.let { (d, n) -> out += Item.Distance(d.first, said(words, i, n), d.second); i += n; continue }
             val entries = Lexicon.lookup(texts, i, lang)
@@ -481,8 +491,8 @@ internal class NaturalParser(
         return total
     }
 
-    /** A floor and how many words it took: "2nd floor", "2e verdieping", "2. Stock", "floor 2", "ground floor", "kelder". */
-    private fun level(words: List<Word>, i: Int): Pair<Int, Int>? {
+    /** A floor and how many words it took: "2nd floor", "2e verdieping", "2. Stock", "floor 2", "level -1", "ground floor", "kelder". */
+    private fun level(text: String, words: List<Word>, i: Int): Pair<Int, Int>? {
         val texts = words.drop(i).take(3).map { it.text }
         for ((phrase, level) in NAMED_LEVELS) {
             if (texts.size >= phrase.size && texts.subList(0, phrase.size) == phrase) return level to phrase.size
@@ -496,7 +506,13 @@ internal class NaturalParser(
                 ?: return null
             return n to 2
         }
-        if (w in FLOOR && next.all { it.isDigit() } && next.length <= 2) return next.toInt() to 2
+        if (w in FLOOR && next.all { it.isDigit() } && next.length <= 2) {
+            // "level -1": a minus right before the number, and not between two words ("floor-1"), is the floor's own sign,
+            // which the words drop (Search's G7)
+            val at = words[i + 1].start
+            val below = text.getOrNull(at - 1) == '-' && text.getOrNull(at - 2)?.isLetterOrDigit() != true
+            return (if (below) -next.toInt() else next.toInt()) to 2
+        }
         return null
     }
 
@@ -578,6 +594,8 @@ internal class NaturalParser(
         val unknown = ArrayList<String>()
         var recognised = 0
         var fuzzy = 0
+        // the words of kinds read as they stand, not by a guess at a typo (Search's F3)
+        var asWritten = 0
         val votes = HashMap<String, Int>()
         // what waits for its value: a comparison, "closes", "until", "about", "built", "tall"; and a wish
         var cmp: Pair<Meaning.Compare, Said>? = null
@@ -1323,7 +1341,7 @@ internal class NaturalParser(
                 is Item.Time -> { endWith(); clockTime(item.time, item.said, i, item.ambiguous) }
                 is Item.M -> {
                     item.lang?.let { votes.merge(it, 1, Int::plus) }
-                    if (item.fuzzy) fuzzy++
+                    if (item.fuzzy) fuzzy++ else if (item.meaning is Meaning.Noun) asWritten++
                     when (val m = item.meaning) {
                         is Meaning.Noun -> { recognised++; noun(m, item.said, i) }
                         is Meaning.Attribute -> { recognised++; attribute(m, item.said); lastWasRowNoun = false }
@@ -1385,7 +1403,10 @@ internal class NaturalParser(
                                         o.raw += item.said
                                         if (closedNext) { o.closed = true; closedNext = false }
                                     }
-                                    else -> openPart(i, { if (t != OpenTime.Now || it.word == null) it.word = t }, item.said)
+                                    else -> openPart(i, { o ->
+                                        if (t != OpenTime.Now || o.word == null) o.word = t
+                                        if (nightName(item)) o.night = true
+                                    }, item.said)
                                 }
                             }
                             lastWasRowNoun = false
@@ -1742,9 +1763,10 @@ internal class NaturalParser(
         }
 
         // "hoe laat de bibliotheek opent", "when does the library open": a question for the time asks the place's hours,
-        // open or closed, and no "open now" (Search's M4); a day or an hour it names stays
+        // open or closed, and no "open now" (Search's M4); a day or an hour it names stays, and so does an "open now"
+        // said with a word of the moment or of duty, which is asked too: "pharmacy open now closing time" (F2)
         if (ask == Ask.HOURS) for (s in steps) s.subject.open.let { o ->
-            if (o.word == OpenTime.Now) {
+            if (o.word == OpenTime.Now && !nowAsked(o)) {
                 o.word = null
                 if (o.isEmpty) o.clear()
             }
@@ -1793,6 +1815,8 @@ internal class NaturalParser(
         val anyKind = steps.any { it.subject.hasNoun || it.rows.isNotEmpty() || it.subject.attrs.isNotEmpty() || it.subject.conds.isNotEmpty() || it.subject.aim != null }
         if (!anyKind) confidence *= 0.3
         repeat(fuzzy) { confidence *= 0.85 }
+        // a kind, and not only guessed: one of its words at least as it stands ("train staton"), not "Hague" as "bague"
+        val sureKind = anyKind && (fuzzy == 0 || asWritten > 0)
         // Two kinds side by side ("café molen", "pizza restaurant") may well be a name or a preset's own name: only
         // connectors, properties, conditions, times, areas, orders and questions make it a query for sure.
         val structured = steps.size > 1 || ask != Ask.LIST || steps.any { s ->
@@ -1807,6 +1831,7 @@ internal class NaturalParser(
             asked = asked.takeIf { ask == Ask.FACT },
             guessedArea = guessed?.takeIf { g -> steps.any { (it.area as? Query.InArea)?.name == g } },
             per = per.takeIf { ask == Ask.COUNT },
+            sureKind = sureKind,
         )
     }
 
@@ -2066,7 +2091,8 @@ internal class NaturalParser(
     /**
      * The opening times a target's parts spell: a day and a time, a day, a time, or an open word; the weekend's
      * Saturday and Sunday. A clock that may be either half of the day is the evening's at a restaurant or a bar ("om
-     * half acht"), and tonight at a club is late.
+     * half acht"), and the night's after a late shop's or a night pharmacy's name, by H2's hours ("night pharmacy at
+     * 11", as "at 11 night pharmacy": Search's G8); and tonight at a club is late.
      */
     private fun openTimes(t: Target): List<OpenTime> {
         val o = t.open
@@ -2074,6 +2100,7 @@ internal class NaturalParser(
         val kind = t.noun?.query
         var clock = o.clock
         if (clock != null && o.ambiguous && clock.hour in 1..11 && kind != null && evening(kind)) clock = clock.plusHours(12)
+        else if (clock != null && o.night && (o.ambiguous || clock.hour == 12)) clock = nightHour(clock)
         if (o.weekend && o.day == null && o.dayOffset == null) return listOf(DayOfWeek.SATURDAY, DayOfWeek.SUNDAY).map { OpenTime.OnDay(it, clock) }
         // "today" and "tomorrow" need a clock: the one given, else the phone's
         val day = o.day ?: o.dayOffset?.let { off -> (now ?: ZonedDateTime.now()).dayOfWeek.plus(off.toLong()) }
@@ -2182,17 +2209,40 @@ internal class NaturalParser(
     private fun Item.role(): Meaning.Role? = ((this as? Item.M)?.meaning as? Meaning.Word)?.role
 
     /**
-     * A word of the night: "at night", "'s nachts", "in der Nacht" (the lexicon's 01:00), German "nachts" (late); but
-     * not "until late": "tot laat", "bis spät", "late", "tard" say no hour of the night (Search's M3), unless a word of
-     * the night or the evening is with them: "late at night", "spät abends", "tard le soir" are the night's.
+     * A word of the night: "at night", "'s nachts", "in der Nacht" (the lexicon's 01:00), German "nachts" (late); but a
+     * phrase of "late" is the night's only with a word of the night or the evening in it, a word of its own: "late at
+     * night", "spät abends", "tard le soir" are; "tot laat", "bis spät", "late", "tard" (Search's M3), "lange offen"
+     * (F1) and the names of the late shops and night pharmacies ("Spätkauf", "nachtapotheek") say no hour of the night
+     * here: such a name makes its own hour the night's ([nightName], Search's G8).
      */
     private fun night(item: Item): Boolean {
         val t = ((item as? Item.M)?.meaning as? Meaning.Open)?.time ?: return false
-        if (t == OpenTime.Late) {
-            val words = Words.fold(item.raw).split(' ')
-            if (words.any { it in LATE_WORDS } && words.none { it in NIGHT_WORDS }) return false
-        }
-        return t == OpenTime.Late || t == OpenTime.Today(LocalTime.of(1, 0))
+        if (t == OpenTime.Late) return Words.fold(item.raw).split(' ').any { it in NIGHT_WORDS }
+        return t == OpenTime.Today(LocalTime.of(1, 0))
+    }
+
+    /**
+     * A late shop's or a night pharmacy's name, whatever its words: an open word of the night with a kind of its own
+     * (the lexicon's late shops and night pharmacies: "night shop", "avondwinkel", "Spätkauf", "Nachtapotheke",
+     * "pharmacie de nuit"). An hour beside it that may be either half of the day is the night's (Search's G8).
+     */
+    private fun nightName(item: Item): Boolean =
+        ((item as? Item.M)?.meaning as? Meaning.Open)?.let { it.time == OpenTime.Late && it.noun != null } == true
+
+    /** An hour of the night by H2's hours: 6 to 11 are the evening's, 12 is midnight, 1 to 5 stay. */
+    private fun nightHour(t: LocalTime): LocalTime = when {
+        t.hour == 12 -> t.withHour(0)
+        t.hour in 6..11 -> t.plusHours(12)
+        else -> t
+    }
+
+    /**
+     * Whether an open part's own words ask for its "open now" (Search's F2): one of [NOW_ASKED] among them ("open now",
+     * "nu open", "noch offen", "de garde"), not the bare verb or state alone ("open", "geopend", "geöffnet", "ouvert").
+     */
+    private fun nowAsked(o: OpenParts): Boolean = o.raw.any { said ->
+        val words = Words.fold(said.text).split(' ').filter { it.isNotEmpty() }.joinToString(" ", " ", " ")
+        NOW_ASKED.any { " $it " in words }
     }
 
     /** Whether a day or a time comes next, past small words ("closed on Monday"). */
@@ -2393,11 +2443,24 @@ internal class NaturalParser(
         /** The Dutch words after which "dicht" is nearness, not closed (Search's M5). */
         val DICHT_NEAR = setOf("aan", "op")
 
-        /** The words of "late", which say no hour of the night (Search's M3), unless one of [NIGHT_WORDS] is with them. */
-        val LATE_WORDS = setOf("late", "laat", "spat", "tard")
-
-        /** Words of the night and the evening, folded: with them "late" names the night ("late at night", "spät abends"). */
+        /**
+         * Words of the night and the evening, folded: only with one of them does a phrase of "late" name the night ("late
+         * at night", "spät abends"; Search's M3 and F1).
+         */
         val NIGHT_WORDS = setOf("night", "evening", "nacht", "nachts", "avond", "avonds", "abend", "abends", "nuit", "soir")
+
+        /**
+         * The words of the moment and of duty, folded, with which an "open now" is asked for, not only said by the bare
+         * verb or state: where the hours are asked it stays (Search's F2). English now, right now, currently, still; Dutch
+         * nu, nog, dienstdoende; German jetzt, noch, (im) Notdienst, Notdienstapotheke(n), Notapotheke(n); French maintenant,
+         * actuellement, encore, de garde, de service.
+         */
+        val NOW_ASKED = setOf(
+            "now", "right now", "currently", "still",
+            "nu", "nog", "dienstdoende", "dienstdoend",
+            "jetzt", "noch", "notdienst", "im notdienst", "notdienstapotheke", "notdienstapotheken", "notapotheke", "notapotheken",
+            "maintenant", "actuellement", "encore", "de garde", "de service",
+        )
         val OUTDOOR_KEYS = setOf("leisure", "landuse", "natural", "boundary")
         val BANK_WORDS = setOf("bank", "banken", "banke")
 

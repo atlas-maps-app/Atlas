@@ -1,6 +1,7 @@
 package app.atlas.search
 
 import app.atlas.geo.CoordinateParser
+import app.atlas.geo.Geo
 import app.atlas.model.OsmId
 import app.atlas.model.OsmType
 import app.atlas.places.Cuisine
@@ -28,6 +29,10 @@ internal object PowerParser {
     private val SPECIAL = Regex("""(?i)(^|\s)(type|id|newer|limit|sort):\S""")
     private val DISTANCE = Regex("""(?i)^(\d+(?:[.,]\d+)?)\s*(m|km|mi|ft)?$""")
     private val UNITS = mapOf("m" to 1.0, "km" to 1000.0, "mi" to 1609.344, "ft" to 0.3048)
+    /** A distance's number as it is typed: digits, with a point or a comma ("2,5", ".5"); not "NaN", "Infinity", "1e20" or "-5" (Search's G7). */
+    private val TYPED_NUMBER = Regex("""\+?(?:[0-9]+(?:[.,][0-9]*)?|[.,][0-9]+)""")
+    /** The farthest two places on Earth are apart, in metres: a distance typed beyond it is that far, as minutes over a day are a day's (Search's S1, G7). */
+    private val FARTHEST = Math.PI * Geo.EARTH_RADIUS
     private val SORTS = mapOf(
         "distance" to SortBy.DISTANCE, "nearest" to SortBy.DISTANCE, "rating" to SortBy.RATING, "relevance" to SortBy.RELEVANCE,
         "open" to SortBy.OPEN_LONGEST, "open_longest" to SortBy.OPEN_LONGEST, "oldest" to SortBy.OLDEST, "newest" to SortBy.NEWEST,
@@ -184,7 +189,9 @@ internal object PowerParser {
      * "Le Marais"). Anything else is a name ([Query.Name]: "Jordaan", "Schiphol Terminal 2"), which the engine
      * resolves; a bare word is no tag key here, as it finds nothing so. With the distance's chip, on a row of its own as
      * a "near" is. "The" is dropped only where the name with it names nothing: "The Hague" is the area the lexicon
-     * names so (Den Haag); and what is left of a name is never read as a kind ("Hague" is no "bague", Search's M9).
+     * names so (Den Haag). With the article or without, words are a kind only where natural language is sure of one
+     * ([ParsedQuery.sureKind]): a kind read only by a guess at a typo is a name ("Hague" is no "bague", Search's M9 and
+     * F3), a guess beside a kind's word written as it stands is the kind ("train staton").
      */
     private fun nearTarget(text: String, d: Double, lang: String, now: ZonedDateTime?, chips: MutableList<Chip>, unknown: MutableList<String>, row: Int): Query {
         val all = text.split(' ').filter { it.isNotEmpty() }
@@ -199,13 +206,14 @@ internal object PowerParser {
                 return Query.Name(area)
             }
             // read whole and sure ("the park"), it says what it says; else the name without its article, as it stands
-            if (whole.steps.isEmpty() || whole.unknown.isNotEmpty() || whole.confidence < 1.0) {
+            if (whole.steps.isEmpty() || whole.unknown.isNotEmpty() || !whole.sureKind) {
                 chips += Chip(ChipKind.NAME, "ui-map-pin", bare, bare, row)
                 return Query.Name(bare)
             }
         }
         val words = if (looksLikePower(bare)) null else NaturalParser(lang, now).parse(bare)
-        if (words == null || words.steps.isNotEmpty() && words.unknown.isEmpty() && words.query !is Query.Name) {
+        // a kind only where it is sure of one: "Hague" read only as "bague" is the name it stands for (Search's F3)
+        if (words == null || words.steps.isNotEmpty() && words.unknown.isEmpty() && words.query !is Query.Name && words.sureKind) {
             filterOrWords(bare, lang, now, chips, unknown, row)?.let { return it }
         }
         chips += Chip(ChipKind.NAME, "ui-map-pin", bare, bare, row)
@@ -365,8 +373,8 @@ internal object PowerParser {
         if (!withUnit || chunks.last().any { it.isLetter() }) distance(chunks.last())?.let { return it to chunks.dropLast(1) }
         if (chunks.size >= 2) {
             val unit = UNITS[chunks.last().lowercase(Locale.ROOT)]
-            val n = chunks[chunks.size - 2].replace(',', '.').toDoubleOrNull()
-            if (unit != null && n != null) return n * unit to chunks.dropLast(2)
+            val d = unit?.let { metres(chunks[chunks.size - 2], it) }
+            if (d != null) return d to chunks.dropLast(2)
         }
         return null to chunks
     }
@@ -376,8 +384,8 @@ internal object PowerParser {
         if (chunks.isEmpty()) return null to chunks
         if (chunks.size >= 2) {
             val unit = UNITS[chunks[1].lowercase(Locale.ROOT)]
-            val n = chunks[0].replace(',', '.').toDoubleOrNull()
-            if (unit != null && n != null) return n * unit to chunks.drop(2)
+            val d = unit?.let { metres(chunks[0], it) }
+            if (d != null) return d to chunks.drop(2)
         }
         distance(chunks[0])?.let { return it to chunks.drop(1) }
         return null to chunks
@@ -385,10 +393,13 @@ internal object PowerParser {
 
     private fun distance(s: String): Double? {
         val m = DISTANCE.matchEntire(s) ?: return null
-        val n = m.groupValues[1].replace(',', '.').toDoubleOrNull() ?: return null
         val unit = m.groupValues[2].lowercase(Locale.ROOT).ifEmpty { "m" }
-        return n * (UNITS[unit] ?: return null)
+        return metres(m.groupValues[1], UNITS[unit] ?: return null)
     }
+
+    /** [n] [unit]s in metres, where [n] is a number as typed; at most [FARTHEST] (Search's G7). */
+    private fun metres(n: String, unit: Double): Double? =
+        if (TYPED_NUMBER.matches(n)) n.replace(',', '.').toDoubleOrNull()?.let { (it * unit).coerceAtMost(FARTHEST) } else null
 
     private fun format(m: Double): String = if (m >= 1000) "${(m / 100).roundToInt() / 10.0} km".replace(".0 km", " km") else "${m.roundToInt()} m"
 }

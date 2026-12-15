@@ -3,12 +3,14 @@ package app.atlas.ui.home
 import app.atlas.geo.Geo
 import app.atlas.mapview.MarkerStyle
 import app.atlas.model.Place
+import app.atlas.places.Brands
 import app.atlas.places.PlaceFamily
 import app.atlas.places.Symbols
 import app.atlas.search.Regions
 import app.atlas.testing.Fixtures
 import app.atlas.testing.Nowhere
 import app.atlas.ui.kit.BrandSigns
+import app.atlas.ui.kit.markOf
 import app.atlas.ui.kit.signOf
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -50,6 +52,25 @@ class HomeHighlightsTest {
         assertEquals(argb(PlaceFamily.CULTURE.colour), colourOf(HighlightKind.MUSEUM))
         assertEquals(argb(PlaceFamily.TRANSPORT.colour), colourOf(HighlightKind.TRANSIT))
         assertEquals(argb(PlaceFamily.CHARGE.colour), colourOf(HighlightKind.CHARGER))
+    }
+
+    /**
+     * A café branch whose chain no index holds (its brand tag is all there is) wears its kind's pin on the home's map,
+     * the cup on the café's own brown as on every other screen ([markOf]), never the chain's brown tile with a "?" for
+     * the logo nobody has (the user's notes, 2 December).
+     */
+    @Test
+    fun aChainNoIndexHoldsWearsItsKindsPin() {
+        val tags = mapOf("amenity" to "cafe", "name" to "Kopje Nergens", "brand" to "Kopje Nergens", "opening_hours" to "Mo-Su 08:00-18:00")
+        val cafe = Place(null, app.atlas.geo.LatLon(52.37480, 4.88420), tags)
+        assertNull("no index holds the chain", Brands.forTags(tags, "nl"))
+        val m = HomeHighlights.markers(listOf(Highlight(HighlightKind.BRANCH, cafe)), country = "nl").single()
+        assertEquals(MarkerStyle.PIN, m.style)
+        assertEquals("maki-cafe", m.symbol)
+        assertEquals("the café's own brown (kind_colours.tsv)", 0xFF5E371AL, m.colour)
+        assertEquals("as on every other screen", markOf(cafe, "nl"), m.symbol to m.colour.toInt())
+        assertNull(m.logo)
+        assertEquals(HighlightKind.BRANCH.priority, m.priority)
     }
 
     @Test

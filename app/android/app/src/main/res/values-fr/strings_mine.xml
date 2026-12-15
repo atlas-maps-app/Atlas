@@ -214,7 +214,7 @@
     <string name="mine_data_save">Enregistrer</string>
     <string name="mine_data_remove">Retirer</string>
     <string name="mine_data_key_note">Gardée sur ce téléphone seulement.</string>
-    <string name="mine_about_tag">Une appli de cartes native sur OpenStreetMap et données ouvertes. Tout marche hors ligne. Open source, licence MIT.</string>
+    <string name="mine_about_tag">Une appli de cartes native sur OpenStreetMap et données ouvertes. Tout marche hors ligne. Open source, licence GPL 3.0.</string>
     <string name="mine_about_map_data">Données cartographiques</string>
     <string name="mine_about_osm">© contributeurs OpenStreetMap</string>
     <string name="mine_about_osm_text">La carte, les lieux, les itinéraires et les adresses sont des données OpenStreetMap sous Open Database Licence (ODbL 1.0). openstreetmap.org/copyright</string>
@@ -223,7 +223,7 @@
     <string name="mine_about_s_places">Symboles, préréglages et marques</string>
     <string name="mine_about_s_code">Polices, code repris et données</string>
     <string name="mine_about_s_libs">Bibliothèques</string>
-    <string name="mine_about_mit">Atlas est sous licence MIT.</string>
+    <string name="mine_about_own_licence">Atlas est un logiciel libre sous la GNU General Public License : chacun peut l\'utiliser, le modifier et le partager selon cette licence. Il est fourni sans aucune garantie.</string>
     <string name="mine_about_licence">Licence</string>
     <string name="mine_about_read">Lire la licence</string>
     <string name="mine_phone_title">Nouveau téléphone</string>

@@ -206,9 +206,12 @@ class OfflineEvaluator(val source: PlaceSource) {
         else -> metres(t[key])
     }
 
-    /** How tall a place stands, in metres: its height, else three metres a floor. */
+    /**
+     * How tall a place stands, in metres: its height, else three metres a floor, of a count a building can have (Search's
+     * G7: "NaN", "Infinity", "1e20" and "-5" are none).
+     */
     private fun heightOf(t: Map<String, String>): Double? =
-        metres(t["height"]) ?: metres(t["building:height"]) ?: t["building:levels"]?.toDoubleOrNull()?.let { it * 3 }
+        metres(t["height"]) ?: metres(t["building:height"]) ?: t["building:levels"]?.toDoubleOrNull()?.takeIf { it in 0.0..MOST_FLOORS }?.let { it * 3 }
 
     private fun metres(v: String?): Double? = v?.let { app.atlas.places.Units.parse(it) }?.takeIf {
         it.dimension == app.atlas.places.Dimension.LENGTH || it.dimension == app.atlas.places.Dimension.NONE
@@ -1206,6 +1209,9 @@ class OfflineEvaluator(val source: PlaceSource) {
         /** How far outside a container's outline a place still counts as in it (drawn on its edge), and near one drawn as a point. */
         const val INSIDE_M = 10.0
         const val POINT_CONTAINER_M = 60.0
+
+        /** The most floors a count of them can say: the tallest building has 163 (Search's G7). */
+        const val MOST_FLOORS = 200.0
 
         /** How a want's unsure and likely places score against the sure. */
         const val MAYBE_FACTOR = 0.55
