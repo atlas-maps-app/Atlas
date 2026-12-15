@@ -2,8 +2,11 @@ package app.atlas.mapview
 
 import app.atlas.anchor.AnchorCases
 import app.atlas.render.live.LiveEngine
+import app.atlas.render.live.LiveRegion
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
+import org.junit.Assume.assumeTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -20,8 +23,9 @@ import java.util.Locale
  * and their x positions bit for bit, are written to `mapcore/cpp/tests/text/android_shaping.txt` by [TextRounding.row]
  * (the rows VK facts' glyph check makes on a device), and the core's shaper is held to them
  * (`tests/text/shaper_test.cpp`). The test fails when the committed file differs from what Android shapes now, and
- * leaves the new one in the build folder. Robolectric's text stack runs HarfBuzz 2.6.4, whose kerning floors: the probe
- * says so.
+ * leaves the new one in the build folder. The canal ring's pack is not in git: without it the test is skipped and names
+ * it, but on CI, which fetches it, it fails ([canalRing]). Robolectric's text stack runs HarfBuzz 2.6.4, whose kerning
+ * floors: the probe says so.
  */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -35,11 +39,24 @@ class TextShapingTest {
     private fun line(style: Style, text: String): String =
         TextRounding.row(style.name, style.family, style.weight, style.size, style.spacing, text, EngineTestKit.fonts)
 
-    /** The canal names of a scene, uppercased as the port does (`name.uppercase()`), in source order, each once. */
+    /**
+     * The canal ring's region, whose canal names are in the committed file. Without its pack the rows would differ from
+     * the file as if Android shaped anew: the test says what is missing and is skipped; on CI it fails, since a step of
+     * the workflow fetches the pack and a skip would hide that it did not.
+     */
+    private fun canalRing(): LiveRegion {
+        AnchorCases.grachten()?.let { return it }
+        val missing = "no ${AnchorCases.grachtenPack}: the canal ring's pack, whose canal names are in android_shaping.txt " +
+            "(packs-renders' grachten.atlas, or a copy from another checkout)"
+        if (System.getenv("CI") == "true") fail(missing)
+        assumeTrue(missing, false)
+        error(missing)
+    }
+
+    /** The canal names of the scenes, uppercased as the port does (`name.uppercase()`), in source order, each once. */
     private fun canalNames(): List<String> {
         val out = LinkedHashSet<String>()
-        val regions = listOfNotNull(AnchorCases.westerkerk(), AnchorCases.grachten())
-        for (region in regions) {
+        for (region in listOf(AnchorCases.westerkerk(), canalRing())) {
             val scene = LiveEngine.loadScene(region)
             @Suppress("UNCHECKED_CAST")
             for (label in scene.S["labels"] as List<Map<String, Any?>>) {
