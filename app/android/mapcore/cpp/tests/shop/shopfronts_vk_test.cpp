@@ -10,8 +10,7 @@
 // (with the daylight, ATLAS_DAYLIGHT, larger and first their pools on the ground, under every object).
 // Each frame's shopfronts are held to their opening hours at its moment: a food place with outdoor seating sets its
 // terrace out while it is open, and by day where its hours say nothing; none while it is closed; its glass lit while it
-// is open. Each switch leaves out its own part alone. The twin's elements are held to the port's by L1; here the GPU
-// draws the pass's records.
+// is open. Each switch leaves out its own part alone.
 #if !defined(__ANDROID__)
 
 #include "base/pymath/PyMath.hpp"
@@ -36,7 +35,6 @@
 #include "tests/tiles/support.hpp"
 #include "text/Fonts.hpp"
 #include "tiles/Source.hpp"
-#include "twin/Twin.hpp"
 
 #include <doctest/doctest.h>
 
@@ -301,18 +299,6 @@ void check_frames(const style::CameraState& cam, const std::string& view, const 
                 // the glass by day its two stops, at night its colour
                 std::size_t vertical = 0;
                 for (const sh::ItemRecord& f : faces) vertical += (f.a.x & sh::ITEM_VERTICAL) != 0U ? 1U : 0U;
-                twin::Stream stream;
-                s.shops->emit(state, stream, passes::Shopfronts::draw_phase);
-                const twin::Decoded decoded = twin::decode(stream.bytes());
-                ATLAS_REQUIRE(decoded.error.empty(), decoded.error);
-                std::size_t texts = 0;
-                std::size_t circles = 0;
-                std::size_t ellipses = 0;
-                for (const twin::Element& e : decoded.document.elements) {
-                    texts += e.kind == twin::Op::text ? 1U : 0U;
-                    circles += e.kind == twin::Op::circle ? 1U : 0U;
-                    ellipses += e.kind == twin::Op::ellipse && e.layer == twin::Layer::ground ? 1U : 0U;
-                }
                 const std::string name = std::format("{} {} {}{}", view, gpu::name_of(config),
                                                      rest ? "at rest" : "moving", painter ? " (painter's order)" : "");
                 const double update_ms = s.builder->stage_f_parts().pass_ms.at(s.shops->index());
@@ -320,8 +306,7 @@ void check_frames(const style::CameraState& cam, const std::string& view, const 
                              << rule.shops[1] << ", " << rule.shops[2] << "; seated " << rule.seated[0] << ", "
                              << rule.seated[1] << ", " << rule.seated[2] << "; with a terrace " << rule.terraces[0]
                              << ", " << rule.terraces[1] << ", " << rule.terraces[2] << "), " << n.tables << " tables, "
-                             << n.glows << " glows, " << n.pools << " pools; " << texts << " texts, " << circles
-                             << " glows and " << ellipses << " pools in the twin; " << n.front_faces << " + "
+                             << n.glows << " glows, " << n.pools << " pools; " << n.front_faces << " + "
                              << n.terrace_faces << " faces (" << vertical << " two-stop), " << n.tints << " tints, "
                              << n.front_parts << " + " << n.terrace_parts << " lines, " << n.glyphs << " glyphs ("
                              << b.pixels << " pixels, " << b.samples << " samples blended); " << got.pixels
@@ -339,8 +324,6 @@ void check_frames(const style::CameraState& cam, const std::string& view, const 
                     if (wants.terraces.at(k)) CHECK(rule.terraces.at(k) > 0);
                     if (wants.seated.at(k)) CHECK(rule.seated.at(k) > 0);
                 }
-                CHECK(circles == n.glows);
-                CHECK(ellipses == n.pools);
                 if (night) {
                     if (wants.glows) CHECK(n.glows > 0);
                     CHECK(vertical == 0);
@@ -354,7 +337,6 @@ void check_frames(const style::CameraState& cam, const std::string& view, const 
                     CHECK(n.pools == 0);
                     CHECK(vertical > 0);
                 }
-                CHECK(texts > 0);
                 CHECK(n.glyphs > 0);
                 CHECK(b.pixels > 0);
                 CHECK_MESSAGE(got.wrong == 0, name << ": " << got.first);

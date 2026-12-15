@@ -16,7 +16,6 @@
 #include "tests/tiles/support.hpp"
 #include "text/Fonts.hpp"
 #include "text/SlugBands.hpp"
-#include "twin/Twin.hpp"
 
 #include <doctest/doctest.h>
 
@@ -242,31 +241,6 @@ TEST_CASE("the canal names drawn: the glyphs' pixels are the CPU's coverage, on 
         CHECK(text->draws().size() > 50);
         CHECK(inked > 300);
         CHECK(differ == 0);
-        if (compared == 0) {
-            // The twin: the names as the port writes its <text> (the renders' runs, unturned), at their printed
-            // matrices.
-            twin::Stream stream;
-            text->emit((*builder)->state(), stream, 0);
-            const twin::Decoded d = twin::decode(stream.bytes());
-            ATLAS_REQUIRE(d.error.empty(), d.error);
-            ATLAS_REQUIRE(d.document.elements.size() == text->names().size());
-            for (std::size_t i = 0; i < d.document.elements.size(); ++i) {
-                const twin::Element& e = d.document.elements[i];
-                const text::TextRun& run = text->names()[i].rule;
-                CHECK(e.kind == twin::Op::text);
-                CHECK(e.layer == twin::Layer::ground);
-                CHECK(e.text == run.text);
-                CHECK(e.node.transformed);
-                CHECK(e.node.transform == run.snapped_matrix());
-                CHECK(e.node.opacity == 0.85F);
-                CHECK(e.family == "Geist, Helvetica, sans-serif");
-                CHECK(e.font.size == 3.2F);
-                CHECK(e.font.weight == 700);
-                CHECK(e.font.letter_spacing == 0.3F);
-                CHECK(e.font.anchor == twin::TextAnchor::middle);
-                CHECK(e.style.fill.argb == 0xFFEAF2FAU);
-            }
-        }
         ++compared;
         renderer->reset();
     }
@@ -343,10 +317,9 @@ TEST_CASE("the names from the pack whole: at the Main board the pass's names are
         w.residency().wait_idle();
         if (w.cover() != nullptr && !w.cover()->tiles().empty() && w.cover()->missing() == 0) break;
     }
-    twin::Stream stream;
     now += 1.0;
     (*builder)->set_inputs({.camera = c, .seconds = now, .scene = &w});
-    (*builder)->emit(stream, 100);
+    CHECK((*builder)->decide(100));
     const frame::FrameState& state = (*builder)->state();
     ATLAS_REQUIRE(state.view.has_value() && state.placed.has_value());
     const double radius = state.placed.has_value()
@@ -377,7 +350,7 @@ TEST_CASE("the names from the pack whole: at the Main board the pass's names are
     text->use_pack(std::make_shared<const text::PackCanals>(std::move(*canals)));
     now += 1.0;
     (*builder)->set_inputs({.camera = c, .seconds = now, .scene = &w});
-    (*builder)->emit(stream, 101);
+    CHECK((*builder)->decide(101));
     std::vector<std::string> from_pack;
     std::size_t leaving = 0;
     for (const auto& p : text->names()) {
@@ -467,7 +440,6 @@ TEST_CASE(
     }
     ATLAS_REQUIRE(w.active() != nullptr);
     CHECK(w.active()->id == m.cells[3]);
-    twin::Stream stream;
     // Each frame's names: every name once (a way it leaves fading out aside), and its way, by its source's group (the
     // window's tile) and index.
     struct Seen {
@@ -478,7 +450,7 @@ TEST_CASE(
     const auto frame = [&]() {
         now += 0.016;
         (*builder)->set_inputs({.camera = c, .seconds = now, .scene = &w});
-        (*builder)->emit(stream, ++n);
+        CHECK((*builder)->decide(++n));
         Seen s;
         for (const text::PlacedName& p : text->names()) {
             if (p.leaving) {

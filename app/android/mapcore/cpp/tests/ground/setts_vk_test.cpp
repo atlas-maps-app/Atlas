@@ -3,7 +3,7 @@
 // their sharpest bends, at rest, and every pixel is the exact layer of each road's lines (amsterdam.py's one path a
 // road at opacity .6: inside it the lines over each other, the path over the ground), their ends as the vertex stage
 // projects and snaps them (camera.slang's text as C++), to the blending's rounding: the GPU blends each line in the
-// attachment's precision, the model in double. The twin emits a path for every road drawn.
+// attachment's precision, the model in double.
 #if !defined(__ANDROID__)
 
 #include "base/pymath/PyMath.hpp"
@@ -13,7 +13,6 @@
 #include "tests/ground/ground_draw.hpp"
 #include "tests/ground/ground_support.hpp"
 #include "tests/tiles/support.hpp"
-#include "twin/Twin.hpp"
 #include "view/Ladder.hpp"
 
 #include <doctest/doctest.h>
@@ -231,8 +230,7 @@ struct Compared {
 
 } // namespace
 
-TEST_CASE(
-    "setts: the bundled sett roads drawn alone on the host's Vulkan, each road one layer, as their twin's paths") {
+TEST_CASE("setts: the bundled sett roads drawn alone on the host's Vulkan, each road one layer of its lines") {
     const std::string dir = test::environment("ATLAS_TILES_DIR");
     const std::filesystem::path path = std::filesystem::path(dir) / "amsterdam.atlas";
     if (dir.empty()) {
@@ -312,23 +310,12 @@ TEST_CASE(
             const double lat = gf.lat0 - (s.target.z / gf.kz);
             const double lon = gf.lon0 + (s.target.x / gf.kx);
             const style::CameraState cam = camera(lat, lon, s.bearing, 90.0 - s.pitch, s.dist, s.w, s.h, s.density);
-            twin::Stream stream;
             std::vector<Path> paths;
             const auto drawn = test::draw_ground(
                 *session, cam, test::sunny(), dir, "amsterdam",
-                [&](passes::Ground& g, const frame::FrameState& state) {
-                    g.emit(state, stream, passes::Ground::phase_opaque);
-                    paths = paths_of(g.decided(), state);
-                },
-                12, [](passes::Ground& g) { g.draw_only_setts(true); });
+                [&](passes::Ground& g, const frame::FrameState& state) { paths = paths_of(g.decided(), state); }, 12,
+                [](passes::Ground& g) { g.draw_only_setts(true); });
             ATLAS_REQUIRE(drawn.has_value(), "the frame draws");
-            const twin::Decoded decoded = twin::decode(stream.bytes());
-            ATLAS_REQUIRE(decoded.error.empty(), decoded.error);
-            // the twin's paths: one a road with a line drawn, at the path's opacity
-            const auto emitted = std::ranges::count_if(decoded.document.elements, [](const twin::Element& e) {
-                return e.kind == twin::Op::path && e.node.opacity < 1.0F;
-            });
-            CHECK(emitted == std::ranges::count_if(paths, [](const Path& p) { return !p.lines.empty(); }));
             const Compared r = compare(drawn->pixels, paths);
             MESSAGE(std::format("road {} ({} lines) {}: {} paths, {} lines drawn, {} pixels covered, the layers' least "
                                 "factor {:.3f}; {} pixels more than 3 levels off (the most {}, the mean {:.3f}), {} "

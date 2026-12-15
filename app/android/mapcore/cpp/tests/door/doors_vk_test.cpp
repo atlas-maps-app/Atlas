@@ -5,8 +5,8 @@
 // the pass gives the GPU (tests/item/item_raster.hpp: the doors' and the stoops' faces, the plates' rounded rects, the
 // outlines' segments), then the numbers' glyphs blended over it in their order on the samples their dilated quads cover
 // and their depth passes, each at the CPU's Slug coverage at the pixel's centre (text/SlugBands, through the identity
-// table), two levels apart at most there. The twin's elements are held to the port's by L1; here the GPU draws the
-// pass's records, and every plate among them (a face stroked in its own colour) has its number's glyphs.
+// table), two levels apart at most there. Every plate among the
+// pass's records (a face stroked in its own colour) has its number's glyphs.
 #if !defined(__ANDROID__)
 
 #include "base/pymath/PyMath.hpp"
@@ -27,7 +27,6 @@
 #include "tests/tiles/support.hpp"
 #include "text/Fonts.hpp"
 #include "tiles/Source.hpp"
-#include "twin/Twin.hpp"
 
 #include <doctest/doctest.h>
 
@@ -130,7 +129,7 @@ struct Scene {
 
 /// The Westerkerk's densest row of doors (115 within 40 m about its door at (70.16, -198.94) of the pack's frame, the
 /// walls facing west-north-west), looked at squarely: the target (`x`, `z`) behind it, the map's `pitch`, `distance`
-/// back (L1Test's doors cases).
+/// back.
 [[nodiscard]] style::CameraState door_row(double x, double z, double pitch, double distance) {
     const double kx = 111320 * pymath::cos(pymath::radians(52.3746));
     return camera(52.3746 - (z / 110540.0), 4.8840 + (x / kx), 119.50786615381202, pitch, distance);
@@ -168,16 +167,6 @@ void check_frames(const style::CameraState& cam, const std::string& view, const 
                 ATLAS_REQUIRE(pixels.has_value());
                 CHECK_MESSAGE(s.settled, view << ": the world did not settle");
                 const frame::FrameState& state = s.builder->state();
-                twin::Stream stream;
-                s.doors->emit(state, stream, passes::Doors::draw_phase);
-                const twin::Decoded decoded = twin::decode(stream.bytes());
-                ATLAS_REQUIRE(decoded.error.empty(), decoded.error);
-                std::size_t rects = 0;
-                std::size_t texts = 0;
-                for (const twin::Element& e : decoded.document.elements) {
-                    rects += e.kind == twin::Op::rect ? 1U : 0U;
-                    texts += e.kind == twin::Op::text ? 1U : 0U;
-                }
                 const passes::Doors::Counts counts = s.doors->counts();
                 // the plates among the pass's faces, the only ones stroked, and the doors whose numbers' glyphs it
                 // draws (a number's glyphs lie in its door's own slot)
@@ -193,19 +182,16 @@ void check_frames(const style::CameraState& cam, const std::string& view, const 
                 const test::items::Compared got = test::items::compare(*pixels, r, config);
                 const std::string name = std::format("{} {} {}{}", view, gpu::name_of(config),
                                                      rest ? "at rest" : "moving", painter ? " (painter's order)" : "");
-                MESSAGE(name << ": " << counts.doors << " doors, " << rects << " plates and " << texts
-                             << " numbers in the twin, " << drawn_plates << " and " << numbered.size()
-                             << " in the pass's records; " << counts.faces << " faces, " << counts.parts
-                             << " outlines' segments, " << counts.glyphs << " glyphs (" << b.pixels << " pixels, "
-                             << b.samples << " samples blended); " << got.pixels << " pixels of doors, " << got.agree
+                MESSAGE(name << ": " << counts.doors << " doors, " << drawn_plates << " plates and " << numbered.size()
+                             << " numbers; " << counts.faces << " faces, " << counts.parts << " outlines' segments, "
+                             << counts.glyphs << " glyphs (" << b.pixels << " pixels, " << b.samples
+                             << " samples blended); " << got.pixels << " pixels of doors, " << got.agree
                              << " the exact raster's, " << got.boundary << " within 0.02 px of a shape's boundary, "
                              << got.tied << " where two colours tie in depth, " << got.seam
                              << " on the composite's seam, " << got.wrong << " otherwise");
                 CHECK(counts.doors >= least);
-                CHECK(rects == texts);
                 CHECK(drawn_plates == numbered.size());
                 if (plates) {
-                    CHECK(rects > 0);
                     CHECK(drawn_plates > 0);
                     CHECK(counts.glyphs > 0);
                     CHECK(b.pixels > 0);
