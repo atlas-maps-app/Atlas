@@ -351,6 +351,13 @@ struct WaterOctaves {
                                              std::uint32_t width, std::uint32_t height,
                                              WaterOctaves* octaves = nullptr);
 
+/// A national park's edge's dashes on the ground (G2: the user asked why they moved in their line as the map moved):
+/// its dash and its pattern's period in metres, the style's dash and gap (`dash`, CSS px) at the zoom's step, the
+/// metres a CSS px takes at the camera's target (`metres_per_px`: its distance over the focal) rounded to a power of
+/// two. So at the target's depth a dash is between 1/√2 and √2 of its px, and the dashes change only at a step, where
+/// each period is two of the step before's (the dashes counted from the line's first point keep every second start).
+[[nodiscard]] std::array<double, 2> ground_dash(double metres_per_px, const std::array<double, 2>& dash) noexcept;
+
 /// The fields' point (device px) of the water under upright device point (x, y) by map `m` (water_map's), in float as
 /// the shaders work it out (fx_water_point), and whether the water's plane lies there (below the horizon).
 struct WaterPoint {

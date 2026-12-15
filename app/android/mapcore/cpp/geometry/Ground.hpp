@@ -292,8 +292,9 @@ struct Stroke {
     /// Drawn only where the fill it belongs to is (a big road's lines: their asphalt's index in the tile's fills; a
     /// runway's centre line: its pavement's).
     std::optional<std::uint32_t> fill;
-    /// The path's opacity (a sett road's courses', a park's edge's), and its dashes and gaps along the screen (CSS
-    /// px; none: 0), restarting at each of its runs as the SVG's stroke-dasharray does.
+    /// The path's opacity (a sett road's courses', a park's edge's), and its dashes and gaps (CSS px; none: 0): the
+    /// frame's on the ground at the zoom's step from the line's first point (passes::ground_dash, G2), the renders'
+    /// twin's along the screen, restarting at each of its runs as the SVG's stroke-dasharray does.
     double opacity = 1.0;
     std::array<double, 2> dash{};
     /// For draw_over's radius cut: its feature's line, as Fill::line.
