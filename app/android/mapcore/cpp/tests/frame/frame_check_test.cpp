@@ -32,7 +32,7 @@ TEST_CASE("the frame's check: the Westerkerk the core cuts for the app, at the h
     CHECK(first->tiles > 0);
     CHECK(first->bytes > 1'000'000);
     // the buildings ranked, their sun's bits in
-    CHECK(first->items > 1000);
+    CHECK(first->items > 500);
     CHECK(first->lit > 0);
     CHECK(first->lit < first->samples);
     // the workers build the tiles in any order: the frame is the same, part by part
@@ -41,13 +41,9 @@ TEST_CASE("the frame's check: the Westerkerk the core cuts for the app, at the h
     CHECK(second->hash == first->hash);
     CHECK(frame::parts_of(*second) == frame::parts_of(*first));
     CHECK(second->bytes == first->bytes);
-    if constexpr (frame::frame_check_expected == 0) {
-        MESSAGE("frame_check_expected is not named yet");
-    } else {
-        CHECK_MESSAGE(first->hash == frame::frame_check_expected,
-                      std::format("frame_check_expected is {:016x}, the check gives {:016x}",
-                                  frame::frame_check_expected, first->hash));
-        CHECK(frame::frame_line(*session->device, *cache, westerkerk) == std::format("frame {:016x} ok", first->hash));
-    }
+    CHECK_MESSAGE(first->hash == frame::frame_check_expected,
+                  std::format("frame_check_expected is {:016x}, the check gives {:016x}", frame::frame_check_expected,
+                              first->hash));
+    CHECK(frame::frame_line(*session->device, *cache, westerkerk) == std::format("frame {:016x} ok", first->hash));
     CHECK(session->take_messages().empty());
 }

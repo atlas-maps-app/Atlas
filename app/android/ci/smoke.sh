@@ -30,7 +30,9 @@
 #                                            S1 on Bionic (K17a), which must end `hash <h> ok` (each field equal to the
 #                                            port's); ground.txt, the ground's stage T on Bionic (K9), which must read
 #                                            `ground $ATLAS_GROUND_HASH ok`; twin.txt, the core's twin on Bionic, which
-#                                            must read `twin $ATLAS_TWIN_HASH ok`; and in vkfacts.txt the core's shaping held
+#                                            must read `twin $ATLAS_TWIN_HASH ok`; frame.txt, what the core packs and
+#                                            decides for one frame of the app's map on Bionic, which must read
+#                                            `frame $ATLAS_FRAME_HASH ok`; and in vkfacts.txt the core's shaping held
 #                                            to the guest's own (K13), `text.glyphs: <n> runs, <m> glyphs equal
 #                                            Android's (rule <rule>)`
 #   map.txt, map-away.txt, map-*.png         the map drawn by the core (K11): its first frame from a cleared state and
@@ -52,7 +54,8 @@
 # drew none once it went on after the app came back, an app that did not come back to the foreground after the colour
 # stage's background step, a pymath line other than `pymath $ATLAS_PYMATH_HASH ok`, a sun line other than
 # `sun $ATLAS_SUN_HASH ok`, a fields line other than `fields 1080x2400 cpu <ms> gpu <ms>|off (<why>) hash <h> ok`, a ground line
-# other than `ground $ATLAS_GROUND_HASH ok`, a twin line other than `twin $ATLAS_TWIN_HASH ok`, VK facts without
+# other than `ground $ATLAS_GROUND_HASH ok`, a twin line other than `twin $ATLAS_TWIN_HASH ok`, a frame line other than
+# `frame $ATLAS_FRAME_HASH ok`, VK facts without
 # `text.rounding: floor|round (probe …)` or with a `text.glyphs:` line that is not every glyph equal, a composite check
 # apart off the diagonal or not run, VK bench's still pills failing ci/pillcheck.py with the core's glass or passing it
 # with their tint alone, (once the map's core draws the home) the home's frosted pills failing
@@ -67,9 +70,10 @@
 # ATLAS_IDLE (seconds the home is watched at rest, default 20), ATLAS_BENCH=0 (skip the bench phase), ATLAS_PROFILE=0
 # (skip simpleperf), ATLAS_PYMATH_HASH (the numerics hash the host build and the port compute), ATLAS_SUN_HASH (the sun
 # bits' hash the host build computes), ATLAS_GROUND_HASH (the ground's stage T hash the host build computes),
-# ATLAS_TWIN_HASH (the twin check's hash the host build computes): each as ci/hashes.env holds it, unless the
-# environment sets another; ATLAS_PACKS (a folder of render packs put on the device for the debug and bench builds to
-# draw: the canal ring, android.yml's apk job's :app:benchTiles, as no APK carries a map).
+# ATLAS_TWIN_HASH (the twin check's hash the host build computes), ATLAS_FRAME_HASH (the frame check's hash the host
+# build computes): each as ci/hashes.env holds it, unless the environment sets another; ATLAS_PACKS (a folder of render
+# packs put on the device for the debug and bench builds to draw: the canal ring, android.yml's apk job's
+# :app:benchTiles, as no APK carries a map).
 # A run in parts, each on an emulator of its own (android.yml's emulator jobs): ATLAS_PHASES, the phases this part runs,
 # of "screens vk pills map world truth" (the default, all of them: the debug loop over the screens; VK facts, bench and
 # the crash guard; the frosted pills; the map drawn by the core; the world beyond the countries from world-latest; the
@@ -81,7 +85,7 @@ set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
 # The hashes the emulator must reproduce, each the host build's: ci/hashes.env's (outside the workflows, so a change of
 # the engine's that moves one edits no workflow file), where the environment sets none.
-for key in ATLAS_PYMATH_HASH ATLAS_SUN_HASH ATLAS_GROUND_HASH ATLAS_TWIN_HASH; do
+for key in ATLAS_PYMATH_HASH ATLAS_SUN_HASH ATLAS_GROUND_HASH ATLAS_TWIN_HASH ATLAS_FRAME_HASH; do
   [ -n "${!key:-}" ] || export "$key=$(sed -n "s/^$key=\([0-9a-f]\{16\}\)\$/\1/p" "$HERE/hashes.env")"
 done
 APK=$(ls "$1"/*.apk | head -1); OUT=$2; mkdir -p "$OUT"
@@ -584,6 +588,17 @@ vk_phase() {
     echo "TWIN FAILED: ATLAS_TWIN_HASH is not set (ci/hashes.env holds the expected hash)"; FAIL=1
   elif ! grep -qx "twin $ATLAS_TWIN_HASH ok" "$OUT/twin.txt"; then
     echo "TWIN FAILED: the emulator's twin reads '$(cat "$OUT/twin.txt")', not 'twin $ATLAS_TWIN_HASH ok'"; FAIL=1
+  fi
+  # What the core packs and decides on Bionic (ENGINE.md's checks: VK facts' hash lines): VK facts logs `frame <hash>
+  # ok`, the app's map's frame over the bundled Westerkerk at the engine references' home, settled without drawing: its
+  # tiles' bytes by pass, its block, its tiles, its painter's order and its slots (frame/FrameCheck.hpp); the hash must
+  # be the host build's (ATLAS_FRAME_HASH, from ci/hashes.env). Any other line names each part's hash.
+  since_marker vkfacts | grep -oE 'AtlasMap: frame ([0-9a-f]{16} |unavailable).*' | sed 's/AtlasMap: //' | tr -d '\r' | head -1 > "$OUT/frame.txt"
+  echo "frame: $(cat "$OUT/frame.txt")"
+  if [ -z "${ATLAS_FRAME_HASH:-}" ]; then
+    echo "FRAME FAILED: ATLAS_FRAME_HASH is not set (ci/hashes.env holds the expected hash)"; FAIL=1
+  elif ! grep -qx "frame $ATLAS_FRAME_HASH ok" "$OUT/frame.txt"; then
+    echo "FRAME FAILED: the emulator's frame reads '$(cat "$OUT/frame.txt")', not 'frame $ATLAS_FRAME_HASH ok'"; FAIL=1
   fi
   # The core's text on the guest (K13's acceptance): VK facts logs the kerning rule the guest's own Paint shows
   # (`text.rounding: floor|round (probe …)`), then the core's shaping of the canal names, runway designators and

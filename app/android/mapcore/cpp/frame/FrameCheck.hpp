@@ -76,8 +76,8 @@ struct FrameCheck {
 [[nodiscard]] gpu::Result<FrameCheck> frame_check(const gpu::Device& device, const gpu::PipelineCache& cache,
                                                   tiles::PackRef westerkerk);
 
-/// The host build's hash of the frame's check; 0 until its first run has named it.
-inline constexpr std::uint64_t frame_check_expected = 0;
+/// The host build's hash of the frame's check.
+inline constexpr std::uint64_t frame_check_expected = 0xBBE4'B4A1'2C50'9FE6;
 
 /// A check's parts, as `<name> <hash>, <name> <hash>, …`.
 [[nodiscard]] std::string parts_of(const FrameCheck& check);
