@@ -1697,16 +1697,27 @@ StrokeOutput stroke_fs(StrokeOut s) {
             float2 at = n == 4u ? samples4[i] : (n == 2u ? samples2[i] : float2(0.5f, 0.5f));
             points[i] = device_at(corner + at);
         }
+        // a dashed run's pattern where a period spans 4 CSS px or more, its mean where 2 or less (dash_pattern); while
+        // it fades, every sample inside at the paint times the pattern's share of its samples in a dash and the mean's
+        float pattern = 1.0f;
+        float shown = 0.0f;
         if (g.len >= 1e-9f) {
+            pattern = dash_pattern(g, s.dash, s.ground, device_at(corner + 0.5f), frame.camera.frame.z);
+            uint inside = 0u;
             for (uint i = 0u; i < n; ++i) {
-                if (seg_inside(g, points[i]) && in_dash(g, s.dash, s.ground, points[i])) mask |= 1u << i;
+                if (!seg_inside(g, points[i])) continue;
+                bool on = pattern > 0.0f && in_dash(g, s.dash, s.ground, points[i]);
+                if (on || pattern < 1.0f) mask |= 1u << i;
+                inside += 1u;
+                shown += on ? 1.0f : 0.0f;
             }
+            if (inside > 0u) shown /= float(inside);
         }
         if (layer && mask != 0u) {
             mask &= ~sett_before_mask(run, line, reach, g.hw, points[0], points[1], points[2], points[3], n);
         }
         if (mask == 0u) discard;
-        o.colour = s.colour;
+        o.colour = pattern < 1.0f ? s.colour * (pattern * shown + (1.0f - pattern) * s.dash.y / s.dash.z) : s.colour;
         o.coverage = mask;
         return o;
     }

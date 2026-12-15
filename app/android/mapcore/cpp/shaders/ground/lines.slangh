@@ -242,6 +242,21 @@ inline bool in_dash(Seg g, float4 dash, float2 ground, float2 x) {
     return at - dash.z * floor(at / dash.z) < dash.y;
 }
 
+/// How much of a dashed run's pattern is drawn at point x (device px) of its segment, the rest its mean (the dash's
+/// share of the period: 7/12 for a park's edge): all of it where the period spans 4 CSS px or more along the screen
+/// there, none where it spans 2 or less, in proportion between (`density` device px a CSS px). The span is the
+/// period's metres times the screen's px a metre of the ground at x, by the ends' depths: the ground's share of the
+/// segment at the screen's s, as in_dash takes it, grows by ground.y / d² (d as there). A pattern of under 2 px a
+/// period is never sampled, so none crawls as the map moves. A run that is not dashed, or a segment of no metres, is
+/// drawn as it is.
+inline float dash_pattern(Seg g, float4 dash, float2 ground, float2 x, float density) {
+    if (dash.w == 0.0f || !(ground.x > 0.0f) || !(ground.y > 0.0f) || !(g.len > 0.0f)) return 1.0f;
+    float s = clamp(dot(x - g.a, g.u), 0.0f, g.len) / g.len;
+    float d = (1.0f - s) + s * ground.y;
+    float px = dash.z * g.len * d * d / (ground.x * ground.y * density);
+    return clamp((px - 2.0f) * 0.5f, 0.0f, 1.0f);
+}
+
 /// A line of a pair run (a sett road's course): its ends in device px, and whether it is drawn (both ends ahead of the
 /// near plane; in the app's map either, its part ahead of it).
 struct SettLine {

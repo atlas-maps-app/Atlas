@@ -236,8 +236,9 @@ struct PlacedEdge {
 
 /// A frame of a window drawn by the ground alone: its pixels as the image holds them and in RGBA8, the runs of its
 /// lines, the pair polylines left out, the twin's park edge (its subpaths in device px, the stroke's width there, the
-/// device px a CSS px), the polylines its lines drew, and the park's edge's dashes on the ground (passes::ground_dash's
-/// dash and period, metres, at the metres a CSS px takes at the camera's target).
+/// device px a CSS px), the polylines its lines drew, the park's edge's dashes on the ground (passes::ground_dash's
+/// dash and period, metres, at the metres a CSS px takes at the camera's target), and the park's edge as the frame
+/// placed it (where it lies whole ahead of the near plane).
 struct EdgeDraw {
     gpu::Packed packed;
     gpu::Pixels pixels;
@@ -250,6 +251,7 @@ struct EdgeDraw {
     std::vector<DrawnLine> lines;
     double metres_per_px = 0;
     std::array<double, 2> dash{};
+    std::optional<PlacedEdge> park;
 };
 
 /// The window at `path` drawn at `camera` (in the app's map where `grounded`), its lines in runs of at most `most`
@@ -281,10 +283,11 @@ std::optional<EdgeDraw> draw_edge(const test::Session& session, const std::strin
                                     .target = gpu::CompositeTarget::resolve};
     auto renderer = gpu::Renderer::create(device, **output, **builder, config);
     if (!renderer) return std::nullopt;
-    // sunny without the clouds' shadows, which move with the clock
+    // sunny without the clouds' shadows, which move with the clock, or the haze, which tints the frame's far rows
     style::ThemeBlock theme = test::sunny();
     theme.flags &= ~style::theme_flag::cloud_shadows;
     theme.cloud_shadows = 0;
+    theme.haze_max = 0;
     bool settled = false;
     for (int f = 0; f < 61 && !settled; ++f) {
         now = static_cast<double>(f) * 0.25;
@@ -341,6 +344,7 @@ std::optional<EdgeDraw> draw_edge(const test::Session& session, const std::strin
         // as write_lines takes them
         d.metres_per_px = state.view->camera().spec().dist / state.view->camera().focal();
         d.dash = passes::ground_dash(d.metres_per_px, park_dash);
+        d.park = placed_park(decided, *state.view);
     }
     twin::Stream s;
     g->emit(state, s, passes::Ground::phase_opaque);
@@ -1116,6 +1120,174 @@ TEST_CASE("ground: a park's edge drawn at another frame's scale along x, and thr
         CHECK(a.compared > 1000);
         CHECK(a.differ * 100 <= a.compared);
     }
+}
+
+namespace {
+
+/// The window of a park whose edge's points lie `points` (metres east and north of the tile's middle; its first point
+/// again at its end), its pack written to the tests' scratch folder (`name`'s folder).
+[[nodiscard]] std::string park_window_of(std::span<const std::array<double, 2>> points, const std::string& name) {
+    std::string data =
+        R"({"version": 0.6, "osm3s": {"timestamp_osm_base": "2026-10-22T18:00:00Z"}, "elements": [)"
+        R"({"type": "way", "id": 70, "tags": {"boundary": "national_park", "name": "Side"}, "geometry": [)";
+    const std::array<double, 2> m = middle();
+    for (std::size_t i = 0; i < points.size(); ++i) {
+        data += std::format(R"({}{{"lat": {:.7f}, "lon": {:.7f}}})", i == 0 ? "" : ", ", m[0] + (points[i][1] / kz),
+                            m[1] + (points[i][0] / kx()));
+    }
+    data += "]}]}";
+    return write_window(data, name);
+}
+
+/// A row of the frame across segment `k` of the park's edge: where its ground point, every 0.25 m along it, first
+/// falls on the row; the row's ink there (over the 13 device px about it, the sum of each one's greatest difference
+/// in a channel from the frame without the lines); the period's span there (CSS px, between the points half a period
+/// before and after it along the segment); and its share of the segment.
+struct RowInk {
+    std::int64_t row = 0;
+    double ink = 0;
+    double period = 0;
+    double along = 0;
+};
+
+[[nodiscard]] std::vector<RowInk> rows_along(const EdgeDraw& drawn, const EdgeDraw& ground, std::size_t k) {
+    std::vector<RowInk> out;
+    ATLAS_REQUIRE_OR_RETURN(out, drawn.park.has_value() && k + 1 < drawn.park->points.size());
+    const PlacedEdge& e = *drawn.park;
+    const geometry::P2 a = e.points[k];
+    const geometry::P2 b = e.points[k + 1];
+    const double metres = pm::hypot(b.x - a.x, b.z - a.z);
+    const auto point = [&](double along) {
+        const double f = along / metres;
+        return e.at(a.x + ((b.x - a.x) * f), a.z + ((b.z - a.z) * f));
+    };
+    const double half = e.dash[1] / 2;
+    const gpu::Pixels& px = drawn.pixels;
+    std::int64_t last = -1;
+    for (int step = 0; (2.0 * half) + (0.25 * step) < metres; ++step) {
+        const double m = half + (0.25 * step);
+        const std::optional<std::array<double, 2>> p = point(m);
+        if (!p) continue;
+        const auto row = static_cast<std::int64_t>(std::floor((*p)[1]));
+        if (row == last) continue;
+        last = row;
+        const auto x0 = static_cast<std::int64_t>(std::lround((*p)[0]));
+        if (row < 4 || row + 4 >= static_cast<std::int64_t>(px.height) || x0 < 10 ||
+            x0 + 10 >= static_cast<std::int64_t>(px.width)) {
+            continue;
+        }
+        const std::optional<std::array<double, 2>> before = point(m - half);
+        const std::optional<std::array<double, 2>> after = point(m + half);
+        if (!before || !after) continue;
+        double ink = 0;
+        for (std::int64_t x = x0 - 6; x <= x0 + 6; ++x) {
+            const std::size_t i = 4 * ((static_cast<std::size_t>(row) * px.width) + static_cast<std::size_t>(x));
+            int most = 0;
+            for (std::size_t c = 0; c < 3; ++c) {
+                most = std::max(
+                    most, std::abs(static_cast<int>(px.rgba[i + c]) - static_cast<int>(ground.pixels.rgba[i + c])));
+            }
+            ink += most;
+        }
+        out.push_back({.row = row,
+                       .ink = ink,
+                       .period = pm::hypot((*after)[0] - (*before)[0], (*after)[1] - (*before)[1]) / drawn.density,
+                       .along = m / metres});
+    }
+    return out;
+}
+
+} // namespace
+
+TEST_CASE("ground: in the app's map a park's edge running to the horizon is drawn at its dashes' mean where a period "
+          "spans under 2 px, alike as the map pans") {
+    // A park 1,300 m north-south and 300 m east-west about the window's middle, seen from 300 m at 75° looking north
+    // along its east side (a segment 1,300 m long), the eye's ground 10 m inside its south end, 78 m below it: a CSS px
+    // some 0.21 m at the target, one step's (0.25 m: dashes of 1.75 m, a period of 3 m). A period spans 4 CSS px some
+    // 285 m deep and 2 some 405 m deep; the side runs on to 1,290 m. Sampled there the pattern aliased: rows of the
+    // side drawn whole or not at all, others as the map panned a pixel (the crawl the user's note was about). Each row
+    // where a period spans under 1.8 CSS px now draws the mean: the far rows' ink within 15% of the near rows' average
+    // (a period of 4.5 to 9 CSS px, as far from the frame's middle as they, under the same vignette: the pattern's own
+    // mean, 7/12 of a dash's ink), each within 25% of their average, and the same a device px of pan north on (0.08
+    // m), within 15% of it
+    const std::array<std::array<double, 2>, 5> sides{
+        {{0.0, -650.0}, {0.0, 650.0}, {-300.0, 650.0}, {-300.0, -650.0}, {0.0, -650.0}}};
+    const std::string path = park_window_of(sides, "park-edge-horizon");
+    ATLAS_REQUIRE(!path.empty());
+    auto session = test::open_session();
+    if (!session) return;
+    const auto looking_north = [](double north) {
+        style::CameraState c = test::s1_camera(middle()[0] + (north / kz), middle()[1], 0.0, 75.0, 300.0);
+        c.flags &= static_cast<std::uint32_t>(~style::camera_flag::engine_mode);
+        return c;
+    };
+    const double target = -640.0 + (300.0 * pm::sin(pm::radians(75.0)));
+    const style::CameraState first = looking_north(target);
+    const auto a = draw_edge(*session, path, first, true, passes::run_segments_most);
+    ATLAS_REQUIRE(a.has_value(), "the frame draws");
+    const auto a_ground = draw_edge(*session, path, without_lines(first), true, passes::run_segments_most);
+    ATLAS_REQUIRE(a_ground.has_value(), "the frame without the lines draws");
+    for (const std::string& m : a->messages) CHECK_MESSAGE(false, m);
+    CHECK(a->dash == std::array<double, 2>{1.75, 3.0});
+    ATLAS_REQUIRE(a->park.has_value(), "the park's edge ahead of the near plane");
+    // the east side: the edge's one segment over 1,000 m long whose ends lie farthest east
+    const std::vector<geometry::P2>& p = a->park->points;
+    std::size_t east = p.size();
+    for (std::size_t k = 0; k + 1 < p.size(); ++k) {
+        if (pm::hypot(p[k + 1].x - p[k].x, p[k + 1].z - p[k].z) < 1000.0) continue;
+        if (east == p.size() || p[k].x + p[k + 1].x > p[east].x + p[east + 1].x) east = k;
+    }
+    ATLAS_REQUIRE(east < p.size(), "the east side");
+    const auto split = [](const std::vector<RowInk>& rows) {
+        std::array<std::vector<RowInk>, 2> out; // near, far
+        for (const RowInk& r : rows) {
+            if (r.period >= 4.5 && r.period <= 9.0) out[0].push_back(r);
+            if (r.period < 1.8 && r.along < 0.9) out[1].push_back(r);
+        }
+        return out;
+    };
+    const auto mean = [](const std::vector<RowInk>& rows) {
+        double sum = 0;
+        for (const RowInk& r : rows) sum += r.ink;
+        return rows.empty() ? 0.0 : sum / static_cast<double>(rows.size());
+    };
+    const std::array<std::vector<RowInk>, 2> rows = split(rows_along(*a, *a_ground, east));
+    ATLAS_REQUIRE(rows[0].size() >= 100, std::format("{} near rows", rows[0].size()));
+    ATLAS_REQUIRE(rows[1].size() >= 100, std::format("{} far rows", rows[1].size()));
+    const double near = mean(rows[0]);
+    const double far = mean(rows[1]);
+    MESSAGE(std::format("{} near rows' ink {:.1f} on average, {} far rows' {:.1f}", rows[0].size(), near,
+                        rows[1].size(), far));
+    ATLAS_REQUIRE(near > 0, "the side drawn near");
+    CHECK(std::abs((far / near) - 1.0) <= 0.15);
+    std::size_t uneven = 0;
+    for (const RowInk& r : rows[1]) {
+        if (std::abs(r.ink - far) > 0.25 * far && ++uneven <= 10) {
+            MESSAGE(std::format("row {} ({:.2f} CSS px a period): ink {:.1f}", r.row, r.period, r.ink));
+        }
+    }
+    CHECK(uneven == 0);
+    // a device px of pan north
+    const style::CameraState second = looking_north(target + (a->metres_per_px / a->density));
+    const auto b = draw_edge(*session, path, second, true, passes::run_segments_most);
+    ATLAS_REQUIRE(b.has_value(), "the panned frame draws");
+    const auto b_ground = draw_edge(*session, path, without_lines(second), true, passes::run_segments_most);
+    ATLAS_REQUIRE(b_ground.has_value(), "the panned frame without the lines draws");
+    ATLAS_REQUIRE(b->park.has_value() && b->park->points.size() == p.size());
+    const std::array<std::vector<RowInk>, 2> panned = split(rows_along(*b, *b_ground, east));
+    std::size_t compared = 0;
+    std::size_t moved = 0;
+    for (const RowInk& r : rows[1]) {
+        const auto same = std::ranges::find_if(panned[1], [&](const RowInk& q) { return q.row == r.row; });
+        if (same == panned[1].end()) continue;
+        ++compared;
+        if (std::abs(same->ink - r.ink) > 0.15 * far && ++moved <= 10) {
+            MESSAGE(std::format("row {}: ink {:.1f}, panned {:.1f}", r.row, r.ink, same->ink));
+        }
+    }
+    MESSAGE(std::format("{} far rows in both frames, {} of them otherwise", compared, moved));
+    CHECK(compared >= 100);
+    CHECK(moved == 0);
 }
 
 #endif

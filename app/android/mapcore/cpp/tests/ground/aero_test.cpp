@@ -202,6 +202,30 @@ TEST_CASE("ground: a dashed line going away keeps its dashes where the ground ha
     CHECK(!sh::in_dash(g, dash, coming, {5.0F, 0.0F}));
 }
 
+TEST_CASE("ground: a dashed line's pattern fades to its mean where a period spans 4 to 2 CSS px, the mean below") {
+    namespace sh = atlas::shaders;
+    // 2 device px a CSS px. Flat, a segment 40 px long: over 10 m a period of 12 m spans 24 CSS px and over 40 m 6 (the
+    // pattern alone both), over 80 m 3 (half of it), over 120 m 2 (the mean alone)
+    const sh::Seg g = sh::seg_make({0.0F, 0.0F}, {40.0F, 0.0F}, {-10.0F, -10.0F}, {50.0F, 10.0F},
+                                   sh::LINE_HAS_PREV | sh::LINE_HAS_NEXT, 1.1F, sh::LINE_DASH);
+    const sh::float4 dash{0.0F, 7.0F, 12.0F, 1.0F};
+    CHECK(sh::dash_pattern(g, dash, {10.0F, 1.0F}, {20.0F, 0.0F}, 2.0F) == 1.0F);
+    CHECK(sh::dash_pattern(g, dash, {40.0F, 1.0F}, {20.0F, 0.0F}, 2.0F) == 1.0F);
+    CHECK(sh::dash_pattern(g, dash, {80.0F, 1.0F}, {20.0F, 0.0F}, 2.0F) == doctest::Approx(0.5F));
+    CHECK(sh::dash_pattern(g, dash, {120.0F, 1.0F}, {20.0F, 0.0F}, 2.0F) == 0.0F);
+    // going away over 40 m, its end three times as deep: the ground's metres a px grow along it as the square of the
+    // depth (at its start 0.67 m a CSS px, a period of 18 CSS px; at its end 6 m, 2: the mean alone); at the screen's
+    // s = 0.5 (d = 2/3) 8 CSS px, the pattern alone; at s = 0.9 (d = 0.4) 2.88, 0.44 of it
+    const sh::float2 away{40.0F, 1.0F / 3.0F};
+    CHECK(sh::dash_pattern(g, dash, away, {0.0F, 0.0F}, 2.0F) == 1.0F);
+    CHECK(sh::dash_pattern(g, dash, away, {20.0F, 0.0F}, 2.0F) == 1.0F);
+    CHECK(sh::dash_pattern(g, dash, away, {36.0F, 0.0F}, 2.0F) == doctest::Approx(0.44F).epsilon(0.01));
+    CHECK(sh::dash_pattern(g, dash, away, {40.0F, 0.0F}, 2.0F) == doctest::Approx(0.0F));
+    // a solid run, and a segment of no metres, as they are
+    CHECK(sh::dash_pattern(g, {0.0F, 0.0F, 0.0F, 0.0F}, {120.0F, 1.0F}, {20.0F, 0.0F}, 2.0F) == 1.0F);
+    CHECK(sh::dash_pattern(g, dash, {0.0F, 1.0F}, {20.0F, 0.0F}, 2.0F) == 1.0F);
+}
+
 namespace {
 
 /// A window about the Westerkerk with a big road for each of the cases, each a motorway with one bend (300 m east,
