@@ -3888,6 +3888,7 @@ TEST_CASE(
         CHECK(session.map(&map).empty());
         std::string why;
         ATLAS_REQUIRE(session.attach(std::make_unique<KeptWindow>(), size, why), why);
+        map.set_theme(sunny()); // without one the map draws no frame (MapFrame::ready)
         // one frame from `distance` over Amsterdam; the map's world tiles after it
         const auto drawn_from = [&](double distance) {
             style::CameraState cam = camera(52.37, 4.89, 0.0, 0.0, distance);
@@ -3901,14 +3902,16 @@ TEST_CASE(
         scene::WorldTiles* world = nullptr;
         for (int i = 0; i < 8 && world == nullptr; ++i) world = drawn_from(60'000'000.0);
         ATLAS_REQUIRE(world != nullptr);
-        // the second at once, from 600 km, whose view wants finer ones; the tiles the worker takes from here on, in
-        // turn
+        // the second at once, from 600 km, whose view wants finer ones alone; the worker takes nothing from the first's
+        // end to the second's, so a fast one has no more of the globe's levels by then than a slow one
+        world->hold_for_tests([](const tiles::TileKey& /*key*/) { return false; });
+        (void)drawn_from(600'000.0);
+        // then what it takes, in turn
         std::vector<tiles::TileKey> taken;
         world->hold_for_tests([&taken](const tiles::TileKey& k) {
             if (taken.empty() || taken.back() != k) taken.push_back(k);
             return true;
         });
-        (void)drawn_from(600'000.0);
         world->wait_idle();
         world->hold_for_tests({});
         (void)drawn_from(600'000.0); // it takes in what was built
